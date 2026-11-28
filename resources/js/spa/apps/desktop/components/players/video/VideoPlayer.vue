@@ -667,7 +667,6 @@
 				}
 
 				cancelVisualFrameCallback();
-				state.hasVisualFrame = false;
 				state.isBuffering = true;
 				state.stallStartedAt = performance.now();
 				queueMetric('media_stall', 1, { category: 'feed', rendition: playbackController?.getHlsInstance?.() ? 'hls' : 'mp4' });

@@ -10,15 +10,19 @@
 		>
 			<div class="border border-bord-pr rounded-2xl overflow-hidden shadow-xs transition-shadow hover:shadow-md">
 				<div class="overflow-hidden relative">
+					<img v-if="adData.media_type === 'video' && !hasVisualFrame && (adData.thumbnail_url || adData.preview_image_url)" v-bind:src="adData.thumbnail_url || adData.preview_image_url" alt="" aria-hidden="true" class="pointer-events-none absolute inset-0 z-10 size-full object-cover">
 					<video
 						v-if="adData.media_type === 'video' && adData.video_url"
-						class="w-full"
+						ref="videoRef"
+						v-bind:class="hasVisualFrame ? 'relative w-full opacity-100' : 'relative w-full opacity-0'"
 						v-bind:src="adData.video_url"
 						v-bind:poster="adData.thumbnail_url || adData.preview_image_url"
 						muted
 						loop
 						playsinline
-						autoplay></video>
+						preload="metadata"
+						v-on:loadeddata="handleVideoReady"
+						v-on:playing="handleVideoReady"></video>
 					<img v-else class="w-full" v-bind:src="adData.preview_image_url" alt="Ad Creative">
 					<span class="absolute top-3 left-3 bg-black/30 leading-none text-white backdrop-blur-xs px-2.5 py-1.5 rounded-full text-cap-s font-semibold">
 						{{ $t('labels.ad') }} · Sponsored
@@ -41,7 +45,9 @@
 </template>
 
 <script>
-	import { defineComponent, onMounted, onUnmounted, reactive, computed } from 'vue';
+	import { defineComponent, onMounted, onUnmounted, onUpdated, reactive, computed, ref } from 'vue';
+	import { colibriEventBus } from '@/kernel/events/bus/index.js';
+	import { revealAfterDecodedFrame } from '@/kernel/services/media/visual-frame.js';
 	import { useAdStore } from '@D/store/ad/ad.store.js';
 
 	import PrimaryPillButton from '@D/components/inter-ui/buttons/PrimaryPillButton.vue';
@@ -54,6 +60,46 @@
 			});
 
 			let adInterval = null;
+			const videoRef = ref(null);
+			const hasVisualFrame = ref(false);
+			let isVideoVisible = false;
+			let visibilityObserver = null;
+			let observedVideo = null;
+			let cancelFrameReveal = () => {};
+
+			const pauseVideo = (sourceVideo = null) => {
+				if(videoRef.value && videoRef.value !== sourceVideo) videoRef.value.pause();
+			};
+
+			const playVisibleVideo = () => {
+				if(! isVideoVisible || ! videoRef.value) return;
+				colibriEventBus.emit('media:pause-all', videoRef.value);
+				videoRef.value.play().catch(() => {});
+			};
+
+			const observeVideo = () => {
+				const video = videoRef.value;
+				if(! video || video === observedVideo) return;
+				visibilityObserver?.disconnect();
+				observedVideo = video;
+				hasVisualFrame.value = false;
+				if(typeof IntersectionObserver === 'undefined') {
+					isVideoVisible = true;
+					playVisibleVideo();
+					return;
+				}
+				visibilityObserver = new IntersectionObserver((entries) => {
+					isVideoVisible = Boolean(entries[0]?.isIntersecting);
+					if(isVideoVisible) playVisibleVideo();
+					else video.pause();
+				}, { threshold: 0.5 });
+				visibilityObserver.observe(video);
+			};
+
+			const handleVideoReady = () => {
+				cancelFrameReveal();
+				cancelFrameReveal = revealAfterDecodedFrame(videoRef.value, () => { hasVisualFrame.value = true; });
+			};
 
 			const adData = computed(() => {
 				return adStore.ad;
@@ -64,6 +110,7 @@
 			}
 
 			onMounted(async function() {
+				colibriEventBus.on('media:pause-all', pauseVideo);
 				await fetchAd();
 
 				adInterval = setInterval(fetchAd, (1000 * 60 * 5));
@@ -71,13 +118,21 @@
 				state.isLoading = false;
 			});
 
+			onUpdated(observeVideo);
+
 			onUnmounted(function() {
 				clearInterval(adInterval);
+				colibriEventBus.off('media:pause-all', pauseVideo);
+				visibilityObserver?.disconnect();
+				cancelFrameReveal();
 			});
 
 			return {
 				adData: adData,
-				state: state
+				state: state,
+				videoRef: videoRef,
+				hasVisualFrame: hasVisualFrame,
+				handleVideoReady: handleVideoReady
 			}
 		},
 		components: {

@@ -22,7 +22,6 @@
             v-bind:src="videoUrl"
             v-bind:poster="thumbnailUrl || adData.preview_image_url"
             v-bind:preload="active ? 'auto' : 'metadata'"
-            v-bind:autoplay="active"
             v-bind:muted="isMuted"
             loop playsinline
             v-on:playing="handlePlaying"
@@ -48,6 +47,7 @@
 <script>
 import { computed, defineComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
+import { colibriEventBus } from '@/kernel/events/bus/index.js';
 import ReelItem from '@M/components/reels/ReelItem.vue';
 import AdReelOverlay from '@/kernel/vue/components/ads/AdReelOverlay.vue';
 import AdCommentsDialog from '@/kernel/vue/components/ads/AdCommentsDialog.vue';
@@ -117,6 +117,7 @@ export default defineComponent({
             }
 
             if(! isPostCreative.value && videoRef.value) {
+                colibriEventBus.emit('media:pause-all', videoRef.value);
                 videoRef.value.play().catch(() => {});
             }
             window.setTimeout(markViewable, 1000);
@@ -169,6 +170,7 @@ export default defineComponent({
             if(!video) return;
             if(video.paused) {
                 playbackPaused.value = false;
+                colibriEventBus.emit('media:pause-all', video);
                 video.play().catch(() => { playbackPaused.value = true; });
             } else {
                 playbackPaused.value = true;
@@ -232,8 +234,17 @@ export default defineComponent({
             if(isActive) activateReel();
             else deactivateReel();
         }, { immediate: true });
-        onMounted(() => { if(props.active) activateReel(); });
-        onUnmounted(() => deactivateReel());
+        const pauseForOtherMedia = (sourceVideo = null) => {
+            if(videoRef.value && videoRef.value !== sourceVideo) deactivateReel();
+        };
+        onMounted(() => {
+            colibriEventBus.on('media:pause-all', pauseForOtherMedia);
+            if(props.active) activateReel();
+        });
+        onUnmounted(() => {
+            colibriEventBus.off('media:pause-all', pauseForOtherMedia);
+            deactivateReel();
+        });
 
         return { videoRef, reelRoot, active: computed(() => props.active), isPostCreative, mediaType, videoUrl, mediaUrl, thumbnailUrl, handlePlaying, handlePause, handleBuffering, handleTimeUpdate, handleEnded, recordSocialEvent, engagementState, commentsOpen, isMuted, toggleMute, playbackPaused, isBuffering, togglePlayback, updateCounts };
     }

@@ -106,6 +106,8 @@
 	import { createReelPlaybackGestureController } from '@/kernel/services/media/reel-playback-gestures.js';
 	import { getReelResumePosition, normalizeReelResumePosition, rememberReelResumePosition } from '@/kernel/services/media/reel-resume-state.js';
 	import { queueMetric } from '@/kernel/services/performance/index.js';
+	import { colibriEventBus } from '@/kernel/events/bus/index.js';
+	import { revealAfterDecodedFrame } from '@/kernel/services/media/visual-frame.js';
 
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
 	import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
@@ -216,6 +218,7 @@
 			let sponsoredThreeSecondView = false;
 			let sponsoredCompletedView = false;
 			let wasPreviouslyActive = false;
+			let cancelVisualFrameReveal = () => {};
 
 			const recordSponsoredEvent = (eventType, payload = {}) => {
 				if(! props.sponsoredAdId) {
@@ -622,9 +625,13 @@
 				};
 
 				const markVisualFrameReady = () => {
-					if(Number(videoPlayerRef.value?.readyState || 0) >= 2) {
+					cancelVisualFrameReveal();
+					cancelVisualFrameReveal = revealAfterDecodedFrame(videoPlayerRef.value, () => {
 						state.hasVisualFrame = true;
-					}
+						if(! state.firstFrameMs && state.playbackActivatedAt) {
+							state.firstFrameMs = Math.max(0, Date.now() - state.playbackActivatedAt);
+						}
+					});
 				};
 
 				const handleLoadedMetadata = () => {
@@ -645,11 +652,7 @@
 
 				const handleLoadedData = () => {
 					handleLoadedMetadata();
-					state.hasVisualFrame = true;
-
-					if(! state.firstFrameMs && state.playbackActivatedAt) {
-						state.firstFrameMs = Math.max(0, Date.now() - state.playbackActivatedAt);
-					}
+					markVisualFrameReady();
 
 					if(props.handoff && ! handoffReported) {
 						handoffReported = true;
@@ -788,6 +791,8 @@
 			};
 
 			const resetPlaybackState = (resetSession = false) => {
+				cancelVisualFrameReveal();
+				cancelVisualFrameReveal = () => {};
 				clearBufferRecoveryTimer();
 				clearBufferingGraceTimer();
 				clearStartupBufferTimeout();
@@ -946,6 +951,7 @@
 					}
 
 					setMuted();
+					colibriEventBus.emit('media:pause-all');
 
 					videoPlayerRef.value.play().then(() => {
 						state.playRequested = true;
@@ -1123,7 +1129,7 @@
 						state.lastReportedRendition = rendition;
 						recordPlaybackMetric('media_rendition', renditionShortEdge || videoShortEdge || 1, { rendition: rendition });
 					}
-					state.hasVisualFrame = true;
+					markVisualFrameReady();
 					updatePlaybackReadiness();
 				startWatchSession();
 				startTelemetryTimer();
@@ -1613,6 +1619,7 @@
 			});
 
 			onUnmounted(() => {
+				cancelVisualFrameReveal();
 				playbackGestureController?.reset();
 				persistResumePosition();
 				document.removeEventListener('visibilitychange', handleVisibilityChange);

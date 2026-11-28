@@ -5,19 +5,14 @@
             <p class="text-sm">{{ errorMessage }}</p>
             <button type="button" class="rounded-full bg-white px-4 py-2 text-xs font-semibold text-black" v-on:click="retryMedia">Retry</button>
         </div>
-        <video
-            v-if="showBlurBackdrop && mediaSourceUrl && !hlsUrl"
-            ref="storyBackdropVideo"
-            v-bind:src="hlsUrl ? null : mediaSourceUrl"
+        <img
+            v-if="showBlurBackdrop && previewUrl"
+            v-bind:src="previewUrl"
             class="story-media-backdrop"
-            webkit-playsinline
-            playsinline
-            muted
-            preload="metadata"
+            alt=""
             aria-hidden="true"
-            tabindex="-1"
-        ></video>
-        <div v-if="showBlurBackdrop && !hlsUrl" class="story-media-backdrop-shade"></div>
+        >
+        <div v-if="showBlurBackdrop && previewUrl" class="story-media-backdrop-shade"></div>
         <video
             v-bind:key="reloadToken"
             v-bind:src="hlsUrl ? null : mediaSourceUrl"
@@ -31,9 +26,6 @@
             v-on:loadedmetadata="handleLoadedMetadata"
             v-on:loadeddata="onLoaded"
             v-on:error="onMediaError"
-            v-on:play="syncBackdropVideo"
-            v-on:pause="syncBackdropVideo"
-            v-on:timeupdate="syncBackdropVideo"
             class="story-media-foreground transition-opacity duration-150"
         >
             <source v-if="! hlsUrl" v-bind:src="mediaSourceUrl" v-bind:type="frameData.media.mime || 'video/mp4'">
@@ -47,6 +39,7 @@
     import { frameHasStoryMusic } from '@/kernel/services/media/story-music-playback.js';
     import { createAdaptiveVideoPlaybackController } from '@/kernel/services/media/adaptive-video/playback.js';
     import { buildAdaptiveVideoSource, getDirectPlaybackFallback } from '@/kernel/services/media/adaptive-video/index.js';
+    import { revealAfterDecodedFrame } from '@/kernel/services/media/visual-frame.js';
     import StoryMediaLoader from '@M/views/stories/parts/media/StoryMediaLoader.vue';
 
     export default defineComponent({
@@ -58,7 +51,6 @@
         },
         setup: function(props) {
             const storyVideo = ref(null);
-            const storyBackdropVideo = ref(null);
             const isLoading = ref(true);
             const hasError = ref(false);
             const reloadToken = ref(0);
@@ -66,6 +58,8 @@
             const playerState = inject('playerState');
             const loadedDimensions = ref({});
             let playbackController = null;
+            let cancelVisualFrameReveal = () => {};
+            let storyPlayEmitted = false;
             const mediaItem = computed(() => {
                 return frameData.value.media || {};
             });
@@ -103,6 +97,8 @@
                 colibriEventBus.on('story:unmute', unmuteVideo);
 
                 colibriEventBus.on('story:mute', muteVideo);
+                window.addEventListener('zulors:app-pause', handleAppPause);
+                window.addEventListener('zulors:app-resume', handleAppResume);
 
                 attachAdaptiveSource();
             });
@@ -110,8 +106,11 @@
             onBeforeUnmount(() => {
                 colibriEventBus.off('story:unmute', unmuteVideo);
                 colibriEventBus.off('story:mute', muteVideo);
+                window.removeEventListener('zulors:app-pause', handleAppPause);
+                window.removeEventListener('zulors:app-resume', handleAppResume);
                 playbackController?.destroy();
                 playbackController = null;
+                cancelVisualFrameReveal();
             });
 
             const attachAdaptiveSource = () => {
@@ -157,44 +156,54 @@
                     playVideo(storyVideo.value);
                 }
 
-                syncBackdropVideo();
             }
 
+            const handleAppPause = () => {
+                storyVideo.value?.pause?.();
+            };
+
+            const handleAppResume = () => {
+                if(! playerState?.isPaused) {
+                    playVideo(storyVideo.value);
+                }
+            };
+
             const playVideo = (videoElement) => {
+                colibriEventBus.emit('media:pause-all');
                 const playPromise = videoElement?.play?.();
 
                 if(playPromise?.catch) {
-                    playPromise.catch(() => {});
+                    playPromise.catch((error) => {
+                        if(error?.name === 'NotAllowedError' && videoElement && ! videoElement.muted) {
+                            videoElement.muted = true;
+                            playVideo(videoElement);
+                            return;
+                        }
+                        if(error?.name !== 'AbortError') {
+                            isLoading.value = false;
+                            hasError.value = true;
+                        }
+                    });
                 }
             }
 
-            const syncBackdropVideo = () => {
-                const foregroundVideo = storyVideo.value;
-                const backdropVideo = storyBackdropVideo.value;
-
-                if(! foregroundVideo || ! backdropVideo) {
-                    return;
-                }
-
-                try {
-                    if(backdropVideo.readyState > 0 && Number.isFinite(foregroundVideo.currentTime) && Math.abs(backdropVideo.currentTime - foregroundVideo.currentTime) > 0.2) {
-                        backdropVideo.currentTime = foregroundVideo.currentTime;
+            const revealForegroundFrame = () => {
+                cancelVisualFrameReveal();
+                cancelVisualFrameReveal = revealAfterDecodedFrame(storyVideo.value, () => {
+                    isLoading.value = false;
+                    hasError.value = false;
+                    if(! storyPlayEmitted) {
+                        storyPlayEmitted = true;
+                        colibriEventBus.emit('story:play');
                     }
+                });
+            };
 
-                    if(foregroundVideo.paused || foregroundVideo.ended) {
-                        backdropVideo.pause();
-                    }
-                    else {
-                        playVideo(backdropVideo);
-                    }
-                } catch (error) {}
-            }
 
             return {
                 isLoading: isLoading,
                 frameData: frameData,
                 storyVideo: storyVideo,
-                storyBackdropVideo: storyBackdropVideo,
                 mediaSourceUrl: mediaSourceUrl,
                 hlsUrl: hlsUrl,
                 previewUrl: previewUrl,
@@ -209,15 +218,11 @@
                 }),
                 handleLoadedMetadata: (event) => {
                     loadedDimensions.value = elementVideoDimensions(event.target);
-                    syncBackdropVideo();
                 },
-                syncBackdropVideo: syncBackdropVideo,
                 onLoaded: () => {
                     hasError.value = false;
-                    isLoading.value = false;
+                    revealForegroundFrame();
                     playVideo(storyVideo.value);
-                    syncBackdropVideo();
-                    colibriEventBus.emit('story:play');
                 },
                 onMediaError: () => {
                     isLoading.value = false;
@@ -226,6 +231,8 @@
                 retryMedia: () => {
                     hasError.value = false;
                     isLoading.value = true;
+                    storyPlayEmitted = false;
+                    cancelVisualFrameReveal();
                     reloadToken.value += 1;
                     playbackController?.destroy();
                     playbackController = null;
