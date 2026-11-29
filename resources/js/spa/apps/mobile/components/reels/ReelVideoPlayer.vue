@@ -10,7 +10,7 @@
 		<template v-if="sourceUrl && canRenderVideo">
 			<video
 				ref="videoPlayerRef"
-				class="relative z-10 size-full object-contain bg-transparent transition-opacity duration-150"
+				class="relative z-10 size-full object-contain bg-transparent"
 				v-bind:class="state.hasVisualFrame ? 'opacity-100' : 'opacity-0'"
 				webkit-playsinline
 				playsinline
@@ -43,7 +43,9 @@
 			v-if="showPosterCover"
 			v-bind:src="posterUrl"
 			alt=""
-			class="pointer-events-none absolute inset-0 z-20 size-full object-contain bg-transparent transition-opacity duration-150"
+			v-bind:fetchpriority="active ? 'high' : 'auto'"
+			decoding="async"
+			class="pointer-events-none absolute inset-0 z-20 size-full object-contain bg-transparent"
 		>
 
 		<div v-if="state.manualPaused && active && ! blocked" class="pointer-events-none absolute inset-0 z-30 inline-flex-center">

@@ -1,9 +1,16 @@
 <template>
 	<div>
         <div class="relative flex w-full max-w-[72vw] justify-center overflow-hidden rounded-2xl bg-black cursor-pointer sm:max-w-80">
+            <img
+                v-if="thumbnailUrl && ! state.hasVisualFrame"
+                v-bind:src="thumbnailUrl"
+                alt=""
+                aria-hidden="true"
+                class="pointer-events-none absolute inset-0 z-10 size-full object-contain bg-black"
+            >
             <video
                 v-on:click="togglePlay"
-                class="block w-full h-auto"
+                v-bind:class="state.hasVisualFrame ? 'relative z-0 block w-full h-auto opacity-100' : 'relative z-0 block w-full h-auto opacity-0'"
                 v-bind:poster="thumbnailUrl"
                 preload="metadata"
                 playsinline
@@ -13,7 +20,7 @@
             >
                 <source v-bind:src="videoUrl" type="video/mp4">
             </video>
-            <div v-if="! state.isLoaded" class="absolute backdrop-blur-xs inset-0 flex-center w-full h-full bg-black/50">
+            <div v-if="! state.hasVisualFrame && ! thumbnailUrl" class="absolute inset-0 flex-center w-full h-full bg-black/20">
                 <div class="size-12">
                     <SpinnerIcon strokeColor="stroke-white" strokeWidth="1"></SpinnerIcon>
                 </div>
@@ -41,6 +48,7 @@
 	import { defineComponent, watch, reactive, onMounted, onUnmounted } from 'vue';
 	import { useIntersectionObserver } from '@/kernel/vue/composables/inter-obs/index.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
+    import { revealAfterDecodedFrame } from '@/kernel/services/media/visual-frame.js';
 
 	import PrimaryIconButton from '@D/components/inter-ui/buttons/PrimaryIconButton.vue';
 	import VideoDurationTime from '@/kernel/vue/components/media/video/VideoDurationTime.vue';
@@ -69,6 +77,7 @@
 			const state = reactive({
 				isMuted: false,
 				isLoaded: false,
+				hasVisualFrame: false,
 				isPlaying: false,
 				progressBar: 0,
 				playbackTime: 0
@@ -102,8 +111,18 @@
                 cancelAnimationFrame(window.colibriVideoTimer);
             }
 
+            let cancelVisualFrameReveal = () => {};
+
+            const revealVideoFrame = () => {
+                cancelVisualFrameReveal();
+                cancelVisualFrameReveal = revealAfterDecodedFrame(videoPlayerRef.value, () => {
+                    state.hasVisualFrame = true;
+                });
+            };
+
             const handleVideoReady = () => {
                 state.isLoaded = true;
+                revealVideoFrame();
 
                 if (isIntersecting.value) {
                     playVideo();
@@ -125,15 +144,20 @@
 				}
 
 				videoPlayerRef.value.addEventListener('loadedmetadata', handleVideoReady);
+				videoPlayerRef.value.addEventListener('loadeddata', revealVideoFrame);
 				videoPlayerRef.value.addEventListener('canplay', handleVideoReady);
+				videoPlayerRef.value.addEventListener('playing', revealVideoFrame);
 
                 colibriEventBus.on('media:pause-all', pauseVideo);
 			});
 
 			onUnmounted(() => {
+				cancelVisualFrameReveal();
 				if(videoPlayerRef.value) {
 					videoPlayerRef.value.removeEventListener('loadedmetadata', handleVideoReady);
+					videoPlayerRef.value.removeEventListener('loadeddata', revealVideoFrame);
 					videoPlayerRef.value.removeEventListener('canplay', handleVideoReady);
+					videoPlayerRef.value.removeEventListener('playing', revealVideoFrame);
 					pauseVideo();
 				}
 

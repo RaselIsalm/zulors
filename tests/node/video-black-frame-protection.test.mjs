@@ -4,6 +4,15 @@ import { readFile } from 'node:fs/promises';
 import { parse } from '@vue/compiler-sfc';
 
 for(const platform of ['mobile', 'desktop']) {
+    test(`${platform} Messenger circle video keeps its thumbnail until a decoded frame`, async () => {
+        const component = parse((await readFile(new URL('../../resources/js/spa/kernel/vue/components/players/CircleVideoPlayer.vue', import.meta.url))).toString()).descriptor;
+
+        assert.match(component.template.content, /thumbnailUrl && ! state\.hasVisualFrame/);
+        assert.match(component.script.content, /revealAfterDecodedFrame\(videoPlayerRef\.value/);
+        assert.match(component.script.content, /loadeddata.*revealVideoFrame/s);
+        assert.doesNotMatch(component.template.content, /! state\.isLoaded.*bg-black\/50/);
+    });
+
     test(`${platform} Reel keeps poster until a decoded frame is composited`, async () => {
         const path = `../../resources/js/spa/apps/${platform}/components/reels/ReelVideoPlayer.vue`;
         const component = parse((await readFile(new URL(path, import.meta.url))).toString()).descriptor;
