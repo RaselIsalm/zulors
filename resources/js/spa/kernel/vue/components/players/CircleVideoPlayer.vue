@@ -78,7 +78,7 @@
 				isMuted: false,
 				isLoaded: false,
 				hasVisualFrame: false,
-				 sourceSwitching: false,
+				sourceSwitching: false,
 				isPlaying: false,
 				progressBar: 0,
 				playbackTime: 0
