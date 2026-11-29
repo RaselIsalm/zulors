@@ -15,48 +15,52 @@
         </template>
 
         <div class="chat-composer-shell">
-            <div class="flex overflow-visible items-end gap-2">
-                <div class="flex-1 min-w-0">
+            <div class="chat-composer-pill">
+                <div class="relative shrink-0">
+                    <PrimaryIconButton v-on:click.stop="state.attachments.open = ! state.attachments.open" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line"></PrimaryIconButton>
+                    <div v-if="state.attachments.open" v-outside-click="closeAttachments" class="absolute bottom-full left-0 z-[1000] mb-2 w-56 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-bord-card bg-bg-pr py-1 shadow-xl">
+                        <button type="button" v-on:click="triggerFileInput(messageImageFileInput)" class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
+                                        <span class="size-icon-small shrink-0">
+                                            <SvgIcon type="line" name="image-01" classes="size-full"></SvgIcon>
+                                        </span>
+                                        <span class="truncate">Image</span>
+                        </button>
+                        <button type="button" v-on:click="triggerFileInput(messageVideoFileInput)" class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
+                                        <span class="size-icon-small shrink-0">
+                                            <SvgIcon type="line" name="video-recorder" classes="size-full"></SvgIcon>
+                                        </span>
+                                        <span class="truncate">Video</span>
+                        </button>
+                        <button type="button" v-on:click="triggerFileInput(messageDocumentFileInput)" class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
+                                        <span class="size-icon-small shrink-0">
+                                            <SvgIcon type="line" name="file-attachment-01" classes="size-full"></SvgIcon>
+                                        </span>
+                                        <span class="truncate">File</span>
+                        </button>
+                        <button type="button" v-on:click="sendLocation" class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
+                                        <span class="size-icon-small shrink-0">
+                                            <SvgIcon type="line" name="marker-pin-01" classes="size-full"></SvgIcon>
+                                        </span>
+                                        <span class="truncate">Location</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="min-w-0 flex-1">
                     <textarea ref="messageContentField" class="chat-composer-field"
                         v-model.trim="messageContent"
                         v-on:input="messageInputHandler"
                     v-bind:placeholder="inputPlaceholder"></textarea>
                 </div>
 
-                <div class="shrink-0 pt-2">
-                    <div class="inline-flex gap-2">
+                <div class="shrink-0 self-end">
+                    <div class="inline-flex items-center gap-0.5">
                         <PrimaryIconButton v-if="hasTyped" :disabled="state.isSubmitting" v-on:click="submitForm" iconName="send-03" iconSize="icon-normal" buttonColor="text-brand-900"></PrimaryIconButton>
                         <template v-else>
-                            <div class="relative">
-                                <PrimaryIconButton v-on:click.stop="state.attachments.open = ! state.attachments.open" v-bind:disabled="state.isSubmitting" iconName="paperclip" iconType="line"></PrimaryIconButton>
-                                <div v-if="state.attachments.open" v-outside-click="closeAttachments" class="absolute bottom-full right-0 z-[1000] mb-2 w-56 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-bord-card bg-bg-pr py-1 shadow-xl">
-                                    <button type="button" v-on:click="triggerFileInput(messageImageFileInput)" class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
-                                        <span class="size-icon-small shrink-0">
-                                            <SvgIcon type="line" name="image-01" classes="size-full"></SvgIcon>
-                                        </span>
-                                        <span class="truncate">Image</span>
-                                    </button>
-                                    <button type="button" v-on:click="triggerFileInput(messageVideoFileInput)" class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
-                                        <span class="size-icon-small shrink-0">
-                                            <SvgIcon type="line" name="video-recorder" classes="size-full"></SvgIcon>
-                                        </span>
-                                        <span class="truncate">Video</span>
-                                    </button>
-                                    <button type="button" v-on:click="triggerFileInput(messageDocumentFileInput)" class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
-                                        <span class="size-icon-small shrink-0">
-                                            <SvgIcon type="line" name="file-attachment-01" classes="size-full"></SvgIcon>
-                                        </span>
-                                        <span class="truncate">File</span>
-                                    </button>
-                                    <button type="button" v-on:click="sendLocation" class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
-                                        <span class="size-icon-small shrink-0">
-                                            <SvgIcon type="line" name="marker-pin-01" classes="size-full"></SvgIcon>
-                                        </span>
-                                        <span class="truncate">Location</span>
-                                    </button>
-                                </div>
-                            </div>
                             <PrimaryIconButton iconName="microphone-01" iconType="line" v-bind:disabled="state.isSubmitting" v-on:click.stop="state.audioRecorder.open = true"></PrimaryIconButton>
+                            <PrimaryIconButton iconName="image-01" iconType="line" v-bind:disabled="state.isSubmitting" v-on:click.stop="triggerFileInput(messageImageFileInput)"></PrimaryIconButton>
+                            <PrimaryIconButton iconName="face-smile" iconType="line" v-bind:disabled="state.isSubmitting" v-on:click.stop="state.attachments.open = ! state.attachments.open"></PrimaryIconButton>
+                            <PrimaryIconButton iconName="plus-circle" iconType="line" v-bind:disabled="state.isSubmitting" v-on:click.stop="state.attachments.open = ! state.attachments.open"></PrimaryIconButton>
                         </template>
                     </div>
                 </div>
@@ -79,8 +83,19 @@
     .chat-composer-shell {
         position: relative;
         z-index: 20;
-        padding: 0.5rem 1rem 0.25rem;
+        padding: 0.5rem 0.75rem 0;
         background: rgba(255, 255, 255, 0.02);
+    }
+
+    .chat-composer-pill {
+        display: flex;
+        align-items: flex-end;
+        min-height: 3rem;
+        gap: 0.125rem;
+        padding: 0.25rem;
+        border: 1px solid var(--color-bord-pr, rgba(127, 127, 127, 0.18));
+        border-radius: 9999px;
+        background: var(--color-fill-qt, #f3f4f6);
     }
 
     .chat-composer-field {
@@ -90,13 +105,13 @@
         min-height: 2.5rem;
         max-height: 7rem;
         resize: none;
-        border: 1px solid rgba(17, 24, 39, 0.08);
-        border-radius: 1.25rem;
-        background: var(--color-fill-qt, #f3f4f6);
+        border: 0;
+        border-radius: 0;
+        background: transparent;
         color: var(--color-lab-pr, #111827);
         font-size: var(--font-par-l, 1rem);
         line-height: 1.4;
-        padding: 0.65rem 3.25rem 0.65rem 1rem;
+        padding: 0.65rem 0.5rem;
         overflow-x: hidden;
         overflow-y: hidden;
         outline: none;

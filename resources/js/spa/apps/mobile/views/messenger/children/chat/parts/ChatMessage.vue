@@ -1,16 +1,21 @@
 <template>
-	<div data-testid="chat-message" class="px-4 py-0.5" v-longpress="openMainMenu" v-on:dblclick.stop="reply" v-bind:title="$t('chat.double_click_to_reply')">
+	<div data-testid="chat-message" class="px-4" v-bind:class="[isCompacted ? 'py-0.5' : 'py-1.5']" v-longpress="openMainMenu" v-on:dblclick.stop="reply" v-bind:title="$t('chat.double_click_to_reply')">
 		<div class="flex-1 group">
 			<div class="flex gap-2.5 items-end" v-bind:class="{ 'flex-row-reverse': isSender }">
-				<div v-if="! isSender" class="shrink-0">
+				<div v-if="! isSender && ! isCompacted" class="shrink-0">
 					<Avatar2ExtraSmall v-bind:avatarSrc="messageUser.avatar_url"></Avatar2ExtraSmall>
 				</div>
 				<div class="overflow-hidden">
 					<div class="flex" v-bind:class="{ 'flex-row-reverse': isSender }">
-						<div class="overflow-hidden flex-1 rounded-xl p-1 w-fit min-w-3/12"
-						v-bind:class="[isSender ? 'bg-brand-900 text-white rounded-br-md' : 'bg-fill-qt border border-bord-pr rounded-bl-md', hasMedia || hasLinkSnapshot || isLocationMessage ? 'max-w-[78vw] sm:max-w-96' : 'max-w-[78vw] sm:max-w-80']">
+						<div class="overflow-hidden flex-1 w-fit min-w-3/12"
+						v-bind:class="[isMediaOnlyMessage ? 'rounded-2xl bg-transparent p-0' : 'rounded-xl p-1', !isMediaOnlyMessage && isSender ? 'bg-brand-900 text-white rounded-br-md' : '', !isMediaOnlyMessage && !isSender ? 'bg-fill-qt border border-bord-pr rounded-bl-md' : '', hasMedia || hasLinkSnapshot || isLocationMessage ? 'max-w-[78vw] sm:max-w-96' : 'max-w-[78vw] sm:max-w-80']">
 
-							<template v-if="hasLinkSnapshot && isNotDeleted">
+							<template v-if="hasLinkSnapshot && isNotDeleted && isSharedMedia">
+								<div class="w-full mb-1">
+									<SharedMediaCard v-bind:snapshot="messageData.relations.link_snapshot"></SharedMediaCard>
+								</div>
+							</template>
+							<template v-else-if="hasLinkSnapshot && isNotDeleted">
 								<div class="w-full mb-1">
 									<LinkSnapshot v-bind:linkSnapshot="messageData.relations.link_snapshot"></LinkSnapshot>
 								</div>
@@ -86,7 +91,7 @@
 								</p>
 							</div>
 							<div class="leading-none flex items-center justify-end px-1">
-								<time class="text-cap-l mr-1" v-bind:class="[isSender ? 'text-white opacity-70' : 'text-lab-sc']">{{ messageData.date.time_ago }}</time>
+								<time class="text-cap-l mr-1" v-bind:title="messageDateTime" v-bind:datetime="messageData.date.iso" v-bind:class="[isSender ? 'text-white opacity-70' : 'text-lab-sc']">{{ messageTime }}</time>
 								<span v-if="isSender && isPendingOutgoingMessage" class="size-4 text-white opacity-70">
 									<SvgIcon type="line" name="message-check"></SvgIcon>
 								</span>
@@ -127,6 +132,7 @@
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
 	import { useMenu } from '@/kernel/vue/composables/menu/index.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
+    import { formatMessageDateTime, formatMessageTime, isMediaOnlyMessage } from '@/kernel/helpers/chat/message-presentation.js';
 
 	import Avatar2ExtraSmall from '@M/components/general/avatars/Avatar2ExtraSmall.vue';
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
@@ -139,12 +145,17 @@
     import PendingVideoMessage from '@/kernel/vue/components/players/PendingVideoMessage.vue';
     import AudioPlayer from '@M/components/players/audio/AudioPlayer.vue';
     import VideoPlayer from '@M/components/players/video/VideoPlayer.vue';
+    import SharedMediaCard from '@/kernel/vue/components/chat/SharedMediaCard.vue';
 
 	export default defineComponent({
 		props: {
 			messageData: {
 				type: Object,
 				required: true
+			},
+			isCompacted: {
+				type: Boolean,
+				default: false,
 			}
 		},
 		emits: ['delete', 'reply', 'copy', 'forward'],
@@ -193,8 +204,12 @@
 
 			return {
 				isSender: isSender,
+				isCompacted: computed(() => props.isCompacted),
 				state: state,
 				isNotDeleted: isNotDeleted,
+				isMediaOnlyMessage: computed(() => isMediaOnlyMessage(messageData.value)),
+				messageTime: computed(() => formatMessageTime(messageData.value.date?.iso)),
+				messageDateTime: computed(() => formatMessageDateTime(messageData.value.date?.iso)),
                 isLocationMessage: computed(() => {
                     return messageData.value.type === 'location';
                 }),
@@ -264,6 +279,11 @@
 				hasLinkSnapshot: computed(() => {
 					return messageData.value.relations?.link_snapshot;
 				}),
+				isSharedMedia: computed(() => {
+					const metadata = messageData.value.relations?.link_snapshot?.metadata || {};
+
+					return Boolean(metadata.media_kind || metadata.entity === 'shared_media');
+				}),
 				contextActions: computed(() => [
 					{ key: 'more-reactions', iconName: 'heart-rounded', textLabel: __t('dd.add_reaction') },
 					{ key: 'reply', iconName: 'pencil-line', textLabel: __t('dd.message.reply', { name: messageUser.value.name }) },
@@ -297,6 +317,7 @@
                 return import('@M/views/messenger/children/chat/parts/media/MessageLocation.vue');
             }),
             AudioPlayer: AudioPlayer,
+			SharedMediaCard: SharedMediaCard,
 		}
 	});
 </script>

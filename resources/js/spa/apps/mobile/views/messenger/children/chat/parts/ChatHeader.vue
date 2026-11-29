@@ -7,11 +7,12 @@
 				iconSize="icon-medium"
 			iconName="chevron-left"></PrimaryIconButton>
 		</div>
-		<div class="shrink-0 cursor-pointer relative" v-on:click="openInfo">
+		<div class="shrink-0 cursor-pointer relative" v-on:click="handleProfileClick">
 			<AvatarExtraSmall v-bind:avatarSrc="chatData.chat_info.avatar_url"></AvatarExtraSmall>
+			<span v-if="participantStory" class="absolute -inset-1 rounded-full border-2 border-pink-500"></span>
 			<span v-if="presence?.is_online" class="absolute right-0 bottom-0 size-2.5 rounded-full bg-green-500 ring-2 ring-bg-pr"></span>
 		</div>
-		<div class="flex-1 overflow-hidden cursor-pointer" v-on:click="openInfo">
+		<div class="flex-1 overflow-hidden cursor-pointer" v-on:click="handleProfileClick">
 			<Name v-bind:name="chatData.chat_info.name"></Name>
 			<p class="text-par-s truncate mt-1 text-lab-sc">
 				<template v-if="isTyping">
@@ -49,12 +50,13 @@
 	import { defineComponent, computed } from 'vue';
 	import { useRouter } from 'vue-router';
 	import { useCallStore } from '@M/store/calls/call.store.js';
+	import { useStoriesStore } from '@M/store/stories/stories.store.js';
 
 	import AvatarExtraSmall from '@M/components/general/avatars/AvatarExtraSmall.vue';
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
 
 	export default defineComponent({
-		emits: ['close'],
+		emits: ['close', 'open-story'],
 		props: {
 			typingUser: {
 				type: Object,
@@ -71,8 +73,16 @@
 		setup: function(props, context) {
 			const router = useRouter();
 			const callStore = useCallStore();
+			const storiesStore = useStoriesStore();
 
 			return {
+				participantStory: computed(() => {
+					const participantId = Number(props.chatData.chat_info?.id || 0);
+
+					return (storiesStore.storyRail || []).find((item) => {
+						return item.type === 'story' && Number(item.user?.id || 0) === participantId && item.can_open !== false;
+					}) || null;
+				}),
 				isTyping: computed(() => {
 					return props.typingUser.is_typing === true;
 				}),
@@ -108,6 +118,15 @@
 
 						toastError(error.message || 'Unable to start audio call.');
 					});
+				},
+				handleProfileClick: () => {
+					if(participantStory.value) {
+						context.emit('open-story', participantStory.value);
+
+						return;
+					}
+
+					openInfo();
 				},
 				openInfo: () => {
 					if(props.chatData.is_group) {

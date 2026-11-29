@@ -12,7 +12,7 @@
 					</strong>
 				</div>
 
-				<div class="overflow-hidden rounded-2xl" v-bind:class="[isSender ? 'bg-brand-900 text-white rounded-br-md' : 'bg-fill-qt border border-bord-pr rounded-bl-md', hasMedia || hasLinkSnapshot || isLocationMessage ? 'p-1' : 'px-3 py-2']">
+				<div class="overflow-hidden" v-bind:class="[isMediaOnlyMessage ? 'rounded-2xl bg-transparent p-0' : 'rounded-2xl', !isMediaOnlyMessage && isSender ? 'bg-brand-900 text-white rounded-br-md' : '', !isMediaOnlyMessage && !isSender ? 'bg-fill-qt border border-bord-pr rounded-bl-md' : '', isMediaOnlyMessage ? 'p-0' : (hasMedia || hasLinkSnapshot || isLocationMessage ? 'p-1' : 'px-3 py-2')]">
 					<div v-if="messageData.meta?.forwarded_from?.user" class="mb-1 px-1 text-cap-m font-medium" v-bind:class="[isSender ? 'text-white/75' : 'text-lab-sc']">
 						{{ $t('chat.forwarded_from', { name: messageData.meta.forwarded_from.user.name }) }}
 					</div>
@@ -43,7 +43,13 @@
                         </div>
                     </template>
 
-					<template v-if="hasLinkSnapshot && isNotDeleted">
+					<template v-if="hasLinkSnapshot && isNotDeleted && isSharedMedia">
+						<div class="mt-1 w-full">
+							<SharedMediaCard v-bind:snapshot="messageData.relations.link_snapshot"></SharedMediaCard>
+						</div>
+					</template>
+
+					<template v-else-if="hasLinkSnapshot && isNotDeleted">
 						<div class="mt-1 w-full min-w-64 max-w-md">
 							<LinkSnapshot v-bind:linkSnapshot="messageData.relations.link_snapshot"></LinkSnapshot>
 						</div>
@@ -101,7 +107,7 @@
 				</div>
 
 				<div class="flex items-center gap-1 mt-0.5 px-1" v-bind:class="[isSender ? 'justify-end' : 'justify-start']">
-					<time class="text-cap-l text-lab-sc">{{ messageData.date.time_ago }}</time>
+					<time class="text-cap-l text-lab-sc" v-bind:title="messageDateTime" v-bind:datetime="messageData.date.iso">{{ messageTime }}</time>
 					<span v-if="isSender && isPendingOutgoingMessage" class="size-icon-x-small text-lab-sc">
 						<SvgIcon type="line" name="message-check"></SvgIcon>
 					</span>
@@ -158,6 +164,7 @@
 	import { useChatStore } from '@D/store/chats/chat.store.js';
 	import { useAuthStore } from '@D/store/auth/auth.store.js';
 	import { colibriTranslator } from '@/kernel/services/translator/index.js';
+    import { formatMessageDateTime, formatMessageTime, isMediaOnlyMessage } from '@/kernel/helpers/chat/message-presentation.js';
 
 	import AvatarSmall from '@D/components/general/avatars/AvatarSmall.vue';
 	import PrimaryIconButton from '@D/components/inter-ui/buttons/PrimaryIconButton.vue';
@@ -172,6 +179,7 @@
     import PendingVideoMessage from '@/kernel/vue/components/players/PendingVideoMessage.vue';
     import AudioPlayer from '@D/components/players/audio/AudioPlayer.vue';
     import VideoPlayer from '@D/components/players/video/VideoPlayer.vue';
+    import SharedMediaCard from '@/kernel/vue/components/chat/SharedMediaCard.vue';
 
 	export default defineComponent({
 		props: {
@@ -264,6 +272,11 @@
 				hasLinkSnapshot: computed(() => {
 					return messageData.value.relations?.link_snapshot;
 				}),
+				isSharedMedia: computed(() => {
+					const metadata = messageData.value.relations?.link_snapshot?.metadata || {};
+
+					return Boolean(metadata.media_kind || metadata.entity === 'shared_media');
+				}),
                 audioMediaItem: computed(() => {
                     return messageData.value.relations?.media || null;
                 }),
@@ -288,6 +301,9 @@
 
                     return (mediaData && ! Array.isArray(mediaData) && Object.keys(mediaData).length > 0);
                 }),
+				isMediaOnlyMessage: computed(() => isMediaOnlyMessage(messageData.value)),
+				messageTime: computed(() => formatMessageTime(messageData.value.date?.iso)),
+				messageDateTime: computed(() => formatMessageDateTime(messageData.value.date?.iso)),
 				isNotDeleted: isNotDeleted,
                 isLocationMessage: computed(() => {
                     return messageData.value.type === 'location';
@@ -375,6 +391,7 @@
             MessageDocument: defineAsyncComponent(() => {
                 return import('@D/views/messenger/children/chat/parts/media/MessageDocument.vue');
             }),
+			SharedMediaCard: SharedMediaCard,
             MessageLocation: defineAsyncComponent(() => {
                 return import('@D/views/messenger/children/chat/parts/media/MessageLocation.vue');
             })

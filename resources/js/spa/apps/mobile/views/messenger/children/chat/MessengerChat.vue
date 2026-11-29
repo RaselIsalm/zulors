@@ -14,10 +14,15 @@
 		</div>
 		<div class="chat-messages-container" ref="messagesHistoryContainer" v-on:scroll.passive="handleHistoryScroll" v-on:load.capture="handleMediaSettled" v-on:loadedmetadata.capture="handleMediaSettled" v-on:canplay.capture="handleMediaSettled">
 			<div v-if="chatMessages.length" class="flex min-h-full flex-col justify-end py-4">
-				<div v-for="messageData in chatMessages" v-bind:key="messageData.id" class="block">
+				<div v-for="(messageData, messageIndex) in chatMessages" v-bind:key="messageData.id" class="block">
+					<ChatDateSeparator
+						v-if="showDateSeparator(messageIndex)"
+						v-bind:dateValue="messageData.date.iso"
+					></ChatDateSeparator>
 					<ChatMessage v-on:delete="handleMessageDelete"
 						v-on:copy="handleMessageCopy"
 						v-on:forward="handleMessageForward"
+						v-bind:isCompacted="isCompacted(messageIndex)"
 					v-bind:messageData="messageData"
 					></ChatMessage>
 				</div>
@@ -124,6 +129,8 @@
 	import Soundbar from '@M/components/soundbar/Soundbar.vue';
 	import ChatEditorLock from '@M/views/messenger/children/chat/parts/ChatEditorLock.vue';
 	import ForwardMessageDialog from '@/kernel/vue/components/chat/ForwardMessageDialog.vue';
+	import ChatDateSeparator from '@/kernel/vue/components/chat/ChatDateSeparator.vue';
+    import { messageDateGroup } from '@/kernel/helpers/chat/message-presentation.js';
 
 	export default defineComponent({
 		setup: function() {
@@ -193,6 +200,22 @@
 			const canRenderEditor = computed(() => {
 				return Boolean(chatStore.chatId);
 			});
+
+			const showDateSeparator = (messageIndex) => {
+				if(messageIndex === 0) {
+					return true;
+				}
+
+				return messageDateGroup(chatMessages.value[messageIndex - 1]) !== messageDateGroup(chatMessages.value[messageIndex]);
+			};
+
+			const isCompacted = (messageIndex) => {
+				if(messageIndex === 0 || showDateSeparator(messageIndex)) {
+					return false;
+				}
+
+				return chatMessages.value[messageIndex - 1].user_id === chatMessages.value[messageIndex].user_id;
+			};
 
 			const clearScrollTimers = () => {
 				while(scrollTimers.length) {
@@ -624,6 +647,8 @@
 				hasChatData: hasChatData,
 				isEditorBlocked: isEditorBlocked,
 				canRenderEditor: canRenderEditor,
+				showDateSeparator: showDateSeparator,
+				isCompacted: isCompacted,
 				messagesHistoryContainer: messagesHistoryContainer,
 				scrollHistoryDownSettled: scrollHistoryDownSettled,
 				handleHistoryScroll: handleHistoryScroll,
@@ -698,6 +723,7 @@
 		},
 		components: {
 			ChatMessage: ChatMessage,
+			ChatDateSeparator: ChatDateSeparator,
 			ChatHeader: ChatHeader,
 			ChatMessageTyping: ChatMessageTyping,
 			ChatEditor: ChatEditor,

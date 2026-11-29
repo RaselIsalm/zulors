@@ -1,8 +1,9 @@
 <template>
 	<div class="h-16 flex justify-between items-center px-6">
-		<div v-on:click="openInfo" class="inline-flex items-center cursor-pointer leading-none">
+        <div v-on:click="handleProfileClick" class="inline-flex items-center cursor-pointer leading-none">
 			<span class="relative shrink-0">
 				<AvatarSmall v-bind:avatarSrc="chatData.chat_info.avatar_url"></AvatarSmall>
+				<span v-if="participantStory" class="absolute -inset-1 rounded-full border-2 border-pink-500"></span>
 				<span v-if="presence?.is_online" class="absolute right-0 bottom-0 size-2.5 rounded-full bg-green-500 ring-2 ring-bg-pr"></span>
 			</span>
 			<div class="ml-3">
@@ -47,6 +48,7 @@
 	import { defineComponent, computed, onMounted, onBeforeUnmount } from 'vue';
 	import { useChatStore } from '@D/store/chats/chat.store.js';
 	import { useCallStore } from '@D/store/calls/call.store.js';
+    import { useStoriesStore } from '@D/store/stories/stories.store.js';
 	import { useRouter } from 'vue-router';
     import { useAudioStore } from '@D/store/audio/audio.store.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -56,6 +58,7 @@
     import SoundbarPlayer from '@D/components/soundbar/SoundbarPlayer.vue';
 
 	export default defineComponent({
+		emits: ['open-story'],
 		props: {
 			typingUser: {
 				type: Object,
@@ -73,6 +76,7 @@
 			const callStore = useCallStore();
 			const router = useRouter();
             const audioStore = useAudioStore();
+            const storiesStore = useStoriesStore();
 
             onMounted(() => {
                 colibriEventBus.emit('soundbar:reset');
@@ -84,6 +88,13 @@
 
 			return {
 				chatData: chatData,
+				participantStory: computed(() => {
+					const participantId = Number(chatData.value.chat_info?.id || 0);
+
+					return (storiesStore.storyRail || []).find((item) => {
+						return item.type === 'story' && Number(item.user?.id || 0) === participantId && item.can_open !== false;
+					}) || null;
+				}),
 				isTyping: computed(() => {
 					return props.typingUser.is_typing === true;
 				}),
@@ -119,6 +130,15 @@
 
 						toastError(error.message || 'Unable to start audio call.');
 					});
+				},
+				handleProfileClick: () => {
+					if(participantStory.value) {
+						context.emit('open-story', participantStory.value);
+
+						return;
+					}
+
+					openInfo();
 				},
 				openInfo: () => {
 					if(chatData.value.type == 'group') {
