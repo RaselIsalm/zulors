@@ -6,6 +6,7 @@ import { createPinia } from 'pinia';
 import { postDeleteListener } from '@/kernel/vue/plugins/pinia/post/delete-listener.js';
 
 import outsideClickDirective from '@/kernel/vue/directives/click.outside.js';
+import longPressDirective from '@/kernel/vue/directives/long.press.js';
 
 import Router from '@D/router/index.js';
 import LanguageMessages from '@/lang/index.js';
@@ -93,6 +94,7 @@ PiniaInstance.use(postDeleteListener);
 Application.use(PiniaInstance);
 
 Application.directive('outside-click', outsideClickDirective);
+Application.directive('longpress', longPressDirective);
 Application.use(globalProperties);
 Application.use(Router);
 Application.use(PrimeVue, {
