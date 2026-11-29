@@ -1,5 +1,5 @@
 <template>
-    <div class="flex px-4 py-2 select-none active:bg-fill-qt relative" v-longpress="openReactionsPicker">
+    <div class="flex px-4 py-2 select-none active:bg-fill-qt relative" v-longpress="openContextMenu">
         <div class="w-avatar-small shrink-0">
             <AvatarExtraSmall v-bind:avatarSrc="commentData.relations.user.avatar_url"></AvatarExtraSmall>
         </div>
@@ -53,30 +53,16 @@
             </div>
         </div>
 
-        <div class="absolute top-1 right-4 opacity-40 active:opacity-100">
-            <DropdownButton v-on:click="toggleMenu"></DropdownButton>
-        </div>
     </div>
 
-    <ActionSheet v-if="state.isMenuOpen" v-on:close="toggleMenu" v-bind:isMuted="true">
-        <div v-on:click="toggleMenu">
-            <ActionSheetGroup>
-                <ActionSheetItem v-on:click="openReactionsPicker" iconName="heart-rounded" v-bind:textLabel="$t('dd.add_reaction')"></ActionSheetItem>
-                <ActionSheetItem v-on:click="reply" iconName="pencil-line" v-bind:textLabel="$t('dd.comment.reply_to_comment', {name: commentData.relations.user.name})"></ActionSheetItem>
-                <ActionSheetItem v-on:click="copyCommentText" iconName="type-01" v-bind:textLabel="$t('dd.copy_text')"></ActionSheetItem>
-                <ActionSheetItem v-if="canEditComment" v-on:click.stop="editComment" iconName="edit-02" textLabel="Edit comment"></ActionSheetItem>
-                <ActionSheetItem v-if="commentData.meta.permissions.can_report" v-on:click.stop="reportComment" iconName="annotation-alert" textLabel="Report comment"></ActionSheetItem>
-            </ActionSheetGroup>
-    
-            <template v-if="canDeleteComment">
-                <div class="mt-4">
-                    <ActionSheetGroup>
-                        <ActionSheetItem v-on:click="deleteComment" itemColor="text-red-900" iconName="trash-04" v-bind:textLabel="$t('dd.comment.delete_comment')"></ActionSheetItem>
-                    </ActionSheetGroup>
-                </div>
-            </template>
-        </div>
-    </ActionSheet>
+    <LongPressContextMenu
+        v-bind:open="state.isMenuOpen"
+        v-bind:actions="contextActions"
+        v-on:close="closeContextMenu"
+        v-on:action="handleContextAction"
+        v-on:reaction="addReaction"
+        v-on:more="openReactionsPicker"
+    ></LongPressContextMenu>
 
     <ActionSheet v-if="state.isReactionPickerOpen" v-on:close="closeReactionsPicker">
         <ReactionsPicker v-on:add="addReaction"></ReactionsPicker>
@@ -96,11 +82,9 @@
     import AvatarExtraSmall from '@M/components/general/avatars/AvatarExtraSmall.vue';
     import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
     import ActionSheet from '@M/components/general/sheets/ActionSheet.vue';
-    import ActionSheetItem from '@M/components/general/sheets/ActionSheetItem.vue';
-    import ActionSheetGroup from '@M/components/general/sheets/ActionSheetGroup.vue';
     import MarginalTextButton from '@M/components/inter-ui/buttons/MarginalTextButton.vue';
     import CommentText from '@M/components/timeline/feed/parts/comments/parts/CommentText.vue';
-    import DropdownButton from '@M/components/general/dropdowns/DropdownButton.vue';
+    import LongPressContextMenu from '@M/components/general/sheets/LongPressContextMenu.vue';
 
     export default defineComponent({
         props: {
@@ -120,10 +104,85 @@
 
             const openReactionsPicker = function() {
                 state.isReactionPickerOpen = true;
+                state.isMenuOpen = false;
             }
 
             const closeReactionsPicker = function() {
                 state.isReactionPickerOpen = false;
+            }
+
+            const closeContextMenu = function() {
+                state.isMenuOpen = false;
+            }
+
+            const openContextMenu = function() {
+                if (! commentData.value.deleted) {
+                    state.isMenuOpen = true;
+                }
+            }
+
+            const canDeleteComment = computed(() => commentData.value.meta?.permissions?.can_delete === true);
+            const canEditComment = computed(() => commentData.value.meta?.permissions?.can_edit === true);
+
+            const reply = function() {
+                colibriEventBus.emit('publication-comment:reply', {
+                    commentData: commentData.value
+                });
+            }
+
+            const copyCommentText = function() {
+                if (! navigator.clipboard?.writeText) return;
+
+                navigator.clipboard.writeText(commentData.value.content).then(() => {
+                    toastSuccess(__t('toast.comment.comment_text_copied'), 1000);
+                }).catch((error) => toastError(error));
+            }
+
+            const editComment = function() {
+                colibriEventBus.emit('publication-comment:edit', { commentData: commentData.value });
+            }
+
+            const reportComment = function() {
+                colibriEventBus.emit('report:open', { type: 'comment', reportableId: commentData.value.id });
+            }
+
+            const deleteComment = function() {
+                context.emit('delete', commentData.value.id);
+            }
+
+            const contextActions = computed(() => {
+                const actions = [
+                    { key: 'more-reactions', iconName: 'heart-rounded', textLabel: __t('dd.add_reaction') },
+                    { key: 'reply', iconName: 'pencil-line', textLabel: __t('dd.comment.reply_to_comment', { name: commentData.value.relations.user.name }) },
+                    { key: 'copy', iconName: 'copy-06', textLabel: __t('dd.copy_text') }
+                ];
+
+                if (canEditComment.value) {
+                    actions.push({ key: 'edit', iconName: 'pencil-line', textLabel: 'Edit comment' });
+                }
+
+                if (commentData.value.meta?.permissions?.can_report) {
+                    actions.push({ key: 'report', iconName: 'annotation-alert', textLabel: 'Report comment' });
+                }
+
+                if (canDeleteComment.value) {
+                    actions.push({ key: 'delete', iconName: 'trash-04', itemColor: 'text-red-900', textLabel: __t('dd.comment.delete_comment'), destructive: true });
+                }
+
+                return actions;
+            });
+
+            const handleContextAction = function(actionKey) {
+                closeContextMenu();
+
+                switch (actionKey) {
+                    case 'more-reactions': return openReactionsPicker();
+                    case 'reply': return reply();
+                    case 'copy': return copyCommentText();
+                    case 'edit': return editComment();
+                    case 'report': return reportComment();
+                    case 'delete': return deleteComment();
+                }
             }
 
             return {
@@ -131,44 +190,22 @@
                 commentData: commentData,
                 closeReactionsPicker: closeReactionsPicker,
                 openReactionsPicker: openReactionsPicker,
+                closeContextMenu: closeContextMenu,
+                openContextMenu: openContextMenu,
+                contextActions: contextActions,
+                handleContextAction: handleContextAction,
                 hasReactions: computed(() => {
                     return commentData.value.relations.reactions.length;
                 }),
-                reply: () => {
-                    colibriEventBus.emit('publication-comment:reply', {
-                        commentData: commentData.value
-                    });
-                },
-                toggleMenu: () => {
-                    debounce(() => {
-                        state.isMenuOpen = !state.isMenuOpen;
-                    }, 50);
-                },
-                copyCommentText: () => {
-                    try {
-                        navigator.clipboard.writeText(commentData.value.content).then(() => {
-                            toastSuccess(__t('toast.comment.comment_text_copied'), 1000);
-                        });
-                    } catch (error) {
-                        toastError(error);
-                    }
-                },
-                canDeleteComment: computed(() => {
-                    return commentData.value.meta.permissions.can_delete;
-                }),
-                canEditComment: computed(() => commentData.value.meta.permissions.can_edit),
-                editComment: () => {
-                    colibriEventBus.emit('publication-comment:edit', { commentData: commentData.value });
-                    state.isMenuOpen = false;
-                },
-                reportComment: () => {
-                    colibriEventBus.emit('report:open', { type: 'comment', reportableId: commentData.value.id });
-                    state.isMenuOpen = false;
-                },
-                deleteComment: () => {
-                    context.emit('delete', commentData.value.id);
-                },
+                reply: reply,
+                copyCommentText: copyCommentText,
+                canDeleteComment: canDeleteComment,
+                canEditComment: canEditComment,
+                editComment: editComment,
+                reportComment: reportComment,
+                deleteComment: deleteComment,
                 addReaction: (reactionId) => {
+                    closeContextMenu();
                     closeReactionsPicker();
 
                     colibriAPI().userTimeline().with({
@@ -194,11 +231,9 @@
             AvatarExtraSmall: AvatarExtraSmall,
             PrimaryIconButton: PrimaryIconButton,
             ActionSheet: ActionSheet,
-            ActionSheetItem: ActionSheetItem,
-            ActionSheetGroup: ActionSheetGroup,
             MarginalTextButton: MarginalTextButton,
             CommentText: CommentText,
-            DropdownButton: DropdownButton
+            LongPressContextMenu: LongPressContextMenu
         }
     });
 </script>

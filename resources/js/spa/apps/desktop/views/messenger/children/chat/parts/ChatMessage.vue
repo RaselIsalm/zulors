@@ -128,10 +128,7 @@
 						</PrimaryTransition>
 					</div>
 				</div>
-				<div data-testid="message-actions-dropdown" class="shrink-0 relative">
-					<div class="opacity-80 hover:opacity-100">
-						<DropdownButton v-on:click.stop="toggleMainDropdown"></DropdownButton>
-					</div>
+				<div class="shrink-0 relative">
 					<div class="absolute top-10 right-0 z-50" v-if="state.isDropdownOpen">
 						<DropdownMenu v-outside-click="toggleMainDropdown" v-on:click="toggleMainDropdown">
 							<DropdownReactions v-on:add="addReaction"></DropdownReactions>
@@ -164,7 +161,6 @@
 
 	import AvatarSmall from '@D/components/general/avatars/AvatarSmall.vue';
 	import PrimaryIconButton from '@D/components/inter-ui/buttons/PrimaryIconButton.vue';
-	import DropdownButton from '@D/components/general/dropdowns/parts/DropdownButton.vue';
     import DropdownMenu from '@D/components/general/dropdowns/parts/DropdownMenu.vue';
     import DropdownMenuItem from '@D/components/general/dropdowns/parts/DropdownMenuItem.vue';
 	import DropdownReactions from '@D/components/general/dropdowns/parts/DropdownReactions.vue';
@@ -352,7 +348,6 @@
 		},
 		components: {
 			AvatarSmall: AvatarSmall,
-			DropdownButton: DropdownButton,
 			DropdownMenu: DropdownMenu,
 			DropdownMenuItem: DropdownMenuItem,
 			PrimaryIconButton: PrimaryIconButton,

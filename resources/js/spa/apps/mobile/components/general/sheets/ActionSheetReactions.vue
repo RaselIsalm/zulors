@@ -10,15 +10,19 @@
 			class="cursor-pointer size-9 shrink-0">
 				<img class="w-full" v-bind:src="$asset(reactionItem.url)" loading="lazy" alt="Reaction">
 			</div>
+			<button type="button" class="cursor-pointer size-9 shrink-0 rounded-full bg-fill-qt inline-flex-center" aria-label="More reactions" v-on:click="openMoreReactions">
+				<SvgIcon name="plus" type="line" classes="size-6 text-lab-pr"></SvgIcon>
+			</button>
 		</div>
 	</div>
 </template>
 
 <script>
     import { defineComponent, ref, onMounted } from 'vue';
+    import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
 
     export default defineComponent({
-        emits: ['add'],
+        emits: ['add', 'more'],
         setup: function(props, context) {
             var reactionsList = ref([]);
 
@@ -33,8 +37,10 @@
                 },
                 addReaction: (emojiItem) => {
                     context.emit('add', emojiItem.unified);
-                }
+                },
+                openMoreReactions: () => context.emit('more')
             }
-        }
+        },
+        components: { SvgIcon }
     });
 </script>

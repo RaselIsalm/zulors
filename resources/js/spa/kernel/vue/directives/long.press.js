@@ -1,102 +1,136 @@
-// longpress.js - Vue 3 Long Press Directive
-
+// Shared long-press directive for touch, pen and mouse input.
+// Movement cancels the gesture so normal scrolling remains unaffected.
 const longpress = {
 	mounted(el, binding) {
 		if (typeof binding.value !== 'function') {
 			console.warn('v-longpress expects a function as the value');
-			return false;
+			return;
 		}
 
-		let timeout = null;
-		let startTime = 0;
-		let isLongPress = false;
-		
-		// Get duration from directive argument or default to 500ms
-		const duration = parseInt(binding.arg) || 500
-		
-		// Mouse events
-		const startPress = (e) => {
-			startTime = Date.now();
-			isLongPress = false;
-			
-			timeout = setTimeout(() => {
-				isLongPress = true;
-				binding.value(e);
+		const duration = parseInt(binding.arg, 10) || 500;
+		const movementTolerance = 12;
+		let timer = null;
+		let active = false;
+		let triggered = false;
+		let suppressClick = false;
+		let suppressClickTimer = null;
+		let startX = 0;
+		let startY = 0;
+
+		const cancel = () => {
+			if (timer !== null) {
+				clearTimeout(timer);
+				timer = null;
+			}
+			active = false;
+		};
+
+		const pointerdown = (event) => {
+			if (event.isPrimary === false) return;
+			if (event.button !== undefined && event.button !== 0) return;
+
+			cancel();
+			active = true;
+			triggered = false;
+			startX = event.clientX;
+			startY = event.clientY;
+			timer = setTimeout(() => {
+				if (! active) return;
+
+				triggered = true;
+				binding.value(event);
 			}, duration);
-		}
-		
-		const endPress = (e) => {
-			clearTimeout(timeout)
-			
-			// Prevent click event if it was a long press
-			if (isLongPress) {
-				e.preventDefault()
-				e.stopPropagation()
-			}
-		}
-		
-		const cancelPress = () => {
-			clearTimeout(timeout)
-			isLongPress = false
-		}
+		};
 
-		// Touch events
-		const touchStart = (e) => {
-			startPress(e.touches[0])
-		}
-		
-		const touchEnd = (e) => {
-			endPress(e)
-		}
-		
-		const touchMove = (e) => {
-			// Cancel if finger moves too much (tolerance of 10px)
-			if (startTime > 0) {
-				const touch = e.touches[0]
-				const rect = el.getBoundingClientRect()
-				const x = touch.clientX - rect.left
-				const y = touch.clientY - rect.top
-				
-				if (x < -10 || x > rect.width + 10 || y < -10 || y > rect.height + 10) {
-				cancelPress()
-				}
-			}
-		}
+		const pointermove = (event) => {
+			if (! active) return;
 
-		// Store event listeners for cleanup
+			if (Math.hypot(event.clientX - startX, event.clientY - startY) > movementTolerance) {
+				cancel();
+			}
+		};
+
+		const pointerup = (event) => {
+			const wasTriggered = triggered;
+			cancel();
+			triggered = false;
+
+			if (wasTriggered) {
+				suppressClick = true;
+				event.preventDefault();
+
+				if (suppressClickTimer !== null) clearTimeout(suppressClickTimer);
+				suppressClickTimer = setTimeout(() => {
+					suppressClick = false;
+					suppressClickTimer = null;
+				}, 500);
+			}
+		};
+
+		const pointercancel = () => {
+			cancel();
+			triggered = false;
+		};
+
+		const pointerleave = () => {
+			if (! triggered) cancel();
+		};
+
+		const click = (event) => {
+			if (! suppressClick) return;
+
+			suppressClick = false;
+			event.preventDefault();
+			event.stopPropagation();
+		};
+
+		const contextmenu = (event) => {
+			if (! triggered && ! suppressClick) return;
+
+			event.preventDefault();
+			event.stopPropagation();
+		};
+
+		const clearSuppressClick = () => {
+			if (suppressClickTimer !== null) clearTimeout(suppressClickTimer);
+			suppressClickTimer = null;
+			suppressClick = false;
+		};
+
 		el._longpress = {
-			mousedown: startPress,
-			mouseup: endPress,
-			mouseleave: cancelPress,
-			touchstart: touchStart,
-			touchend: touchEnd,
-			touchmove: touchMove,
-			touchcancel: cancelPress
-		}
+			pointerdown,
+			pointermove,
+			pointerup,
+			pointercancel,
+			pointerleave,
+			click,
+			contextmenu,
+			clearSuppressClick
+		};
 
-		// Add event listeners
-		el.addEventListener('mousedown', el._longpress.mousedown)
-		el.addEventListener('mouseup', el._longpress.mouseup)
-		el.addEventListener('mouseleave', el._longpress.mouseleave)
-		el.addEventListener('touchstart', el._longpress.touchstart, { passive: false })
-		el.addEventListener('touchend', el._longpress.touchend, { passive: false })
-		el.addEventListener('touchmove', el._longpress.touchmove, { passive: false })
-		el.addEventListener('touchcancel', el._longpress.touchcancel)
+		el.addEventListener('pointerdown', pointerdown, { passive: true });
+		el.addEventListener('pointermove', pointermove, { passive: true });
+		el.addEventListener('pointerup', pointerup, { passive: false });
+		el.addEventListener('pointercancel', pointercancel);
+		el.addEventListener('pointerleave', pointerleave);
+		el.addEventListener('click', click, true);
+		el.addEventListener('contextmenu', contextmenu);
 	},
 
 	beforeUnmount(el) {
-		// Cleanup event listeners
-		if (el._longpress) {
-			el.removeEventListener('mousedown', el._longpress.mousedown);
-			el.removeEventListener('mouseup', el._longpress.mouseup);
-			el.removeEventListener('mouseleave', el._longpress.mouseleave);
-			el.removeEventListener('touchstart', el._longpress.touchstart);
-			el.removeEventListener('touchend', el._longpress.touchend);
-			el.removeEventListener('touchmove', el._longpress.touchmove);
-			el.removeEventListener('touchcancel', el._longpress.touchcancel);
-			delete el._longpress;
-		}
+		const listeners = el._longpress;
+		if (! listeners) return;
+
+		el.removeEventListener('pointerdown', listeners.pointerdown);
+		el.removeEventListener('pointermove', listeners.pointermove);
+		el.removeEventListener('pointerup', listeners.pointerup);
+		el.removeEventListener('pointercancel', listeners.pointercancel);
+		el.removeEventListener('pointerleave', listeners.pointerleave);
+		el.removeEventListener('click', listeners.click, true);
+		el.removeEventListener('contextmenu', listeners.contextmenu);
+		listeners.clearSuppressClick();
+		delete el._longpress;
 	}
-}
+};
 
 export default longpress;

@@ -1,5 +1,5 @@
 <template>
-	<div data-testid="chat-message" class="px-4 py-0.5" v-on:dblclick.stop="reply" v-bind:title="$t('chat.double_click_to_reply')">
+	<div data-testid="chat-message" class="px-4 py-0.5" v-longpress="openMainMenu" v-on:dblclick.stop="reply" v-bind:title="$t('chat.double_click_to_reply')">
 		<div class="flex-1 group">
 			<div class="flex gap-2.5 items-end" v-bind:class="{ 'flex-row-reverse': isSender }">
 				<div v-if="! isSender" class="shrink-0">
@@ -97,9 +97,6 @@
 						</div>
 					</div>
 				</div>
-				<div v-if="isNotDeleted" data-testid="message-actions-dropdown" class="shrink-0 w-x-small-avatar self-center">
-					<DropdownButton v-on:click="state.mainMenu.open"></DropdownButton>
-				</div>
 			</div>
 			<div class="block mt-1" v-if="isNotDeleted && hasReactions">
 				<div class="flex" v-bind:class="[isSender ? 'flex-row-reverse' : '']">
@@ -111,23 +108,14 @@
 		</div>
 	</div>
 
-	<ActionSheet v-if="isNotDeleted && state.mainMenu.status" v-on:close="state.mainMenu.close" v-bind:isMuted="true">
-		<div v-on:click.stop="state.mainMenu.close">
-			<div class="mb-4">
-				<ActionSheetReactions v-on:add="addReaction"></ActionSheetReactions>
-			</div>
-			<ActionSheetGroup>
-				<ActionSheetItem v-on:click="state.reactionMenu.open" iconName="heart-rounded" v-bind:textLabel="$t('dd.add_reaction')"></ActionSheetItem>
-
-				<ActionSheetItem v-on:click="reply" iconName="pencil-line" v-bind:textLabel="$t('dd.message.reply', { name: messageUser.name })"></ActionSheetItem>
-				<ActionSheetItem v-on:click="forwardMessage" iconName="share-06" v-bind:textLabel="$t('chat.forward_message')"></ActionSheetItem>
-
-				<ActionSheetItem v-on:click="deleteMessage" itemColor="text-red-900" iconName="trash-04" v-bind:textLabel="$t('dd.message.delete_message')"></ActionSheetItem>
-
-				<ActionSheetItem v-on:click="copyContent" iconName="type-01" v-bind:textLabel="$t('dd.copy_text')"></ActionSheetItem>
-			</ActionSheetGroup>
-		</div>
-	</ActionSheet>
+	<LongPressContextMenu
+		v-bind:open="isNotDeleted && state.mainMenu.status"
+		v-bind:actions="contextActions"
+		v-on:close="state.mainMenu.close"
+		v-on:action="handleContextAction"
+		v-on:reaction="addReaction"
+		v-on:more="openMoreReactions"
+	></LongPressContextMenu>
 
 	<ReactionsPicker v-if="state.reactionMenu.status" v-on:add="addReaction" v-on:close="state.reactionMenu.close"></ReactionsPicker>
 </template>
@@ -142,11 +130,7 @@
 
 	import Avatar2ExtraSmall from '@M/components/general/avatars/Avatar2ExtraSmall.vue';
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
-	import DropdownButton from '@M/components/general/dropdowns/DropdownButton.vue';
-	import ActionSheet from '@M/components/general/sheets/ActionSheet.vue';
-	import ActionSheetItem from '@M/components/general/sheets/ActionSheetItem.vue';
-	import ActionSheetGroup from '@M/components/general/sheets/ActionSheetGroup.vue';
-	import ActionSheetReactions from '@M/components/general/sheets/ActionSheetReactions.vue';
+	import LongPressContextMenu from '@M/components/general/sheets/LongPressContextMenu.vue';
 	import ReactionsViewer from '@/kernel/vue/components/reactions/ReactionsViewer.vue';
 	import ReactionsPicker from '@M/views/messenger/children/chat/parts/ReactionsPicker.vue';
 	import ChatMessageReply from '@M/views/messenger/children/chat/parts/ChatMessageReply.vue';
@@ -186,6 +170,27 @@
 				return ! messageData.value.meta.is_deleted;
 			});
 
+			const messageUser = computed(() => messageData.value.relations.user);
+
+			const reply = () => {
+				colibriEventBus.emit('messenger-message:reply', { messageData: messageData.value });
+			};
+			const copyContent = () => context.emit('copy', messageData.value);
+			const forwardMessage = () => context.emit('forward', messageData.value);
+			const deleteMessage = () => context.emit('delete', { messageId: messageData.value.id, isSender: isSender.value });
+			const openMainMenu = () => { if (isNotDeleted.value) state.mainMenu.open(); };
+			const openMoreReactions = () => { state.mainMenu.close(); state.reactionMenu.open(); };
+			const handleContextAction = (actionKey) => {
+				state.mainMenu.close();
+				switch (actionKey) {
+					case 'reply': return reply();
+					case 'forward': return forwardMessage();
+					case 'copy': return copyContent();
+					case 'delete': return deleteMessage();
+					case 'more-reactions': return openMoreReactions();
+				}
+			};
+
 			return {
 				isSender: isSender,
 				state: state,
@@ -193,9 +198,7 @@
                 isLocationMessage: computed(() => {
                     return messageData.value.type === 'location';
                 }),
-				messageUser: computed(() => {
-					return messageData.value.relations.user;
-				}),
+				messageUser: messageUser,
                 audioMediaItem: computed(() => {
                     return messageData.value.relations?.media || null;
                 }),
@@ -226,29 +229,20 @@
 				messageColor: computed(() => {
 					return messageData.value.relations.participant.color;
 				}),
-				reply: function() {
-					colibriEventBus.emit('messenger-message:reply', {
-						messageData: messageData.value
-					});
-				},
-				copyContent: function() {
-					context.emit('copy', messageData.value);
-				},
-				forwardMessage: function() {
-					context.emit('forward', messageData.value);
-				},
+				reply: reply,
+				copyContent: copyContent,
+				forwardMessage: forwardMessage,
 				addReaction: (reactionId) => {
 					if (isNotDeleted.value) {
+						state.mainMenu.close();
 						state.reactionMenu.close();
 						chatStore.addReaction(reactionId, messageData.value.id);
 					}
                 },
-				deleteMessage: function() {
-					context.emit('delete', {
-						messageId: messageData.value.id,
-						isSender: isSender.value
-					});
-				},
+				openMainMenu: openMainMenu,
+				openMoreReactions: openMoreReactions,
+				handleContextAction: handleContextAction,
+				deleteMessage: deleteMessage,
 				isMessageSeen: computed(() => {
 					if(! isSender.value || ! chatStore.otherParticipants?.length) {
 						return false;
@@ -269,17 +263,20 @@
                 }),
 				hasLinkSnapshot: computed(() => {
 					return messageData.value.relations?.link_snapshot;
-				})
+				}),
+				contextActions: computed(() => [
+					{ key: 'more-reactions', iconName: 'heart-rounded', textLabel: __t('dd.add_reaction') },
+					{ key: 'reply', iconName: 'pencil-line', textLabel: __t('dd.message.reply', { name: messageUser.value.name }) },
+					{ key: 'forward', iconName: 'share-06', textLabel: __t('chat.forward_message') },
+					{ key: 'copy', iconName: 'copy-06', textLabel: __t('dd.copy_text') },
+					{ key: 'delete', iconName: 'trash-04', itemColor: 'text-red-900', textLabel: __t('dd.message.delete_message'), destructive: true }
+				])
 			};
 		},
 		components: {
 			Avatar2ExtraSmall: Avatar2ExtraSmall,
 			PrimaryIconButton: PrimaryIconButton,
-			DropdownButton: DropdownButton,
-			ActionSheet: ActionSheet,
-			ActionSheetItem: ActionSheetItem,
-			ActionSheetGroup: ActionSheetGroup,
-			ActionSheetReactions: ActionSheetReactions,
+			LongPressContextMenu: LongPressContextMenu,
 			ReactionsViewer: ReactionsViewer,
 			ReactionsPicker: ReactionsPicker,
             CircleVideoPlayer: CircleVideoPlayer,
