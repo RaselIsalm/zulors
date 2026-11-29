@@ -62,6 +62,7 @@ const fallbackMessages = {
         follow_accept_button: 'Accept',
         more_suggestions: 'More suggestions',
         follow_recommendations: 'Who to follow',
+        find_people: 'Find people',
         copy_link: 'Copy link',
         close: 'Close',
         continue: 'Continue',

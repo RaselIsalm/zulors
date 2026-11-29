@@ -24,5 +24,8 @@ return [
 	],
 	'reels_ranking_v2' => [
 		'enabled' => true,
+	],
+	'story_discovery' => [
+		'enabled' => env('STORY_DISCOVERY_ENABLED', true),
 	]
 ];

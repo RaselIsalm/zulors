@@ -1,0 +1,152 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Enums\Media\MediaStatus;
+use App\Enums\Media\MediaType;
+use App\Enums\Media\MediaVisibility;
+use App\Enums\Story\StoryPrivacy;
+use App\Enums\Story\StoryStatus;
+use App\Enums\Story\StoryType;
+use App\Enums\User\UserStatus;
+use App\Models\Story;
+use App\Models\StoryFrame;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+class StoryRailTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_story_rail_fills_an_empty_feed_with_follow_suggestions(): void
+    {
+        $viewer = $this->createUser('rail-viewer', 'Dhaka', 'BD');
+        $suggestion = $this->createUser('rail-suggestion', 'Dhaka', 'BD');
+
+        $payload = $this->actingAs($viewer)
+            ->withoutMiddleware()
+            ->getJson('/api/stories/rail')
+            ->assertOk()
+            ->json('data');
+
+        $this->assertSame(0, $payload['meta']['story_count']);
+        $this->assertSame(1, $payload['meta']['suggestion_count']);
+        $this->assertSame('suggestion', $payload['items'][0]['type']);
+        $this->assertSame($suggestion->id, $payload['items'][0]['user']['id']);
+        $this->assertSame('same_city', $payload['items'][0]['reason']);
+    }
+
+    public function test_following_a_suggestion_moves_it_into_the_story_rail(): void
+    {
+        $viewer = $this->createUser('rail-follow-viewer');
+        $followed = $this->createUser('rail-followed');
+
+        $this->actingAs($viewer)
+            ->withoutMiddleware()
+            ->postJson('/api/relations/follow/user', ['id' => $followed->id])
+            ->assertOk()
+            ->assertJsonPath('data.relationship.follow.following', true);
+
+        $story = $this->createStory($followed);
+        $this->createStoryFrame($story);
+
+        $items = $this->actingAs($viewer)
+            ->withoutMiddleware()
+            ->getJson('/api/stories/rail')
+            ->assertOk()
+            ->json('data.items');
+
+        $storyItem = collect($items)->firstWhere('user.id', $followed->id);
+
+        $this->assertNotNull($storyItem);
+        $this->assertSame('story', $storyItem['type']);
+        $this->assertSame($story->story_uuid, $storyItem['story_uuid']);
+        $this->assertCount(0, collect($items)->where('type', 'suggestion')->where('user.id', $followed->id));
+    }
+
+    private function createStory(User $user): Story
+    {
+        return Story::query()->create([
+            'story_uuid' => (string) Str::uuid(),
+            'user_id' => $user->id,
+            'updated_at' => now(),
+        ]);
+    }
+
+    private function createStoryFrame(Story $story): StoryFrame
+    {
+        $frame = $story->frames()->create([
+            'content' => null,
+            'status' => StoryStatus::ACTIVE,
+            'type' => StoryType::IMAGE,
+            'privacy' => StoryPrivacy::ALL,
+            'views_count' => 0,
+            'is_highlight' => false,
+            'duration_seconds' => 10,
+            'meta' => [],
+            'created_at' => now(),
+            'expires_at' => now()->addHours(24),
+        ]);
+
+        $frame->media()->create([
+            'source_path' => 'testing/story-rail.jpg',
+            'thumbnail_path' => '',
+            'type' => MediaType::IMAGE,
+            'status' => MediaStatus::PROCESSED,
+            'disk' => 'local',
+            'thumbnail_disk' => 'local',
+            'extension' => 'jpg',
+            'thumbnail_size' => '',
+            'visibility' => MediaVisibility::VISIBLE,
+            'mime' => 'image/jpeg',
+            'size' => '1024',
+            'order' => 0,
+            'metadata' => [],
+        ]);
+
+        return $frame;
+    }
+
+    private function createUser(string $username, ?string $city = null, ?string $country = null): User
+    {
+        $user = User::query()->create([
+            'first_name' => 'Rail',
+            'last_name' => 'Tester',
+            'username' => $username,
+            'caption' => '@' . $username,
+            'email' => "{$username}@example.test",
+            'phone' => '',
+            'website' => '',
+            'bio' => '',
+            'country' => $country,
+            'city' => $city,
+            'birth_day' => null,
+            'birth_month' => null,
+            'birth_year' => null,
+            'age' => null,
+            'gender' => 'male',
+            'last_active' => now()->timestamp,
+            'language' => 'en',
+            'avatar' => null,
+            'cover' => null,
+            'verified' => false,
+            'tips' => [],
+            'email_verified_at' => now(),
+            'password' => Hash::make('password'),
+            'role' => 'user',
+            'theme' => 'light',
+            'publications_count' => 0,
+            'followers_count' => 0,
+            'following_count' => 0,
+            'status' => UserStatus::ACTIVE,
+            'type' => 'author',
+        ]);
+
+        $user->permitSettings()->create();
+
+        return $user;
+    }
+}

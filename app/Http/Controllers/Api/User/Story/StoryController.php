@@ -15,6 +15,7 @@
 
 namespace App\Http\Controllers\Api\User\Story;
 
+use App\Actions\Recommend\FetchFollowRecommendation;
 use App\Actions\Story\DeleteStoryFrameAction;
 use App\Database\Configs\Table;
 use App\Enums\Media\MediaStatus;
@@ -26,6 +27,7 @@ use App\Http\Resources\User\Story\FeedCollection;
 use App\Http\Resources\User\Story\FeedResource;
 use App\Http\Resources\User\Story\StoryCollection;
 use App\Http\Resources\User\Story\ViewCollection;
+use App\Http\Resources\User\Recommend\FollowResource;
 use App\Models\Story;
 use App\Models\StoryFrame;
 use App\Models\StoryMusicTrack;
@@ -77,6 +79,78 @@ class StoryController extends Controller
 
         return $this->responseSuccess([
             'data' => FeedCollection::make($storiesFeed)
+        ]);
+    }
+
+    public function getRail(Request $request)
+    {
+        $storiesFeed = $this->visibleStoriesQuery()
+            ->with($this->storyFeedRelations())
+            ->latest('updated_at')
+            ->get();
+
+        $storyItems = $storiesFeed
+            ->map(function (Story $story) use ($request) {
+                $feed = FeedResource::make($story)->resolve($request);
+                $user = $story->user;
+
+                return array_merge($feed, [
+                    'type' => 'story',
+                    'user' => [
+                        'id' => $user?->id,
+                        'name' => $user?->name,
+                        'username' => $user?->username,
+                        'avatar_url' => $user?->avatar_url,
+                        'verified' => (bool) $user?->verified,
+                    ],
+                ]);
+            })
+            ->sortByDesc(function (array $storyItem) {
+                return ($storyItem['is_owner'] ? 100000 : 0)
+                    + (! $storyItem['is_seen'] ? 10000 : 0);
+            })
+            ->values();
+
+        $storyOwnerIds = $storiesFeed->pluck('user_id')->map(fn ($id) => (int) $id)->all();
+        $recommendationLimit = min(12, max(4, $request->integer('limit', 8)));
+        $recommendations = (new FetchFollowRecommendation())->handle($recommendationLimit);
+        $recommendationIds = $recommendations->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $activeStoryOwnerIds = Story::query()
+            ->whereIn('user_id', $recommendationIds)
+            ->whereHas('frames', fn ($query) => $query->relevantStories())
+            ->pluck('user_id')
+            ->map(fn ($id) => (int) $id)
+            ->flip();
+
+        $viewer = me();
+        $suggestions = $recommendations
+            ->reject(fn ($user) => in_array((int) $user->id, $storyOwnerIds, true))
+            ->map(function ($user) use ($request, $viewer, $activeStoryOwnerIds) {
+                $userData = FollowResource::make($user)->resolve($request);
+                $sameCity = filled($viewer->city) && filled($user->city) && $viewer->city === $user->city;
+                $sameCountry = filled($viewer->country) && filled($user->country) && $viewer->country === $user->country;
+                $reason = $sameCity
+                    ? 'same_city'
+                    : ($sameCountry ? 'same_country' : ((int) ($user->mutual_followers_count ?? 0) > 0 ? 'mutual_followers' : 'recommended'));
+
+                return [
+                    'type' => 'suggestion',
+                    'user' => $userData,
+                    'has_active_story' => $activeStoryOwnerIds->has((int) $user->id),
+                    'reason' => $reason,
+                ];
+            })
+            ->values();
+
+        return $this->responseSuccess([
+            'data' => [
+                'items' => $storyItems->concat($suggestions)->take(24)->values()->all(),
+                'meta' => [
+                    'generated_at' => now()->toIso8601String(),
+                    'story_count' => $storyItems->count(),
+                    'suggestion_count' => $suggestions->count(),
+                ],
+            ],
         ]);
     }
 

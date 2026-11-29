@@ -11,6 +11,12 @@ const getStoriesFeedCacheKey = function() {
     return `colibri.mobile.stories.feed.v2.${authStore.userData?.id || 'guest'}`;
 };
 
+const getStoriesRailCacheKey = function() {
+    const authStore = useAuthStore();
+
+    return `colibri.mobile.stories.rail.v1.${authStore.userData?.id || 'guest'}`;
+};
+
 const storyVisibleInFeed = function(storyItem) {
     return ! (storyItem?.status === 'processing' && storyItem?.progress?.stage === 'failed');
 };
@@ -39,6 +45,7 @@ const useStoriesStore = defineStore('mobile_stories_store', {
     state: function() {
 		return {
 			storiesFeed: readCache(getStoriesFeedCacheKey(), []).filter(storyVisibleInFeed),
+            storyRail: readCache(getStoriesRailCacheKey(), []),
             stories: []
 		}
 	},
@@ -102,6 +109,7 @@ const useStoriesStore = defineStore('mobile_stories_store', {
 
             this.storiesFeed.unshift(storyData);
             writeCache(getStoriesFeedCacheKey(), this.storiesFeed);
+            this.fetchStoriesRail().catch(() => {});
         },
         removeFeedItem: function(storyUUID) {
             this.storiesFeed = this.storiesFeed.filter((storyItem) => {
@@ -109,6 +117,7 @@ const useStoriesStore = defineStore('mobile_stories_store', {
             });
 
             writeCache(getStoriesFeedCacheKey(), this.storiesFeed);
+            this.fetchStoriesRail().catch(() => {});
         },
         fetchStoriesFeed: async function() {
             await colibriAPI().stories().getFrom('feed').then((response) => {
@@ -116,6 +125,22 @@ const useStoriesStore = defineStore('mobile_stories_store', {
                 writeCache(getStoriesFeedCacheKey(), this.storiesFeed);
 
                 return this.storiesFeed;
+            }).catch((error) => {
+                if(error.response) {
+                    throw new Error(error.response.data.message);
+                }
+            });
+        },
+        fetchStoriesRail: async function() {
+            await colibriAPI().stories().with({ limit: 10 }).getFrom('rail').then((response) => {
+                this.storyRail = response.data.data?.items || [];
+                this.storiesFeed = this.storyRail
+                    .filter((item) => item.type === 'story')
+                    .map((item) => item);
+                writeCache(getStoriesFeedCacheKey(), this.storiesFeed);
+                writeCache(getStoriesRailCacheKey(), this.storyRail);
+
+                return this.storyRail;
             }).catch((error) => {
                 if(error.response) {
                     throw new Error(error.response.data.message);

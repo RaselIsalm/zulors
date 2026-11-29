@@ -232,6 +232,7 @@ return [
 	],
 	'send_message' => 'Send message',
 	'follow_recommendations' => 'Who to follow',
+	'find_people' => 'Find people',
 	'more_suggestions' => 'See more suggestions',
 	'nav_menu' => [
 		'switch_account' => [
