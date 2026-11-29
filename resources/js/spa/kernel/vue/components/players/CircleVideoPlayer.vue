@@ -2,7 +2,7 @@
 	<div>
         <div class="relative flex w-full max-w-[72vw] justify-center overflow-hidden rounded-2xl bg-black cursor-pointer sm:max-w-80">
             <img
-                v-if="thumbnailUrl && ! state.hasVisualFrame"
+                v-if="thumbnailUrl && (! state.hasVisualFrame || state.sourceSwitching)"
                 v-bind:src="thumbnailUrl"
                 alt=""
                 aria-hidden="true"
@@ -10,7 +10,7 @@
             >
             <video
                 v-on:click="togglePlay"
-                v-bind:class="state.hasVisualFrame ? 'relative z-0 block w-full h-auto opacity-100' : 'relative z-0 block w-full h-auto opacity-0'"
+                v-bind:class="state.hasVisualFrame && ! state.sourceSwitching ? 'relative z-0 block w-full h-auto opacity-100' : 'relative z-0 block w-full h-auto opacity-0'"
                 v-bind:poster="thumbnailUrl"
                 preload="metadata"
                 playsinline
@@ -20,7 +20,7 @@
             >
                 <source v-bind:src="videoUrl" type="video/mp4">
             </video>
-            <div v-if="! state.hasVisualFrame && ! thumbnailUrl" class="absolute inset-0 flex-center w-full h-full bg-black/20">
+            <div v-if="! state.hasVisualFrame && ! state.sourceSwitching && ! thumbnailUrl" class="absolute inset-0 flex-center w-full h-full bg-black/20">
                 <div class="size-12">
                     <SpinnerIcon strokeColor="stroke-white" strokeWidth="1"></SpinnerIcon>
                 </div>
@@ -78,6 +78,7 @@
 				isMuted: false,
 				isLoaded: false,
 				hasVisualFrame: false,
+				 sourceSwitching: false,
 				isPlaying: false,
 				progressBar: 0,
 				playbackTime: 0
@@ -117,8 +118,17 @@
                 cancelVisualFrameReveal();
                 cancelVisualFrameReveal = revealAfterDecodedFrame(videoPlayerRef.value, () => {
                     state.hasVisualFrame = true;
+                    state.sourceSwitching = false;
                 });
             };
+
+            watch(() => props.videoUrl, () => {
+                // Keep the thumbnail/previous frame covering source replacement until
+                // the replacement has actually been composited by the decoder.
+                state.sourceSwitching = Boolean(state.hasVisualFrame || props.thumbnailUrl);
+                state.isLoaded = false;
+                cancelVisualFrameReveal();
+            });
 
             const handleVideoReady = () => {
                 state.isLoaded = true;

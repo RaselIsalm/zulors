@@ -46,7 +46,7 @@ export function createAdaptiveVideoPlaybackController(videoElement, options = {}
 		manifestReady = false;
 	};
 
-	const clearVideoSource = () => {
+	const clearVideoSource = ({ preserveFrame = false } = {}) => {
 		if(! videoElement) {
 			return;
 		}
@@ -56,8 +56,10 @@ export function createAdaptiveVideoPlaybackController(videoElement, options = {}
 			videoElement.removeEventListener?.('error', nativeErrorHandler);
 			nativeErrorHandler = null;
 		}
-		videoElement.removeAttribute?.('src');
-		videoElement.load?.();
+		if(! preserveFrame) {
+			videoElement.removeAttribute?.('src');
+			videoElement.load?.();
+		}
 	};
 
 	const attach = (nextSource, nextFallback = null) => {
@@ -66,7 +68,10 @@ export function createAdaptiveVideoPlaybackController(videoElement, options = {}
 		}
 
 		releaseHls();
-		clearVideoSource();
+		// Keep the current compositor frame attached until the replacement source
+		// has a decoded frame. The player overlays its poster/LQIP during this
+		// handoff, avoiding a transient empty video layer.
+		clearVideoSource({ preserveFrame: true });
 		source = nextSource;
 		fallbackSource = nextFallback?.url && nextFallback.url !== nextSource.url ? nextFallback : null;
 		networkRetries = 0;

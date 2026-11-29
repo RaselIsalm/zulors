@@ -7,7 +7,7 @@ for(const platform of ['mobile', 'desktop']) {
     test(`${platform} Messenger circle video keeps its thumbnail until a decoded frame`, async () => {
         const component = parse((await readFile(new URL('../../resources/js/spa/kernel/vue/components/players/CircleVideoPlayer.vue', import.meta.url))).toString()).descriptor;
 
-        assert.match(component.template.content, /thumbnailUrl && ! state\.hasVisualFrame/);
+        assert.match(component.template.content, /thumbnailUrl && \(! state\.hasVisualFrame \|\| state\.sourceSwitching\)/);
         assert.match(component.script.content, /revealAfterDecodedFrame\(videoPlayerRef\.value/);
         assert.match(component.script.content, /loadeddata.*revealVideoFrame/s);
         assert.doesNotMatch(component.template.content, /! state\.isLoaded.*bg-black\/50/);
@@ -28,7 +28,7 @@ for(const platform of ['mobile', 'desktop']) {
         const waitingHandler = component.script.content.match(/const handleVideoWaiting = \(\) => \{([\s\S]*?)\n\s*\};/)?.[1] || '';
 
         assert.doesNotMatch(waitingHandler, /hasVisualFrame\s*=\s*false/);
-        assert.match(component.template.content, /v-if="thumbnailUrl && !state\.hasVisualFrame"/);
+        assert.match(component.template.content, /v-if="thumbnailUrl && \(!state\.hasVisualFrame \|\| state\.sourceSwitching\)"/);
     });
 
     test(`${platform} Story uses a poster backdrop and waits for a decoded frame`, async () => {

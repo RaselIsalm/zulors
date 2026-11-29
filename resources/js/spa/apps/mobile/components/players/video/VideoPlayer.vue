@@ -4,7 +4,7 @@
 	class="relative flex w-full justify-center cursor-pointer group bg-slate-950 overflow-hidden">
 		<img v-if="sponsoredFeed && thumbnailUrl" v-bind:src="thumbnailUrl" alt="" aria-hidden="true" class="pointer-events-none absolute inset-0 size-full scale-110 object-cover blur-2xl opacity-70">
 		<img
-			v-if="thumbnailUrl && !state.hasVisualFrame"
+			v-if="thumbnailUrl && (!state.hasVisualFrame || state.sourceSwitching)"
 			v-bind:src="thumbnailUrl"
 			alt=""
 			aria-hidden="true"
@@ -12,7 +12,7 @@
 		>
 		<video
 			v-on:click="handleVideoSurfaceClick"
-			v-bind:class="state.hasVisualFrame ? 'relative z-0 opacity-100' : 'relative z-0 opacity-0'"
+			v-bind:class="state.hasVisualFrame && !state.sourceSwitching ? 'relative z-0 opacity-100' : 'relative z-0 opacity-0'"
 			ref="videoPlayerRef"
 			webkit-playsinline
 			playsinline
@@ -24,7 +24,7 @@
 			v-on:waiting="handleVideoWaiting"
 			v-on:stalled="handleVideoWaiting"
 			v-on:progress="handlePlaybackProgress"
-		class="size-full object-contain transition-opacity duration-100"
+		class="size-full object-contain"
 		>
 		</video>
 		<div v-if="state.showBufferIndicator" class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center" aria-live="polite" aria-label="Video buffering">
@@ -210,6 +210,7 @@
 				showBufferIndicator: false,
 				hasStartedPlayback: false,
 				hasVisualFrame: false,
+				sourceSwitching: false,
 				progressBar: 0,
 				bufferedBar: 0,
 				playbackTime: 0,
@@ -386,7 +387,9 @@
 
 				clearStartupBufferTimer();
 				cancelVisualFrameCallback();
-				state.hasVisualFrame = false;
+				// Keep the existing poster/frame visible while a new source is attached.
+				// Clearing this state here caused a one-frame black flash during HLS/MP4 handoff.
+				state.sourceSwitching = Boolean(state.hasVisualFrame || props.thumbnailUrl);
 				startupQualityFallbackApplied = false;
 				state.hasStartedPlayback = false;
 				state.showBufferIndicator = false;
@@ -439,11 +442,13 @@
 					frameCallbackId = videoElement.requestVideoFrameCallback(() => {
 						frameCallbackId = null;
 						state.hasVisualFrame = true;
+						state.sourceSwitching = false;
 					});
 					return;
 				}
 
 				state.hasVisualFrame = true;
+				state.sourceSwitching = false;
 			};
 
 			const handleVideoReady = () => {

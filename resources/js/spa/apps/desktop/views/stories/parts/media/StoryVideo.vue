@@ -1,6 +1,6 @@
 <template>
     <div class="story-media-stage">
-        <StoryMediaLoader v-show="isLoading || hasError" class="absolute inset-0 z-20" v-bind:lqipBase64="previewUrl" v-bind:showSpinner="isLoading && !hasError"></StoryMediaLoader>
+        <StoryMediaLoader v-show="isLoading || sourceSwitching || hasError" class="absolute inset-0 z-20" v-bind:lqipBase64="previewUrl" v-bind:showSpinner="isLoading && !hasError"></StoryMediaLoader>
         <div v-if="hasError" class="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-black/45 px-6 text-center text-white">
             <p class="text-sm">{{ errorMessage }}</p>
             <button type="button" class="rounded-full bg-white px-4 py-2 text-xs font-semibold text-black" v-on:click="retryMedia">Retry</button>
@@ -18,11 +18,11 @@
             ref="storyVideo"
             v-bind:src="hlsUrl ? null : mediaSourceUrl"
             v-bind:poster="previewUrl"
-            v-bind:class="[foregroundFitClass, isLoading || hasError ? 'opacity-0' : 'opacity-100']"
+            v-bind:class="[foregroundFitClass, isLoading || sourceSwitching || hasError ? 'opacity-0' : 'opacity-100']"
             v-on:loadedmetadata="handleLoadedMetadata"
             v-on:loadeddata="onLoaded"
             v-on:error="onMediaError"
-            class="story-media-foreground transition-opacity duration-150"
+            class="story-media-foreground"
             webkit-playsinline
             playsinline
             preload="metadata"
@@ -51,6 +51,7 @@
         setup: function(props) {
             const storyVideo = ref(null);
             const isLoading = ref(true);
+            const sourceSwitching = ref(false);
             const hasError = ref(false);
             const reloadToken = ref(0);
             const frameData = ref(props.frameData);
@@ -75,11 +76,16 @@
                 : 'This video is still being prepared.');
 
             watch(mediaSourceUrl, (url) => {
+                sourceSwitching.value = Boolean(storyVideo.value || previewUrl.value);
                 if (!url) {
                     isLoading.value = false;
                     hasError.value = true;
                 }
             }, { immediate: true });
+
+            watch(hlsUrl, () => {
+                sourceSwitching.value = Boolean(storyVideo.value || previewUrl.value);
+            });
             
             onMounted(() => {
                 if (hasAttachedMusic() || localStorage.getItem('stories_videos_muted')) {
@@ -190,6 +196,7 @@
                 cancelVisualFrameReveal();
                 cancelVisualFrameReveal = revealAfterDecodedFrame(storyVideo.value, () => {
                     isLoading.value = false;
+                    sourceSwitching.value = false;
                     hasError.value = false;
                     if(! storyPlayEmitted) {
                         storyPlayEmitted = true;
@@ -201,6 +208,7 @@
 
             return {
                 isLoading: isLoading,
+                sourceSwitching: sourceSwitching,
                 frameData: frameData,
                 storyVideo: storyVideo,
                 mediaSourceUrl: mediaSourceUrl,
@@ -225,11 +233,13 @@
                 },
                 onMediaError: () => {
                     isLoading.value = false;
+                    sourceSwitching.value = false;
                     hasError.value = true;
                 },
                 retryMedia: () => {
                     hasError.value = false;
                     isLoading.value = true;
+                    sourceSwitching.value = true;
                     storyPlayEmitted = false;
                     cancelVisualFrameReveal();
                     reloadToken.value += 1;

@@ -11,7 +11,7 @@
 			<video
 				ref="videoPlayerRef"
 				class="relative z-10 size-full object-contain bg-transparent"
-				v-bind:class="state.hasVisualFrame ? 'opacity-100' : 'opacity-0'"
+				v-bind:class="state.hasVisualFrame && !state.sourceSwitching ? 'opacity-100' : 'opacity-0'"
 				webkit-playsinline
 				playsinline
 				v-bind:src="nativeVideoUrl || null"
@@ -175,6 +175,7 @@
 					showBufferIndicator: false,
 					showRetry: false,
 					hasVisualFrame: false,
+					sourceSwitching: false,
 					manualPaused: false,
 					playRequested: false,
 				playbackTime: 0,
@@ -286,7 +287,7 @@
 				return Boolean(posterUrl.value)
 						&& canRenderVideo.value
 						&& ! props.blocked
-						&& ! state.hasVisualFrame;
+						&& (! state.hasVisualFrame || state.sourceSwitching);
 				});
 
 			const displayProgress = computed(() => {
@@ -630,6 +631,7 @@
 					cancelVisualFrameReveal();
 					cancelVisualFrameReveal = revealAfterDecodedFrame(videoPlayerRef.value, () => {
 						state.hasVisualFrame = true;
+						state.sourceSwitching = false;
 						if(! state.firstFrameMs && state.playbackActivatedAt) {
 							state.firstFrameMs = Math.max(0, Date.now() - state.playbackActivatedAt);
 						}
@@ -792,7 +794,8 @@
 				}
 			};
 
-			const resetPlaybackState = (resetSession = false) => {
+			const resetPlaybackState = (resetSession = false, preserveVisualFrame = false) => {
+				const hadVisualFrame = state.hasVisualFrame;
 				cancelVisualFrameReveal();
 				cancelVisualFrameReveal = () => {};
 				clearBufferRecoveryTimer();
@@ -807,7 +810,8 @@
 					state.startupQualityFallbackApplied = false;
 					state.showBufferIndicator = false;
 					state.showRetry = false;
-					state.hasVisualFrame = false;
+					state.hasVisualFrame = preserveVisualFrame && hadVisualFrame;
+					state.sourceSwitching = preserveVisualFrame && (hadVisualFrame || Boolean(posterUrl.value));
 					state.playbackTime = 0;
 				state.durationSeconds = 0;
 				state.totalWatchMs = 0;
@@ -835,13 +839,14 @@
 				}
 
 				const resumePosition = Number(videoPlayerRef.value?.currentTime || state.playbackTime || 0);
+				state.sourceSwitching = Boolean(state.hasVisualFrame || posterUrl.value);
 				destroyHlsInstance();
 				state.nativeVideoUrl = fallbackSource.url;
 				state.forceMp4Fallback = true;
 				if(previousTransport === 'hls') {
 					recordPlaybackMetric('media_fallback', 1, { rendition: 'mp4' });
 				}
-				resetPlaybackState(false);
+				resetPlaybackState(false, true);
 				state.resumePosition = resumePosition;
 				state.playbackActivatedAt = Number(props.handoff?.startedAt || Date.now());
 
@@ -1221,9 +1226,9 @@
 				const handoffResumePosition = resumePositionForCurrentMedia();
 				const hasTransferredHandoff = Boolean(props.handoff?.handoffToken);
 
+				state.sourceSwitching = Boolean(state.hasVisualFrame || posterUrl.value);
 				destroyHlsInstance();
-				state.nativeVideoUrl = '';
-				resetPlaybackState(false);
+				resetPlaybackState(false, true);
 				// Android WebView can accept the transferred MediaSource while never
 				// decoding its first frame. Use the canonical MP4 for a feed entry so
 				// the first Reel has a reliable native startup path.
@@ -1310,9 +1315,6 @@
 				const useHlsJs = shouldUseHlsJs(source, Hls);
 
 				if(useHlsJs) {
-					videoElement.removeAttribute('src');
-					videoElement.load();
-
 					const instance = new Hls({
 						autoStartLoad: false,
 						enableWorker: true,

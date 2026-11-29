@@ -110,6 +110,18 @@ test('adaptive playback prefers HLS.js over native HLS when controllable ABR is 
     controller.destroy();
 });
 
+test('source handoff keeps the existing media element frame until replacement data arrives', () => {
+    FakeHls.instances = [];
+    const video = createVideoElement();
+    video.src = 'https://media.example.test/previous.mp4';
+    const controller = createAdaptiveVideoPlaybackController(video, { HlsClass: FakeHls });
+
+    controller.attach(hlsSource, mp4Source);
+
+    assert.equal(video.src, 'https://media.example.test/previous.mp4');
+    controller.destroy();
+});
+
 test('native HLS remains available when HLS.js is unsupported', () => {
     FakeHls.instances = [];
     class NativeOnlyHls extends FakeHls {
