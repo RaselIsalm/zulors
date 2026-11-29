@@ -1,38 +1,43 @@
 <template>
     <div class="w-[88px] shrink-0 text-center">
-        <button
-            class="group block w-full rounded-2xl px-1 py-1 text-center transition-colors hover:bg-fill-qt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900 disabled:cursor-wait disabled:opacity-70"
-            type="button"
-            v-bind:disabled="isLoading || relationship.following || relationship.requested"
-            v-bind:aria-label="buttonLabel"
-            v-on:click="handleFollow"
-        >
-            <div class="relative mx-auto size-[68px] rounded-full bg-gradient-to-br from-brand-900 via-fuchsia-500 to-amber-400 p-[2px] shadow-sm transition-transform group-hover:scale-105">
-                <div class="size-full overflow-hidden rounded-full border-2 border-bg-pr bg-fill-pr">
-                    <img
-                        class="size-full object-cover"
-                        v-bind:src="userData.avatar_url || $embedder('config.user.default_avatar')"
-                        v-on:error="replaceWithDefaultAvatar"
-                        v-bind:alt="userData.name || ''"
-                        loading="lazy"
-                        decoding="async"
-                    >
+        <div class="relative">
+            <RouterLink
+                v-bind:to="{ name: 'profile_index', params: { id: userData.username } }"
+                class="group block rounded-2xl px-1 py-1 transition-colors hover:bg-fill-qt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900"
+            >
+                <div class="relative mx-auto size-[68px] rounded-full bg-gradient-to-br from-brand-900 via-fuchsia-500 to-amber-400 p-[2px] shadow-sm transition-transform group-hover:scale-105">
+                    <div class="size-full overflow-hidden rounded-full border-2 border-bg-pr bg-fill-pr">
+                        <img
+                            class="size-full object-cover"
+                            v-bind:src="userData.avatar_url || $embedder('config.user.default_avatar')"
+                            v-on:error="replaceWithDefaultAvatar"
+                            v-bind:alt="userData.name || ''"
+                            loading="lazy"
+                            decoding="async"
+                        >
+                    </div>
                 </div>
-                <span class="absolute -bottom-1 -right-1 inline-flex size-6 items-center justify-center rounded-full border-2 border-bg-pr bg-lab-pr2 text-bg-pr shadow-md">
-                    <span v-if="isLoading" class="size-3.5 rounded-full border-2 border-current border-t-transparent animate-spin"></span>
-                    <SvgIcon
-                        v-else
-                        v-bind:name="relationship.following ? 'user-check-01' : 'user-plus-01'"
-                        type="line"
-                        classes="size-3.5"
-                    ></SvgIcon>
+                <span class="mt-1 block truncate text-cap-s font-semibold text-lab-pr">
+                    {{ userData.name || userData.username }}
                 </span>
-            </div>
-            <span class="mt-1 block truncate text-cap-s font-semibold text-lab-pr">
-                {{ userData.name || userData.username }}
-            </span>
-            <span v-if="isLoading" class="sr-only">{{ buttonLabel }}</span>
-        </button>
+            </RouterLink>
+
+            <button
+                class="absolute bottom-[22px] right-0 z-10 inline-flex size-6 items-center justify-center rounded-full border-2 border-bg-pr bg-lab-pr2 text-bg-pr shadow-md transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900 disabled:cursor-wait disabled:opacity-70"
+                type="button"
+                v-bind:disabled="isLoading || relationship.following || relationship.requested"
+                v-bind:aria-label="buttonLabel"
+                v-on:click.stop="handleFollow"
+            >
+                <span v-if="isLoading" class="size-3.5 rounded-full border-2 border-current border-t-transparent animate-spin"></span>
+                <SvgIcon
+                    v-else
+                    v-bind:name="relationship.following ? 'user-check-01' : 'user-plus-01'"
+                    type="line"
+                    classes="size-3.5"
+                ></SvgIcon>
+            </button>
+        </div>
     </div>
 </template>
 
