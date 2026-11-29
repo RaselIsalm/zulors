@@ -1,8 +1,11 @@
 <template>
     <div class="w-[88px] shrink-0 text-center">
-        <RouterLink
-            v-bind:to="{ name: 'profile_index', params: { id: userData.username } }"
-            class="group block rounded-2xl px-1 py-1 transition-colors hover:bg-fill-qt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900"
+        <button
+            class="group block w-full rounded-2xl px-1 py-1 text-center transition-colors hover:bg-fill-qt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900 disabled:cursor-wait disabled:opacity-70"
+            type="button"
+            v-bind:disabled="isLoading || relationship.following || relationship.requested"
+            v-bind:aria-label="buttonLabel"
+            v-on:click="handleFollow"
         >
             <div class="relative mx-auto size-[68px] rounded-full bg-gradient-to-br from-brand-900 via-fuchsia-500 to-amber-400 p-[2px] shadow-sm transition-transform group-hover:scale-105">
                 <div class="size-full overflow-hidden rounded-full border-2 border-bg-pr bg-fill-pr">
@@ -16,29 +19,19 @@
                     >
                 </div>
                 <span class="absolute -bottom-1 -right-1 inline-flex size-6 items-center justify-center rounded-full border-2 border-bg-pr bg-lab-pr2 text-bg-pr shadow-md">
-                    <SvgIcon name="user-plus-01" type="line" classes="size-3.5"></SvgIcon>
+                    <span v-if="isLoading" class="size-3.5 rounded-full border-2 border-current border-t-transparent animate-spin"></span>
+                    <SvgIcon
+                        v-else
+                        v-bind:name="relationship.following ? 'user-check-01' : 'user-plus-01'"
+                        type="line"
+                        classes="size-3.5"
+                    ></SvgIcon>
                 </span>
             </div>
             <span class="mt-1 block truncate text-cap-s font-semibold text-lab-pr">
                 {{ userData.name || userData.username }}
             </span>
-        </RouterLink>
-
-        <button
-            class="mt-1 inline-flex max-w-full items-center gap-1 rounded-full border border-fill-fv bg-fill-qt px-2 py-1 text-[10px] font-semibold text-lab-pr transition-colors hover:bg-fill-fv focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900 disabled:cursor-wait disabled:opacity-60"
-            type="button"
-            v-bind:disabled="isLoading"
-            v-bind:aria-label="buttonLabel"
-            v-on:click="handleFollow"
-        >
-            <SvgIcon
-                v-if="! isLoading"
-                v-bind:name="relationship.following ? 'user-check-01' : 'user-plus-01'"
-                type="line"
-                classes="size-3"
-            ></SvgIcon>
-            <span v-else class="size-3 rounded-full border border-current border-t-transparent animate-spin"></span>
-            <span class="truncate">{{ buttonLabel }}</span>
+            <span v-if="isLoading" class="sr-only">{{ buttonLabel }}</span>
         </button>
     </div>
 </template>
