@@ -271,7 +271,7 @@ const useChatStore = defineStore('chats_chat', {
 			if(messagesEntry?.data) {
 				const cachePayload = normalizeMessagesCachePayload(messagesEntry.data);
 
-				this.chatMessages = cachePayload.messages;
+				this.chatMessages = mergeMessageLists([], cachePayload.messages);
 				this.chatMessagesChatId = chatId;
 				this.chatMessagesLoaded = true;
 				this.chatMessagesFetchedAt = messagesEntry.timestamp || Date.now();
@@ -989,6 +989,14 @@ const useChatStore = defineStore('chats_chat', {
 		appendMessage: function(messageData = {}) {
 			if(messageData?.chat_uuid && this.chatId && messageData.chat_uuid !== this.chatId) {
 				this.inboxStore.updateChatFromMessage(messageData, useAuthStore().userData.id, this.chatId);
+
+				return false;
+			}
+
+			const pendingMessageIndex = findPendingOutgoingMessageIndex(this.chatMessages, messageData);
+
+			if(pendingMessageIndex !== -1) {
+				this.replaceTemporaryMessage(this.chatMessages[pendingMessageIndex].id, messageData);
 
 				return false;
 			}

@@ -1,3 +1,5 @@
+<?php
+
 /**
  * Non-Blocking WebSocket Event Broadcaster
  * Ensures real-time events are sent instantly without waiting for heavy backend operations

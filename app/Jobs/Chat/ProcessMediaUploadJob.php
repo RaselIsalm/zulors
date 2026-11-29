@@ -1,3 +1,5 @@
+<?php
+
 /**
  * Async Background Queue Manager for Media Processing
  * Handles media compression, thumbnail generation, and uploads

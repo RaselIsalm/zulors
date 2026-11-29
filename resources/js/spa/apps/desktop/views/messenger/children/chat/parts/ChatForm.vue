@@ -79,7 +79,7 @@
 </template>
 
 <script>
-	import { defineComponent, ref, computed, reactive, defineAsyncComponent, onMounted, nextTick } from 'vue';
+	import { defineComponent, ref, computed, reactive, defineAsyncComponent, onMounted, onUnmounted, nextTick } from 'vue';
 	import { useInputHandlers } from '@/kernel/vue/composables/input/index.js';
     import { inferAudioExtension } from '@/kernel/helpers/media/audio/index.js';
 	import { useChatStore } from '@D/store/chats/chat.store.js';
@@ -128,14 +128,20 @@
 				context.emit('typing');
             }
 
-			onMounted(() => {
-				colibriEventBus.on('messenger-message:reply', (event) => {
-					repliedMessage.value = event.messageData;
+			const handleReplyEvent = (event) => {
+				repliedMessage.value = event.messageData;
 
-					if(messageInputField.value) {
-						messageInputField.value.focus();
-					}
-				});
+				if(messageInputField.value) {
+					messageInputField.value.focus();
+				}
+			};
+
+			onMounted(() => {
+				colibriEventBus.on('messenger-message:reply', handleReplyEvent);
+			});
+
+			onUnmounted(() => {
+				colibriEventBus.off('messenger-message:reply', handleReplyEvent);
 			});
 
             const sendMessage = async function(payload = null) {

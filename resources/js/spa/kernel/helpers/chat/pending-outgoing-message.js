@@ -160,14 +160,11 @@ function findPendingOutgoingMessageIndex(messages = [], messageData = {}) {
 			return false;
 		}
 
-		const localKey = messageItem?.meta?.client_uid
-			|| messageItem?.meta?.local_outgoing?.client_uid
-			|| buildOutgoingMessageSignature({
-				content: messageItem?.content ?? '',
-				messageType: messageItem?.type || 'text',
-				parentMessage: messageItem?.relations?.parent || null,
-				parentId: messageItem?.parent_id || messageItem?.relations?.parent?.id || null,
-			});
+		// Use the same normalized key builder for both sides of the match.
+		// Server acknowledgements use `client:<uid>`, while the optimistic
+		// message stores the raw UID in its metadata. Comparing those values
+		// directly leaves the optimistic row in place and renders a duplicate.
+		const localKey = buildOutgoingMessageMatchKey(messageItem);
 
 		return localKey === matchKey;
 	});

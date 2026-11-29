@@ -118,7 +118,7 @@
 </style>
 
 <script>
-	import { defineComponent, ref, reactive, computed, nextTick, onMounted } from 'vue';
+	import { defineComponent, ref, reactive, computed, nextTick, onMounted, onUnmounted } from 'vue';
 	import { useChatStore } from '@M/store/chats/chat.store.js';
     import { useChatMediaPublication } from '@/kernel/vue/composables/media-publication/index.js';
     import PublicationSelection from '@/kernel/vue/components/media/publications/PublicationSelection.vue';
@@ -162,14 +162,20 @@
 				retry: null,
 			});
 
-			onMounted(() => {
-				colibriEventBus.on('messenger-message:reply', (event) => {
-					repliedMessage.value = event.messageData;
+			const handleReplyEvent = (event) => {
+				repliedMessage.value = event.messageData;
 
-					if(messageContentField.value) {
-						messageContentField.value.focus();
-					}
-				});
+				if(messageContentField.value) {
+					messageContentField.value.focus();
+				}
+			};
+
+			onMounted(() => {
+				colibriEventBus.on('messenger-message:reply', handleReplyEvent);
+			});
+
+			onUnmounted(() => {
+				colibriEventBus.off('messenger-message:reply', handleReplyEvent);
 			});
 
 			const messageInputHandler = function() {

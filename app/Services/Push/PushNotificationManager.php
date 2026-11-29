@@ -1,3 +1,5 @@
+<?php
+
 /**
  * Push Notification Manager (FCM / PushKit)
  * High-priority call and message notifications
