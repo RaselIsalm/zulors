@@ -1,16 +1,16 @@
 <template>
 	<div>
-        <div class="relative flex w-full max-w-[72vw] justify-center overflow-hidden rounded-2xl bg-black cursor-pointer sm:max-w-80">
+        <div class="relative flex w-full max-w-[72vw] justify-center overflow-hidden rounded-2xl bg-slate-950 cursor-pointer sm:max-w-80">
             <img
-                v-if="thumbnailUrl && (! state.hasVisualFrame || state.sourceSwitching)"
+                v-if="thumbnailUrl && ! state.hasVisualFrame"
                 v-bind:src="thumbnailUrl"
                 alt=""
                 aria-hidden="true"
-                class="pointer-events-none absolute inset-0 z-10 size-full object-contain bg-black"
+                class="pointer-events-none absolute inset-0 z-10 size-full object-contain bg-slate-950"
             >
             <video
                 v-on:click="togglePlay"
-                v-bind:class="state.hasVisualFrame && (! state.sourceSwitching || ! thumbnailUrl) ? 'relative z-0 block w-full h-auto opacity-100' : 'relative z-0 block w-full h-auto opacity-0'"
+                v-bind:class="state.hasVisualFrame ? 'relative z-0 block w-full h-auto opacity-100' : 'relative z-0 block w-full h-auto opacity-0'"
                 v-bind:poster="thumbnailUrl"
                 preload="metadata"
                 playsinline
@@ -20,7 +20,7 @@
             >
                 <source v-bind:src="videoUrl" type="video/mp4">
             </video>
-            <div v-if="! state.hasVisualFrame && ! state.sourceSwitching && ! thumbnailUrl" class="absolute inset-0 flex-center w-full h-full bg-black/20">
+            <div v-if="! state.hasVisualFrame && ! state.sourceSwitching && ! thumbnailUrl" class="absolute inset-0 flex-center w-full h-full bg-slate-900/80">
                 <div class="size-12">
                     <SpinnerIcon strokeColor="stroke-white" strokeWidth="1"></SpinnerIcon>
                 </div>

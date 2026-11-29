@@ -1,5 +1,5 @@
 <template>
-	<div class="absolute inset-0 bg-gradient-to-b from-slate-900 via-slate-950 to-black">
+	<div class="absolute inset-0 bg-gradient-to-b from-slate-900 via-slate-950 to-slate-900">
 		<img
 			v-if="posterUrl"
 			v-bind:src="posterUrl"
@@ -11,7 +11,7 @@
 			<video
 				ref="videoPlayerRef"
 				class="relative z-10 size-full object-contain bg-transparent"
-				v-bind:class="state.hasVisualFrame && (!state.sourceSwitching || !posterUrl) ? 'opacity-100' : 'opacity-0'"
+				v-bind:class="state.hasVisualFrame ? 'opacity-100' : 'opacity-0'"
 				webkit-playsinline
 				playsinline
 				v-bind:src="nativeVideoUrl || null"
@@ -36,7 +36,7 @@
 			<img v-bind:src="posterUrl" alt="" class="relative z-10 size-full object-contain bg-transparent">
 		</template>
 		<template v-else>
-			<div class="relative z-10 size-full bg-gradient-to-b from-slate-900 via-slate-950 to-black" aria-hidden="true"></div>
+			<div class="relative z-10 size-full bg-gradient-to-b from-slate-900 via-slate-950 to-slate-900" aria-hidden="true"></div>
 		</template>
 
 		<img
@@ -287,7 +287,7 @@
 				return Boolean(posterUrl.value)
 						&& canRenderVideo.value
 						&& ! props.blocked
-						&& (! state.hasVisualFrame || state.sourceSwitching);
+						&& ! state.hasVisualFrame;
 				});
 
 			const displayProgress = computed(() => {

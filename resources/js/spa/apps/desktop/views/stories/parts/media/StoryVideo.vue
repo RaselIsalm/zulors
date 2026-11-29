@@ -1,6 +1,6 @@
 <template>
     <div class="story-media-stage">
-        <StoryMediaLoader v-show="isLoading || sourceSwitching || hasError" class="absolute inset-0 z-20" v-bind:lqipBase64="previewUrl" v-bind:showSpinner="isLoading && !hasError"></StoryMediaLoader>
+        <StoryMediaLoader v-show="((isLoading || sourceSwitching) && !hasVisualFrame) || hasError" class="absolute inset-0 z-20" v-bind:lqipBase64="previewUrl" v-bind:showSpinner="isLoading && !hasError"></StoryMediaLoader>
         <div v-if="hasError" class="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-black/45 px-6 text-center text-white">
             <p class="text-sm">{{ errorMessage }}</p>
             <button type="button" class="rounded-full bg-white px-4 py-2 text-xs font-semibold text-black" v-on:click="retryMedia">Retry</button>
@@ -18,7 +18,7 @@
             ref="storyVideo"
             v-bind:src="hlsUrl ? null : mediaSourceUrl"
             v-bind:poster="previewUrl"
-            v-bind:class="[foregroundFitClass, isLoading || sourceSwitching || hasError ? 'opacity-0' : 'opacity-100']"
+            v-bind:class="[foregroundFitClass, ((isLoading || sourceSwitching) && !hasVisualFrame) || hasError ? 'opacity-0' : 'opacity-100']"
             v-on:loadedmetadata="handleLoadedMetadata"
             v-on:loadeddata="onLoaded"
             v-on:error="onMediaError"
@@ -52,6 +52,7 @@
             const storyVideo = ref(null);
             const isLoading = ref(true);
             const sourceSwitching = ref(false);
+            const hasVisualFrame = ref(false);
             const hasError = ref(false);
             const reloadToken = ref(0);
             const frameData = ref(props.frameData);
@@ -195,6 +196,7 @@
             const revealForegroundFrame = () => {
                 cancelVisualFrameReveal();
                 cancelVisualFrameReveal = revealAfterDecodedFrame(storyVideo.value, () => {
+                    hasVisualFrame.value = true;
                     isLoading.value = false;
                     sourceSwitching.value = false;
                     hasError.value = false;
@@ -209,6 +211,7 @@
             return {
                 isLoading: isLoading,
                 sourceSwitching: sourceSwitching,
+                hasVisualFrame: hasVisualFrame,
                 frameData: frameData,
                 storyVideo: storyVideo,
                 mediaSourceUrl: mediaSourceUrl,
@@ -239,6 +242,7 @@
                 retryMedia: () => {
                     hasError.value = false;
                     isLoading.value = true;
+                    hasVisualFrame.value = false;
                     sourceSwitching.value = true;
                     storyPlayEmitted = false;
                     cancelVisualFrameReveal();

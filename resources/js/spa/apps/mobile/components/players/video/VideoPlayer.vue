@@ -4,7 +4,7 @@
 	class="relative flex w-full justify-center cursor-pointer group bg-slate-950 overflow-hidden">
 		<img v-if="sponsoredFeed && thumbnailUrl" v-bind:src="thumbnailUrl" alt="" aria-hidden="true" class="pointer-events-none absolute inset-0 size-full scale-110 object-cover blur-2xl opacity-70">
 		<img
-			v-if="thumbnailUrl && (!state.hasVisualFrame || state.sourceSwitching)"
+			v-if="thumbnailUrl && !state.hasVisualFrame"
 			v-bind:src="thumbnailUrl"
 			alt=""
 			aria-hidden="true"
@@ -12,7 +12,7 @@
 		>
 		<video
 			v-on:click="handleVideoSurfaceClick"
-			v-bind:class="state.hasVisualFrame && (!state.sourceSwitching || !thumbnailUrl) ? 'relative z-0 opacity-100' : 'relative z-0 opacity-0'"
+			v-bind:class="state.hasVisualFrame ? 'relative z-0 opacity-100' : 'relative z-0 opacity-0'"
 			ref="videoPlayerRef"
 			webkit-playsinline
 			playsinline

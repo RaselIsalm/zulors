@@ -7,7 +7,8 @@ for(const platform of ['mobile', 'desktop']) {
     test(`${platform} Messenger circle video keeps its thumbnail until a decoded frame`, async () => {
         const component = parse((await readFile(new URL('../../resources/js/spa/kernel/vue/components/players/CircleVideoPlayer.vue', import.meta.url))).toString()).descriptor;
 
-        assert.match(component.template.content, /thumbnailUrl && \(! state\.hasVisualFrame \|\| state\.sourceSwitching\)/);
+        assert.match(component.template.content, /thumbnailUrl && ! state\.hasVisualFrame/);
+        assert.match(component.template.content, /state\.hasVisualFrame \? 'relative z-0 block w-full h-auto opacity-100'/);
         assert.match(component.script.content, /revealAfterDecodedFrame\(videoPlayerRef\.value/);
         assert.match(component.script.content, /loadeddata.*revealVideoFrame/s);
         assert.doesNotMatch(component.template.content, /! state\.isLoaded.*bg-black\/50/);
@@ -28,7 +29,8 @@ for(const platform of ['mobile', 'desktop']) {
         const waitingHandler = component.script.content.match(/const handleVideoWaiting = \(\) => \{([\s\S]*?)\n\s*\};/)?.[1] || '';
 
         assert.doesNotMatch(waitingHandler, /hasVisualFrame\s*=\s*false/);
-        assert.match(component.template.content, /v-if="thumbnailUrl && \(!state\.hasVisualFrame \|\| state\.sourceSwitching\)"/);
+        assert.match(component.template.content, /v-if="thumbnailUrl && !state\.hasVisualFrame"/);
+        assert.match(component.template.content, /state\.hasVisualFrame \? 'relative z-0 opacity-100'/);
     });
 
     test(`${platform} Story uses a poster backdrop and waits for a decoded frame`, async () => {
@@ -38,6 +40,8 @@ for(const platform of ['mobile', 'desktop']) {
         assert.match(component.template.content, /class="story-media-backdrop"/);
         assert.doesNotMatch(component.template.content, /<video[\s\S]*?story-media-backdrop/);
         assert.match(component.script.content, /revealAfterDecodedFrame\(storyVideo\.value/);
+        assert.match(component.script.content, /hasVisualFrame\.value = true/);
+        assert.match(component.template.content, /!hasVisualFrame/);
         assert.match(component.script.content, /zulors:app-pause/);
         assert.match(component.script.content, /zulors:app-resume/);
     });
