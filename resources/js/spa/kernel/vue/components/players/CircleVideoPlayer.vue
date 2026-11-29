@@ -10,7 +10,7 @@
             >
             <video
                 v-on:click="togglePlay"
-                v-bind:class="state.hasVisualFrame && ! state.sourceSwitching ? 'relative z-0 block w-full h-auto opacity-100' : 'relative z-0 block w-full h-auto opacity-0'"
+                v-bind:class="state.hasVisualFrame && (! state.sourceSwitching || ! thumbnailUrl) ? 'relative z-0 block w-full h-auto opacity-100' : 'relative z-0 block w-full h-auto opacity-0'"
                 v-bind:poster="thumbnailUrl"
                 preload="metadata"
                 playsinline

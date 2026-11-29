@@ -12,7 +12,7 @@
 		>
 		<video
 			v-on:click="handleVideoSurfaceClick"
-			v-bind:class="state.hasVisualFrame && !state.sourceSwitching ? 'relative z-0 opacity-100' : 'relative z-0 opacity-0'"
+			v-bind:class="state.hasVisualFrame && (!state.sourceSwitching || !thumbnailUrl) ? 'relative z-0 opacity-100' : 'relative z-0 opacity-0'"
 			ref="videoPlayerRef"
 			webkit-playsinline
 			playsinline

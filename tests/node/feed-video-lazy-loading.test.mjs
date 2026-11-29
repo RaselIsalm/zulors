@@ -25,7 +25,7 @@ for(const platform of Object.values(platforms)) {
         assert.match(player.template.content, /preload="metadata"/);
 		assert.match(player.template.content, /state\.showBufferIndicator/);
 		assert.match(player.template.content, /v-if="thumbnailUrl && \(!state\.hasVisualFrame \|\| state\.sourceSwitching\)"/);
-		assert.match(player.template.content, /state\.hasVisualFrame && !state\.sourceSwitching/);
+		assert.match(player.template.content, /state\.hasVisualFrame && \(!state\.sourceSwitching \|\| !thumbnailUrl\)/);
 		assert.doesNotMatch(player.template.content, /state\.playRequested && !state\.isPlaying/);
 		assert.match(player.template.content, /v-on:waiting="handleVideoWaiting"/);
         assert.doesNotMatch(player.template.content, /<video[^>]+(?:src|v-bind:src)=/);

@@ -11,7 +11,7 @@
 			<video
 				ref="videoPlayerRef"
 				class="relative z-10 size-full object-contain bg-transparent"
-				v-bind:class="state.hasVisualFrame && !state.sourceSwitching ? 'opacity-100' : 'opacity-0'"
+				v-bind:class="state.hasVisualFrame && (!state.sourceSwitching || !posterUrl) ? 'opacity-100' : 'opacity-0'"
 				webkit-playsinline
 				playsinline
 				v-bind:src="nativeVideoUrl || null"
