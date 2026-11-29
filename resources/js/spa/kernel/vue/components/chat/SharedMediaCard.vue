@@ -50,9 +50,13 @@
 
             return {
                 creator: creator,
-                isReel: computed(() => ['reel', 'ig_reel'].includes(metadata.value.media_kind || metadata.value.entity)),
-                isReady: computed(() => Boolean(metadata.value.media_kind || metadata.value.entity === 'shared_media')),
-                previewUrl: computed(() => metadata.value.preview_image_url || metadata.value.thumbnail_url || metadata.value.image_url || ''),
+                isReel: computed(() => ['reel', 'ig_reel'].includes(String(metadata.value.media_kind || metadata.value.entity || '').toLowerCase())),
+                isReady: computed(() => Boolean(
+                    metadata.value.entity === 'shared_media'
+                    || ['post', 'reel', 'ig_post', 'ig_reel'].includes(String(metadata.value.media_kind || metadata.value.entity || '').toLowerCase())
+                    || (metadata.value.platform === 'instagram' && Boolean(metadata.value.media_kind || metadata.value.entity))
+                )),
+                previewUrl: computed(() => metadata.value.preview_image_url || metadata.value.preview_image_base64 || metadata.value.thumbnail_url || metadata.value.image_url || ''),
                 videoUrl: computed(() => metadata.value.video_url || metadata.value.media_url || ''),
                 targetUrl: computed(() => props.snapshot?.url || metadata.value.target_url || '#'),
                 title: computed(() => metadata.value.title || props.snapshot?.title || ''),

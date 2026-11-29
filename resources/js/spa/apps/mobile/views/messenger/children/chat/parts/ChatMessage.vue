@@ -2,7 +2,7 @@
 	<div data-testid="chat-message" class="px-4" v-bind:class="[isCompacted ? 'py-0.5' : 'py-1.5']" v-longpress="openMainMenu" v-on:dblclick.stop="reply" v-bind:title="$t('chat.double_click_to_reply')">
 		<div class="flex-1 group">
 			<div class="flex gap-2.5 items-end" v-bind:class="{ 'flex-row-reverse': isSender }">
-				<div v-if="! isSender && ! isCompacted" class="shrink-0">
+				<div v-if="! isSender" class="shrink-0" v-bind:class="{ 'opacity-0 pointer-events-none': isCompacted }">
 					<Avatar2ExtraSmall v-bind:avatarSrc="messageUser.avatar_url"></Avatar2ExtraSmall>
 				</div>
 				<div class="overflow-hidden">
@@ -132,7 +132,7 @@
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
 	import { useMenu } from '@/kernel/vue/composables/menu/index.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
-    import { formatMessageDateTime, formatMessageTime, isMediaOnlyMessage } from '@/kernel/helpers/chat/message-presentation.js';
+    import { formatMessageDateTime, formatMessageTime, isMediaOnlyMessage, isSharedMediaSnapshot } from '@/kernel/helpers/chat/message-presentation.js';
 
 	import Avatar2ExtraSmall from '@M/components/general/avatars/Avatar2ExtraSmall.vue';
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
@@ -208,7 +208,7 @@
 				state: state,
 				isNotDeleted: isNotDeleted,
 				isMediaOnlyMessage: computed(() => isMediaOnlyMessage(messageData.value)),
-				messageTime: computed(() => formatMessageTime(messageData.value.date?.iso)),
+				messageTime: computed(() => formatMessageTime(messageData.value.date?.iso) || messageData.value.date?.time_ago || ''),
 				messageDateTime: computed(() => formatMessageDateTime(messageData.value.date?.iso)),
                 isLocationMessage: computed(() => {
                     return messageData.value.type === 'location';
@@ -280,9 +280,7 @@
 					return messageData.value.relations?.link_snapshot;
 				}),
 				isSharedMedia: computed(() => {
-					const metadata = messageData.value.relations?.link_snapshot?.metadata || {};
-
-					return Boolean(metadata.media_kind || metadata.entity === 'shared_media');
+					return isSharedMediaSnapshot(messageData.value.relations?.link_snapshot);
 				}),
 				contextActions: computed(() => [
 					{ key: 'more-reactions', iconName: 'heart-rounded', textLabel: __t('dd.add_reaction') },

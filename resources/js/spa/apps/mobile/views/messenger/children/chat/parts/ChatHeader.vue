@@ -47,7 +47,7 @@
 </template>
 
 <script>
-	import { defineComponent, computed } from 'vue';
+	import { defineComponent, computed, onMounted } from 'vue';
 	import { useRouter } from 'vue-router';
 	import { useCallStore } from '@M/store/calls/call.store.js';
 	import { useStoriesStore } from '@M/store/stories/stories.store.js';
@@ -75,8 +75,26 @@
 			const callStore = useCallStore();
 			const storiesStore = useStoriesStore();
 
+			onMounted(() => {
+				if(! storiesStore.storyRail?.length) {
+					storiesStore.fetchStoriesRail().catch(() => {});
+				}
+			});
+
+			const openInfo = () => {
+				if(props.chatData.is_group) {
+					router.push({ name: 'messenger_group', params: { chat_id: props.chatData.id } });
+				} else {
+					router.push({ name: 'messenger_chat_info', params: { chat_id: props.chatData.id } });
+				}
+			};
+
 			return {
 				participantStory: computed(() => {
+					if(props.chatData.is_group) {
+						return null;
+					}
+
 					const participantId = Number(props.chatData.chat_info?.id || 0);
 
 					return (storiesStore.storyRail || []).find((item) => {
@@ -128,13 +146,7 @@
 
 					openInfo();
 				},
-				openInfo: () => {
-					if(props.chatData.is_group) {
-						router.push({ name: 'messenger_group', params: { chat_id: props.chatData.id } });
-					} else {
-						router.push({ name: 'messenger_chat_info', params: { chat_id: props.chatData.id } });
-					}
-				},
+				openInfo: openInfo,
 			}
 		},
 		components: {
@@ -150,7 +162,8 @@
 		top: 0;
 		z-index: 50;
 		flex-shrink: 0;
-		background: rgba(255, 255, 255, 0.96);
+		background: var(--color-bg-pr, var(--bg-pr, #fff));
+		background: color-mix(in srgb, var(--color-bg-pr, #fff) 96%, transparent);
 		backdrop-filter: blur(8px);
 	}
 </style>

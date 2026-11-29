@@ -1,7 +1,7 @@
 <template>
 	<div class="chat-layout fixed inset-0 bg-bg-pr">
 		<div class="chat-header-wrapper shrink-0">
-			<ChatHeader v-if="hasChatData" v-on:close="$router.push({ name: 'messenger_inbox' })" v-bind:chatData="chatData" v-bind:typingUser="state.typing"></ChatHeader>
+			<ChatHeader v-if="hasChatData" v-on:close="$router.push({ name: 'messenger_inbox' })" v-on:open-story="openStory" v-bind:chatData="chatData" v-bind:typingUser="state.typing"></ChatHeader>
 			<div v-else class="chat-header mobile-safe-chat-header flex items-center leading-none gap-2.5">
 				<button type="button" class="size-10 flex items-center justify-center text-lab-pr" v-on:click="$router.push({ name: 'messenger_inbox' })">
 					<SvgIcon type="line" name="chevron-left" classes="size-icon-medium"></SvgIcon>
@@ -62,7 +62,7 @@
 		overflow: hidden;
 		position: fixed;
 		inset: 0;
-		background: var(--bg-pr, #f8f8f8);
+		background: var(--color-bg-pr, var(--bg-pr, #f8f8f8));
 		margin: 0;
 		padding: 0;
 	}
@@ -71,7 +71,7 @@
 	.chat-input-footer {
 		flex-shrink: 0;
 		box-sizing: border-box;
-		background: var(--bg-pr, #ffffff);
+		background: var(--color-bg-pr, var(--bg-pr, #ffffff));
 	}
 
 	.chat-header-wrapper {
@@ -200,6 +200,60 @@
 			const canRenderEditor = computed(() => {
 				return Boolean(chatStore.chatId);
 			});
+
+			const storyReturnKey = (chatId) => `zulors.messenger.story-return.${chatId}`;
+
+			const openStory = (storyData) => {
+				const chatId = route.params.chat_id || chatStore.chatId;
+
+				if(! chatId || ! storyData?.story_uuid) {
+					return;
+				}
+
+				try {
+					sessionStorage.setItem(storyReturnKey(chatId), JSON.stringify({
+						scrollTop: messagesHistoryContainer.value?.scrollTop || 0,
+						scrollHeight: messagesHistoryContainer.value?.scrollHeight || 0,
+						savedAt: Date.now(),
+					}));
+				} catch(error) {
+					// Story navigation must still work when session storage is unavailable.
+				}
+
+				router.push({
+					name: 'stories_index',
+					params: { story_uuid: storyData.story_uuid },
+					query: { return_to: 'messenger_chat', chat_id: chatId },
+				});
+			};
+
+			const restoreStoryReturn = (chatId) => {
+				let snapshot = null;
+
+				try {
+					snapshot = JSON.parse(sessionStorage.getItem(storyReturnKey(chatId)) || 'null');
+					sessionStorage.removeItem(storyReturnKey(chatId));
+				} catch(error) {
+					return false;
+				}
+
+				if(! snapshot || ! messagesHistoryContainer.value || (snapshot.savedAt && Date.now() - snapshot.savedAt > 10 * 60 * 1000)) {
+					return false;
+				}
+
+				nextTick(() => {
+					window.requestAnimationFrame(() => {
+						if(messagesHistoryContainer.value) {
+							messagesHistoryContainer.value.scrollTop = Math.min(
+								Math.max(0, snapshot.scrollTop),
+								Math.max(0, messagesHistoryContainer.value.scrollHeight - messagesHistoryContainer.value.clientHeight)
+							);
+						}
+					});
+				});
+
+				return true;
+			};
 
 			const showDateSeparator = (messageIndex) => {
 				if(messageIndex === 0) {
@@ -541,7 +595,9 @@
 
 				bindRealtimeChannel(chatData.value?.chat_id || chatId);
 				observeHistorySize();
-				scrollHistoryDownSettled();
+				if(! restoreStoryReturn(chatId)) {
+					scrollHistoryDownSettled();
+				}
 			}
 
 			const refreshActiveChat = async () => {
@@ -647,6 +703,7 @@
 				hasChatData: hasChatData,
 				isEditorBlocked: isEditorBlocked,
 				canRenderEditor: canRenderEditor,
+				openStory: openStory,
 				showDateSeparator: showDateSeparator,
 				isCompacted: isCompacted,
 				messagesHistoryContainer: messagesHistoryContainer,

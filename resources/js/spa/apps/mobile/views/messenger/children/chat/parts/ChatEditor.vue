@@ -98,6 +98,10 @@
         background: var(--color-fill-qt, #f3f4f6);
     }
 
+    .chat-composer-pill:focus-within {
+        border-color: var(--color-brand-900, currentColor);
+    }
+
     .chat-composer-field {
         width: 100%;
         min-width: 0;

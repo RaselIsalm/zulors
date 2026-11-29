@@ -1,5 +1,5 @@
 <template>
-	<div class="h-16 flex justify-between items-center px-6">
+        <div class="h-16 flex justify-between items-center px-6 chat-header-surface">
         <div v-on:click="handleProfileClick" class="inline-flex items-center cursor-pointer leading-none">
 			<span class="relative shrink-0">
 				<AvatarSmall v-bind:avatarSrc="chatData.chat_info.avatar_url"></AvatarSmall>
@@ -45,7 +45,7 @@
 </template>
 
 <script>
-	import { defineComponent, computed, onMounted, onBeforeUnmount } from 'vue';
+    import { defineComponent, computed, onMounted, onBeforeUnmount } from 'vue';
 	import { useChatStore } from '@D/store/chats/chat.store.js';
 	import { useCallStore } from '@D/store/calls/call.store.js';
     import { useStoriesStore } from '@D/store/stories/stories.store.js';
@@ -79,6 +79,12 @@
             const storiesStore = useStoriesStore();
 
             onMounted(() => {
+                if(! storiesStore.storyRail?.length) {
+                    storiesStore.fetchStoriesRail().catch(() => {});
+                }
+            });
+
+            onMounted(() => {
                 colibriEventBus.emit('soundbar:reset');
             });
 
@@ -86,9 +92,27 @@
                 colibriEventBus.emit('soundbar:reset');
             });
 
+            const openInfo = () => {
+                if(chatData.value.type == 'group') {
+                    router.push({ name: 'messenger_group_show', params: {
+                        chat_id: chatData.value.chat_id,
+                        group_id: chatData.value.chat_info.id
+                    }});
+                } else {
+                    router.push({
+                        name: 'messenger_chat_info',
+                        params: { chat_id: chatData.value.chat_id }
+                    });
+                }
+            };
+
 			return {
 				chatData: chatData,
 				participantStory: computed(() => {
+					if(chatData.value.is_group || chatData.value.type === 'group') {
+						return null;
+					}
+
 					const participantId = Number(chatData.value.chat_info?.id || 0);
 
 					return (storiesStore.storyRail || []).find((item) => {
@@ -140,20 +164,7 @@
 
 					openInfo();
 				},
-				openInfo: () => {
-					if(chatData.value.type == 'group') {
-						router.push({ name: 'messenger_group_show', params: {
-								chat_id: chatData.value.chat_id,
-								group_id: chatData.value.chat_info.id
-							}
-						});
-					} else {
-						router.push({
-							name: 'messenger_chat_info',
-							params: { chat_id: chatData.value.chat_id }
-						});
-					}
-				},
+				openInfo: openInfo,
                 showSoundbar: computed(() => {
                     return audioStore.audioData !== null;
                 })
@@ -166,3 +177,9 @@
 		}
 	});
 </script>
+
+<style scoped>
+    .chat-header-surface {
+        background: var(--color-bg-pr, var(--bg-pr, #fff));
+    }
+</style>

@@ -66,20 +66,32 @@ export const messageDateGroup = (messageData) => {
     return messageData?.date?.generic || messageData?.date?.date || messageData?.date?.iso || '';
 };
 
+export const isSharedMediaSnapshot = (snapshot) => {
+    const metadata = snapshot?.metadata || {};
+    const mediaKind = String(metadata.media_kind || metadata.entity || '').toLowerCase();
+
+    return metadata.entity === 'shared_media'
+        || ['post', 'reel', 'ig_post', 'ig_reel'].includes(mediaKind)
+        || (metadata.platform === 'instagram' && Boolean(mediaKind));
+};
+
 export const hasMessageMediaSurface = (messageData) => {
     const media = messageData?.relations?.media;
+    const linkSnapshot = messageData?.relations?.link_snapshot;
 
-    return Boolean(media && !Array.isArray(media) && Object.keys(media).length);
+    return Boolean(
+        (media && !Array.isArray(media) && Object.keys(media).length)
+        || isSharedMediaSnapshot(linkSnapshot)
+    );
 };
 
 export const hasMessageTextSurface = (messageData) => {
     const linkSnapshot = messageData?.relations?.link_snapshot;
-    const isSharedMedia = Boolean(linkSnapshot?.metadata?.media_kind || linkSnapshot?.metadata?.entity === 'shared_media');
 
     return Boolean(
         messageData?.content
         || messageData?.has_parent
-        || (linkSnapshot && !isSharedMedia)
+        || (linkSnapshot && !isSharedMediaSnapshot(linkSnapshot))
         || messageData?.type === 'location'
         || messageData?.meta?.forwarded_from?.user
     );

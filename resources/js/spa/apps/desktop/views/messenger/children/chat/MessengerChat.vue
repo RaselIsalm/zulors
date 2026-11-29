@@ -3,7 +3,7 @@
         <div class="flex h-screen">
             <div class="flex flex-1 min-h-0 h-full flex-col overflow-hidden">
                 <div class="border-b border-bord-card shrink-0">
-                    <ChatHeader v-if="hasChatData" v-bind:typingUser="state.typing"></ChatHeader>
+                    <ChatHeader v-if="hasChatData" v-on:open-story="openStory" v-bind:typingUser="state.typing"></ChatHeader>
                     <div v-else class="h-16"></div>
                 </div>
                 <div
@@ -21,11 +21,10 @@
                             <div>
                                 <template v-if="chatMessages.length">
                                     <div v-for="(messageData, messageIndex) in chatMessages" v-bind:key="messageData.id" class="block">
-                                        <div v-if="showDateSeparator(messageIndex)" class="py-4">
-                                            <p class="text-par-n font-semibold text-lab-pr3 text-center">
-                                                {{ messageData.date.date }}
-                                            </p>
-                                        </div>
+                                        <ChatDateSeparator
+                                            v-if="showDateSeparator(messageIndex)"
+                                            v-bind:dateValue="messageData.date.iso"
+                                        ></ChatDateSeparator>
 
                                         <ChatMessage
                                             v-on:delete="handleMessageDelete"
@@ -95,6 +94,8 @@
     import ChatForm from '@D/views/messenger/children/chat/parts/ChatForm.vue';
     import ChatFormLock from '@D/views/messenger/children/chat/parts/ChatFormLock.vue';
     import ForwardMessageDialog from '@/kernel/vue/components/chat/ForwardMessageDialog.vue';
+    import ChatDateSeparator from '@/kernel/vue/components/chat/ChatDateSeparator.vue';
+    import { messageDateGroup } from '@/kernel/helpers/chat/message-presentation.js';
 
     import BRD from '@/kernel/websockets/brd/index.js';
 
@@ -139,6 +140,60 @@
             const chatMessages = computed(() => {
                 return chatStore.chatMessages;
             });
+
+            const storyReturnKey = (chatId) => `zulors.messenger.story-return.${chatId}`;
+
+            const openStory = (storyData) => {
+                const chatId = route.params.chat_id || chatStore.chatId;
+
+                if(! chatId || ! storyData?.story_uuid) {
+                    return;
+                }
+
+                try {
+                    sessionStorage.setItem(storyReturnKey(chatId), JSON.stringify({
+                        scrollTop: chatContainerBlock.value?.scrollTop || 0,
+                        scrollHeight: chatContainerBlock.value?.scrollHeight || 0,
+                        savedAt: Date.now(),
+                    }));
+                } catch(error) {
+                    // Story navigation should still work when session storage is unavailable.
+                }
+
+                router.push({
+                    name: 'stories_index',
+                    params: { story_uuid: storyData.story_uuid },
+                    query: { return_to: 'messenger_chat', chat_id: chatId },
+                });
+            };
+
+            const restoreStoryReturn = (chatId) => {
+                let snapshot = null;
+
+                try {
+                    snapshot = JSON.parse(sessionStorage.getItem(storyReturnKey(chatId)) || 'null');
+                    sessionStorage.removeItem(storyReturnKey(chatId));
+                } catch(error) {
+                    return false;
+                }
+
+                if(! snapshot || ! chatContainerBlock.value || (snapshot.savedAt && Date.now() - snapshot.savedAt > 10 * 60 * 1000)) {
+                    return false;
+                }
+
+                nextTick(() => {
+                    window.requestAnimationFrame(() => {
+                        if(chatContainerBlock.value) {
+                            chatContainerBlock.value.scrollTop = Math.min(
+                                Math.max(0, snapshot.scrollTop),
+                                Math.max(0, chatContainerBlock.value.scrollHeight - chatContainerBlock.value.clientHeight)
+                            );
+                        }
+                    });
+                });
+
+                return true;
+            };
 
             const remoteTyping = BRD.createIncomingTypingController((nextState) => {
                 state.typing = nextState;
@@ -464,7 +519,9 @@
 
                 state.isLoading = false;
                 bindRealtimeChannel(chatData.value?.chat_id || chatId);
-                scrollHistoryDown();
+                if(! restoreStoryReturn(chatId)) {
+                    scrollHistoryDown();
+                }
             };
 
             useInstantRevalidation(refreshActiveChat, {
@@ -524,6 +581,7 @@
 
             return {
                 state: state,
+                openStory: openStory,
                 chatData: chatData,
                 hasChatData: hasChatData,
                 chatMessages: chatMessages,
@@ -602,14 +660,14 @@
                     }
                 },
                 showDateSeparator: (messageIndex) => {
-                    if(messageIndex > 0 && chatMessages.value[messageIndex - 1].date.generic !== chatMessages.value[messageIndex].date.generic) {
+                    if(messageIndex === 0) {
                         return true;
                     }
 
-                    return false;
+                    return messageDateGroup(chatMessages.value[messageIndex - 1]) !== messageDateGroup(chatMessages.value[messageIndex]);
                 },
                 isCompacted: (messageIndex) => {
-                    if(messageIndex > 0 && chatMessages.value[messageIndex - 1].user_id === chatMessages.value[messageIndex].user_id) {
+                    if(messageIndex > 0 && ! showDateSeparator(messageIndex) && chatMessages.value[messageIndex - 1].user_id === chatMessages.value[messageIndex].user_id) {
                         return true;
                     }
 
@@ -621,6 +679,7 @@
             ChatHeader: ChatHeader,
             ChatOverview: ChatOverview,
             ChatMessage: ChatMessage,
+            ChatDateSeparator: ChatDateSeparator,
             ChatMessageTyping: ChatMessageTyping,
             ChatForm: ChatForm,
             ChatFormLock: ChatFormLock,

@@ -22,7 +22,7 @@
 
 <script>
     import { computed, defineComponent, onMounted, onUnmounted, ref } from 'vue';
-    import { useRouter } from 'vue-router';
+    import { useRoute, useRouter } from 'vue-router';
     import { register  } from 'swiper/element/bundle';
     import { useStoriesStore } from '@D/store/stories/stories.store.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -41,6 +41,7 @@
         setup: function(props) {
             const storiesStore = useStoriesStore();
             const router = useRouter();
+            const route = useRoute();
             const activeSlideIndex = ref(0);
             const stories = computed(() => {
                 return storiesStore.stories;
@@ -160,9 +161,16 @@
             });
 
             const closeStories = () => {
-                router.push({
-                    name: 'home_index'
-                });
+                if(route.query.return_to === 'messenger_chat' && route.query.chat_id) {
+                    router.replace({
+                        name: 'messenger_chat',
+                        params: { chat_id: route.query.chat_id },
+                    });
+
+                    return;
+                }
+
+                router.push({ name: 'home_index' });
             }
 
             return {

@@ -164,7 +164,7 @@
 	import { useChatStore } from '@D/store/chats/chat.store.js';
 	import { useAuthStore } from '@D/store/auth/auth.store.js';
 	import { colibriTranslator } from '@/kernel/services/translator/index.js';
-    import { formatMessageDateTime, formatMessageTime, isMediaOnlyMessage } from '@/kernel/helpers/chat/message-presentation.js';
+    import { formatMessageDateTime, formatMessageTime, isMediaOnlyMessage, isSharedMediaSnapshot } from '@/kernel/helpers/chat/message-presentation.js';
 
 	import AvatarSmall from '@D/components/general/avatars/AvatarSmall.vue';
 	import PrimaryIconButton from '@D/components/inter-ui/buttons/PrimaryIconButton.vue';
@@ -273,9 +273,7 @@
 					return messageData.value.relations?.link_snapshot;
 				}),
 				isSharedMedia: computed(() => {
-					const metadata = messageData.value.relations?.link_snapshot?.metadata || {};
-
-					return Boolean(metadata.media_kind || metadata.entity === 'shared_media');
+					return isSharedMediaSnapshot(messageData.value.relations?.link_snapshot);
 				}),
                 audioMediaItem: computed(() => {
                     return messageData.value.relations?.media || null;
@@ -302,7 +300,7 @@
                     return (mediaData && ! Array.isArray(mediaData) && Object.keys(mediaData).length > 0);
                 }),
 				isMediaOnlyMessage: computed(() => isMediaOnlyMessage(messageData.value)),
-				messageTime: computed(() => formatMessageTime(messageData.value.date?.iso)),
+				messageTime: computed(() => formatMessageTime(messageData.value.date?.iso) || messageData.value.date?.time_ago || ''),
 				messageDateTime: computed(() => formatMessageDateTime(messageData.value.date?.iso)),
 				isNotDeleted: isNotDeleted,
                 isLocationMessage: computed(() => {
