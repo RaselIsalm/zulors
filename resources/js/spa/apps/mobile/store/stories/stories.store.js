@@ -217,6 +217,8 @@ const useStoriesStore = defineStore('mobile_stories_store', {
                 if(error.response) {
                     throw new Error(error.response.data.message);
                 }
+
+                throw error;
             });
         },
         toggleStoryLike: async function(frameId) {
