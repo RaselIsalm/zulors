@@ -238,7 +238,9 @@ function createOptimisticMediaMessage({
 	const safeClientUid = clientUid || `media-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 	const mediaType = selection.type || 'image';
 	const messageType = mediaType === 'video' ? 'video_circle' : mediaType;
-	const blobUrl = selection.file instanceof Blob && typeof URL !== 'undefined' ? URL.createObjectURL(selection.file) : null;
+	const blobUrl = typeof Blob !== 'undefined' && selection.file instanceof Blob && typeof URL !== 'undefined'
+		? URL.createObjectURL(selection.file)
+		: (selection.preview_url || selection.source_url || null);
 	const duration = Math.max(1, Math.ceil(Number(selection.duration_seconds || selection.duration || 1)));
 	const media = {
 		id: `local-${safeClientUid}-media`,
@@ -249,7 +251,7 @@ function createOptimisticMediaMessage({
 		name: selection.name || 'Media',
 		extension: selection.name?.split('.').pop() || '',
 		size: Number(selection.size || selection.file?.size || 0),
-		metadata: { duration, duration_seconds: duration, file_name: selection.name || 'Media', upload_progress: 0 }
+		metadata: { duration: selection.metadata?.duration || duration, duration_seconds: duration, file_name: selection.name || 'Media', upload_progress: 0 }
 	};
 	const replySnapshot = buildReplySnapshot(parentMessage);
 	return {
@@ -273,7 +275,7 @@ function createOptimisticMediaMessage({
 			is_deleted: false,
 			is_translatable: false,
 			permissions: { can_edit: false, can_delete: false },
-			local_outgoing: { pending: true, client_uid: safeClientUid, media: true, created_at: new Date().toISOString() },
+			local_outgoing: { pending: true, client_uid: safeClientUid, media: true, stage: 'queued', progress: 0, created_at: new Date().toISOString() },
 		},
 	};
 }

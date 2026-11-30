@@ -24,7 +24,8 @@
                             <template v-if="hasMedia && isNotDeleted">
                                 <div class="w-full mb-1">
                                     <template v-if="messageData.type === 'image'">
-                                        <MessageImage v-bind:mediaData="{ mediaItem: messageData.relations.media, userName: messageUser.name, date: messageData.date.iso }"></MessageImage>
+                                        <MessageImage v-if="messageData.relations.media.source_url" v-bind:mediaData="{ mediaItem: messageData.relations.media, userName: messageUser.name, date: messageData.date.iso }"></MessageImage>
+                                        <div v-else class="flex h-32 w-48 items-center justify-center rounded-lg bg-fill-qt text-par-s text-lab-sc">Photo uploading</div>
                                     </template>
                             <PendingVideoMessage
                                 v-else-if="['video', 'video_circle'].includes(messageData.type) && !messageData.relations.media.source_url && !messageData.relations.media.preview_url"
@@ -63,6 +64,7 @@
                                     </template>
                                 </div>
                             </template>
+							<PendingMediaActions v-if="messageData.meta?.local_outgoing?.media && isPendingOutgoingMessage" :message-data="messageData" @remove="removePendingMedia" />
 
                             <template v-if="isLocationMessage && isNotDeleted">
                                 <div class="w-full mb-1">
@@ -132,7 +134,7 @@
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
 	import { useMenu } from '@/kernel/vue/composables/menu/index.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
-    import { formatMessageDateTime, formatMessageTime, isMediaOnlyMessage, isSharedMediaSnapshot } from '@/kernel/helpers/chat/message-presentation.js';
+    import { isMediaOnlyMessage, isSharedMediaSnapshot } from '@/kernel/helpers/chat/message-presentation.js';
 
 	import Avatar2ExtraSmall from '@M/components/general/avatars/Avatar2ExtraSmall.vue';
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
@@ -143,6 +145,7 @@
     import CircleVideoPlayer from '@/kernel/vue/components/players/CircleVideoPlayer.vue';
     import PendingAudioMessage from '@/kernel/vue/components/players/PendingAudioMessage.vue';
     import PendingVideoMessage from '@/kernel/vue/components/players/PendingVideoMessage.vue';
+    import PendingMediaActions from '@/kernel/vue/components/chat/PendingMediaActions.vue';
     import AudioPlayer from '@M/components/players/audio/AudioPlayer.vue';
     import VideoPlayer from '@M/components/players/video/VideoPlayer.vue';
     import SharedMediaCard from '@/kernel/vue/components/chat/SharedMediaCard.vue';
@@ -185,12 +188,13 @@
 			const messageUser = computed(() => messageData.value.relations.user);
 
 			const reply = () => {
+				if(messageData.value.meta?.local_outgoing?.pending) return;
 				colibriEventBus.emit('messenger-message:reply', { messageData: messageData.value });
 			};
 			const copyContent = () => context.emit('copy', messageData.value);
 			const forwardMessage = () => context.emit('forward', messageData.value);
 			const deleteMessage = () => context.emit('delete', { messageId: messageData.value.id, isSender: isSender.value });
-			const openMainMenu = () => { if (isNotDeleted.value) { state.mainMenu.anchor = messageRoot.value?.getBoundingClientRect?.() || null; state.mainMenu.open(); } };
+			const openMainMenu = () => { if (isNotDeleted.value && !messageData.value.meta?.local_outgoing?.pending) { state.mainMenu.anchor = messageRoot.value?.getBoundingClientRect?.() || null; state.mainMenu.open(); } };
 			const openMoreReactions = () => { state.mainMenu.close(); state.reactionMenu.open(); };
 			const handleContextAction = (actionKey) => {
 				state.mainMenu.close();
@@ -223,15 +227,16 @@
 				isPendingOutgoingMessage: computed(() => {
 					return messageData.value.meta?.local_outgoing?.pending === true;
 				}),
+				removePendingMedia: uid => chatStore.removeOptimisticMediaByUid(uid),
                 pendingAudioProgress: computed(() => {
-                    return Number(messageData.value.meta?.local_audio?.upload_progress || 0);
+                    return Number(messageData.value.meta?.local_audio?.upload_progress || messageData.value.meta?.local_outgoing?.progress || 0);
                 }),
                 pendingAudioStatus: computed(() => {
-                    if(messageData.value.meta?.local_audio?.stage === 'uploading') {
-                        return `Uploading ${Math.max(0, Number(messageData.value.meta?.local_audio?.upload_progress || 0))}%`;
+                    const stage = messageData.value.meta?.local_audio?.stage || messageData.value.meta?.local_outgoing?.stage;
+                    if(stage === 'uploading') {
+                        return `Uploading ${Math.max(0, Number(messageData.value.meta?.local_audio?.upload_progress || messageData.value.meta?.local_outgoing?.progress || 0))}%`;
                     }
-
-                    return 'Processing audio';
+                    return ['failed', 'expired', 'cancelled', 'auth_required'].includes(stage) ? 'Audio upload needs attention' : 'Processing audio';
                 }),
                 hasMedia: computed(() => {
                     let mediaData = messageData.value.relations?.media;
@@ -301,6 +306,7 @@
             VideoPlayer: VideoPlayer,
             PendingAudioMessage: PendingAudioMessage,
             PendingVideoMessage: PendingVideoMessage,
+            PendingMediaActions: PendingMediaActions,
 			ChatMessageReply: ChatMessageReply,
 			LinkSnapshot: defineAsyncComponent(() => {
                 return import('@M/components/media/links/LinkSnapshot.vue');

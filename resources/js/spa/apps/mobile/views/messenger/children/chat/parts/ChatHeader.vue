@@ -51,6 +51,7 @@
 	import { useRouter } from 'vue-router';
 	import { useCallStore } from '@M/store/calls/call.store.js';
 	import { useStoriesStore } from '@M/store/stories/stories.store.js';
+	import { canOpenStory } from '@/kernel/helpers/story/can-open-story.js';
 
 	import AvatarExtraSmall from '@M/components/general/avatars/AvatarExtraSmall.vue';
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
@@ -98,7 +99,7 @@
 					const participantId = Number(props.chatData.chat_info?.id || 0);
 
 					return (storiesStore.storyRail || []).find((item) => {
-						return item.type === 'story' && Number(item.user?.id || 0) === participantId && item.can_open !== false;
+						return Number(item.user?.id || 0) === participantId && canOpenStory(item);
 					}) || null;
 				}),
 				isTyping: computed(() => {

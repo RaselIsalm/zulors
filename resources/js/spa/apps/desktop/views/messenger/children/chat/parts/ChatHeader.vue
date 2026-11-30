@@ -49,6 +49,7 @@
 	import { useChatStore } from '@D/store/chats/chat.store.js';
 	import { useCallStore } from '@D/store/calls/call.store.js';
     import { useStoriesStore } from '@D/store/stories/stories.store.js';
+	import { canOpenStory } from '@/kernel/helpers/story/can-open-story.js';
 	import { useRouter } from 'vue-router';
     import { useAudioStore } from '@D/store/audio/audio.store.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -116,7 +117,7 @@
 					const participantId = Number(chatData.value.chat_info?.id || 0);
 
 					return (storiesStore.storyRail || []).find((item) => {
-						return item.type === 'story' && Number(item.user?.id || 0) === participantId && item.can_open !== false;
+						return Number(item.user?.id || 0) === participantId && canOpenStory(item);
 					}) || null;
 				}),
 				isTyping: computed(() => {

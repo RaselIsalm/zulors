@@ -10,6 +10,8 @@
                     ref="chatContainerBlock"
                     class="flex-1 min-h-0 overflow-x-hidden overflow-y-auto"
                     v-on:scroll.passive="handleHistoryScroll"
+                    v-on:wheel.passive="cancelPendingBottom"
+                    v-on:touchstart.passive="cancelPendingBottom"
                     v-on:load.capture="handleMediaSettled"
                     v-on:loadedmetadata.capture="handleMediaSettled"
                     v-on:canplay.capture="handleMediaSettled">
@@ -20,7 +22,7 @@
                         <div class="mt-auto pb-4 pt-2">
                             <div>
                                 <template v-if="chatMessages.length">
-                                    <div v-for="(messageData, messageIndex) in chatMessages" v-bind:key="messageData.id" class="block">
+                                    <div v-for="(messageData, messageIndex) in chatMessages" v-bind:key="messageData.id" class="block" :data-chat-message-id="messageData.id">
                                         <ChatDateSeparator
                                             v-if="showDateSeparator(messageIndex)"
                                             v-bind:dateValue="messageData.date.iso"
@@ -40,6 +42,12 @@
                                         <p class="text-par-s text-lab-sc">
                                             {{ $t('labels.loading') }}...
                                         </p>
+                                    </div>
+                                </template>
+                                <template v-else-if="state.fetchError">
+                                    <div class="py-12 text-center" role="alert">
+                                        <p class="text-par-s text-lab-sc">{{ state.fetchError }}</p>
+                                        <button type="button" class="mt-3 underline text-par-s text-brand-900" @click="retryChat">Try again</button>
                                     </div>
                                 </template>
                                 <template v-else>
@@ -96,6 +104,7 @@
     import ForwardMessageDialog from '@/kernel/vue/components/chat/ForwardMessageDialog.vue';
     import ChatDateSeparator from '@/kernel/vue/components/chat/ChatDateSeparator.vue';
     import { messageDateGroup } from '@/kernel/helpers/chat/message-presentation.js';
+    import { canOpenStory } from '@/kernel/helpers/story/can-open-story.js';
 
     import BRD from '@/kernel/websockets/brd/index.js';
 
@@ -103,6 +112,7 @@
         setup: function() {
             const state = reactive({
                 isLoading: true,
+                fetchError: '',
                 typing: BRD.createEmptyTypingState(),
                 realtimeReady: false,
                 forwardSource: null,
@@ -121,6 +131,8 @@
             let activeRealtimeChannel = null;
             let isPreservingScroll = false;
             let pendingScrollFrame = 0;
+            let scrollGeneration = 0;
+            let resizeObserver = null;
 
             const userData = computed(() => {
                 return authStore.userData || {};
@@ -147,7 +159,7 @@
             const openStory = (storyData) => {
                 const chatId = route.params.chat_id || chatStore.chatId;
 
-                if(! chatId || ! storyData?.story_uuid) {
+                if(! chatId || ! canOpenStory(storyData)) {
                     return;
                 }
 
@@ -182,6 +194,9 @@
                     return false;
                 }
 
+                cancelPendingBottom();
+                shouldStickToBottom.value = false;
+
                 nextTick(() => {
                     window.requestAnimationFrame(() => {
                         if(chatContainerBlock.value) {
@@ -189,6 +204,7 @@
                                 Math.max(0, snapshot.scrollTop),
                                 Math.max(0, chatContainerBlock.value.scrollHeight - chatContainerBlock.value.clientHeight)
                             );
+                            syncBottomAffinity();
                         }
                     });
                 });
@@ -205,9 +221,14 @@
                     return null;
                 }
 
+                const container = chatContainerBlock.value;
+                const anchor = [...container.querySelectorAll('[data-chat-message-id]')].find(element => element.getBoundingClientRect().bottom > container.getBoundingClientRect().top);
+
                 return {
-                    scrollTop: chatContainerBlock.value.scrollTop,
-                    scrollHeight: chatContainerBlock.value.scrollHeight
+                    scrollTop: container.scrollTop,
+                    scrollHeight: container.scrollHeight,
+                    anchorId: anchor?.dataset.chatMessageId || null,
+                    anchorTop: anchor?.getBoundingClientRect().top || 0
                 };
             };
 
@@ -216,10 +237,15 @@
                     return false;
                 }
 
+                cancelPendingBottom();
                 return nextTick(() => {
-                    if(chatContainerBlock.value) {
-                        chatContainerBlock.value.scrollTop = snapshot.scrollTop + (chatContainerBlock.value.scrollHeight - snapshot.scrollHeight);
-                    }
+                    const container = chatContainerBlock.value;
+                    if(!container) return;
+                    const anchor = [...container.querySelectorAll('[data-chat-message-id]')].find(element => element.dataset.chatMessageId === snapshot.anchorId);
+                    container.scrollTop = anchor
+                        ? container.scrollTop + anchor.getBoundingClientRect().top - snapshot.anchorTop
+                        : snapshot.scrollTop + container.scrollHeight - snapshot.scrollHeight;
+                    syncBottomAffinity();
                 });
             };
 
@@ -235,18 +261,35 @@
                 shouldStickToBottom.value = isNearBottom();
             };
 
-            const scrollHistoryDown = function(behavior = 'auto') {
+            const cancelPendingBottom = (event = null) => {
+                scrollGeneration++;
                 if(pendingScrollFrame) window.cancelAnimationFrame(pendingScrollFrame);
-                pendingScrollFrame = window.requestAnimationFrame(() => {
+                pendingScrollFrame = 0;
+                if(event?.type === 'wheel' || event?.type === 'touchstart') shouldStickToBottom.value = false;
+            };
+
+            const scrollHistoryDown = (behavior = 'auto', force = false) => {
+                if(!force && (!shouldStickToBottom.value || isPreservingScroll)) return;
+                cancelPendingBottom();
+                const generation = scrollGeneration;
+                const chatId = chatStore.chatId;
                 nextTick(() => {
-                    if(chatContainerBlock.value) {
-                        chatContainerBlock.value.scrollTo({
-                            top: chatContainerBlock.value.scrollHeight,
-                            behavior: behavior
-                        });
-                    }
+                    if(generation !== scrollGeneration || chatId !== chatStore.chatId) return;
+                    pendingScrollFrame = window.requestAnimationFrame(() => {
+                        pendingScrollFrame = 0;
+                        if(generation !== scrollGeneration || chatId !== chatStore.chatId || (!force && !shouldStickToBottom.value)) return;
+                        chatContainerBlock.value?.scrollTo({ top: chatContainerBlock.value.scrollHeight, behavior });
+                    });
                 });
+            };
+
+            const observeHistorySize = () => {
+                resizeObserver?.disconnect();
+                if(!window.ResizeObserver || !chatContainerBlock.value) return;
+                resizeObserver = new ResizeObserver(() => {
+                    if(shouldStickToBottom.value && !isPreservingScroll) scrollHistoryDown();
                 });
+                resizeObserver.observe(chatContainerBlock.value.firstElementChild || chatContainerBlock.value);
             };
 
             const handleMediaSettled = () => {
@@ -278,9 +321,7 @@
                 const wasNearBottom = shouldStickToBottom.value;
                 syncBottomAffinity();
 
-                if(wasNearBottom && ! shouldStickToBottom.value) {
-                    window.cancelAnimationFrame?.(pendingScrollFrame);
-                }
+                if(wasNearBottom && ! shouldStickToBottom.value) cancelPendingBottom();
 
                 if(chatContainerBlock.value && chatContainerBlock.value.scrollTop <= 96) {
                     loadOlderMessages();
@@ -362,7 +403,7 @@
 
                     chatStore.upsertMessage(messageData);
 
-                    if(wasNearBottom || isSender) {
+                    if(wasNearBottom) {
                         scrollHistoryDown(isSender ? 'smooth' : 'auto');
                     }
 
@@ -402,7 +443,7 @@
 
                     chatStore.upsertMessage(event.data);
 
-                    if(wasNearBottom || userData.value.id == event.data.user_id) {
+                    if(wasNearBottom) {
                         scrollHistoryDown();
                     }
                 });
@@ -461,11 +502,9 @@
                 state.isLoading = false;
                 bindRealtimeChannel(chatData.value?.chat_id || chatId);
 
+                if(!wasNearBottom && !isPreservingScroll) await restoreScrollSnapshot(snapshot);
                 if(wasNearBottom) {
                     scrollHistoryDown();
-                }
-                else {
-                    restoreScrollSnapshot(snapshot);
                 }
             };
 
@@ -482,6 +521,7 @@
                 }
 
                 const loadToken = ++activeLoadToken;
+                state.fetchError = '';
                 const inboxChatData = chatStore.inboxStore.findChatById(chatId);
 
                 state.typing = BRD.createEmptyTypingState();
@@ -498,11 +538,10 @@
 
                 await nextTick();
 
-                if(chatMessages.value.length) {
-                    scrollHistoryDown();
-                }
+                observeHistorySize();
+                if(chatMessages.value.length) scrollHistoryDown('auto', true);
 
-                const [chatDataResult] = await Promise.allSettled([
+                const [chatDataResult, messagesResult] = await Promise.allSettled([
                     chatStore.fetchChatData(chatId, { preferCache: true }),
                     chatStore.fetchChatMessages({ preferCache: true })
                 ]);
@@ -512,15 +551,9 @@
                 }
 
                 if(chatDataResult.status === 'rejected' && ! hasChatData.value) {
-                    router.push({
-                        name: 'error_404',
-                        params: { pathMatch: route.path.substring(1).split('/') },
-                        query: route.query,
-                        hash: route.hash
-                    });
-
-                    return false;
+                    state.fetchError = chatDataResult.reason?.message || 'Unable to open this conversation.';
                 }
+                if(messagesResult.status === 'rejected' && !chatMessages.value.length) state.fetchError = messagesResult.reason?.message || 'Unable to load messages.';
 
                 if(chatMessages.value.length > 0) {
                     chatStore.markMessagesAsRead();
@@ -528,8 +561,9 @@
 
                 state.isLoading = false;
                 bindRealtimeChannel(chatData.value?.chat_id || chatId);
+                observeHistorySize();
                 if(! restoreStoryReturn(chatId)) {
-                    scrollHistoryDown();
+                    scrollHistoryDown('auto', true);
                 }
             };
 
@@ -555,6 +589,8 @@
                 outgoingTyping.stop(null, { silent: true });
                 remoteTyping.stop();
                 detachRealtimeListeners();
+                cancelPendingBottom();
+                resizeObserver?.disconnect();
             });
 
             watch(() => {
@@ -575,7 +611,7 @@
                 const latestMessage = chatMessages.value[messagesCount - 1];
                 const isSender = latestMessage && userData.value.id == latestMessage.user_id;
 
-                if(shouldStickToBottom.value || isSender) {
+                if(shouldStickToBottom.value) {
                     scrollHistoryDown(isSender ? 'smooth' : 'auto');
                 }
             });
@@ -590,6 +626,7 @@
 
             return {
                 state: state,
+                retryChat: () => loadChat(route.params.chat_id),
                 openStory: openStory,
                 chatData: chatData,
                 hasChatData: hasChatData,
@@ -597,6 +634,7 @@
                 isGroup: isGroup,
                 chatContainerBlock: chatContainerBlock,
                 handleHistoryScroll: handleHistoryScroll,
+                cancelPendingBottom: cancelPendingBottom,
                 handleMediaSettled: handleMediaSettled,
                 isTyping: computed(() => {
                     return state.typing.is_typing;

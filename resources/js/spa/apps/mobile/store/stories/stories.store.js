@@ -28,12 +28,12 @@ const frameVisibleInStory = function(frameItem) {
 };
 
 const visibleStories = function(stories) {
-    return stories.map((storyItem) => {
+	return (Array.isArray(stories) ? stories : []).filter(Boolean).map((storyItem) => {
         return {
             ...storyItem,
             relations: {
                 ...storyItem.relations,
-                frames: (storyItem.relations?.frames || []).filter(frameVisibleInStory)
+                frames: (Array.isArray(storyItem.relations?.frames) ? storyItem.relations.frames : []).filter(frameVisibleInStory)
             }
         };
     }).filter((storyItem) => {
@@ -182,13 +182,17 @@ const useStoriesStore = defineStore('mobile_stories_store', {
             });
         },
         fetchStory: async function(storyUUID) {
-            await colibriAPI().stories().getFrom(`stories/${storyUUID}`).then((response) => {
-                this.stories = visibleStories(response.data.data);
-            }).catch((error) => {
-                if(error.response) {
-                    throw new Error(error.response.data.message);
-                }
-            });
+            if(!this.stories.some(story => story.story_uuid === storyUUID)) this.stories = [];
+            try {
+                const response = await colibriAPI().stories().getFrom(`stories/${storyUUID}`);
+                const payload = response.data?.data;
+                this.stories = visibleStories(payload?.data || payload);
+                if(!this.stories.length) throw new Error('This story is no longer available.');
+                return this.stories;
+            } catch(error) {
+                this.stories = [];
+                throw new Error(error.response?.data?.message || error.message || 'Unable to open this story.');
+            }
         },
         fetchAndReturnStoryViews: async function(frameId) {
             return await colibriAPI().stories().getFrom(`views/${frameId}`).then((response) => {

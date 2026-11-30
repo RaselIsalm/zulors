@@ -1,6 +1,10 @@
 <template>
     <div class="story-viewport inset-0 bg-black z-50 fixed">
-        <swiper-container v-on:swiperslidechange="handleSlideChange" class="h-full w-full" init="false">
+        <div v-if="storyError" class="flex h-full flex-col items-center justify-center gap-4 px-6 text-center text-white" role="alert">
+            <p>{{ storyError }}</p>
+            <button type="button" class="underline" @click="closeStories">Close</button>
+        </div>
+        <swiper-container v-else ref="storiesSwiperElement" v-on:swiperslidechange="handleSlideChange" class="h-full w-full" init="false">
             <swiper-slide v-on:click="slideToStory(idx)" v-for="(storyItem, idx) in stories" class="w-full h-full" v-bind:key="storyItem.story_uuid">
                 <StoryPlayer v-if="activeSlideIndex == idx"
 					v-bind:storyItem="storyItem"
@@ -15,7 +19,7 @@
 </template>
 
 <script>
-    import { computed, defineComponent, onMounted, onUnmounted, ref } from 'vue';
+    import { computed, defineComponent, onMounted, onUnmounted, ref, nextTick } from 'vue';
     import { useRoute, useRouter } from 'vue-router';
     import { register  } from 'swiper/element/bundle';
     import { useStoriesStore } from '@M/store/stories/stories.store.js';
@@ -37,6 +41,8 @@
             const router = useRouter();
             const route = useRoute();
             const activeSlideIndex = ref(0);
+            const storyError = ref('');
+            const storiesSwiperElement = ref(null);
             const stories = computed(() => {
                 return storiesStore.stories;
             });
@@ -87,7 +93,7 @@
                     await storiesStore.fetchStory(currentStory.value.story_uuid);
                 } catch (error) {
                     stopProcessingPoll();
-                    closeStories();
+                    storyError.value = error.message || 'This story is no longer available.';
 
                     return;
                 }
@@ -98,7 +104,7 @@
 
                 if(! stories.value.length) {
                     stopProcessingPoll();
-                    closeStories();
+                    storyError.value = 'This story is no longer available.';
 
                     return;
                 }
@@ -120,9 +126,7 @@
                 try {
                     await storiesStore.fetchStory(props.story_uuid);
                 } catch (error) {
-                    alert(error.message);    
-
-					closeStories();
+                    storyError.value = error.message || 'This story is no longer available.';
 
                     return;
                 }
@@ -131,7 +135,12 @@
                     startProcessingPoll();
                 }
 
-                storiesSwiper = document.querySelector('swiper-container');
+                await nextTick();
+                storiesSwiper = storiesSwiperElement.value;
+                if(!storiesSwiper) {
+                    closeStories();
+                    return;
+                }
 
                 Object.assign(storiesSwiper, {
                     slidesPerView: 1,
@@ -172,6 +181,8 @@
 
             return {
                 stories: stories,
+                storyError: storyError,
+                storiesSwiperElement: storiesSwiperElement,
                 currentStory: currentStory,
                 activeSlideIndex: activeSlideIndex,
                 handleStoryView: (frameId) => {
@@ -184,7 +195,7 @@
                     }
                 },
                 slideToStory: (storyIndex) => {
-                    storiesSwiper.swiper.slideTo(storyIndex);
+                    storiesSwiper?.swiper?.slideTo(storyIndex);
                 },
                 storyPlayerKey: (storyItem) => {
                     const framesKey = storyItem.relations.frames.map((frameItem) => {
@@ -196,14 +207,14 @@
                 closeStories: closeStories,
                 handleStoryFinish: () => {
                     if(activeSlideIndex.value < (stories.value.length - 1)) {
-                        storiesSwiper.swiper.slideNext();
+                        storiesSwiper?.swiper?.slideNext();
                     }
                     else{
                         closeStories();
                     }
                 },
 				handleSlideChange: (event) => {
-                    activeSlideIndex.value = event.target.swiper.activeIndex;
+                    if(event.target?.swiper) activeSlideIndex.value = event.target.swiper.activeIndex;
                 }
             }
         },

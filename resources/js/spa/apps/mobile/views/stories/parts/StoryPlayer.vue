@@ -1,5 +1,6 @@
 <template>
     <div class="w-full h-full items-center overflow-hidden relative bg-black">
+        <div v-if="!storyData.relations?.frames?.length" class="flex h-full items-center justify-center px-6 text-center text-white">This story is no longer available.</div>
         <div class="absolute top-0 left-0 right-0 z-10 text-white px-4 pb-6 from-black/60 to-transparent bg-gradient-to-b" style="padding-top: calc(var(--mobile-safe-top, 0px) + 1rem);">
             <template v-if="playerState.isInitialized">
                 <StoryPlayback v-bind:storyData="storyData" v-bind:key="storyData.story_uuid"></StoryPlayback>
@@ -102,6 +103,7 @@
             provide('triggerReactionBurst', triggerReactionBurst);
 
             onMounted(() => {
+                if(!Array.isArray(storyData.value.relations?.frames) || !storyData.value.relations.frames.length) return;
                 // Assign playable state object for each 
                 // story item on init.
 

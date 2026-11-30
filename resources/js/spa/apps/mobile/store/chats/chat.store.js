@@ -11,12 +11,12 @@ import {
 import {
 	createOptimisticOutgoingMessage,
 	createOptimisticMediaMessage,
-	findPendingOutgoingMessageIndex,
 } from '@/kernel/helpers/chat/pending-outgoing-message.js';
 
 import { useInboxStore } from '@M/store/chats/inbox.store.js';
 import { useAuthStore } from '@M/store/auth/auth.store.js';
 import { createChatClientUid } from '@/kernel/helpers/chat/client-uid.js';
+import { findMatchingMessageIndex, isLocalMessage, mergeMessageLists, messageClientUid, revokeOptimisticMedia } from '@/kernel/helpers/chat/message-identity.js';
 
 const CHAT_CACHE_TTL = 1000 * 60 * 60;
 const CHAT_CACHE_NAMESPACE = 'colibri:mobile:messenger-chat:v2:';
@@ -53,39 +53,6 @@ function createMessagesPagination() {
 		nextBeforeId: null,
 		isLoadingOlder: false
 	};
-}
-
-function compareMessagesByTimeOrId(firstMessage = {}, secondMessage = {}) {
-	const firstId = Number(firstMessage.id);
-	const secondId = Number(secondMessage.id);
-
-	if(Number.isFinite(firstId) && Number.isFinite(secondId)) {
-		return firstId - secondId;
-	}
-
-	const firstTime = Date.parse(firstMessage.date?.iso || firstMessage.created_at || '');
-	const secondTime = Date.parse(secondMessage.date?.iso || secondMessage.created_at || '');
-
-	if(Number.isFinite(firstTime) && Number.isFinite(secondTime) && firstTime !== secondTime) {
-		return firstTime - secondTime;
-	}
-
-	return 0;
-}
-
-function mergeMessageLists(currentMessages = [], incomingMessages = []) {
-	const messageMap = new Map();
-
-	currentMessages.concat(incomingMessages).forEach((messageData) => {
-		const clientUid = messageData?.meta?.client_uid || messageData?.meta?.local_outgoing?.client_uid || null;
-		const messageKey = clientUid ? `client:${clientUid}` : (messageData?.id ? `id:${messageData.id}` : null);
-
-		if(messageKey) {
-			messageMap.set(messageKey, messageData);
-		}
-	});
-
-	return Array.from(messageMap.values()).sort(compareMessagesByTimeOrId);
 }
 
 function chatCacheKey(chatId) {
@@ -165,6 +132,7 @@ const useChatStore = defineStore('mobile_chats_chat', {
 			chatParticipants: [],
 			chatDataRequestToken: 0,
 			chatMessagesRequestToken: 0,
+			chatOlderMessagesRequestToken: 0,
 			chatParticipantsRequestToken: 0,
 			inboxStore: useInboxStore(),
             messageForm: {
@@ -182,14 +150,17 @@ const useChatStore = defineStore('mobile_chats_chat', {
 	actions: {
 		ensureViewerScope: function() {
 			if(this.cacheViewerId !== currentViewerId()) {
+				this.chatMessages.forEach(revokeOptimisticMedia);
 				this.$reset();
 			}
 		},
 		resetForViewer: function() {
+			this.chatMessages.forEach(revokeOptimisticMedia);
 			this.$reset();
 		},
 		resetChatState: function(chatId = null) {
 			this.ensureViewerScope();
+			this.chatMessages.forEach(revokeOptimisticMedia);
 			this.chatId = chatId;
 			this.chatData = {};
 			this.chatDataChatId = null;
@@ -208,6 +179,7 @@ const useChatStore = defineStore('mobile_chats_chat', {
 			}
 
 			if(this.chatMessagesChatId !== chatId) {
+				this.chatMessages.forEach(revokeOptimisticMedia);
 				this.chatMessages = [];
 				this.chatMessagesChatId = chatId;
 				this.chatMessagesLoaded = false;
@@ -228,6 +200,7 @@ const useChatStore = defineStore('mobile_chats_chat', {
 
 			this.chatDataRequestToken++;
 			this.chatMessagesRequestToken++;
+			this.chatOlderMessagesRequestToken++;
 			this.chatParticipantsRequestToken++;
 			this.chatId = chatId;
 			this.inboxStore.setActiveChatId(chatId);
@@ -292,9 +265,11 @@ const useChatStore = defineStore('mobile_chats_chat', {
 				this.chatDataChatId = chatId;
 			}
 
-			this.chatMessages = Array.isArray(payload.data?.messages)
-				? mergeMessageLists([], payload.data.messages)
-				: [];
+			if(!(this.chatMessagesLoaded && this.chatMessagesChatId === chatId && this.chatMessages.length)) {
+				this.chatMessages = Array.isArray(payload.data?.messages)
+					? mergeMessageLists([], payload.data.messages)
+					: [];
+			}
 			this.chatMessagesChatId = chatId;
 			this.chatMessagesLoaded = true;
 			this.chatMessagesFetchedAt = payload.timestamp || Date.now();
@@ -324,7 +299,7 @@ const useChatStore = defineStore('mobile_chats_chat', {
 
 			writeChatCache(chatData.chat_id, {
 				chatData: chatData,
-				messages: messages.slice(-50),
+				messages: messages.filter(message => !isLocalMessage(message)).slice(-50),
 				pagination: payload?.data?.pagination || createMessagesPagination()
 			});
 
@@ -350,7 +325,7 @@ const useChatStore = defineStore('mobile_chats_chat', {
 
 			writeChatCache(chatId, {
 				chatData: chatData,
-				messages: messages.slice(-50),
+				messages: messages.filter(message => !isLocalMessage(message)).slice(-50),
 				pagination: pagination
 			});
 		},
@@ -372,11 +347,7 @@ const useChatStore = defineStore('mobile_chats_chat', {
 
 				this.chatId = targetChatId;
 				this.persistChatMessagesCache(targetChatId);
-			}).catch((error) => {
-				if(error.response) {
-					throw new Error(error.response.data.message);
-				}
-			});
+			}).catch((error) => { throw new Error(error.response?.data?.message || error.message || 'Unable to load conversation.'); });
 
 			return this.chatData;
 		},
@@ -411,7 +382,7 @@ const useChatStore = defineStore('mobile_chats_chat', {
 			} = options;
 			const targetChatId = this.chatId;
 			const isLoadingOlder = Boolean(beforeId);
-			const requestToken = ++this.chatMessagesRequestToken;
+			const requestToken = isLoadingOlder ? ++this.chatOlderMessagesRequestToken : ++this.chatMessagesRequestToken;
 			let hasCache = false;
 
 			if(! targetChatId) {
@@ -430,17 +401,19 @@ const useChatStore = defineStore('mobile_chats_chat', {
 			if(isLoadingOlder) {
 				this.chatMessagesPagination.isLoadingOlder = true;
 			}
+			const cursorAtStart = this.chatMessagesPagination.nextBeforeId;
 
 			return await colibriAPI().messenger().params({
 				limit: limit,
 				...(beforeId ? { before_id: beforeId } : {})
 			}).getFrom(`chat/${targetChatId}/messages`).then((response) => {
-				if(requestToken !== this.chatMessagesRequestToken || this.chatId !== targetChatId) {
+				if(requestToken !== (isLoadingOlder ? this.chatOlderMessagesRequestToken : this.chatMessagesRequestToken) || this.chatId !== targetChatId) {
 					return this.chatMessages;
 				}
 
 				const responseMessages = response.data.data || [];
 				const responsePagination = response.data.meta?.pagination || {};
+				const updatePagination = isLoadingOlder || (!this.chatMessagesPagination.isLoadingOlder && this.chatMessagesPagination.nextBeforeId === cursorAtStart);
 
 				this.chatMessages = mergeMessageLists(isLoadingOlder ? responseMessages : this.chatMessages, isLoadingOlder ? this.chatMessages : responseMessages);
 				this.chatMessagesChatId = targetChatId;
@@ -448,15 +421,15 @@ const useChatStore = defineStore('mobile_chats_chat', {
 				this.chatMessagesFetchedAt = Date.now();
 				this.chatMessagesPagination = {
 					...this.chatMessagesPagination,
-					hasMore: Boolean(responsePagination.has_more),
-					nextBeforeId: responsePagination.next_before_id || this.chatMessages[0]?.id || null,
-					isLoadingOlder: false
+					hasMore: updatePagination ? Boolean(responsePagination.has_more) : this.chatMessagesPagination.hasMore,
+					nextBeforeId: updatePagination ? (responsePagination.next_before_id || this.chatMessages.find(message => !isLocalMessage(message))?.id || null) : this.chatMessagesPagination.nextBeforeId,
+					isLoadingOlder: !isLoadingOlder && this.chatMessagesPagination.isLoadingOlder
 				};
 				this.persistChatMessagesCache();
 
 				return this.chatMessages;
 			}).catch((error) => {
-				if(isLoadingOlder) {
+				if(isLoadingOlder && requestToken === this.chatOlderMessagesRequestToken) {
 					this.chatMessagesPagination.isLoadingOlder = false;
 				}
 
@@ -464,15 +437,13 @@ const useChatStore = defineStore('mobile_chats_chat', {
 					this.chatMessages = [];
 				}
 
-				if(error.response && ! hasCache) {
-					throw new Error(error.response.data.message);
-				}
+				if(!this.chatMessages.length) throw new Error(error.response?.data?.message || error.message || 'Unable to load messages.');
 
 				return this.chatMessages;
 			});
 		},
 		fetchOlderMessages: async function(options = {}) {
-			const beforeId = this.chatMessagesPagination.nextBeforeId || this.chatMessages[0]?.id || null;
+			const beforeId = this.chatMessagesPagination.nextBeforeId || this.chatMessages.find(message => !isLocalMessage(message))?.id || null;
 
 			if(! beforeId || this.chatMessagesPagination.isLoadingOlder || ! this.chatMessagesPagination.hasMore) {
 				return this.chatMessages;
@@ -552,7 +523,7 @@ const useChatStore = defineStore('mobile_chats_chat', {
 		},
 		appendOptimisticMediaMessage: function(mediaData = {}) {
 			const clientUid = mediaData.clientUid || createChatClientUid();
-			if(this.chatMessages.some(message => message?.meta?.client_uid === clientUid)) return false;
+			if(this.chatMessages.some(message => messageClientUid(message) === clientUid)) return false;
 			this.appendMessage(createOptimisticMediaMessage({
 				chatId: this.chatId,
 				userData: useAuthStore().userData || {},
@@ -560,6 +531,31 @@ const useChatStore = defineStore('mobile_chats_chat', {
 				clientUid,
 			}));
 			return true;
+		},
+		setOptimisticMediaState: function(clientUid, state = {}) {
+			const index = this.chatMessages.findIndex(message => isLocalMessage(message) && messageClientUid(message) === clientUid);
+			if(index === -1) return false;
+			const message = this.chatMessages[index];
+			this.chatMessages.splice(index, 1, {
+				...message,
+				meta: { ...message.meta, local_outgoing: { ...message.meta.local_outgoing, ...state } },
+			});
+			return true;
+		},
+		rekeyOptimisticMedia: function(previousUid, nextUid) {
+			const index = this.chatMessages.findIndex(message => isLocalMessage(message) && messageClientUid(message) === previousUid);
+			if(index === -1) return false;
+			const message = this.chatMessages[index];
+			this.chatMessages.splice(index, 1, { ...message, meta: {
+				...message.meta,
+				client_uid: nextUid,
+				local_outgoing: { ...message.meta.local_outgoing, client_uid: nextUid, stage: 'queued', progress: 0, error: null },
+			} });
+			return true;
+		},
+		removeOptimisticMediaByUid: function(clientUid) {
+			const message = this.chatMessages.find(item => isLocalMessage(item) && messageClientUid(item) === clientUid);
+			if(message) this.removeMessage(message.id);
 		},
 		forwardMessage: async function(sourceMessage, destinationChatId) {
 			if(! sourceMessage?.id || ! destinationChatId) {
@@ -804,6 +800,7 @@ const useChatStore = defineStore('mobile_chats_chat', {
             });
 
             if(messageIndex !== -1) {
+                revokeOptimisticMedia(this.chatMessages[messageIndex]);
                 this.chatMessages.splice(messageIndex, 1);
                 this.persistChatMessagesCache();
             }
@@ -825,6 +822,8 @@ const useChatStore = defineStore('mobile_chats_chat', {
                 ? this.chatMessages[existingIndex]
                 : (tempIndex !== -1 ? this.chatMessages[tempIndex] : null);
             const nextMessage = mergeIncomingAudioMessage(sourceMessage, messageData);
+
+            if(sourceMessage && !isLocalMessage(nextMessage)) revokeOptimisticMedia(sourceMessage);
 
             if(existingIndex !== -1) {
                 this.chatMessages.splice(existingIndex, 1, nextMessage);
@@ -868,7 +867,7 @@ const useChatStore = defineStore('mobile_chats_chat', {
 				return false;
 			}
 
-			let messageIndex = findPendingOutgoingMessageIndex(this.chatMessages, messageData);
+			let messageIndex = findMatchingMessageIndex(this.chatMessages, messageData);
 
 			if(messageIndex !== -1) {
 				this.replaceTemporaryMessage(this.chatMessages[messageIndex].id, messageData);
@@ -899,9 +898,10 @@ const useChatStore = defineStore('mobile_chats_chat', {
 				return false;
 			}
 
-			const pendingMessageIndex = findPendingOutgoingMessageIndex(this.chatMessages, messageData);
+			const pendingMessageIndex = findMatchingMessageIndex(this.chatMessages, messageData);
 
 			if(pendingMessageIndex !== -1) {
+				if(isLocalMessage(messageData) && !isLocalMessage(this.chatMessages[pendingMessageIndex])) return false;
 				this.replaceTemporaryMessage(this.chatMessages[pendingMessageIndex].id, messageData);
 
 				return false;

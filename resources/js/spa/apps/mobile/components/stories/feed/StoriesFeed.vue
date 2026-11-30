@@ -35,6 +35,10 @@
                         </div>
                         <span class="mt-1 block truncate text-center text-cap-s font-semibold text-lab-pr">{{ storyLabel(item) }}</span>
                     </RouterLink>
+                    <RouterLink v-else-if="item.user?.username" v-bind:to="{ name: 'profile_index', params: { id: item.user.username } }" class="block rounded-2xl px-1 py-1 text-center text-cap-s font-semibold text-lab-pr">
+                        <img class="mx-auto size-[72px] rounded-full object-cover" v-bind:src="item.user.avatar_url || $embedder('config.user.default_avatar')" v-bind:alt="item.user.name || ''">
+                        <span class="mt-1 block truncate">{{ item.user.name || item.user.username }}</span>
+                    </RouterLink>
                 </swiper-slide>
             </template>
 
@@ -57,6 +61,7 @@
     import { useAuthStore } from '@M/store/auth/auth.store.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
     import { nextStoryExpiry, storyHasActiveStory, storyIsExpired } from '@/kernel/helpers/story/rail.js';
+    import { canOpenStory } from '@/kernel/helpers/story/can-open-story.js';
     import StoryRailSuggestion from '@/kernel/vue/components/story/StoryRailSuggestion.vue';
 
     register();
@@ -171,7 +176,7 @@
                 hasActiveStory: (storyData) => storyHasActiveStory(storyData),
                 storyProgressText: (storyData) => isStoryFailed(storyData) ? '!' : `${storyProgress(storyData)}%`,
                 storyStageLabel: storyStageLabel,
-                storyCanOpen: (storyData) => storyData.can_open !== false && ! isStoryFailed(storyData) && ! storyIsExpired(storyData),
+                storyCanOpen: (storyData) => canOpenStory(storyData) && ! isStoryFailed(storyData),
                 storyBorderClasses: (storyData) => {
                     if(isStoryFailed(storyData)) return 'border-red-500';
                     if(isStoryProcessing(storyData)) return 'border-2 border-brand-900';

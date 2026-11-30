@@ -57,8 +57,7 @@ export const formatMessageDateSeparator = (value) => {
     return getDateFormatter({
         month: 'short',
         day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
+        year: 'numeric',
     }).format(date).toUpperCase();
 };
 

@@ -1,12 +1,16 @@
 <template>
     <div class="inset-0 bg-[#101214] z-50 fixed py-14 2xl:py-24 overflow-y-auto">
+        <div v-if="storyError" class="flex h-full flex-col items-center justify-center gap-4 px-6 text-center text-white" role="alert">
+            <p>{{ storyError }}</p>
+            <button type="button" class="underline" @click="closeStories">Close</button>
+        </div>
         <span v-if="currentStory" class="fixed top-4 left-4 2xl:top-8 2xl:left-8 text-par-m text-white opacity-80">
             {{ currentStory.relations.user.name }} <span class="opacity-50">({{ currentStory.relations.frames.length }})</span>
         </span>
         <button v-on:click="closeStories" class="fixed top-4 right-4 2xl:top-8 2xl:right-8 text-par-m text-white opacity-60 hover:opacity-100">
             {{ $t('labels.close') }}
         </button>
-        <swiper-container v-on:swiperslidechange="handleSlideChange" init="false">
+        <swiper-container v-if="!storyError" ref="storiesSwiperElement" v-on:swiperslidechange="handleSlideChange" init="false">
             <swiper-slide v-on:click="slideToStory(idx)" v-for="(storyItem, idx) in stories" class="w-[360px] h-[640px] 2xl:w-[400px] 2xl:h-[712px] shadow-xl" v-bind:key="storyItem.story_uuid">
                 <StoryPlayer 
                     v-if="activeSlideIndex == idx" 
@@ -21,7 +25,7 @@
 </template>
 
 <script>
-    import { computed, defineComponent, onMounted, onUnmounted, ref } from 'vue';
+    import { computed, defineComponent, onMounted, onUnmounted, ref, nextTick } from 'vue';
     import { useRoute, useRouter } from 'vue-router';
     import { register  } from 'swiper/element/bundle';
     import { useStoriesStore } from '@D/store/stories/stories.store.js';
@@ -43,6 +47,8 @@
             const router = useRouter();
             const route = useRoute();
             const activeSlideIndex = ref(0);
+            const storyError = ref('');
+            const storiesSwiperElement = ref(null);
             const stories = computed(() => {
                 return storiesStore.stories;
             });
@@ -93,7 +99,7 @@
                     await storiesStore.fetchStory(currentStory.value.story_uuid);
                 } catch (error) {
                     stopProcessingPoll();
-                    closeStories();
+                    storyError.value = error.message || 'This story is no longer available.';
 
                     return;
                 }
@@ -104,7 +110,7 @@
 
                 if(! stories.value.length) {
                     stopProcessingPoll();
-                    closeStories();
+                    storyError.value = 'This story is no longer available.';
 
                     return;
                 }
@@ -126,8 +132,7 @@
                 try {
                     await storiesStore.fetchStory(props.story_uuid);
                 } catch (error) {
-                    alert(error.message);
-                    closeStories();
+                    storyError.value = error.message || 'This story is no longer available.';
 
                     return;
                 }
@@ -136,7 +141,12 @@
                     startProcessingPoll();
                 }
 
-                storiesSwiper = document.querySelector('swiper-container');
+                await nextTick();
+                storiesSwiper = storiesSwiperElement.value;
+                if(!storiesSwiper) {
+                    closeStories();
+                    return;
+                }
 
                 Object.assign(storiesSwiper, {
                     slidesPerView: 'auto',
@@ -175,6 +185,8 @@
 
             return {
                 stories: stories,
+                storyError: storyError,
+                storiesSwiperElement: storiesSwiperElement,
                 currentStory: currentStory,
                 activeSlideIndex: activeSlideIndex,
                 handleStoryView: (frameId) => {
@@ -187,17 +199,19 @@
                     }
                 },
                 handleSlideChange: (event) => {
+                    if(!event.target?.swiper) return;
                     activeSlideIndex.value = event.target.swiper.activeIndex;
 
                     router.replace({
                         name: 'stories_index', 
                         params: {
                             story_uuid: currentStory.value.story_uuid
-                        }
+                        },
+                        query: route.query
                     });
                 },
                 slideToStory: (storyIndex) => {
-                    storiesSwiper.swiper.slideTo(storyIndex);
+                    storiesSwiper?.swiper?.slideTo(storyIndex);
                 },
                 storyPlayerKey: (storyItem) => {
                     const framesKey = storyItem.relations.frames.map((frameItem) => {
@@ -209,7 +223,7 @@
                 closeStories: closeStories,
                 handleStoryFinish: () => {
                     if(activeSlideIndex.value < (stories.value.length - 1)) {
-                        storiesSwiper.swiper.slideNext();
+                        storiesSwiper?.swiper?.slideNext();
                     }
                     else{
                         closeStories();
