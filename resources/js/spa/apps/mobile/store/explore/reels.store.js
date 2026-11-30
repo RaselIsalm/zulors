@@ -12,20 +12,28 @@ const reelsCacheLimit = 20;
 const reelsPerPage = 30;
 const warmRequests = new Map();
 
+const createAbortError = () => {
+	const error = new Error('Request aborted');
+	error.name = 'AbortError';
+	return error;
+};
+
 const isRetryableReelsError = (error) => {
 	const status = Number(error?.response?.status || 0);
 	return ! status || [408, 425, 429, 500, 502, 503, 504].includes(status);
 };
 
-const requestReelsWithRetry = async (request, attempts = 2) => {
+const requestReelsWithRetry = async (request, attempts = 2, signal = null) => {
 	let lastError;
 
 	for(let attempt = 0; attempt <= attempts; attempt++) {
 		try {
+			if(signal?.aborted) throw createAbortError();
 			return await request();
 		}
 		catch(error) {
 			lastError = error;
+			if(signal?.aborted || error?.name === 'AbortError') throw error;
 			if(! isRetryableReelsError(error) || attempt === attempts) throw error;
 			await new Promise((resolve) => window.setTimeout(resolve, 250 * (attempt + 1)));
 		}
@@ -103,6 +111,7 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 			entryPostHashId: '',
 			playbackHandoff: null,
 			warmPromise: null,
+			requestController: null,
 			filter: {
 				page: 1,
 				seed_hash_id: '',
@@ -234,6 +243,9 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 			return true;
 		},
 		refreshFirstPage: async function(options = {}) {
+			this.abortFeedRequest();
+			const requestController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+			this.requestController = requestController;
 			const requestId = ++this.refreshRequestId;
 			const sessionId = createFeedSessionId();
 			const refreshReason = options.refreshReason || 'refresh';
@@ -244,7 +256,7 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 			const filter = { ...this.requestFilter(), page: 1, session_id: sessionId, refresh_reason: refreshReason };
 			delete filter.cursor;
 
-			return await this.load(filter).then((response) => {
+			return await this.load(filter, { signal: requestController?.signal }).then((response) => {
 				if(requestId !== this.refreshRequestId) return response;
 				const posts = prioritizeIncomingPosts(response.data.data || [], this.filter.seed_hash_id)
 					.map((post) => ({ ...post, feed_session_id: sessionId }));
@@ -273,9 +285,14 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 				this.persistFirstPage();
 
 				return response;
+			}).finally(() => {
+				if(this.requestController === requestController) this.requestController = null;
 			});
 		},
 		loadNextPage: async function() {
+			this.abortFeedRequest();
+			const requestController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+			this.requestController = requestController;
 			const sessionId = this.pendingSessionId || this.feedSessionId;
 			try {
 				return await requestNextReelsPage(this.filter.page, (nextPage) => {
@@ -284,7 +301,7 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 							...this.requestFilter(nextPage),
 							page: nextPage
 						}
-					}).getFrom('feed')).then((response) => {
+					}).withSignal(requestController?.signal).getFrom('feed'), 2, requestController?.signal).then((response) => {
 						if(sessionId !== (this.pendingSessionId || this.feedSessionId)) throw new Error('Stale Reels page.');
 						return response;
 					});
@@ -295,14 +312,22 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 				});
 			}
 			catch(error) {
+				if(error?.name === 'AbortError') return null;
 				this.pageLoadError = true;
 				throw error;
 			}
+			finally {
+				if(this.requestController === requestController) this.requestController = null;
+			}
 		},
-		load: async function(filter = this.requestFilter()) {
+		load: async function(filter = this.requestFilter(), options = {}) {
 			return await requestReelsWithRetry(() => colibriAPI().userTimeline().params({
 				filter
-			}).getFrom('feed'));
+			}).withSignal(options.signal).getFrom('feed'), 2, options.signal);
+		},
+		abortFeedRequest: function() {
+			this.requestController?.abort?.();
+			this.requestController = null;
 		},
 		prefetchFirstPage: async function(seedHashId = '', options = {}) {
 			const normalizedSeedHashId = normalizeSeedHash(seedHashId);

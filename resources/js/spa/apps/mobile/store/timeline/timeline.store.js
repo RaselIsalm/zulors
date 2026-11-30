@@ -165,6 +165,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
             refreshReason: 'initial',
             isRefreshingFirstPage: false,
             refreshRequestId: 0,
+            requestController: null,
             pendingSnapshot: null,
             lastFirstPageLoadedAt: 0,
             lastVisibleRefreshAt: 0,
@@ -295,11 +296,14 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
             });
         },
         refreshFirstPage: async function(options = {}) {
+            this.abortFeedRequest();
             const requestId = ++this.refreshRequestId;
             const sessionId = createFeedSessionId();
             const refreshReason = options.refreshReason || 'refresh';
+            const requestController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            this.requestController = requestController;
 
-            return await this.fetchFirstPageWithRetry(options.attempts || 1, { requestId, sessionId, refreshReason });
+            return await this.fetchFirstPageWithRetry(options.attempts || 1, { requestId, sessionId, refreshReason, signal: requestController?.signal });
         },
         warmFirstPage: function() {
             if(this.posts.length) {
@@ -350,6 +354,10 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                 } catch (error) {
                     lastError = error;
 
+                    if(options.signal?.aborted || error?.name === 'AbortError') {
+                        throw error;
+                    }
+
                     if(attempt < requestAttempts) {
                         await wait(350 * attempt);
                     }
@@ -383,6 +391,8 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
             if(Object.keys(validatorHeaders).length) {
                 request.withHeaders(validatorHeaders);
             }
+
+            if(options.signal) request.withSignal(options.signal);
 
             return await request.getFrom('feed').then((response) => {
                 if(requestId !== this.refreshRequestId) {
@@ -441,6 +451,10 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
             }).finally(() => {
                 if(requestId === this.refreshRequestId) {
                     this.isRefreshingFirstPage = false;
+                }
+
+                if(options.signal && this.requestController?.signal === options.signal) {
+                    this.requestController = null;
                 }
             });
         },
@@ -514,12 +528,15 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
             return true;
         },
         loadNextPage: async function() {
+            this.abortFeedRequest();
+            const requestController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            this.requestController = requestController;
             const previousPage = this.filter.page;
             const sessionId = this.feedSessionId;
             this.filter.page = previousPage + 1;
 
             try {
-                const response = await this.load();
+                const response = await this.load({ signal: requestController?.signal });
                 if(sessionId === this.feedSessionId) {
                     this.applyFeedMeta(response?.data?.meta, false);
                 }
@@ -527,12 +544,18 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
             } catch (error) {
                 this.filter.page = previousPage;
                 throw error;
+            } finally {
+                if(this.requestController === requestController) this.requestController = null;
             }
         },
-        load: async function() {
+        load: async function(options = {}) {
             return await colibriAPI().userTimeline().params({
                 filter: this.requestFilter()
-            }).getFrom('feed');
+            }).withSignal(options.signal).getFrom('feed');
+        },
+        abortFeedRequest: function() {
+            this.requestController?.abort?.();
+            this.requestController = null;
         },
         appendPosts: function(posts) {
             const existingIds = new Set(this.posts.map((postData) => postData.id));

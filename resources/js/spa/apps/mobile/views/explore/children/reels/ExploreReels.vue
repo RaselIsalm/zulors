@@ -16,6 +16,14 @@
 			<div class="pointer-events-auto">
 				<ExploreTabs surface="dark"></ExploreTabs>
 			</div>
+			<button
+				v-if="hasPendingRefresh"
+				type="button"
+				class="pointer-events-auto absolute left-1/2 top-20 -translate-x-1/2 rounded-full bg-white/15 px-4 py-1.5 text-cap-l font-semibold text-white backdrop-blur"
+				v-on:click="applyPendingRefresh"
+			>
+				{{ $t('labels.new_posts') }}
+			</button>
 		</div>
 
 		<div v-if="showInitialLoader" class="size-full inline-flex-center">
@@ -119,6 +127,7 @@
 			let scrollFrame = null;
 			let pullStart = null;
 			let unsubscribeNetworkProfile = null;
+			let resumeRefreshTimer = null;
 
 			const posts = computed(() => {
 				return reelsStore.posts;
@@ -127,6 +136,8 @@
 			const feedSessionId = computed(() => {
 				return reelsStore.feedSessionId;
 			});
+
+			const hasPendingRefresh = computed(() => Boolean(reelsStore.pendingSessionId));
 
 			const showInitialLoader = computed(() => {
 				return state.isLoading && ! posts.value.length;
@@ -266,6 +277,7 @@
 
 				try {
 					const response = await reelsStore.loadNextPage();
+					if(! response) return;
 					const newPosts = Array.isArray(response?.data?.data) ? response.data.data : [];
 					state.noMoreContent = newPosts.length === 0;
 
@@ -305,6 +317,27 @@
 				finally {
 					state.isRefreshing = false;
 				}
+			};
+
+			const applyPendingRefresh = () => {
+				if(! hasPendingRefresh.value) return;
+
+				reelsStore.activatePendingSession(activeIndex.value + 3);
+			};
+
+			const refreshOnResume = () => {
+				if(document.visibilityState === 'hidden' || ! posts.value.length) return;
+
+				if(resumeRefreshTimer) window.clearTimeout(resumeRefreshTimer);
+				resumeRefreshTimer = window.setTimeout(() => {
+					resumeRefreshTimer = null;
+					const activePost = posts.value[activeIndex.value];
+					reelsStore.refreshFirstPage({
+						refreshReason: 'resume',
+						activeIndex: activeIndex.value,
+						activePostId: activePost?.hash_id || activePost?.id
+					}).catch(() => {});
+				}, 120);
 			};
 
 			const handlePullStart = (event) => {
@@ -385,10 +418,17 @@
 				});
 
 					await loadReels();
+					document.addEventListener('visibilitychange', refreshOnResume);
+					window.addEventListener('pageshow', refreshOnResume);
+					window.addEventListener('zulors:app-resume', refreshOnResume);
 				window.addEventListener('resize', handleResize);
 			});
 
 			onUnmounted(() => {
+				document.removeEventListener('visibilitychange', refreshOnResume);
+				window.removeEventListener('pageshow', refreshOnResume);
+				window.removeEventListener('zulors:app-resume', refreshOnResume);
+				if(resumeRefreshTimer) window.clearTimeout(resumeRefreshTimer);
 				unsubscribeNetworkProfile?.();
 				window.removeEventListener('resize', handleResize);
 
@@ -417,6 +457,8 @@
 				posts: posts,
 				showInitialLoader: showInitialLoader,
 				showRetryLoadMore: showRetryLoadMore,
+				hasPendingRefresh: hasPendingRefresh,
+				applyPendingRefresh: applyPendingRefresh,
 				retryFeed: retryFeed,
 				refreshReels: refreshReels,
 				handlePullStart: handlePullStart,

@@ -8,6 +8,7 @@ const colibriAPI = function () {
         getParams: {},
         response: {},
         onUploadProgress: null,
+        signal: null,
         headers: {},
         __makeRequest: function(endpointUrl, method) {
             if (typeof AxiosAuth[method] === 'function') {
@@ -16,6 +17,7 @@ const colibriAPI = function () {
                     method: method,
                     headers: this.headers,
                     onUploadProgress: this.onUploadProgress,
+                    signal: this.signal || undefined,
                     data: this.payloadData,
                     params: this.getParams
                 };
@@ -51,6 +53,11 @@ const colibriAPI = function () {
         },
         uploadProgress: function (callback) {
             this.onUploadProgress = callback;
+
+            return this;
+        },
+        withSignal: function(signal) {
+            this.signal = signal || null;
 
             return this;
         },
