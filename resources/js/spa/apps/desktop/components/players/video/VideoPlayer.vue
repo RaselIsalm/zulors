@@ -114,6 +114,7 @@
 	import { normalizeReelPlaybackState, retainReelPlaybackHandoff } from '@/kernel/services/media/reel-playback-handoff.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
+	import { ingestTimelineTelemetryEvents } from '@/kernel/services/events/index.js';
 	import { buildVideoPresentationMetadata, videoFrameAspectStyle } from '@/kernel/services/media/video-metadata.js';
 	import {
 		registerVideoPlaybackCandidate,
@@ -842,8 +843,7 @@
 
 				const eventName = (eventType === 'video_watch' && completionRate < 0.35) ? 'video_skip' : eventType;
 
-				colibriAPI().userTimeline().with({
-					events: [{
+				ingestTimelineTelemetryEvents([{
 						event_type: eventName,
 						post_id: props.postId,
 						media_id: props.mediaId,
@@ -853,8 +853,7 @@
 						completion_rate: completionRate,
 						loop_count: state.loopCount,
 						session_id: state.sessionId
-					}]
-				}).sendTo('telemetry/events').catch(() => {});
+					}]);
 
 				state.watchMsSinceFlush = 0;
 				state.loopCount = 0;

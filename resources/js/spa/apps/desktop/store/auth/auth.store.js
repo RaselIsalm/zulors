@@ -28,6 +28,8 @@ const useAuthStore = defineStore('auth_store', {
         setUser: function(userData) {
             const previousUserId = this.user?.id ?? null;
             this.user = userData;
+            window.__zulorsBoot = window.__zulorsBoot || {};
+            window.__zulorsBoot.authUserId = userData?.id ?? null;
             setPublicationAccount(userData?.id);
 
             if(typeof window !== 'undefined' && String(previousUserId ?? '') !== String(userData?.id ?? '')) {

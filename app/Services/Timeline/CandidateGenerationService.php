@@ -13,6 +13,7 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use App\Services\Features\FeatureRolloutService;
 
 class CandidateGenerationService
 {
@@ -21,7 +22,8 @@ class CandidateGenerationService
     public const MAX_CANDIDATE_LIMIT = 150;
 
     public function __construct(
-        private UserInterestService $userInterestService
+        private UserInterestService $userInterestService,
+        private ?FeatureRolloutService $featureRollouts = null
     ) {
     }
 
@@ -622,11 +624,11 @@ class CandidateGenerationService
 
     private function isHomeRankingV2Enabled(): bool
     {
-        return (bool) config('features.feed_ranking_v2.enabled', false);
+        return ($this->featureRollouts ?? app(FeatureRolloutService::class))->enabled('feed_ranking_v2');
     }
 
     private function isReelsRankingV2Enabled(): bool
     {
-        return (bool) config('features.reels_ranking_v2.enabled', false);
+        return ($this->featureRollouts ?? app(FeatureRolloutService::class))->enabled('reels_ranking_v2');
     }
 }

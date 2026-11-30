@@ -27,6 +27,10 @@ class Table
     public const TEST_CONTENT_PUBLICATIONS = 'test_content_publications';
     public const TEST_CONTENT_ENGAGEMENTS = 'test_content_engagements';
     public const FEED_EVENTS = 'feed_events';
+    public const EVENT_INGESTS = 'event_ingests';
+    public const PLATFORM_EVENTS = 'platform_events';
+    public const EVENT_DEAD_LETTERS = 'event_dead_letters';
+    public const FEATURE_ROLLOUTS = 'feature_rollouts';
     public const POST_VIDEO_METRICS = 'post_video_metrics';
     public const USER_INTEREST_SCORES = 'user_interest_scores';
     public const USER_SAFETY_SCORES = 'user_safety_scores';

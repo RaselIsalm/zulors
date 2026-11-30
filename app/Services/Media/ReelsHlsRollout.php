@@ -5,6 +5,7 @@ namespace App\Services\Media;
 use App\Models\Media;
 use App\Jobs\User\Timeline\GeneratePostVideoHls;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Throwable;
 
 final class ReelsHlsRollout
@@ -25,6 +26,21 @@ final class ReelsHlsRollout
             $queue = $highPriority
                 ? config('media.queues.video_high', config('media.queues.video'))
                 : config('media.queues.video');
+
+            if (! $highPriority && config('media.backpressure.enabled', true)) {
+                try {
+                    $queueDepth = Queue::connection((string) config('media.queue_connection'))
+                        ->size((string) $queue);
+
+                    if ($queueDepth >= (int) config('media.backpressure.video_normal_high_watermark', 100)) {
+                        $queue = (string) config('media.backpressure.deferred_video_queue', 'low');
+                    }
+                } catch (Throwable $exception) {
+                    Log::notice('Unable to inspect video queue depth; keeping normal media queue.', [
+                        'exception' => $exception::class,
+                    ]);
+                }
+            }
 
             $job->onQueue((string) $queue);
             $job->afterCommit();

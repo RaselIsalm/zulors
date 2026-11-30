@@ -93,6 +93,7 @@
 	import { computed, defineComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 	import Hls from 'hls.js';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
+	import { ingestTimelineTelemetryEvents } from '@/kernel/services/events/index.js';
 	import { buildAdaptiveVideoSource, getDirectPlaybackFallback, shouldUseHlsJs } from '@/kernel/services/media/adaptive-video/index.js';
 	import { takeReelPlaybackHandoff } from '@/kernel/services/media/reel-playback-handoff.js';
 	import {
@@ -724,8 +725,7 @@
 					});
 				}
 
-				colibriAPI().userTimeline().with({
-					events: [{
+				ingestTimelineTelemetryEvents([{
 						event_type: eventType,
 						post_id: props.postData.id,
 						media_id: props.mediaItem.id,
@@ -748,8 +748,7 @@
 						'95p_complete': completionRate >= 0.95,
 						mute_state: state.isMuted ? 'muted' : 'unmuted',
 						visible_window_index: props.position
-					}]
-				}).sendTo('telemetry/events').catch(() => {});
+					}]);
 
 				state.watchMsSinceFlush = 0;
 				state.loopCount = 0;

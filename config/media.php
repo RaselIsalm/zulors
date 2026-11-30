@@ -31,6 +31,11 @@ return [
         'image' => env('MEDIA_IMAGE_QUEUE', 'media-image'),
         'cleanup' => env('MEDIA_CLEANUP_QUEUE', 'media-cleanup'),
     ],
+    'backpressure' => [
+        'enabled' => (bool) env('MEDIA_QUEUE_BACKPRESSURE_ENABLED', true),
+        'video_normal_high_watermark' => max(1, (int) env('MEDIA_VIDEO_QUEUE_HIGH_WATERMARK', 100)),
+        'deferred_video_queue' => env('MEDIA_VIDEO_DEFERRED_QUEUE', 'low'),
+    ],
 
     'cache' => [
         'control' => env('MEDIA_CACHE_CONTROL', 'public, max-age=31536000, immutable'),

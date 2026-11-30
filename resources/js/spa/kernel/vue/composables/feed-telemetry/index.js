@@ -1,5 +1,5 @@
 import { computed, onMounted, onUnmounted, watch } from 'vue';
-import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
+import { ingestTimelineTelemetryEvents } from '@/kernel/services/events/index.js';
 
 const telemetryQueue = [];
 const maxBatchSize = 20;
@@ -46,17 +46,15 @@ function flushTelemetryQueue() {
     isFlushing = true;
     const events = telemetryQueue.splice(0, maxBatchSize);
 
-    colibriAPI().userTimeline().with({
-        events: events
-    }).sendTo('telemetry/events').catch(() => {
-        // Telemetry is best-effort and should never interrupt reading the feed.
-    }).finally(() => {
+    try {
+        ingestTimelineTelemetryEvents(events);
+    } finally {
         isFlushing = false;
 
         if(telemetryQueue.length) {
             scheduleFlush();
         }
-    });
+    }
 }
 
 export function useFeedPostTelemetry(options = {}) {

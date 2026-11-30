@@ -7,6 +7,7 @@ use App\Enums\Post\PostType;
 use App\Models\Post;
 use App\Models\User;
 use App\Services\Safety\SafetyService;
+use App\Services\Features\FeatureRolloutService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -24,7 +25,8 @@ class FeedRankingService
         private PostAffinityService $postAffinityService,
         private CreatorQualityService $creatorQualityService,
         private ReelQualityService $reelQualityService,
-        private SafetyService $safetyService
+        private SafetyService $safetyService,
+        private FeatureRolloutService $featureRollouts
     ) {
     }
 
@@ -854,12 +856,12 @@ class FeedRankingService
 
     private function isHomeRankingV2Enabled(): bool
     {
-        return (bool) config('features.feed_ranking_v2.enabled', false);
+        return $this->featureRollouts->enabled('feed_ranking_v2');
     }
 
     private function isReelsRankingV2Enabled(): bool
     {
-        return (bool) config('features.reels_ranking_v2.enabled', false);
+        return $this->featureRollouts->enabled('reels_ranking_v2');
     }
 
     private function feedbackStatsByPost(User $user, array $candidateIds): array

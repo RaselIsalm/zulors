@@ -42,6 +42,24 @@ Schedule::command('timeline:reel-quality-hourly')->hourlyAt(20);
 Schedule::command('media:cleanup-temp --hours=72')->dailyAt('03:00')->withoutOverlapping();
 Schedule::command('story-music:expire-original-audio --delete-files')->hourly()->withoutOverlapping();
 Schedule::command('horizon:snapshot')->everyFiveMinutes();
+Schedule::call(function () {
+    \App\Models\EventIngest::query()
+        ->where(function ($query): void {
+            $query->where(function ($pending): void {
+                $pending->where('status', 'pending')->where('updated_at', '<=', now()->subMinute());
+            })->orWhere(function ($processing): void {
+                $processing->where('status', 'processing')->where('updated_at', '<=', now()->subMinutes(10));
+            });
+        })
+        ->orderBy('id')
+        ->limit(100)
+        ->get()
+        ->each(function (\App\Models\EventIngest $ingest): void {
+            $ingest->forceFill(['status' => 'pending'])->save();
+            \App\Jobs\Events\ProcessEventIngest::dispatch($ingest->id);
+            $ingest->touch();
+        });
+})->name('event-ingest-recovery')->everyMinute()->withoutOverlapping();
 Schedule::command('media:reconcile-publications')->everyFiveMinutes()->withoutOverlapping();
 Schedule::command('media:reconcile-reel-hls'.(config('media.stories_hls.enabled') ? ' --include-stories' : ''))
     ->everyFiveMinutes()
@@ -88,6 +106,63 @@ Artisan::command('timeline:reel-quality-hourly', function () {
 
     $this->info("Warmed {$warmedCount} reel quality scores.");
 });
+
+Artisan::command('events:replay-dead-letter {id?}', function (?int $id = null) {
+    $query = \App\Models\EventDeadLetter::query()->whereNull('replayed_at')->orderBy('id');
+    if ($id) {
+        $query->whereKey($id);
+    }
+
+    $replayed = 0;
+    $query->limit($id ? 1 : 100)->get()->each(function (\App\Models\EventDeadLetter $deadLetter) use (&$replayed): void {
+        $ingest = $deadLetter->ingest;
+        if (! $ingest) {
+            return;
+        }
+
+        $ingest->forceFill([
+            'status' => 'pending',
+            'attempts' => 0,
+            'last_error' => null,
+            'next_attempt_at' => now(),
+        ])->save();
+        $deadLetter->forceFill(['replayed_at' => now()])->save();
+        \App\Jobs\Events\ProcessEventIngest::dispatch($ingest->id);
+        $replayed++;
+    });
+
+    $this->info("Replayed {$replayed} event(s).");
+})->purpose('Replay events from the dead-letter queue');
+
+Artisan::command('events:health', function () {
+    $latencies = \App\Models\EventIngest::query()
+        ->whereNotNull('processed_at')
+        ->where('processed_at', '>=', now()->subDay())
+        ->get(['created_at', 'processed_at'])
+        ->map(fn (\App\Models\EventIngest $event): int => (int) \Carbon\Carbon::parse($event->created_at)
+            ->diffInMilliseconds(\Carbon\Carbon::parse($event->processed_at)))
+        ->sort()
+        ->values();
+    $percentile = static function ($values, float $percent): int {
+        if ($values->isEmpty()) {
+            return 0;
+        }
+
+        $index = max(0, (int) ceil($values->count() * $percent) - 1);
+
+        return (int) $values->get($index, 0);
+    };
+
+    $this->table(['Metric', 'Value'], [
+        ['pending', \App\Models\EventIngest::query()->where('status', 'pending')->count()],
+        ['dead_letters_24h', \App\Models\EventDeadLetter::query()->where('created_at', '>=', now()->subDay())->count()],
+        ['accepted_1h', \App\Models\EventIngest::query()->where('created_at', '>=', now()->subHour())->count()],
+        ['processed_1h', \App\Models\EventIngest::query()->where('status', 'processed')->where('processed_at', '>=', now()->subHour())->count()],
+        ['processing_latency_p95_ms_24h', $percentile($latencies, 0.95)],
+        ['processing_latency_p99_ms_24h', $percentile($latencies, 0.99)],
+        ['oldest_pending_seconds', (int) (\App\Models\EventIngest::query()->where('status', 'pending')->min('created_at') ? now()->diffInSeconds(\Carbon\Carbon::parse(\App\Models\EventIngest::query()->where('status', 'pending')->min('created_at'))) : 0)],
+    ]);
+})->purpose('Show event ingestion and dead-letter queue health');
 
 Artisan::command('ads:reset-monthly-credits', function () {
     $resetDay = (int) config('wallet.ads_reward.reset_day', 1);

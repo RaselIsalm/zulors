@@ -1,4 +1,4 @@
-import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
+import { ingestTimelineTelemetryEvents } from '@/kernel/services/events/index.js';
 
 export function sendFeedFeedbackEvent({
 	eventType = '',
@@ -13,15 +13,15 @@ export function sendFeedFeedbackEvent({
 		return Promise.resolve();
 	}
 
-	return colibriAPI().userTimeline().with({
-		events: [{
-			event_type: eventType,
-			post_id: Number(postId),
-			session_id: sessionId || null,
-			feed_type: feedType,
-			source: source,
-			position: Number(position || 0),
-			refresh_reason: refreshReason
-		}]
-	}).sendTo('telemetry/events');
+    ingestTimelineTelemetryEvents([{
+        event_type: eventType,
+        post_id: Number(postId),
+        session_id: sessionId || null,
+        feed_type: feedType,
+        source: source,
+        position: Number(position || 0),
+        refresh_reason: refreshReason
+    }]);
+
+    return Promise.resolve();
 }

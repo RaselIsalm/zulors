@@ -39,6 +39,11 @@ export default {
 
         return this;
     },
+    eventIngestion: function() {
+        this.namespace = '';
+
+        return this;
+    },
     configs: function() {
         this.namespace = 'configs';
 

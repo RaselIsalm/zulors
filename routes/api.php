@@ -32,6 +32,10 @@ Route::post('/performance/events', [PerformanceTelemetryController::class, 'stor
     ->middleware('throttle:30,1')
     ->name('api.performance.events');
 
+Route::post('/events', [App\Http\Controllers\Api\Events\EventIngestionController::class, 'store'])
+    ->middleware(['auth:sanctum', 'throttle:180,1'])
+    ->name('api.events.store');
+
 Route::post('/sanctum/token', function (Request $request) {
     $request->validate([
         'email' => 'required|email',

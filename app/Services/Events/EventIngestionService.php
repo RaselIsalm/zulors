@@ -1,0 +1,351 @@
+<?php
+
+namespace App\Services\Events;
+
+use App\Jobs\Events\ProcessEventIngest;
+use App\Models\EventDeadLetter;
+use App\Models\EventIngest;
+use App\Models\PlatformEvent;
+use App\Models\Media;
+use App\Models\Post;
+use App\Models\User;
+use App\Services\Timeline\FeedTelemetryService;
+use App\Services\Timeline\VideoIntelligenceService;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use RuntimeException;
+
+class EventIngestionService
+{
+    public const EVENT_NAMES = [
+        'impression',
+        'view_start',
+        'view_3s',
+        'completion',
+        'like',
+        'comment',
+        'share',
+        'save',
+        'follow',
+        'hide',
+        'report',
+        'search',
+    ];
+
+    public function ingest(User|int|null $actor, array $events): array
+    {
+        $actorId = $actor instanceof User ? $actor->id : ($actor ? (int) $actor : null);
+        $accepted = [];
+        $duplicates = [];
+        $rejected = [];
+
+        foreach ($events as $index => $input) {
+            try {
+                $canonical = $this->canonicalize($input, $actorId);
+                $result = $this->store($canonical);
+
+                if ($result['status'] === 'duplicate') {
+                    $duplicates[] = $canonical['event_id'];
+                } else {
+                    $accepted[] = $canonical['event_id'];
+                }
+            } catch (RuntimeException $exception) {
+                $rejected[] = [
+                    'index' => $index,
+                    'event_id' => data_get($input, 'event_id'),
+                    'reason' => $exception->getMessage(),
+                ];
+            }
+        }
+
+        return compact('accepted', 'duplicates', 'rejected');
+    }
+
+    public function process(EventIngest $ingest): void
+    {
+        DB::transaction(function () use ($ingest): void {
+            $locked = EventIngest::query()->whereKey($ingest->id)->lockForUpdate()->first();
+
+            if (! $locked || $locked->status === 'processed') {
+                return;
+            }
+
+            if ($locked->status === 'dead') {
+                return;
+            }
+
+            $payload = (array) $locked->payload;
+            $playbackSessionId = data_get($payload, 'metadata.playback_session_id') ?: data_get($payload, 'session_id');
+            $hasPriorPlaybackEvent = filled($playbackSessionId) && PlatformEvent::query()
+                ->where('actor_id', $locked->actor_id)
+                ->where('object_type', data_get($payload, 'object_type'))
+                ->where('object_id', data_get($payload, 'object_id'))
+                ->where('playback_session_id', $playbackSessionId)
+                ->exists();
+
+            PlatformEvent::query()->firstOrCreate(
+                ['event_id' => $locked->event_id],
+                [
+                    'actor_id' => $locked->actor_id,
+                    'event_name' => $locked->event_name,
+                    'object_type' => data_get($payload, 'object_type'),
+                    'object_id' => data_get($payload, 'object_id'),
+                    'surface' => $locked->surface,
+                    'session_id' => data_get($payload, 'session_id'),
+                    'playback_session_id' => $playbackSessionId,
+                    'occurred_at' => $this->dateOrNow(data_get($payload, 'occurred_at')),
+                    'client_event_time' => $this->dateOrNull(data_get($payload, 'client_event_time')),
+                    'payload_version' => (int) data_get($payload, 'payload_version', 1),
+                    'model_version' => data_get($payload, 'model_version'),
+                    'experiment_id' => data_get($payload, 'experiment_id'),
+                    'consent_state' => data_get($payload, 'consent_state', 'unknown'),
+                    'metadata' => data_get($payload, 'metadata', []),
+                ]
+            );
+
+            $this->projectToTimeline($locked, $payload, $hasPriorPlaybackEvent);
+
+            $locked->forceFill([
+                'status' => 'processed',
+                'processed_at' => now(),
+                'last_error' => null,
+            ])->save();
+        }, 3);
+    }
+
+    public function markDead(EventIngest $ingest, \Throwable $exception): void
+    {
+        DB::transaction(function () use ($ingest, $exception): void {
+            $locked = EventIngest::query()->whereKey($ingest->id)->lockForUpdate()->first();
+
+            if (! $locked || $locked->status === 'processed') {
+                return;
+            }
+
+            $locked->forceFill([
+                'status' => 'dead',
+                'last_error' => mb_substr($exception->getMessage(), 0, 5000),
+            ])->save();
+
+            EventDeadLetter::query()->create([
+                'event_ingest_id' => $locked->id,
+                'reason_code' => 'processing_failed',
+                'reason' => mb_substr($exception->getMessage(), 0, 5000),
+                'attempts' => (int) $locked->attempts,
+                'payload' => $locked->payload,
+            ]);
+        });
+    }
+
+    private function store(array $canonical): array
+    {
+        return DB::transaction(function () use ($canonical): array {
+            $existing = EventIngest::query()
+                ->where('dedupe_key', $canonical['dedupe_key'])
+                ->first();
+
+            if ($existing) {
+                if (! hash_equals((string) $existing->payload_hash, (string) $canonical['payload_hash'])) {
+                    throw new RuntimeException('idempotency_conflict');
+                }
+
+                return ['status' => 'duplicate', 'ingest' => $existing];
+            }
+
+            $inserted = DB::table(\App\Database\Configs\Table::EVENT_INGESTS)->insertOrIgnore([
+                'event_id' => $canonical['event_id'],
+                'dedupe_key' => $canonical['dedupe_key'],
+                'actor_id' => $canonical['actor_id'],
+                'event_name' => $canonical['event_name'],
+                'surface' => $canonical['surface'],
+                'payload_version' => $canonical['payload_version'],
+                'payload_hash' => $canonical['payload_hash'],
+                'payload' => json_encode($canonical, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'status' => 'pending',
+                'attempts' => 0,
+                'next_attempt_at' => now(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            $ingest = EventIngest::query()->where('dedupe_key', $canonical['dedupe_key'])->first();
+
+            if (! $ingest) {
+                throw new RuntimeException('event_id_conflict');
+            }
+
+            if (! $inserted && ! hash_equals((string) $ingest->payload_hash, (string) $canonical['payload_hash'])) {
+                throw new RuntimeException('idempotency_conflict');
+            }
+
+            if (! $inserted) {
+                return ['status' => 'duplicate', 'ingest' => $ingest];
+            }
+
+            DB::afterCommit(fn () => $this->dispatchSafely($ingest->id));
+
+            return ['status' => 'accepted', 'ingest' => $ingest];
+        });
+    }
+
+    private function dispatchSafely(int $id): void
+    {
+        try {
+            ProcessEventIngest::dispatch($id);
+        } catch (\Throwable $exception) {
+            report($exception);
+        }
+    }
+
+    private function canonicalize(array $input, ?int $actorId): array
+    {
+        $eventName = trim((string) data_get($input, 'event_name', ''));
+        $objectType = trim((string) data_get($input, 'object_type', ''));
+        $objectId = trim((string) data_get($input, 'object_id', ''));
+        $idempotencyKey = trim((string) data_get($input, 'idempotency_key', ''));
+        $surface = trim((string) data_get($input, 'surface', ''));
+
+        if (! in_array($eventName, self::EVENT_NAMES, true)) {
+            throw new RuntimeException('invalid_event_name');
+        }
+
+        if ($idempotencyKey === '') {
+            throw new RuntimeException('missing_idempotency_key');
+        }
+
+        if ($objectType === '' || $objectId === '' || $surface === '') {
+            throw new RuntimeException('missing_event_identity');
+        }
+
+        $canonical = [
+            'event_id' => (string) (data_get($input, 'event_id') ?: Str::uuid()),
+            'idempotency_key' => mb_substr($idempotencyKey, 0, 128),
+            'actor_id' => $actorId,
+            'event_name' => $eventName,
+            'object_type' => mb_substr($objectType, 0, 32),
+            'object_id' => mb_substr($objectId, 0, 128),
+            'surface' => mb_substr($surface, 0, 32),
+            'session_id' => $this->nullableString(data_get($input, 'session_id'), 128),
+            'occurred_at' => data_get($input, 'occurred_at') ?: now()->toIso8601String(),
+            'client_event_time' => data_get($input, 'client_event_time'),
+            'payload_version' => max(1, min(255, (int) data_get($input, 'payload_version', 1))),
+            'model_version' => $this->nullableString(data_get($input, 'model_version'), 64),
+            'experiment_id' => $this->nullableString(data_get($input, 'experiment_id'), 64),
+            'consent_state' => $this->nullableString(data_get($input, 'consent_state', 'unknown'), 24) ?: 'unknown',
+            'metadata' => $this->safeMetadata(data_get($input, 'metadata', [])),
+        ];
+
+        if ($canonical['consent_state'] === 'denied') {
+            throw new RuntimeException('consent_denied');
+        }
+
+        $canonical['dedupe_key'] = hash('sha256', ($actorId ?: 'guest').'|'.$canonical['idempotency_key']);
+        $hashPayload = $canonical;
+        unset($hashPayload['event_id'], $hashPayload['occurred_at'], $hashPayload['client_event_time']);
+        $canonical['payload_hash'] = hash('sha256', json_encode($hashPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+
+        return $canonical;
+    }
+
+    private function safeMetadata(mixed $input): array
+    {
+        if (! is_array($input)) {
+            return [];
+        }
+
+        $allowed = [
+            'media_id', 'duration_seconds', 'watch_time_seconds', 'completion_rate',
+            'dwell_time_seconds', 'current_time_seconds', 'loop_count', 'position',
+            'viewport_ratio', 'visible_ms', 'first_frame_ms', 'stall_count',
+            'swipe_away_ms', '3s_view', '50p_complete', '95p_complete',
+            'follow_after_view', 'share_after_view', 'is_muted', 'mute_state',
+            'visible_window_index', 'feed_type', 'source', 'refresh_reason',
+            'playback_session_id', 'legacy_event_type',
+        ];
+
+        return collect($input)
+            ->only($allowed)
+            ->map(function (mixed $value) {
+                if (is_string($value)) {
+                    return mb_substr($value, 0, 128);
+                }
+
+                if (is_scalar($value) || $value === null) {
+                    return $value;
+                }
+
+                return null;
+            })
+            ->all();
+    }
+
+    private function projectToTimeline(EventIngest $ingest, array $payload, bool $hasPriorPlaybackEvent = false): void
+    {
+        if (($payload['object_type'] ?? null) !== 'post' || ! is_numeric($payload['object_id'] ?? null)) {
+            return;
+        }
+
+        $post = Post::query()->activeById((int) $payload['object_id'])->with('media')->first();
+
+        if (! $post) {
+            return;
+        }
+
+        $metadata = (array) data_get($payload, 'metadata', []);
+        $legacyPayload = array_merge($metadata, [
+            'session_id' => data_get($payload, 'session_id'),
+            'feed_type' => data_get($payload, 'surface'),
+            'source' => data_get($payload, 'surface'),
+            'event_type' => data_get($payload, 'event_name'),
+        ]);
+
+        $eventName = (string) data_get($payload, 'event_name');
+
+        if ($eventName === 'impression' || $eventName === 'hide') {
+            app(FeedTelemetryService::class)->record($ingest->actor_id, $post, array_merge($legacyPayload, [
+                'event_type' => $eventName === 'hide' ? FeedTelemetryService::EVENT_POST_HIDE : FeedTelemetryService::EVENT_POST_IMPRESSION,
+            ]));
+        }
+
+        if (in_array($eventName, ['view_start', 'view_3s', 'completion'], true)
+            && ! ($eventName !== 'completion' && $hasPriorPlaybackEvent)) {
+            $mediaId = data_get($metadata, 'media_id');
+            $media = $post->media->first(function (Media $item) use ($mediaId): bool {
+                return $item->type->isVideo() && (! $mediaId || $item->id === (int) $mediaId);
+            });
+
+            if ($media) {
+                $legacyEventType = (string) data_get($metadata, 'legacy_event_type', '');
+                $mappedType = match (true) {
+                    $eventName === 'completion' => VideoIntelligenceService::EVENT_COMPLETE,
+                    $legacyEventType === 'video_skip' => VideoIntelligenceService::EVENT_SKIP,
+                    $legacyEventType === 'video_loop' => VideoIntelligenceService::EVENT_LOOP,
+                    $legacyEventType === 'video_play' || ! $hasPriorPlaybackEvent => VideoIntelligenceService::EVENT_PLAY,
+                    default => VideoIntelligenceService::EVENT_WATCH,
+                };
+
+                app(VideoIntelligenceService::class)->record($ingest->actor_id, $post, $media, array_merge($legacyPayload, [
+                    'event_type' => $mappedType,
+                ]));
+            }
+        }
+    }
+
+    private function dateOrNow(mixed $value): Carbon
+    {
+        return $value ? Carbon::parse($value) : now();
+    }
+
+    private function dateOrNull(mixed $value): ?Carbon
+    {
+        return $value ? Carbon::parse($value) : null;
+    }
+
+    private function nullableString(mixed $value, int $length): ?string
+    {
+        $value = trim((string) $value);
+
+        return $value === '' ? null : mb_substr($value, 0, $length);
+    }
+}
