@@ -17,18 +17,17 @@
                 <div class="relative leading-none">
                     <div class="absolute left-3 top-3">
                         <div class="relative">
-                            <IconButton v-on:click.stop="state.isEmojisPickerOpen = true" v-bind:disabled="state.isSubmitting" iconName="face-smile" iconType="line"></IconButton>
-                            <template v-if="state.isEmojisPickerOpen">
-                                <div class="block absolute bottom-6 left-0 w-80 z-50">
-                                    <EmojisPicker
-                                        v-on:pick="insertMessageEmoji"
-                                    v-on:close="state.isEmojisPickerOpen = false"></EmojisPicker>
-                                </div>
-                            </template>
+                            <IconButton v-on:click.stop="toggleQuickEmoji" v-bind:disabled="state.isSubmitting" iconName="face-smile" iconType="line"></IconButton>
+                            <ChatQuickEmojiPicker
+                                :open="state.quickEmoji.open"
+                                placement="left"
+                                @select="sendQuickEmoji"
+                                @close="closeQuickEmoji"
+                            ></ChatQuickEmojiPicker>
                         </div>
                     </div>
 
-                    <textarea ref="messageInputField" class="resize-none pl-11 pr-36 pt-2.5 pb-2 leading-normal text-lab-pr font-normal text-par-l border border-bord-card w-full h-12 min-h-12 max-h-40 overflow-x-hidden overflow-y-auto rounded-3xl outline-hidden placeholder:text-par-l placeholder:text-lab-sc placeholder:font-normal"
+                    <textarea ref="messageInputField" class="resize-none pl-11 pr-48 pt-2.5 pb-2 leading-normal text-lab-pr font-normal text-par-l border border-bord-card w-full h-12 min-h-12 max-h-40 overflow-x-hidden overflow-y-auto rounded-3xl outline-hidden placeholder:text-par-l placeholder:text-lab-sc placeholder:font-normal"
                         v-on:input.trim="messageInputHandler"
                         v-on:keydown.enter="submitForm"
                         v-model.trim="inputMessageText"
@@ -39,22 +38,19 @@
                             <IconButton v-if="hasTyped" :disabled="state.isSubmitting" v-on:click="submitForm" iconName="send-03" iconType="solid"></IconButton>
                             <template v-else>
                                 <IconButton v-on:click.stop="openCamera" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line"></IconButton>
+                                <IconButton v-on:click.stop="triggerFileInput(messageImageFileInput)" v-bind:disabled="state.isSubmitting" iconName="image-01" iconType="line"></IconButton>
                                 <div class="relative">
-                                    <IconButton v-on:click.stop="state.attachments.open = ! state.attachments.open" iconName="paperclip" iconType="line"></IconButton>
-                                    <div v-if="state.attachments.open" v-outside-click="closeAttachments" class="absolute bottom-8 right-0 z-50 w-56 overflow-hidden rounded-2xl border border-bord-card bg-bg-pr py-1 shadow-xl">
-                                        <button type="button" v-on:click="triggerFileInput(messageImageFileInput)" class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-par-s font-medium text-lab-pr2 hover:bg-fill-qt">
-                                            <SvgIcon type="line" name="image-01" classes="size-icon-small"></SvgIcon>
-                                            <span class="truncate">Image</span>
-                                        </button>
-                                        <button type="button" v-on:click="triggerFileInput(messageVideoFileInput)" class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-par-s font-medium text-lab-pr2 hover:bg-fill-qt">
+                                    <IconButton v-on:click.stop="toggleAttachments" iconName="plus-circle" iconType="line"></IconButton>
+                                    <div v-if="state.attachments.open" v-outside-click="closeAttachments" class="popup-background-tr absolute bottom-8 right-0 z-50 w-56 overflow-hidden rounded-2xl border border-bord-pr py-1 shadow-2xl backdrop-blur-xl">
+                                        <button type="button" v-on:click="triggerFileInput(messageVideoFileInput)" class="flex w-full items-center gap-3 px-4 py-3 text-left text-par-s font-medium text-lab-pr2 hover:bg-fill-qt">
                                             <SvgIcon type="line" name="video-recorder" classes="size-icon-small"></SvgIcon>
                                             <span class="truncate">Video</span>
                                         </button>
-                                        <button type="button" v-on:click="triggerFileInput(messageDocumentFileInput)" class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-par-s font-medium text-lab-pr2 hover:bg-fill-qt">
+                                        <button type="button" v-on:click="triggerFileInput(messageDocumentFileInput)" class="flex w-full items-center gap-3 px-4 py-3 text-left text-par-s font-medium text-lab-pr2 hover:bg-fill-qt">
                                             <SvgIcon type="line" name="file-attachment-01" classes="size-icon-small"></SvgIcon>
                                             <span class="truncate">File</span>
                                         </button>
-                                        <button type="button" v-on:click="sendLocation" class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-par-s font-medium text-lab-pr2 hover:bg-fill-qt">
+                                        <button type="button" v-on:click="sendLocation" class="flex w-full items-center gap-3 px-4 py-3 text-left text-par-s font-medium text-lab-pr2 hover:bg-fill-qt">
                                             <SvgIcon type="line" name="marker-pin-01" classes="size-icon-small"></SvgIcon>
                                             <span class="truncate">Location</span>
                                         </button>
@@ -88,6 +84,7 @@
     import { useChatMediaPublication } from '@/kernel/vue/composables/media-publication/index.js';
     import PublicationSelection from '@/kernel/vue/components/media/publications/PublicationSelection.vue';
     import PublicationOutbox from '@/kernel/vue/components/media/publications/PublicationOutbox.vue';
+    import ChatQuickEmojiPicker from '@/kernel/vue/components/chat/ChatQuickEmojiPicker.vue';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { colibriSounds } from '@/kernel/services/sounds/index.js';
 	import { createChatClientUid } from '@/kernel/helpers/chat/client-uid.js';
@@ -108,10 +105,9 @@
             const messageVideoFileInput = ref(null);
             const messageDocumentFileInput = ref(null);
 			const inputMessageText = ref('');
-			const { autoResize, insertSymbolAtCaret, preserveInputFocus } = useInputHandlers();
+			const { autoResize, preserveInputFocus } = useInputHandlers();
 			const state = reactive({
 				isSubmitting: false,
-				isEmojisPickerOpen: false,
                 videoRecorder: {
                     open: false,
                 },
@@ -119,6 +115,9 @@
                     open: false,
                 },
                 camera: {
+                    open: false,
+                },
+                quickEmoji: {
                     open: false,
                 },
                 attachments: {
@@ -164,7 +163,39 @@
 
             const mediaPublication = useChatMediaPublication(chatStore, inputMessageText, repliedMessage, state);
 
+            const closeQuickEmoji = () => {
+                state.quickEmoji.open = false;
+            };
+
+            const toggleQuickEmoji = () => {
+                closeAttachments();
+                state.quickEmoji.open = !state.quickEmoji.open;
+            };
+
+            const toggleAttachments = () => {
+                closeQuickEmoji();
+                state.attachments.open = !state.attachments.open;
+            };
+
+            const sendQuickEmoji = async (emoji) => {
+                closeQuickEmoji();
+                if (state.isSubmitting || !emoji) return;
+
+                state.isSubmitting = true;
+                try {
+                    await sendMessage({
+                        content: emoji,
+                        client_uid: createChatClientUid(),
+                    });
+                } catch (error) {
+                    alert(error?.message || error);
+                } finally {
+                    state.isSubmitting = false;
+                }
+            };
+
             const openCamera = () => {
+                closeQuickEmoji();
                 closeAttachments();
                 state.camera.open = true;
             };
@@ -199,7 +230,6 @@
 					}
 					else{
 						event.preventDefault();
-						state.isEmojisPickerOpen = false;
 						const submittedText = inputMessageText.value;
 						if(! submittedText) {
 							return;
@@ -390,10 +420,6 @@
 				hasTyped: computed(() => {
 					return inputMessageText.value.length > 0 || mediaPublication.selections.value.length > 0;
 				}),
-				insertMessageEmoji: (emojiSymbol) => {
-                    inputMessageText.value = insertSymbolAtCaret(messageInputField.value, emojiSymbol);
-                    messageInputField.value.focus();
-                },
 				isReplaying: computed(() => {
 					return (repliedMessage.value !== null);
 				}),
@@ -410,16 +436,18 @@
 				closeCamera: closeCamera,
 				chooseFromGallery: chooseFromGallery,
 				confirmCameraCapture: confirmCameraCapture,
+                closeQuickEmoji: closeQuickEmoji,
+                toggleQuickEmoji: toggleQuickEmoji,
+                sendQuickEmoji: sendQuickEmoji,
+                toggleAttachments: toggleAttachments,
 			};
 		},
 		components: {
             PublicationSelection,
             PublicationOutbox,
             CameraCapture: defineAsyncComponent(() => import('@/kernel/vue/components/media/camera/CameraCapture.vue')),
+            ChatQuickEmojiPicker,
             IconButton: IconButton,
-			EmojisPicker: defineAsyncComponent(() => {
-                return import('@D/components/emojis/EmojisPicker.vue');
-            }),
 			MessageReplyPreview: MessageReplyPreview,
             VideoRecorder: VideoRecorder,
             VideoRecordPreview: VideoRecordPreview,

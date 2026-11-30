@@ -19,32 +19,6 @@
             <div class="chat-composer-pill">
                 <div class="relative shrink-0">
                     <PrimaryIconButton v-on:click.stop="openCamera" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line"></PrimaryIconButton>
-                    <div v-if="state.attachments.open" v-outside-click="closeAttachments" class="absolute bottom-full left-0 z-[1000] mb-2 w-56 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-bord-card bg-bg-pr py-1 shadow-xl">
-                        <button type="button" v-on:click="triggerFileInput(messageImageFileInput)" class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
-                                        <span class="size-icon-small shrink-0">
-                                            <SvgIcon type="line" name="image-01" classes="size-full"></SvgIcon>
-                                        </span>
-                                        <span class="truncate">Image</span>
-                        </button>
-                        <button type="button" v-on:click="triggerFileInput(messageVideoFileInput)" class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
-                                        <span class="size-icon-small shrink-0">
-                                            <SvgIcon type="line" name="video-recorder" classes="size-full"></SvgIcon>
-                                        </span>
-                                        <span class="truncate">Video</span>
-                        </button>
-                        <button type="button" v-on:click="triggerFileInput(messageDocumentFileInput)" class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
-                                        <span class="size-icon-small shrink-0">
-                                            <SvgIcon type="line" name="file-attachment-01" classes="size-full"></SvgIcon>
-                                        </span>
-                                        <span class="truncate">File</span>
-                        </button>
-                        <button type="button" v-on:click="sendLocation" class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
-                                        <span class="size-icon-small shrink-0">
-                                            <SvgIcon type="line" name="marker-pin-01" classes="size-full"></SvgIcon>
-                                        </span>
-                                        <span class="truncate">Location</span>
-                        </button>
-                    </div>
                 </div>
 
                 <div class="min-w-0 flex-1">
@@ -60,8 +34,32 @@
                         <template v-else>
                             <PrimaryIconButton iconName="microphone-01" iconType="line" v-bind:disabled="state.isSubmitting" v-on:click.stop="state.audioRecorder.open = true"></PrimaryIconButton>
                             <PrimaryIconButton iconName="image-01" iconType="line" v-bind:disabled="state.isSubmitting" v-on:click.stop="triggerFileInput(messageImageFileInput)"></PrimaryIconButton>
-                            <PrimaryIconButton iconName="face-smile" iconType="line" v-bind:disabled="state.isSubmitting" v-on:click.stop="state.attachments.open = ! state.attachments.open"></PrimaryIconButton>
-                            <PrimaryIconButton iconName="plus-circle" iconType="line" v-bind:disabled="state.isSubmitting" v-on:click.stop="state.attachments.open = ! state.attachments.open"></PrimaryIconButton>
+                            <div class="relative shrink-0">
+                                <PrimaryIconButton iconName="face-smile" iconType="line" v-bind:disabled="state.isSubmitting" v-on:click.stop="toggleQuickEmoji"></PrimaryIconButton>
+                                <ChatQuickEmojiPicker
+                                    :open="state.quickEmoji.open"
+                                    placement="right"
+                                    @select="sendQuickEmoji"
+                                    @close="closeQuickEmoji"
+                                ></ChatQuickEmojiPicker>
+                            </div>
+                            <div class="relative shrink-0">
+                                <PrimaryIconButton iconName="plus-circle" iconType="line" v-bind:disabled="state.isSubmitting" v-on:click.stop="toggleAttachments"></PrimaryIconButton>
+                                <div v-if="state.attachments.open" v-outside-click="closeAttachments" class="popup-background-tr absolute bottom-full right-0 z-[70] mb-2 w-56 overflow-hidden rounded-2xl border border-bord-pr py-1 shadow-2xl backdrop-blur-xl">
+                                    <button type="button" v-on:click="triggerFileInput(messageVideoFileInput)" class="flex w-full items-center gap-3 px-4 py-3 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
+                                        <span class="size-icon-small shrink-0"><SvgIcon type="line" name="video-recorder" classes="size-full"></SvgIcon></span>
+                                        <span class="truncate">Video</span>
+                                    </button>
+                                    <button type="button" v-on:click="triggerFileInput(messageDocumentFileInput)" class="flex w-full items-center gap-3 px-4 py-3 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
+                                        <span class="size-icon-small shrink-0"><SvgIcon type="line" name="file-attachment-01" classes="size-full"></SvgIcon></span>
+                                        <span class="truncate">File</span>
+                                    </button>
+                                    <button type="button" v-on:click="sendLocation" class="flex w-full items-center gap-3 px-4 py-3 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
+                                        <span class="size-icon-small shrink-0"><SvgIcon type="line" name="marker-pin-01" classes="size-full"></SvgIcon></span>
+                                        <span class="truncate">Location</span>
+                                    </button>
+                                </div>
+                            </div>
                         </template>
                     </div>
                 </div>
@@ -143,6 +141,7 @@
     import { useChatMediaPublication } from '@/kernel/vue/composables/media-publication/index.js';
     import PublicationSelection from '@/kernel/vue/components/media/publications/PublicationSelection.vue';
     import PublicationOutbox from '@/kernel/vue/components/media/publications/PublicationOutbox.vue';
+    import ChatQuickEmojiPicker from '@/kernel/vue/components/chat/ChatQuickEmojiPicker.vue';
 	import { useInputHandlers } from '@/kernel/vue/composables/input/index.js';
 	import { colibriSounds } from '@/kernel/services/sounds/index.js';
 	import { createChatClientUid } from '@/kernel/helpers/chat/client-uid.js';
@@ -179,6 +178,9 @@
                 camera: {
                     open: false,
                 },
+                quickEmoji: {
+                    open: false,
+                },
                 attachments: {
                     open: false,
                 },
@@ -209,7 +211,47 @@
 
             const mediaPublication = useChatMediaPublication(chatStore, messageContent, repliedMessage, state);
 
+            const closeQuickEmoji = () => {
+                state.quickEmoji.open = false;
+            };
+
+            const toggleQuickEmoji = () => {
+                closeAttachments();
+                state.quickEmoji.open = !state.quickEmoji.open;
+            };
+
+            const toggleAttachments = () => {
+                closeQuickEmoji();
+                state.attachments.open = !state.attachments.open;
+            };
+
+            const sendQuickEmoji = async (emoji) => {
+                closeQuickEmoji();
+                if (state.isSubmitting || !emoji) return;
+
+                const parentMessage = repliedMessage.value;
+                const payload = {
+                    content: emoji,
+                    client_uid: createChatClientUid(),
+                    parent_message: parentMessage || null,
+                };
+
+                if (parentMessage) payload.parent_id = parentMessage.id;
+
+                state.isSubmitting = true;
+                try {
+                    await chatStore.sendMessage(payload);
+                    repliedMessage.value = null;
+                    colibriSounds.chatMessageSent();
+                } catch (error) {
+                    alert(error?.message || error);
+                } finally {
+                    state.isSubmitting = false;
+                }
+            };
+
             const openCamera = () => {
+                closeQuickEmoji();
                 closeAttachments();
                 state.camera.open = true;
             };
@@ -459,6 +501,10 @@
                 closeCamera: closeCamera,
                 chooseFromGallery: chooseFromGallery,
                 confirmCameraCapture: confirmCameraCapture,
+                closeQuickEmoji: closeQuickEmoji,
+                toggleQuickEmoji: toggleQuickEmoji,
+                sendQuickEmoji: sendQuickEmoji,
+                toggleAttachments: toggleAttachments,
 				cancelReply: () => {
 					repliedMessage.value = null;
 				},
@@ -478,6 +524,7 @@
 		components: {
             PublicationSelection,
             PublicationOutbox,
+            ChatQuickEmojiPicker,
 			PrimaryIconButton: PrimaryIconButton,
 			ToastNotification: ToastNotification,
 			MessageReplyPreview: MessageReplyPreview,
