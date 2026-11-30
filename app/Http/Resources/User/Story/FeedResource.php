@@ -15,6 +15,7 @@
 
 namespace App\Http\Resources\User\Story;
 
+use Carbon\Carbon;
 use App\Enums\Media\MediaStatus;
 use App\Enums\Story\StoryStatus;
 use App\Support\Story\StoryFrameProgress;
@@ -45,7 +46,9 @@ class FeedResource extends JsonResource
             'status' => $processingFrame ? StoryStatus::PROCESSING->value : StoryStatus::ACTIVE->value,
             'can_open' => $hasActiveFrame || filled($processingFrame),
             'has_active_story' => $hasActiveFrame,
-            'expires_at' => $hasActiveFrame ? $activeExpiresAt?->toIso8601String() : null,
+            'expires_at' => $hasActiveFrame && $activeExpiresAt
+                ? Carbon::parse($activeExpiresAt->getTimestamp())->toIso8601String()
+                : null,
             'relations' => [
                 'user' => [
                     'name' => $this->user->name,

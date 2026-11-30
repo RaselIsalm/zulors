@@ -40,9 +40,10 @@ export function useMediaPublication(kind) {
         selections.value = selections.value.filter(value => value.client_uid !== item.client_uid);
     };
     const enqueue = descriptor => publicationManager.enqueue({ ...descriptor, kind, client_uid: clientUid }, selections.value);
+    const getClientUid = () => clientUid;
     const newClientUid = () => { clientUid = crypto.randomUUID(); return clientUid; };
     onBeforeUnmount(() => { mounted = false; clear(); });
-    return { selections, selecting, select, pick, remove, clear, enqueue, newClientUid };
+    return { selections, selecting, select, pick, remove, clear, enqueue, newClientUid, getClientUid };
 }
 
 export function useChatMediaPublication(chatStore, content, reply, state) {
@@ -54,7 +55,18 @@ export function useChatMediaPublication(chatStore, content, reply, state) {
         const chatId = chatStore.chatId;
         state.isSubmitting = true;
         try {
-            await composer.enqueue({ chat_id: chatId, content: content.value, ...(reply.value ? { parent_id: reply.value.id } : {}) });
+            const publicationClientUid = composer.getClientUid();
+            const selection = composer.selections.value[0];
+            const row = await composer.enqueue({ chat_id: chatId, content: content.value, ...(reply.value ? { parent_id: reply.value.id } : {}) });
+            if (row && selection && chatStore.chatId === chatId && !chatStore.chatMessages.some(message => message?.meta?.client_uid === publicationClientUid)) {
+                chatStore.appendOptimisticMediaMessage({
+                    selection,
+                    content: content.value,
+                    parentMessage: reply.value,
+                    parentId: reply.value?.id || null,
+                    clientUid: publicationClientUid,
+                });
+            }
             composer.clear();
             if (chatStore.chatId === chatId) { content.value = ''; reply.value = null; }
         } catch (error) { globalThis.toastError?.(error.message); }

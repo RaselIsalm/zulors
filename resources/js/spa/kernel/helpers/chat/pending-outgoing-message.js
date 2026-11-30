@@ -226,9 +226,62 @@ function createOptimisticOutgoingMessage({
 	};
 }
 
+function createOptimisticMediaMessage({
+	chatId,
+	userData = {},
+	selection = {},
+	content = '',
+	parentMessage = null,
+	parentId = null,
+	clientUid = '',
+} = {}) {
+	const safeClientUid = clientUid || `media-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+	const mediaType = selection.type || 'image';
+	const messageType = mediaType === 'video' ? 'video_circle' : mediaType;
+	const blobUrl = selection.file instanceof Blob && typeof URL !== 'undefined' ? URL.createObjectURL(selection.file) : null;
+	const duration = Math.max(1, Math.ceil(Number(selection.duration_seconds || selection.duration || 1)));
+	const media = {
+		id: `local-${safeClientUid}-media`,
+		type: mediaType,
+		status: 'processing',
+		source_url: blobUrl,
+		preview_url: blobUrl,
+		name: selection.name || 'Media',
+		extension: selection.name?.split('.').pop() || '',
+		size: Number(selection.size || selection.file?.size || 0),
+		metadata: { duration, duration_seconds: duration, file_name: selection.name || 'Media', upload_progress: 0 }
+	};
+	const replySnapshot = buildReplySnapshot(parentMessage);
+	return {
+		id: `local-${safeClientUid}`,
+		user_id: userData?.id,
+		chat_uuid: chatId,
+		content: escapeHtml(content),
+		type: messageType,
+		has_parent: Boolean(replySnapshot),
+		date: buildMessageDate(),
+		relations: {
+			user: buildUserPreview(userData, true),
+			participant: { color: DEFAULT_OUTGOING_PARTICIPANT_COLOR },
+			parent: replySnapshot,
+			media,
+			reactions: [],
+			link_snapshot: null,
+		},
+		meta: {
+			client_uid: safeClientUid,
+			is_deleted: false,
+			is_translatable: false,
+			permissions: { can_edit: false, can_delete: false },
+			local_outgoing: { pending: true, client_uid: safeClientUid, media: true, created_at: new Date().toISOString() },
+		},
+	};
+}
+
 export {
 	escapeHtml,
 	createOptimisticOutgoingMessage,
+	createOptimisticMediaMessage,
 	buildOutgoingMessageMatchKey,
 	buildOutgoingMessageSignature,
 	buildReplySnapshot,
