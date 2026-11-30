@@ -10,46 +10,103 @@
             </span>
         </div>
         <div class="shrink-0">
-            <button
-                type="button"
-                v-on:click="toggleReactionPicker"
-                class="outline-hidden cursor-pointer inline-flex min-h-11 min-w-11 touch-manipulation select-none active:bg-fill-tr items-center justify-center rounded-full leading-zero"
-                v-bind:class="[selectedReactionImageUrl ? 'text-white' : hasLiked ? 'text-red-900' : 'text-white']"
+            <ReactionActionButton
+                ref="reactionButtonRef"
+                v-bind:active="hasLiked"
+                v-bind:selectedImageUrl="selectedReactionImageUrl"
+                v-bind:buttonClass="'outline-hidden cursor-pointer inline-flex min-h-11 min-w-11 touch-manipulation select-none items-center justify-center rounded-full leading-zero transition-transform duration-150 active:scale-90'"
+                v-on:toggle="toggleLike"
+                v-on:longpress="pauseForPicker"
+                v-on:close="closePicker"
             >
-                <img v-if="selectedReactionImageUrl" class="size-6" v-bind:src="selectedReactionImageUrl" alt="Reaction">
-                <SvgIcon v-else name="heart-rounded" type="line" classes="size-6"></SvgIcon>
-            </button>
+                <template #picker>
+                    <div class="absolute bottom-full right-[-1rem] z-40 mb-2 w-[min(340px,calc(100vw-24px))]" v-on:click.stop>
+                        <FeedReactionPopover
+                            v-bind:inline="true"
+                            v-on:add="reactToStory"
+                            v-on:close="closePicker"
+                        ></FeedReactionPopover>
+                    </div>
+                </template>
+            </ReactionActionButton>
         </div>
     </div>
-    <PublicationReactions
-        v-if="state.showReactionPicker"
-        v-on:close="closeReactionPicker"
-        v-on:add="reactToStory"
-    ></PublicationReactions>
 </template>
 
 <script>
-    import { computed, defineComponent, inject, reactive } from 'vue';
+    import { computed, defineComponent, inject, reactive, ref } from 'vue';
     import { useRouter } from 'vue-router';
     import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
+    import { colibriEventBus } from '@/kernel/events/bus/index.js';
+    import { applyOptimisticStoryReaction, reactionImageUrl } from '@/kernel/services/reactions/story-optimistic.js';
     import { useStoriesStore } from '@M/store/stories/stories.store.js';
 
-    import PublicationReactions from '@M/components/timeline/feed/parts/reactions/PublicationReactions.vue';
+    import ReactionActionButton from '@/kernel/vue/components/reactions/ReactionActionButton.vue';
+    import FeedReactionPopover from '@M/components/timeline/feed/parts/reactions/FeedReactionPopover.vue';
 
     export default defineComponent({
         setup: function() {
             const playerState = inject('playerState');
+            const triggerReactionBurst = inject('triggerReactionBurst', () => {});
             const storiesStore = useStoriesStore();
             const router = useRouter();
+            const reactionButtonRef = ref(null);
             const state = reactive({
                 sendingMessage: false,
                 togglingReaction: false,
-                showReactionPicker: false
+                pickerPaused: false
             });
+
+            const haptic = () => {
+                if(typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                    navigator.vibrate(10);
+                }
+            };
+
+            const closePicker = () => {
+                reactionButtonRef.value?.closePicker?.();
+
+                if(state.pickerPaused) {
+                    state.pickerPaused = false;
+                    colibriEventBus.emit('story:play');
+                }
+            };
+
+            const pauseForPicker = () => {
+                state.pickerPaused = true;
+                colibriEventBus.emit('story:pause');
+            };
+
+            const reactToStory = async (reactionId) => {
+                if(state.togglingReaction || ! playerState.frameData?.id) {
+                    return;
+                }
+
+                const frameData = playerState.frameData;
+                const currentReactionId = frameData.activity?.reaction_unified_id || null;
+                const willReact = currentReactionId !== reactionId;
+                const rollback = applyOptimisticStoryReaction(frameData, reactionId);
+
+                if(willReact) {
+                    haptic();
+                    triggerReactionBurst(reactionId === '2764-fe0f' ? '' : reactionImageUrl(reactionId));
+                }
+
+                state.togglingReaction = true;
+                closePicker();
+
+                await storiesStore.toggleStoryReaction(frameData.id, reactionId).catch((error) => {
+                    rollback();
+                    alert(error.message);
+                }).finally(() => {
+                    state.togglingReaction = false;
+                });
+            };
 
             return {
                 playerState: playerState,
                 state: state,
+                reactionButtonRef: reactionButtonRef,
                 hasLiked: computed(() => {
                     return !! playerState.frameData?.activity?.has_liked;
                 }),
@@ -82,31 +139,15 @@
                         state.sendingMessage = false;
                     });
                 },
-                closeReactionPicker: () => {
-                    state.showReactionPicker = false;
-                },
-                toggleReactionPicker: () => {
-                    state.showReactionPicker = ! state.showReactionPicker;
-                },
-                reactToStory: async (reactionId) => {
-                    if(state.togglingReaction || ! playerState.frameData?.id) {
-                        return;
-                    }
-
-                    state.togglingReaction = true;
-
-                    await storiesStore.toggleStoryReaction(playerState.frameData.id, reactionId).then(() => {
-                        state.showReactionPicker = false;
-                    }).catch((error) => {
-                        alert(error.message);
-                    }).finally(() => {
-                        state.togglingReaction = false;
-                    });
-                }
+                closePicker: closePicker,
+                pauseForPicker: pauseForPicker,
+                toggleLike: () => reactToStory('2764-fe0f'),
+                reactToStory: reactToStory
             }
         },
         components: {
-            PublicationReactions: PublicationReactions
+            ReactionActionButton: ReactionActionButton,
+            FeedReactionPopover: FeedReactionPopover
         }
     });
 </script>

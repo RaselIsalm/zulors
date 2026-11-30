@@ -86,9 +86,11 @@
 					</div>
 				</button>
 
-				<div v-if="state.showHeartBurst" class="pointer-events-none absolute inset-0 z-30 inline-flex-center">
-					<SvgIcon name="heart-rounded" type="line" classes="reel-heart-burst text-white"></SvgIcon>
-				</div>
+				<ReactionBurst
+					v-if="state.reactionBurst.visible"
+					v-bind:key="state.reactionBurst.key"
+					v-bind:imageUrl="state.reactionBurst.imageUrl"
+				></ReactionBurst>
 				<AdReelOverlay v-if="sponsoredAd" v-bind:adData="sponsoredAd" v-on:hide="$emit('hide-ad')"></AdReelOverlay>
 
 				<div class="pointer-events-none absolute inset-x-0 bottom-0 z-10 hidden h-1/2 bg-gradient-to-t from-black/85 via-black/35 to-transparent reel-info-gradient"></div>
@@ -112,10 +114,23 @@
 			</div>
 
 			<div class="reel-actions">
-				<button type="button" v-on:click.stop="toggleDefaultReaction" class="reel-action-button">
-					<SvgIcon name="heart-rounded" type="line" v-bind:classes="hasReacted ? 'size-8 text-red-900' : 'size-8 text-white'"></SvgIcon>
+				<div class="relative inline-flex flex-col items-center gap-1 text-white">
+					<ReactionActionButton
+						ref="reactionButtonRef"
+						v-bind:active="hasHeartReaction"
+						v-bind:selectedImageUrl="selectedReactionImageUrl"
+						v-bind:iconClasses="'size-8'"
+						v-bind:buttonClass="'reel-action-button outline-hidden cursor-pointer'"
+						v-on:toggle="toggleDefaultReaction"
+					>
+						<template #picker>
+							<div class="absolute bottom-full right-0 z-40 mb-2" v-on:click.stop>
+								<ReactionsPicker v-on:add="addReaction"></ReactionsPicker>
+							</div>
+						</template>
+					</ReactionActionButton>
 					<span>{{ reactionCountLabel }}</span>
-				</button>
+				</div>
 
 				<RouterLink v-bind:to="{ name: 'publication_index', params: { hash_id: postData.hash_id }, query: sponsoredAd ? { ad_id: sponsoredAd.id, delivery_id: sponsoredAd.delivery_id, ad_placement: 'reels' } : {} }" class="reel-action-button">
 					<SvgIcon name="message-circle-02" type="line" classes="size-8 text-white"></SvgIcon>
@@ -188,7 +203,7 @@
 </template>
 
 <script>
-	import { computed, defineComponent, defineAsyncComponent, onMounted, onUnmounted, reactive } from 'vue';
+	import { computed, defineComponent, defineAsyncComponent, onMounted, onUnmounted, reactive, ref } from 'vue';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
     import { recordSponsoredSocialEvent } from '@/kernel/services/ads/sponsored-social.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -198,9 +213,13 @@
 	import { sendFeedFeedbackEvent } from '@/kernel/services/timeline-feedback/index.js';
 	import { normalizeVideoDimensions } from '@/kernel/services/media/video-metadata.js';
 	import { useExploreReelsStore } from '@D/store/explore/reels.store.js';
+	import { reactionImageUrl } from '@/kernel/services/reactions/story-optimistic.js';
 
 	import ReelVideoPlayer from '@D/components/reels/ReelVideoPlayer.vue';
 	import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
+	import ReactionActionButton from '@/kernel/vue/components/reactions/ReactionActionButton.vue';
+	import ReactionBurst from '@/kernel/vue/components/reactions/ReactionBurst.vue';
+	import ReactionsPicker from '@D/components/reactions/ReactionsPicker.vue';
 	import VerificationBadge from '@/kernel/vue/components/general/badges/VerificationBadge.vue';
 	import AdReelOverlay from '@/kernel/vue/components/ads/AdReelOverlay.vue';
 
@@ -261,14 +280,21 @@
 		setup: function(props, context) {
 			const state = reactive({
 				sensitiveRevealed: false,
-				showHeartBurst: false,
+				reactionBurst: {
+					visible: false,
+					key: 0,
+					imageUrl: ''
+				},
 				isShareOpen: false,
 				isMenuOpen: false,
+				isReacting: false,
 				isApplyingFeedback: false,
 				presentationMetadata: {},
 				viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1440,
 				viewportHeight: typeof window !== 'undefined' ? window.innerHeight : 900
 			});
+			const reactionButtonRef = ref(null);
+			let reactionBurstTimeout = null;
 			const reelsStore = useExploreReelsStore();
 
 			const postData = computed(() => {
@@ -414,6 +440,12 @@
 				});
 			});
 
+			const selectedReactionImageUrl = computed(() => {
+				return (postData.value.relations?.reactions || []).find((reactionItem) => {
+					return Boolean(reactionItem.has_reacted);
+				})?.image_url || '';
+			});
+
 			const formatCount = (count) => {
 				if(count >= 1000000) {
 					return `${Math.round((count / 1000000) * 10) / 10}M`;
@@ -426,19 +458,46 @@
 				return String(count || 0);
 			};
 
-			const animateHeart = () => {
-				state.showHeartBurst = false;
+			const triggerReactionBurst = (imageUrl = '') => {
+				if(reactionBurstTimeout) {
+					clearTimeout(reactionBurstTimeout);
+				}
 
-				setTimeout(() => {
-					state.showHeartBurst = true;
+				state.reactionBurst = {
+					visible: true,
+					key: Date.now(),
+					imageUrl: imageUrl || ''
+				};
 
-					setTimeout(() => {
-						state.showHeartBurst = false;
-					}, 620);
-				}, 20);
+				reactionBurstTimeout = setTimeout(() => {
+					state.reactionBurst.visible = false;
+					reactionBurstTimeout = null;
+				}, 500);
+			};
+
+			const haptic = () => {
+				if(typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+					navigator.vibrate(10);
+				}
 			};
 
 			const addReaction = (reactionId) => {
+				if(state.isReacting) {
+					return;
+				}
+
+				const currentReaction = (postData.value.relations?.reactions || []).find((reactionItem) => {
+					return Boolean(reactionItem.has_reacted);
+				});
+				const willReact = currentReaction?.unified_id !== reactionId;
+
+				if(willReact) {
+					haptic();
+					triggerReactionBurst(reactionId === defaultReactionId ? '' : reactionImageUrl(reactionId));
+				}
+
+				reactionButtonRef.value?.closePicker?.();
+				state.isReacting = true;
 				const rollbackReaction = applyOptimisticReaction(postData.value, reactionId);
 				colibriEventBus.emit('timeline:post-updated', postData.value);
 
@@ -456,6 +515,8 @@
 					if(error.response) {
 						toastError(error.response.data.message);
 					}
+				}).finally(() => {
+					state.isReacting = false;
 				});
 			};
 
@@ -522,10 +583,15 @@
 
 			onUnmounted(() => {
 				window.removeEventListener('resize', refreshViewportSize);
+
+				if(reactionBurstTimeout) {
+					clearTimeout(reactionBurstTimeout);
+				}
 			});
 
 			return {
 				state: state,
+				reactionButtonRef: reactionButtonRef,
 				postData: postData,
 				mediaItem: mediaItem,
 				playbackHandoff: playbackHandoff,
@@ -545,6 +611,8 @@
 				canPlayImmediately: canPlayImmediately,
 				isPlaybackBlocked: isPlaybackBlocked,
 				hasReacted: hasReacted,
+				hasHeartReaction: hasHeartReaction,
+				selectedReactionImageUrl: selectedReactionImageUrl,
 				reactionCountLabel: computed(() => {
 					return formatCount(reactionCount.value);
 				}),
@@ -562,10 +630,11 @@
 					state.sensitiveRevealed = true;
 				},
 				handleDoubleTap: () => {
-					animateHeart();
-
 					if(! hasHeartReaction.value) {
 						addReaction(defaultReactionId);
+					}
+					else {
+						triggerReactionBurst('');
 					}
 				},
 				handlePlaybackInteraction: (signal) => {
@@ -651,6 +720,9 @@
 		components: {
 			ReelVideoPlayer: ReelVideoPlayer,
 			SvgIcon: SvgIcon,
+			ReactionActionButton: ReactionActionButton,
+			ReactionBurst: ReactionBurst,
+			ReactionsPicker: ReactionsPicker,
 			VerificationBadge: VerificationBadge,
 			AdReelOverlay: AdReelOverlay,
 			PublicationShare: defineAsyncComponent(() => {
@@ -753,28 +825,6 @@
 	.reel-desktop-slide--landscape .reel-info-mobile,
 	.reel-desktop-slide--landscape .reel-info-gradient {
 		display: block;
-	}
-
-	.reel-heart-burst {
-		width: 6rem;
-		height: 6rem;
-		filter: drop-shadow(0 10px 30px rgba(0, 0, 0, 0.35));
-		animation: reel-heart-burst 620ms ease-out both;
-	}
-
-	@keyframes reel-heart-burst {
-		0% {
-			opacity: 0;
-			transform: scale(0.55);
-		}
-		22% {
-			opacity: 1;
-			transform: scale(1.05);
-		}
-		100% {
-			opacity: 0;
-			transform: scale(1.45);
-		}
 	}
 
 	@media (max-width: 1180px) {

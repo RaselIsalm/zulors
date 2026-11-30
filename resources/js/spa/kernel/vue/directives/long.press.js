@@ -7,8 +7,8 @@ const longpress = {
 			return;
 		}
 
-		const duration = parseInt(binding.arg, 10) || 500;
-		const movementTolerance = 12;
+		const duration = parseInt(binding.arg, 10) || 400;
+		const movementTolerance = 8;
 		let timer = null;
 		let active = false;
 		let triggered = false;
@@ -26,6 +26,8 @@ const longpress = {
 		};
 
 		const pointerdown = (event) => {
+			const interactiveTarget = event.target.closest?.('button, a, input, textarea, select, video, [contenteditable="true"]');
+			if (interactiveTarget && interactiveTarget !== el) return;
 			if (event.isPrimary === false) return;
 			if (event.button !== undefined && event.button !== 0) return;
 

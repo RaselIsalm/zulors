@@ -3,11 +3,12 @@
         <swiper-container slides-per-view="auto" space-between="10" speed="220" mousewheel="true" grab-cursor="true" class="w-full">
             <swiper-slide v-if="userData" class="w-[80px] shrink-0">
                 <button v-on:click="createStory" class="group block w-[80px] cursor-pointer rounded-2xl px-1 py-1 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900" type="button" v-bind:aria-label="$t('labels.new_story')">
-                    <div class="relative mx-auto mb-1 size-[72px] rounded-full bg-fill-qt p-1 shadow-sm transition-transform group-hover:scale-105">
-                        <div class="size-full overflow-hidden rounded-full">
+                    <div class="relative mx-auto mb-1 size-[72px] rounded-full bg-fill-qt p-1 shadow-sm transition-transform group-hover:scale-105" v-bind:class="{ 'p-[3px]': hasOwnActiveStory }">
+                        <span v-if="hasOwnActiveStory" class="story-rgb-ring rounded-full"></span>
+                        <div class="relative z-[1] size-full overflow-hidden rounded-full">
                             <img class="size-full object-cover" v-bind:src="userData.avatar_url || $embedder('config.user.default_avatar')" v-on:error="replaceWithDefaultAvatar" alt="" aria-hidden="true" loading="eager" decoding="async" fetchpriority="high">
                         </div>
-                        <span class="absolute bottom-0 right-0 inline-flex size-6 items-center justify-center rounded-full border-2 border-bg-pr bg-lab-pr2 text-bg-pr shadow-md">
+                        <span class="story-add-badge absolute bottom-0 right-0 inline-flex size-6 items-center justify-center rounded-full border-2 border-bg-pr bg-lab-pr2 text-bg-pr shadow-md">
                             <SvgIcon name="create-story-01" type="line" classes="size-3.5"></SvgIcon>
                         </span>
                     </div>
@@ -22,11 +23,9 @@
 
                 <swiper-slide v-else class="w-[80px] shrink-0">
                     <RouterLink v-if="storyCanOpen(item)" v-bind:to="{ name: 'stories_index', params: { story_uuid: item.story_uuid } }" class="block rounded-2xl px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900">
-                        <div class="relative mx-auto size-[72px] rounded-full border-2 p-[3px]" v-bind:class="storyBorderClasses(item)">
-                            <div v-if="! item.is_seen && ! item.is_owner && ! isStoryProcessing(item)" class="absolute inset-0">
-                                <img v-bind:src="$asset('assets/avatars/story-avatar-ring.png')" alt="" aria-hidden="true" loading="eager" decoding="async">
-                            </div>
-                            <div class="size-full overflow-hidden rounded-full">
+                        <div class="relative mx-auto size-[72px] rounded-full p-[3px]" v-bind:class="storyBorderClasses(item)">
+                            <span v-if="hasActiveStory(item)" class="story-rgb-ring rounded-full" v-bind:class="{ 'story-rgb-ring--dim': item.is_seen }"></span>
+                            <div class="relative z-[1] size-full overflow-hidden rounded-full">
                                 <img class="size-full object-cover bg-fill-pr" v-bind:src="item.user?.avatar_url || $embedder('config.user.default_avatar')" v-on:error="replaceWithDefaultAvatar" v-bind:alt="item.user?.name || ''" loading="eager" decoding="async">
                             </div>
                             <div v-if="isStoryProcessing(item)" class="absolute inset-[3px] inline-flex flex-col items-center justify-center rounded-full bg-black/60">
@@ -57,6 +56,7 @@
     import { useStoriesStore } from '@M/store/stories/stories.store.js';
     import { useAuthStore } from '@M/store/auth/auth.store.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
+    import { nextStoryExpiry, storyHasActiveStory, storyIsExpired } from '@/kernel/helpers/story/rail.js';
     import StoryRailSuggestion from '@/kernel/vue/components/story/StoryRailSuggestion.vue';
 
     register();
@@ -66,19 +66,23 @@
             const storiesStore = useStoriesStore();
             const authStore = useAuthStore();
             let processingPollTimer = null;
+            let storyExpiryTimer = null;
 
             const userData = computed(() => authStore.userData);
             const railItems = computed(() => {
-                if(config('features.story_discovery.enabled', true)) {
-                    return storiesStore.storyRail || [];
-                }
+                const items = config('features.story_discovery.enabled', true)
+                    ? (storiesStore.storyRail || [])
+                    : (storiesStore.storiesFeed || []).map((storyData) => ({
+                        ...storyData,
+                        type: 'story',
+                        user: storyData.relations?.user || {}
+                    }));
 
-                return (storiesStore.storiesFeed || []).map((storyData) => ({
-                    ...storyData,
-                    type: 'story',
-                    user: storyData.relations?.user || {}
-                }));
+                return items.filter((item) => item.type !== 'story' || ! storyIsExpired(item));
             });
+            const hasOwnActiveStory = computed(() => railItems.value.some((item) => {
+                return item.type === 'story' && item.is_owner && storyHasActiveStory(item);
+            }));
 
             const refreshStoriesFeed = async () => {
                 try {
@@ -92,6 +96,28 @@
                 catch(error) {
                     /* Keep the cached rail visible. */
                 }
+                finally {
+                    scheduleStoryExpiry();
+                }
+            };
+
+            const stopStoryExpiryTimer = () => {
+                if(storyExpiryTimer) {
+                    clearTimeout(storyExpiryTimer);
+                    storyExpiryTimer = null;
+                }
+            };
+
+            const scheduleStoryExpiry = () => {
+                stopStoryExpiryTimer();
+
+                const expiresAt = nextStoryExpiry(railItems.value);
+
+                if(expiresAt === null) return;
+
+                storyExpiryTimer = setTimeout(() => {
+                    refreshStoriesFeed();
+                }, Math.max(250, expiresAt - Date.now() + 250));
             };
 
             const stopProcessingPoll = () => {
@@ -115,6 +141,7 @@
             });
 
             onUnmounted(stopProcessingPoll);
+            onUnmounted(stopStoryExpiryTimer);
 
             watch(() => storiesStore.hasProcessingStories, (hasProcessingStories) => {
                 if(hasProcessingStories) startProcessingPoll();
@@ -138,15 +165,18 @@
             return {
                 userData: userData,
                 railItems: railItems,
+                hasOwnActiveStory: hasOwnActiveStory,
                 itemKey: (item) => item.type === 'suggestion' ? `suggestion:${item.user?.id}` : `story:${item.story_uuid}`,
                 isStoryProcessing: isStoryProcessing,
+                hasActiveStory: (storyData) => storyHasActiveStory(storyData),
                 storyProgressText: (storyData) => isStoryFailed(storyData) ? '!' : `${storyProgress(storyData)}%`,
                 storyStageLabel: storyStageLabel,
-                storyCanOpen: (storyData) => storyData.can_open !== false && ! isStoryFailed(storyData),
+                storyCanOpen: (storyData) => storyData.can_open !== false && ! isStoryFailed(storyData) && ! storyIsExpired(storyData),
                 storyBorderClasses: (storyData) => {
                     if(isStoryFailed(storyData)) return 'border-red-500';
-                    if(isStoryProcessing(storyData)) return 'border-brand-900';
-                    return (storyData.is_owner || storyData.is_seen) ? 'border-bord-card' : '';
+                    if(isStoryProcessing(storyData)) return 'border-2 border-brand-900';
+                    if(! storyHasActiveStory(storyData)) return 'border-2 border-bord-card';
+                    return '';
                 },
                 storyLabel: (storyData) => isStoryProcessing(storyData) ? storyStageLabel(storyData) : storyData.user?.name,
                 createStory: () => colibriEventBus.emit('story:create'),

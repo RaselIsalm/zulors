@@ -5,6 +5,10 @@ function reactionImageUrl(unifiedId) {
         return '';
     }
 
+    if(typeof embedder !== 'function') {
+        return '';
+    }
+
     return `${embedder('links.assets.emoji').replace(/\/$/, '')}/${unifiedId}.png`;
 }
 

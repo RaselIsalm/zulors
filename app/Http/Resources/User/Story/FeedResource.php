@@ -30,12 +30,22 @@ class FeedResource extends JsonResource
         $hasActiveFrame = $this->frames->some(function($frame) {
             return $frame->status->isActive() && $this->isFrameUnexpired($frame);
         });
+        $activeExpiresAt = $this->frames
+            ->filter(function($frame) {
+                return $frame->status->isActive() && $this->isFrameUnexpired($frame);
+            })
+            ->sortByDesc(function($frame) {
+                return $frame->expires_at?->getTimestamp() ?? 0;
+            })
+            ->first()?->expires_at;
 
         return [
             'story_uuid' => $this->story_uuid,
             'frame_id' => $processingFrame?->id,
             'status' => $processingFrame ? StoryStatus::PROCESSING->value : StoryStatus::ACTIVE->value,
             'can_open' => $hasActiveFrame || filled($processingFrame),
+            'has_active_story' => $hasActiveFrame,
+            'expires_at' => $hasActiveFrame ? $activeExpiresAt?->toIso8601String() : null,
             'relations' => [
                 'user' => [
                     'name' => $this->user->name,

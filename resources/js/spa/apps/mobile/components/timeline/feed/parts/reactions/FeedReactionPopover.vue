@@ -1,5 +1,5 @@
 <template>
-	<div v-outside-click="close" v-on:click.stop class="absolute bottom-full left-0 z-[100] mb-2 w-[min(380px,calc(100vw-24px))] max-w-[calc(100vw-24px)]">
+	<div v-outside-click="close" v-on:click.stop v-bind:class="inline ? 'relative w-max max-w-full' : 'absolute bottom-full left-0 z-[100] mb-2 w-[min(380px,calc(100vw-24px))] max-w-[calc(100vw-24px)]'">
 		<Transition name="reaction-popover">
 			<div v-if="state.showAll" class="overflow-hidden rounded-2xl border border-fill-qt bg-bg-pr shadow-2xl">
 				<div class="flex items-center justify-between border-b border-bord-pr px-4 py-3">
@@ -52,6 +52,12 @@
 
 	export default defineComponent({
 		emits: ['add', 'close'],
+		props: {
+			inline: {
+				type: Boolean,
+				default: false
+			}
+		},
 		setup: function(_, context) {
 			const state = ref({ showAll: false });
 			const reactionsList = ref(smileysAndEmotionEmojis.emojis);

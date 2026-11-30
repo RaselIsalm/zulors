@@ -1,5 +1,5 @@
 <template>
-    <div ref="publicationRootRef" class="base-publication min-h-40 border-b border-b-bord-tr">
+    <div ref="publicationRootRef" class="base-publication min-h-40 border-b border-b-bord-tr select-none [-webkit-user-select:none] [-webkit-touch-callout:none]" v-longpress="openContextMenu">
         <div class="pt-4 max-w-full">
             <div v-bind:class="sponsoredAdData ? 'overflow-visible' : 'overflow-hidden'" class="relative z-20 flex mb-2 px-4">
                 <div class="flex-1 pr-2">
@@ -96,6 +96,17 @@
             </div>
         </div>
     </div>
+
+    <LongPressContextMenu
+        v-if="! isPendingPost"
+        v-bind:open="state.contextMenu.status"
+        v-bind:anchor="state.contextMenu.anchor"
+        v-bind:actions="postContextActions"
+        v-on:close="state.contextMenu.close"
+        v-on:action="handleContextAction"
+        v-on:reaction="addReaction"
+        v-on:more="openReactions"
+    ></LongPressContextMenu>
     
 
     <PublicationShare v-if="state.shareMenu.status"
@@ -186,6 +197,7 @@
     import ActionSheetItem from '@M/components/general/sheets/ActionSheetItem.vue';
     import ActionSheetGroup from '@M/components/general/sheets/ActionSheetGroup.vue';
     import ActionSheetReactions from '@M/components/general/sheets/ActionSheetReactions.vue';
+    import LongPressContextMenu from '@M/components/general/sheets/LongPressContextMenu.vue';
     import PublicationComments from '@M/components/timeline/feed/parts/comments/PublicationComments.vue';
     import { useExploreReelsStore } from '@M/store/explore/reels.store.js';
 
@@ -227,7 +239,7 @@
                 default: ''
             }
         },
-        setup: function(props) {
+        setup: function(props, context) {
             const router = useRouter();
             const lightboxStore = useLightboxStore();
             const reelsStore = useExploreReelsStore();
@@ -237,7 +249,8 @@
                 shareMenu: useMenu(),
                 commentsMenu: useMenu(),
                 reactionMenu: useMenu(),
-                mainMenu: useMenu()
+                mainMenu: useMenu(),
+                contextMenu: { ...useMenu(), anchor: null }
             });
             
             const postData = computed(() => {
@@ -270,18 +283,53 @@
             const postContent = computed(() => {
                 return postData.value.content;
             });
+            const postHasContent = computed(() => Boolean(postData.value.content?.length));
+            const canDeletePost = computed(() => postData.value.meta.permissions.can_delete);
+            const canEditPost = computed(() => postData.value.meta.permissions.can_edit && ! isOptimisticPost.value);
+            const canReportPost = computed(() => postData.value.meta.permissions.can_report);
+
+            const openContextMenu = () => {
+                if (! isPendingPost.value) {
+                    state.contextMenu.anchor = publicationRootRef.value?.getBoundingClientRect?.() || null;
+                    state.contextMenu.open();
+                }
+            };
+
+            const handleContextAction = (key) => {
+                state.contextMenu.close();
+                switch (key) {
+                    case 'open': return router.push({ name: 'publication_index', params: { hash_id: postData.value.hash_id } });
+                    case 'bookmark': return bookmarkPost();
+                    case 'share': return sharePost();
+                    case 'copy-link': return copyLink();
+                    case 'copy': return copyContent();
+                    case 'edit': return editPost();
+                    case 'delete': return context.emit('delete', postData.value);
+                    case 'report': return reportPost();
+                }
+            };
 
             return {
                 postContent: postContent,
+                openContextMenu: openContextMenu,
+                handleContextAction: handleContextAction,
+                postContextActions: computed(() => [
+                    { key: 'open', iconName: 'arrow-up-right', textLabel: __t('dd.post.open_post') },
+                    { key: 'bookmark', iconName: postData.value.meta.activity.bookmarked ? 'bookmark-minus' : 'bookmark', textLabel: postData.value.meta.activity.bookmarked ? __t('dd.post.unbookmark') : __t('dd.post.bookmark') },
+                    { key: 'share', iconName: 'share-06', textLabel: __t('dd.post.share') },
+                    { key: 'copy-link', iconName: 'copy-06', textLabel: __t('dd.post.copy_link') },
+                    ...(postHasContent.value ? [{ key: 'copy', iconName: 'type-01', textLabel: __t('dd.copy_text') }] : []),
+                    ...(canEditPost.value ? [{ key: 'edit', iconName: 'pencil-02', textLabel: __t('dd.post.edit_post') }] : []),
+                    ...(canReportPost.value ? [{ key: 'report', iconName: 'annotation-alert', textLabel: __t('dd.post.report_post') }] : []),
+                    ...(canDeletePost.value ? [{ key: 'delete', iconName: 'trash-04', itemColor: 'text-red-900', textLabel: __t('dd.post.delete_post'), destructive: true }] : [])
+                ]),
                 PostTypeUtils: PostTypeUtils,
                 postData: postData,
                 publicationRootRef: publicationRootRef,
                 state: state,
                 isPendingPost: isPendingPost,
                 isOptimisticPost: isOptimisticPost,
-                postHasContent: computed(() => {
-                    return postData.value.content.length;
-                }),
+                postHasContent: postHasContent,
 				postLink: postLink,
                 quotedPost: computed(() => {
                     return postData.value.relations.quoted_post;
@@ -301,15 +349,9 @@
                 postReactions: computed(() => {
                     return postData.value.relations.reactions;
                 }),
-                canDeletePost: computed(() => {
-                    return postData.value.meta.permissions.can_delete;
-                }),
-                canEditPost: computed(() => {
-                    return postData.value.meta.permissions.can_edit && ! isOptimisticPost.value;
-                }),
-                canReportPost: computed(() => {
-                    return postData.value.meta.permissions.can_report;
-                }),
+                canDeletePost: canDeletePost,
+                canEditPost: canEditPost,
+                canReportPost: canReportPost,
                 editPost: () => {
                     if(isOptimisticPost.value) {
                         return false;
@@ -458,6 +500,7 @@
             PublicationGif: PublicationGif,
             PublicationDocument: PublicationDocument,
             ActionSheetReactions: ActionSheetReactions,
+            LongPressContextMenu: LongPressContextMenu,
             PublicationPoll: PublicationPoll,
             DropdownButton: DropdownButton,
             LinkSnapshot: LinkSnapshot,

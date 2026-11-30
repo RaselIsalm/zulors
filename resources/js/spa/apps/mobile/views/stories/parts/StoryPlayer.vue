@@ -19,6 +19,12 @@
             </div>
         </template>
 
+        <ReactionBurst
+            v-if="playerState.reactionBurst.visible"
+            v-bind:key="playerState.reactionBurst.key"
+            v-bind:imageUrl="playerState.reactionBurst.imageUrl"
+        ></ReactionBurst>
+
         <div v-if="playerState.isInitialized && ! isFrameProcessing" class="absolute bottom-0 left-0 right-0 z-10 text-white pt-8 from-black/60 to-transparent bg-gradient-to-t" style="padding-bottom: calc(var(--mobile-safe-bottom, 0px) + 1rem);">
             <StoryContent></StoryContent>
             <StoryViews v-if="playerState.isOwner"></StoryViews>
@@ -43,6 +49,7 @@
     import StoryPlayback from '@M/views/stories/parts/header/StoryPlayback.vue';
     import StoryHeader from '@M/views/stories/parts/header/StoryHeader.vue';
     import StoryModals from '@M/views/stories/parts/modals/StoryModals.vue';
+    import ReactionBurst from '@/kernel/vue/components/reactions/ReactionBurst.vue';
     
     export default defineComponent({
         props: {
@@ -64,11 +71,35 @@
                 storyAuthor: storyData.value.relations.user,
                 permissions: storyData.value.permissions,
                 isOwner: storyData.value.meta.is_owner,
-                animationFrameId: null
+                animationFrameId: null,
+                reactionBurst: {
+                    visible: false,
+                    key: 0,
+                    imageUrl: ''
+                }
             });
             const storyMusicPlayback = createStoryMusicPlayback(playerState);
+            let reactionBurstTimeout = null;
+
+            const triggerReactionBurst = (imageUrl = '') => {
+                if(reactionBurstTimeout) {
+                    clearTimeout(reactionBurstTimeout);
+                }
+
+                playerState.reactionBurst = {
+                    visible: true,
+                    key: Date.now(),
+                    imageUrl: imageUrl || ''
+                };
+
+                reactionBurstTimeout = setTimeout(() => {
+                    playerState.reactionBurst.visible = false;
+                    reactionBurstTimeout = null;
+                }, 500);
+            };
 
             provide('playerState', playerState);
+            provide('triggerReactionBurst', triggerReactionBurst);
 
             onMounted(() => {
                 // Assign playable state object for each 
@@ -109,6 +140,10 @@
             onBeforeUnmount(() => {
                 clearProgressInterval();
                 storyMusicPlayback.destroy();
+
+                if(reactionBurstTimeout) {
+                    clearTimeout(reactionBurstTimeout);
+                }
             });
 
             onUnmounted(() => {
@@ -302,7 +337,8 @@
             StoryViews: StoryViews,
             StoryReply: StoryReply,
             StoryContent: StoryContent,
-            StoryModals: StoryModals
+            StoryModals: StoryModals,
+            ReactionBurst: ReactionBurst
         }
     });
 </script>

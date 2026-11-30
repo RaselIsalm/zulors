@@ -55,9 +55,11 @@
 			</div>
 		</button>
 
-		<div v-if="state.showHeartBurst" class="pointer-events-none absolute inset-0 z-30 inline-flex-center">
-			<SvgIcon name="heart-rounded" type="line" classes="reel-heart-burst text-white"></SvgIcon>
-		</div>
+		<ReactionBurst
+			v-if="state.reactionBurst.visible"
+			v-bind:key="state.reactionBurst.key"
+			v-bind:imageUrl="state.reactionBurst.imageUrl"
+		></ReactionBurst>
 		<AdReelOverlay v-if="sponsoredAd" v-bind:adData="sponsoredAd" v-on:hide="$emit('hide-ad')"></AdReelOverlay>
 
 		<div class="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-1/2 bg-gradient-to-t from-black/85 via-black/35 to-transparent"></div>
@@ -76,45 +78,48 @@
 		</div>
 
 		<div class="absolute right-3 bottom-20 z-20 flex flex-col items-center gap-4">
-			<button type="button" v-on:click.stop="openReactions" class="inline-flex flex-col items-center gap-1 text-white">
-				<span v-bind:class="hasReacted ? 'text-red-900' : 'text-white'" class="size-11 rounded-full bg-black/30 backdrop-blur inline-flex-center">
-					<SvgIcon name="heart-rounded" type="line" classes="size-7"></SvgIcon>
-				</span>
+			<div class="inline-flex flex-col items-center gap-1 text-white">
+				<ReactionActionButton
+					ref="reactionButtonRef"
+					v-bind:active="hasHeartReaction"
+					v-bind:selectedImageUrl="selectedReactionImageUrl"
+					v-bind:iconClasses="'size-7'"
+					v-bind:buttonClass="'outline-hidden inline-flex size-11 items-center justify-center rounded-full leading-zero text-white transition-transform duration-150 active:scale-90'"
+					v-on:toggle="toggleDefaultReaction"
+				>
+					<template #picker>
+						<div class="absolute right-[-0.75rem] bottom-full z-40 mb-2 w-[min(340px,calc(100vw-24px))]" v-on:click.stop>
+							<FeedReactionPopover
+								v-bind:inline="true"
+								v-on:add="addReaction"
+								v-on:close="closeReactionPicker"
+							></FeedReactionPopover>
+						</div>
+					</template>
+				</ReactionActionButton>
 				<span class="text-cap-l font-semibold leading-none">{{ reactionCountLabel }}</span>
-			</button>
+			</div>
 
 			<button type="button" v-on:click.stop="openComments" class="inline-flex flex-col items-center gap-1 text-white">
-				<span class="size-11 rounded-full bg-black/30 backdrop-blur inline-flex-center">
-					<SvgIcon name="message-circle-02" type="line" classes="size-7"></SvgIcon>
-				</span>
+				<span class="inline-flex size-11 items-center justify-center leading-zero"><SvgIcon name="message-circle-02" type="line" classes="size-7"></SvgIcon></span>
 				<span class="text-cap-l font-semibold leading-none">{{ postData.comments_count.formatted || 0 }}</span>
 			</button>
 
 			<button type="button" v-on:click.stop="sharePost" class="inline-flex flex-col items-center gap-1 text-white">
-				<span class="size-11 rounded-full bg-black/30 backdrop-blur inline-flex-center">
-					<SvgIcon name="share-06" type="line" classes="size-7"></SvgIcon>
-				</span>
+				<span class="inline-flex size-11 items-center justify-center leading-zero"><SvgIcon name="share-06" type="line" classes="size-7"></SvgIcon></span>
 				<span class="text-cap-l font-semibold leading-none">{{ postData.shares_count.formatted || 0 }}</span>
 			</button>
 
 			<button type="button" v-on:click.stop="bookmarkPost" class="inline-flex flex-col items-center gap-1 text-white">
-				<span class="size-11 rounded-full bg-black/30 backdrop-blur inline-flex-center">
-					<SvgIcon v-bind:name="postData.meta.activity.bookmarked ? 'bookmark-minus' : 'bookmark'" type="line" classes="size-7"></SvgIcon>
-				</span>
+				<span class="inline-flex size-11 items-center justify-center leading-zero"><SvgIcon v-bind:name="postData.meta.activity.bookmarked ? 'bookmark-minus' : 'bookmark'" type="line" classes="size-7"></SvgIcon></span>
 				<span class="text-cap-l font-semibold leading-none">{{ postData.bookmarks_count.formatted || 0 }}</span>
 			</button>
 
-			<button v-if="!sponsoredAd" type="button" v-on:click.stop="state.mainMenu.open" class="size-11 rounded-full bg-black/30 backdrop-blur inline-flex-center text-white">
+			<button v-if="!sponsoredAd" type="button" v-on:click.stop="state.mainMenu.open" class="inline-flex size-11 items-center justify-center leading-zero text-white">
 				<SvgIcon name="dots-horizontal" type="solid" classes="size-7"></SvgIcon>
 			</button>
 		</div>
 	</section>
-
-	<PublicationReactions
-		v-if="state.reactionMenu.status"
-		v-on:add="addReaction"
-		v-on:close="state.reactionMenu.close"
-	></PublicationReactions>
 
 	<PublicationShare
 		v-if="state.shareMenu.status"
@@ -162,7 +167,7 @@
 </template>
 
 <script>
-	import { computed, defineAsyncComponent, defineComponent, reactive } from 'vue';
+	import { computed, defineAsyncComponent, defineComponent, onUnmounted, reactive, ref } from 'vue';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
     import { recordSponsoredSocialEvent } from '@/kernel/services/ads/sponsored-social.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -172,9 +177,13 @@
 	import { sendFeedFeedbackEvent } from '@/kernel/services/timeline-feedback/index.js';
 	import { useMenu } from '@/kernel/vue/composables/menu/index.js';
 	import { useExploreReelsStore } from '@M/store/explore/reels.store.js';
+	import { reactionImageUrl } from '@/kernel/services/reactions/story-optimistic.js';
 
 	import ReelVideoPlayer from '@M/components/reels/ReelVideoPlayer.vue';
 	import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
+	import ReactionActionButton from '@/kernel/vue/components/reactions/ReactionActionButton.vue';
+	import ReactionBurst from '@/kernel/vue/components/reactions/ReactionBurst.vue';
+	import FeedReactionPopover from '@M/components/timeline/feed/parts/reactions/FeedReactionPopover.vue';
 	import VerificationBadge from '@/kernel/vue/components/general/badges/VerificationBadge.vue';
 	import AdReelOverlay from '@/kernel/vue/components/ads/AdReelOverlay.vue';
 	import ActionSheet from '@M/components/general/sheets/ActionSheet.vue';
@@ -228,12 +237,18 @@
 			const state = reactive({
 				shareMenu: useMenu(),
 				commentsMenu: useMenu(),
-				reactionMenu: useMenu(),
 				mainMenu: useMenu(),
 				sensitiveRevealed: false,
-				showHeartBurst: false,
-				isApplyingFeedback: false
+				reactionBurst: {
+					visible: false,
+					key: 0,
+					imageUrl: ''
+				},
+				isApplyingFeedback: false,
+				isReacting: false
 			});
+			const reactionButtonRef = ref(null);
+			let reactionBurstTimeout = null;
 			const reelsStore = useExploreReelsStore();
 
 			const postData = computed(() => {
@@ -290,6 +305,12 @@
 				});
 			});
 
+			const selectedReactionImageUrl = computed(() => {
+				return (postData.value.relations?.reactions || []).find((reactionItem) => {
+					return Boolean(reactionItem.has_reacted);
+				})?.image_url || '';
+			});
+
 			const formatCount = (count) => {
 				if(count >= 1000000) {
 					return `${Math.round((count / 1000000) * 10) / 10}M`;
@@ -302,20 +323,46 @@
 				return String(count || 0);
 			};
 
-			const animateHeart = () => {
-				state.showHeartBurst = false;
+			const triggerReactionBurst = (imageUrl = '') => {
+				if(reactionBurstTimeout) {
+					clearTimeout(reactionBurstTimeout);
+				}
 
-				setTimeout(() => {
-					state.showHeartBurst = true;
+				state.reactionBurst = {
+					visible: true,
+					key: Date.now(),
+					imageUrl: imageUrl || ''
+				};
 
-					setTimeout(() => {
-						state.showHeartBurst = false;
-					}, 620);
-				}, 20);
+				reactionBurstTimeout = setTimeout(() => {
+					state.reactionBurst.visible = false;
+					reactionBurstTimeout = null;
+				}, 500);
+			};
+
+			const haptic = () => {
+				if(typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+					navigator.vibrate(10);
+				}
 			};
 
 			const addReaction = (reactionId) => {
-				state.reactionMenu.close();
+				if(state.isReacting) {
+					return;
+				}
+
+				const currentReaction = (postData.value.relations?.reactions || []).find((reactionItem) => {
+					return Boolean(reactionItem.has_reacted);
+				});
+				const willReact = currentReaction?.unified_id !== reactionId;
+
+				if(willReact) {
+					haptic();
+					triggerReactionBurst(reactionId === defaultReactionId ? '' : reactionImageUrl(reactionId));
+				}
+
+				reactionButtonRef.value?.closePicker?.();
+				state.isReacting = true;
 
 				const rollbackReaction = applyOptimisticReaction(postData.value, reactionId);
 				colibriEventBus.emit('timeline:post-updated', postData.value);
@@ -334,6 +381,8 @@
 					if(error.response) {
 						toastError(error.response.data.message);
 					}
+				}).finally(() => {
+					state.isReacting = false;
 				});
 			};
 
@@ -388,9 +437,16 @@
 				}
 			};
 
+			onUnmounted(() => {
+				if(reactionBurstTimeout) {
+					clearTimeout(reactionBurstTimeout);
+				}
+			});
+
 			return {
 				recordSponsoredSocialEvent: recordSponsoredSocialEvent,
 				state: state,
+				reactionButtonRef: reactionButtonRef,
 				postData: postData,
 				mediaItem: mediaItem,
 				playbackHandoff: playbackHandoff,
@@ -401,6 +457,8 @@
 				canPlayImmediately: canPlayImmediately,
 				isPlaybackBlocked: isPlaybackBlocked,
 				hasReacted: hasReacted,
+				hasHeartReaction: hasHeartReaction,
+				selectedReactionImageUrl: selectedReactionImageUrl,
 				reactionCountLabel: computed(() => {
 					return formatCount(reactionCount.value);
 				}),
@@ -417,23 +475,25 @@
 				revealSensitiveContent: () => {
 					state.sensitiveRevealed = true;
 				},
-				openReactions: () => {
-					state.reactionMenu.open();
+				closeReactionPicker: () => {
+					reactionButtonRef.value?.closePicker?.();
 				},
 				openComments: () => {
 					state.commentsMenu.open();
 				},
 				handleDoubleTap: () => {
-					animateHeart();
-
 					if(! hasHeartReaction.value) {
 						addReaction(defaultReactionId);
+					}
+					else {
+						triggerReactionBurst('');
 					}
 				},
 				handlePlaybackInteraction: (signal) => {
 					context.emit('interaction', signal);
 				},
 				addReaction: addReaction,
+				toggleDefaultReaction: () => addReaction(defaultReactionId),
 				sharePost: () => {
 					colibriAPI().userTimeline().with({
 						id: postData.value.id
@@ -504,6 +564,9 @@
 		components: {
 			ReelVideoPlayer: ReelVideoPlayer,
 			SvgIcon: SvgIcon,
+			ReactionActionButton: ReactionActionButton,
+			ReactionBurst: ReactionBurst,
+			FeedReactionPopover: FeedReactionPopover,
 			VerificationBadge: VerificationBadge,
 			AdReelOverlay: AdReelOverlay,
 			ActionSheet: ActionSheet,
@@ -512,34 +575,10 @@
 			PublicationComments: PublicationComments,
 			PublicationShare: defineAsyncComponent(() => {
 				return import('@M/components/timeline/feed/parts/share/PublicationShare.vue');
-			}),
-			PublicationReactions: defineAsyncComponent(() => {
-				return import('@M/components/timeline/feed/parts/reactions/PublicationReactions.vue');
 			})
 		}
 	});
 </script>
 
 <style scoped>
-	.reel-heart-burst {
-		width: 6rem;
-		height: 6rem;
-		filter: drop-shadow(0 10px 30px rgba(0, 0, 0, 0.35));
-		animation: reel-heart-burst 620ms ease-out both;
-	}
-
-	@keyframes reel-heart-burst {
-		0% {
-			opacity: 0;
-			transform: scale(0.55);
-		}
-		22% {
-			opacity: 1;
-			transform: scale(1.05);
-		}
-		100% {
-			opacity: 0;
-			transform: scale(1.45);
-		}
-	}
 </style>

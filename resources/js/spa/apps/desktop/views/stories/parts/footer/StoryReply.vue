@@ -8,20 +8,21 @@
             </span>
         </div>
         <div class="shrink-0">
-            <div ref="reactionMenuRef" class="relative">
-                <button
-                    type="button"
-                    v-on:click.stop="toggleReactionPicker"
-                    class="outline-hidden transition-transform duration-300 inline-flex items-center justify-center rounded-full leading-none size-8 hover:bg-fill-tr"
-                    v-bind:class="[selectedReactionImageUrl ? 'text-white' : hasLiked ? 'text-red-900' : 'text-white']"
-                >
-                    <img v-if="selectedReactionImageUrl" class="size-5" v-bind:src="selectedReactionImageUrl" alt="Reaction">
-                    <SvgIcon v-else name="heart-rounded" type="line" classes="size-6"></SvgIcon>
-                </button>
-                <div v-if="state.showReactionPicker" v-on:click.stop class="absolute bottom-full right-0 mb-2 z-20">
+            <ReactionActionButton
+                ref="reactionButtonRef"
+                v-bind:active="hasLiked"
+                v-bind:selectedImageUrl="selectedReactionImageUrl"
+                v-bind:buttonClass="'outline-hidden transition-transform duration-150 inline-flex items-center justify-center rounded-full leading-none size-9 active:scale-90'"
+                v-on:toggle="toggleLike"
+                v-on:longpress="pauseForPicker"
+                v-on:close="closePicker"
+            >
+                <template #picker>
+                    <div class="absolute bottom-full right-0 z-20 mb-2" v-on:click.stop>
                     <ReactionsPicker v-on:add="reactToStory"></ReactionsPicker>
-                </div>
-            </div>
+                    </div>
+                </template>
+            </ReactionActionButton>
         </div>
         <div class="shrink-0">
             <StoryShareButton></StoryShareButton>
@@ -30,11 +31,14 @@
 </template>
 
 <script>
-    import { computed, defineComponent, inject, onMounted, onUnmounted, reactive, ref } from 'vue';
+    import { computed, defineComponent, inject, reactive, ref } from 'vue';
     import { useRouter } from 'vue-router';
     import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
+    import { colibriEventBus } from '@/kernel/events/bus/index.js';
+    import { applyOptimisticStoryReaction, reactionImageUrl } from '@/kernel/services/reactions/story-optimistic.js';
     import { useStoriesStore } from '@D/store/stories/stories.store.js';
 
+    import ReactionActionButton from '@/kernel/vue/components/reactions/ReactionActionButton.vue';
     import ReactionsPicker from '@D/components/reactions/ReactionsPicker.vue';
     import StoryShareButton from '@D/views/stories/parts/StoryShareButton.vue';
 
@@ -47,41 +51,66 @@
             // 4. Redirect to the chat page.
             
             const playerState = inject('playerState');
+            const triggerReactionBurst = inject('triggerReactionBurst', () => {});
             const storiesStore = useStoriesStore();
             const router = useRouter();
+            const reactionButtonRef = ref(null);
             const state = reactive({
                 sendingMessage: false,
                 togglingReaction: false,
-                showReactionPicker: false
+                pickerPaused: false
             });
-            const reactionMenuRef = ref(null);
 
-            const closeReactionPicker = () => {
-                state.showReactionPicker = false;
+            const haptic = () => {
+                if(typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                    navigator.vibrate(10);
+                }
             };
 
-            const handleOutsideClick = (event) => {
-                if(! state.showReactionPicker || ! reactionMenuRef.value) {
+            const closePicker = () => {
+                reactionButtonRef.value?.closePicker?.();
+
+                if(state.pickerPaused) {
+                    state.pickerPaused = false;
+                    colibriEventBus.emit('story:play');
+                }
+            };
+
+            const pauseForPicker = () => {
+                state.pickerPaused = true;
+                colibriEventBus.emit('story:pause');
+            };
+
+            const reactToStory = async (reactionId) => {
+                if(state.togglingReaction || ! playerState.frameData?.id) {
                     return;
                 }
 
-                if(! reactionMenuRef.value.contains(event.target)) {
-                    closeReactionPicker();
+                const frameData = playerState.frameData;
+                const currentReactionId = frameData.activity?.reaction_unified_id || null;
+                const willReact = currentReactionId !== reactionId;
+                const rollback = applyOptimisticStoryReaction(frameData, reactionId);
+
+                if(willReact) {
+                    haptic();
+                    triggerReactionBurst(reactionId === '2764-fe0f' ? '' : reactionImageUrl(reactionId));
                 }
+
+                state.togglingReaction = true;
+                closePicker();
+
+                await storiesStore.toggleStoryReaction(frameData.id, reactionId).catch((error) => {
+                    rollback();
+                    alert(error.message);
+                }).finally(() => {
+                    state.togglingReaction = false;
+                });
             };
-
-            onMounted(() => {
-                window.addEventListener('click', handleOutsideClick);
-            });
-
-            onUnmounted(() => {
-                window.removeEventListener('click', handleOutsideClick);
-            });
 
             return {
                 playerState: playerState,
                 state: state,
-                reactionMenuRef: reactionMenuRef,
+                reactionButtonRef: reactionButtonRef,
                 hasLiked: computed(() => {
                     return !! playerState.frameData?.activity?.has_liked;
                 }),
@@ -115,27 +144,14 @@
                         });
                     }
                 },
-                toggleReactionPicker: () => {
-                    state.showReactionPicker = ! state.showReactionPicker;
-                },
-                reactToStory: async (reactionId) => {
-                    if(state.togglingReaction || ! playerState.frameData?.id) {
-                        return;
-                    }
-
-                    state.togglingReaction = true;
-
-                    await storiesStore.toggleStoryReaction(playerState.frameData.id, reactionId).then(() => {
-                        closeReactionPicker();
-                    }).catch((error) => {
-                        alert(error.message);
-                    }).finally(() => {
-                        state.togglingReaction = false;
-                    });
-                }
+                closePicker: closePicker,
+                pauseForPicker: pauseForPicker,
+                toggleLike: () => reactToStory('2764-fe0f'),
+                reactToStory: reactToStory
             }
         },
         components: {
+            ReactionActionButton: ReactionActionButton,
             ReactionsPicker: ReactionsPicker,
             StoryShareButton: StoryShareButton
         }

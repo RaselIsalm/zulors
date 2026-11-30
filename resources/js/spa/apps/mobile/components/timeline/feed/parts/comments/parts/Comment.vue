@@ -1,5 +1,5 @@
 <template>
-    <div class="flex px-4 py-2 select-none active:bg-fill-qt relative" v-longpress="openContextMenu">
+    <div ref="commentRoot" class="flex px-4 py-2 select-none [-webkit-user-select:none] [-webkit-touch-callout:none] active:bg-fill-qt relative" v-longpress="openContextMenu">
         <div class="w-avatar-small shrink-0">
             <AvatarExtraSmall v-bind:avatarSrc="commentData.relations.user.avatar_url"></AvatarExtraSmall>
         </div>
@@ -57,6 +57,7 @@
 
     <LongPressContextMenu
         v-bind:open="state.isMenuOpen"
+        v-bind:anchor="state.menuAnchor"
         v-bind:actions="contextActions"
         v-on:close="closeContextMenu"
         v-on:action="handleContextAction"
@@ -96,10 +97,12 @@
         emits: ['reply', 'delete'],
         setup: function(props, context) {
             const commentData = toRef(props, 'commentData');
+            const commentRoot = ref(null);
             const state = reactive({
                 isMenuOpen: false,
                 isReactionPickerOpen: false,
-                previewOpen: false
+                previewOpen: false,
+                menuAnchor: null
             });
 
             const openReactionsPicker = function() {
@@ -117,6 +120,7 @@
 
             const openContextMenu = function() {
                 if (! commentData.value.deleted) {
+                    state.menuAnchor = commentRoot.value?.getBoundingClientRect?.() || null;
                     state.isMenuOpen = true;
                 }
             }
@@ -187,6 +191,7 @@
 
             return {
                 state: state,
+                commentRoot: commentRoot,
                 commentData: commentData,
                 closeReactionsPicker: closeReactionsPicker,
                 openReactionsPicker: openReactionsPicker,

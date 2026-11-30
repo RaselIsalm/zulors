@@ -1,5 +1,5 @@
 <template>
-	<div data-testid="chat-message" class="px-4" v-bind:class="[isCompacted ? 'py-0.5' : 'py-1.5']" v-longpress="openMainMenu" v-on:dblclick.stop="reply" v-bind:title="$t('chat.double_click_to_reply')">
+	<div data-testid="chat-message" ref="messageRoot" class="px-4 select-none [-webkit-user-select:none] [-webkit-touch-callout:none]" v-bind:class="[isCompacted ? 'py-0.5' : 'py-1.5']" v-longpress="openMainMenu" v-on:dblclick.stop="reply" v-bind:title="$t('chat.double_click_to_reply')">
 		<div class="flex-1 group">
 			<div class="flex gap-2.5 items-end" v-bind:class="{ 'flex-row-reverse': isSender }">
 				<div v-if="! isSender" class="shrink-0" v-bind:class="{ 'opacity-0 pointer-events-none': isCompacted }">
@@ -115,6 +115,7 @@
 
 	<LongPressContextMenu
 		v-bind:open="isNotDeleted && state.mainMenu.status"
+		v-bind:anchor="state.mainMenu.anchor"
 		v-bind:actions="contextActions"
 		v-on:close="state.mainMenu.close"
 		v-on:action="handleContextAction"
@@ -126,7 +127,7 @@
 </template>
 
 <script>
-	import { defineComponent, toRef, computed, reactive, defineAsyncComponent } from 'vue';
+	import { defineComponent, toRef, computed, reactive, defineAsyncComponent, ref } from 'vue';
     import { isPendingAudioMessage as isPendingAudioMessageHelper } from '@/kernel/helpers/chat/pending-audio-message.js';
 	import { useChatStore } from '@M/store/chats/chat.store';
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
@@ -168,8 +169,9 @@
 			});
 
 			const messageData = toRef(props, 'messageData');
+			const messageRoot = ref(null);
 			const state = reactive({
-				mainMenu: useMenu(),
+				mainMenu: { ...useMenu(), anchor: null },
 				reactionMenu: useMenu()
 			});
 
@@ -189,7 +191,7 @@
 			const copyContent = () => context.emit('copy', messageData.value);
 			const forwardMessage = () => context.emit('forward', messageData.value);
 			const deleteMessage = () => context.emit('delete', { messageId: messageData.value.id, isSender: isSender.value });
-			const openMainMenu = () => { if (isNotDeleted.value) state.mainMenu.open(); };
+			const openMainMenu = () => { if (isNotDeleted.value) { state.mainMenu.anchor = messageRoot.value?.getBoundingClientRect?.() || null; state.mainMenu.open(); } };
 			const openMoreReactions = () => { state.mainMenu.close(); state.reactionMenu.open(); };
 			const handleContextAction = (actionKey) => {
 				state.mainMenu.close();
@@ -206,6 +208,7 @@
 				isSender: isSender,
 				isCompacted: computed(() => props.isCompacted),
 				state: state,
+				messageRoot: messageRoot,
 				isNotDeleted: isNotDeleted,
 				isMediaOnlyMessage: computed(() => isMediaOnlyMessage(messageData.value)),
 				messageTime: computed(() => formatMessageTime(messageData.value.date?.iso) || messageData.value.date?.time_ago || ''),

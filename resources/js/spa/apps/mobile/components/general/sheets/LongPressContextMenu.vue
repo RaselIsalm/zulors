@@ -1,84 +1,61 @@
 <template>
-    <ActionSheet v-if="open" v-on:close="close" v-bind:isMuted="true">
-        <div v-on:click.stop>
-            <div class="mb-4">
-                <ActionSheetReactions v-on:add="addReaction" v-on:more="openMoreReactions"></ActionSheetReactions>
-            </div>
-            <ActionSheetGroup>
-                <ActionSheetItem
-                    v-for="action in primaryActions"
-                    v-bind:key="action.key"
-                    v-on:click="select(action)"
-                    v-bind:iconName="action.iconName"
-                    v-bind:iconType="action.iconType || 'line'"
-                    v-bind:itemColor="action.itemColor"
-                    v-bind:textLabel="action.textLabel"
-                    v-bind:disabled="action.disabled"
-                ></ActionSheetItem>
-            </ActionSheetGroup>
-            <div v-if="destructiveActions.length" class="mt-4">
-                <ActionSheetGroup>
-                    <ActionSheetItem
-                        v-for="action in destructiveActions"
-                        v-bind:key="action.key"
-                        v-on:click="select(action)"
-                        v-bind:iconName="action.iconName"
-                        v-bind:iconType="action.iconType || 'line'"
-                        v-bind:itemColor="action.itemColor || 'text-red-900'"
-                        v-bind:textLabel="action.textLabel"
-                        v-bind:disabled="action.disabled"
-                    ></ActionSheetItem>
-                </ActionSheetGroup>
-            </div>
+    <Teleport to="body">
+        <div v-if="open" class="fixed inset-0 z-[100]" @click.self="close" @keydown.esc.stop.prevent="close" tabindex="-1">
+            <div class="absolute inset-0 bg-black/45" @click="close"></div>
+            <Transition name="long-context">
+                <div v-if="open" class="fixed z-[101] w-[min(320px,calc(100vw-24px))]" :style="position" @click.stop>
+                    <div v-if="showReactions" class="mb-2 flex items-center justify-between gap-0.5 rounded-full border border-bord-pr bg-bg-pr px-2 py-1.5 shadow-xl">
+                        <button v-for="reaction in quickReactions" :key="reaction.id" type="button" class="flex size-9 shrink-0 items-center justify-center rounded-full text-[23px] hover:bg-fill-qt active:scale-90" :aria-label="reaction.label" @click="selectReaction(reaction.id)">{{ reaction.emoji }}</button>
+                        <button type="button" class="flex size-9 shrink-0 items-center justify-center rounded-full text-lab-sc hover:bg-fill-qt" aria-label="More reactions" @click="$emit('more')"><SvgIcon name="plus" type="line" classes="size-6"></SvgIcon></button>
+                    </div>
+                    <div class="max-h-[min(55vh,420px)] overflow-y-auto rounded-2xl border border-bord-pr bg-bg-pr py-1 shadow-2xl">
+                        <button v-for="action in actions" :key="action.key" type="button" class="flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left text-par-m hover:bg-fill-qt" :class="action.itemColor || 'text-lab-pr'" :disabled="action.disabled" @click="select(action)">
+                            <SvgIcon :name="action.iconName" :type="action.iconType || 'line'" classes="size-5 shrink-0"></SvgIcon><span>{{ action.textLabel }}</span>
+                        </button>
+                    </div>
+                </div>
+            </Transition>
         </div>
-    </ActionSheet>
+    </Teleport>
 </template>
 
 <script>
-    import { defineComponent, computed, watch, onBeforeUnmount } from 'vue';
-    import ActionSheet from '@M/components/general/sheets/ActionSheet.vue';
-    import ActionSheetItem from '@M/components/general/sheets/ActionSheetItem.vue';
-    import ActionSheetGroup from '@M/components/general/sheets/ActionSheetGroup.vue';
-    import ActionSheetReactions from '@M/components/general/sheets/ActionSheetReactions.vue';
-
-    let activeClose = null;
-
-    export default defineComponent({
-        props: {
-            open: { type: Boolean, default: false },
-            actions: { type: Array, default: () => [] }
-        },
-        emits: ['close', 'action', 'reaction', 'more'],
-        setup(props, context) {
-            const close = () => {
-                if (activeClose === close) activeClose = null;
-                context.emit('close');
-            };
-
-            watch(() => props.open, (isOpen) => {
-                if (isOpen) {
-                    if (activeClose && activeClose !== close) activeClose();
-                    activeClose = close;
-                } else if (activeClose === close) {
-                    activeClose = null;
-                }
-            }, { immediate: true });
-
-            onBeforeUnmount(() => {
-                if (activeClose === close) activeClose = null;
-            });
-
-            return {
-                primaryActions: computed(() => props.actions.filter((action) => ! action.destructive)),
-                destructiveActions: computed(() => props.actions.filter((action) => action.destructive)),
-                close: close,
-                select: (action) => {
-                    if (! action.disabled) context.emit('action', action.key);
-                },
-                addReaction: (reactionId) => context.emit('reaction', reactionId),
-                openMoreReactions: () => context.emit('more')
-            };
-        },
-        components: { ActionSheet, ActionSheetItem, ActionSheetGroup, ActionSheetReactions }
-    });
+import { defineComponent, computed, onMounted, onBeforeUnmount, watch } from 'vue';
+const quickReactions = [
+    { id: '2764-fe0f', emoji: '❤️', label: 'Love' }, { id: '1f602', emoji: '😂', label: 'Haha' },
+    { id: '1f62e', emoji: '😮', label: 'Wow' }, { id: '1f622', emoji: '😢', label: 'Sad' },
+    { id: '1f621', emoji: '😡', label: 'Angry' }, { id: '1f44d', emoji: '👍', label: 'Like' }
+];
+let activeClose = null;
+export default defineComponent({
+    props: { open: Boolean, actions: { type: Array, default: () => [] }, anchor: { type: Object, default: null }, showReactions: { type: Boolean, default: true } },
+    emits: ['close', 'action', 'reaction', 'more'],
+    setup(props, { emit }) {
+        const close = () => emit('close');
+        watch(() => props.open, (isOpen) => {
+            if (isOpen) {
+                if (activeClose && activeClose !== close) activeClose();
+                activeClose = close;
+            } else if (activeClose === close) activeClose = null;
+        }, { immediate: true });
+        const onKey = (event) => { if (event.key === 'Escape' && props.open) close(); };
+        onMounted(() => { window.addEventListener('keydown', onKey); });
+        onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); if (activeClose === close) activeClose = null; });
+        const position = computed(() => {
+            const rect = props.anchor;
+            const width = Math.min(320, window.innerWidth - 24);
+            const x = rect ? Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)) : (window.innerWidth - width) / 2;
+            const topRoom = rect?.top ?? window.innerHeight / 2;
+            const bottomRoom = window.innerHeight - (rect?.bottom ?? window.innerHeight / 2);
+            const top = bottomRoom >= 220 || topRoom < 220 ? Math.min(window.innerHeight - 120, (rect?.bottom ?? window.innerHeight / 2) + 10) : Math.max(12, (rect?.top ?? window.innerHeight / 2) - 240);
+            return { left: `${x}px`, top: `${Math.max(12, Math.min(top, window.innerHeight - 220))}px` };
+        });
+        return { close, position, quickReactions, select: (action) => { if (!action.disabled) emit('action', action.key); }, selectReaction: (id) => emit('reaction', id) };
+    }
+});
 </script>
+
+<style scoped>
+.long-context-enter-active,.long-context-leave-active{transition:opacity 150ms ease,transform 150ms ease}.long-context-enter-from,.long-context-leave-to{opacity:0;transform:scale(.96)}
+@media(prefers-reduced-motion:reduce){.long-context-enter-active,.long-context-leave-active{transition:none}}
+</style>

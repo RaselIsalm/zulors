@@ -4,23 +4,16 @@
         v-bind:class="{ 'reaction-burst-reduced': reducedMotion }"
     >
         <img
-            v-if="imageUrl"
-            v-bind:src="imageUrl"
+            v-bind:src="imageUrl || heartImageUrl"
             alt=""
             class="reaction-burst-image"
         >
-        <SvgIcon
-            v-else
-            name="heart-rounded"
-            type="line"
-            classes="reaction-burst-image text-red-900"
-        ></SvgIcon>
     </div>
 </template>
 
 <script>
     import { computed, defineComponent } from 'vue';
-    import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
+    import { reactionImageUrl } from '@/kernel/services/reactions/story-optimistic.js';
 
     export default defineComponent({
         props: {
@@ -31,14 +24,12 @@
         },
         setup: function() {
             return {
+                heartImageUrl: reactionImageUrl('2764-fe0f'),
                 reducedMotion: computed(() => {
                     return typeof window !== 'undefined'
                         && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
                 })
             };
-        },
-        components: {
-            SvgIcon: SvgIcon
         }
     });
 </script>

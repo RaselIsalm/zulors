@@ -57,6 +57,67 @@ input[type="number"] {
     @apply text-[#FF6367] border-red-900 bg-red-900/5;
 }
 
+.story-rgb-ring {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    background: conic-gradient(
+        from 0deg,
+        #ff3040,
+        #ffb000,
+        #00e5ff,
+        #8b5cf6,
+        #ff3040
+    );
+    animation: story-rgb-spin 3.4s linear infinite;
+    filter: drop-shadow(0 0 3px rgba(255, 48, 64, .55));
+    will-change: transform;
+}
+
+.story-rgb-ring--dim {
+    opacity: .45;
+    filter: drop-shadow(0 0 2px rgba(139, 92, 246, .35));
+}
+
+.story-add-badge {
+    isolation: isolate;
+}
+
+.story-add-badge::before {
+    position: absolute;
+    inset: -3px;
+    z-index: -1;
+    content: '';
+    border-radius: inherit;
+    background: conic-gradient(
+        from 0deg,
+        #ff3040,
+        #ffb000,
+        #00e5ff,
+        #8b5cf6,
+        #ff3040
+    );
+    animation: story-rgb-spin 3.4s linear infinite;
+    filter: blur(1.5px);
+    opacity: .95;
+    will-change: transform;
+}
+
+@keyframes story-rgb-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .story-rgb-ring,
+    .story-add-badge::before {
+        animation: none;
+    }
+}
+
 .story-viewport {
     width: 100vw;
     height: 100vh;
