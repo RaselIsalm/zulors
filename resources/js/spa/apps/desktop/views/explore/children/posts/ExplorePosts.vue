@@ -15,7 +15,6 @@
                     <TimelinePublicationSkeleton v-for="i in 3" v-bind:key="i"></TimelinePublicationSkeleton>
                 </div>
                 <div class="block" v-else>
-                    <FeedUpdate v-if="newPosts.length" v-bind:posts="newPosts" v-on:click="applyNewPosts"></FeedUpdate>
                     <div v-if="state.isSearchLoading">
                         <TimelinePublicationSkeleton v-for="i in 3" v-bind:key="i"></TimelinePublicationSkeleton>
                     </div>
@@ -62,7 +61,6 @@
     import TimelinePublicationSkeleton from '@D/components/timeline/feed/TimelinePublicationSkeleton.vue';
     import FluidEmptyState from '@D/components/page-states/empty/FluidEmptyState.vue';
     import ScrollTopButton from '@D/components/inter-ui/buttons/ScrollTopButton.vue';
-    import FeedUpdate from '@D/components/timeline/update/FeedUpdate.vue';
     import SearchBar from '@D/components/general/search/SearchBar.vue';
     import ExploreTabs from '@D/views/explore/parts/ExploreTabs.vue';
 
@@ -82,10 +80,6 @@
             let updateIntervalId = null;
             let realtimeChannel = null;
             const explorePostsStore = useExplorePostsStore();
-            const newPosts = computed(() => {
-                return explorePostsStore.update;
-            });
-
             const posts = computed(() => {
 				return explorePostsStore.posts;
 			});
@@ -116,6 +110,10 @@
                 try {
                     await explorePostsStore.updateFeed();
 
+                    if(explorePostsStore.update.length) {
+                        explorePostsStore.applyUpdate();
+                    }
+
                 } catch (error) {
                     console.log(error);
                 } finally {
@@ -128,6 +126,7 @@
                 state.isRefreshing = true;
                 try {
                     await explorePostsStore.refreshFirstPage({ refreshReason: 'manual' });
+					explorePostsStore.applyUpdate();
                 }
                 finally {
                     state.isRefreshing = false;
@@ -189,6 +188,7 @@
                 await explorePostsStore.refreshFirstPage({
                     refreshReason: 'open'
                 });
+                explorePostsStore.applyUpdate();
                 state.isLoading = false;
 
                 setupFeedUpdateInterval();
@@ -220,12 +220,7 @@
                 feedType: feedType,
                 refreshReason: refreshReason,
                 postSearchQuery: postSearchQuery,
-                newPosts: newPosts,
                 refreshExplore: refreshExplore,
-                applyNewPosts: () => {
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                    explorePostsStore.applyUpdate();
-                }
             };
         },
         components: {
@@ -237,7 +232,6 @@
             FluidEmptyState: FluidEmptyState,
             TimelinePublicationSkeleton: TimelinePublicationSkeleton,
             ScrollTopButton: ScrollTopButton,
-            FeedUpdate: FeedUpdate,
             SearchBar: SearchBar,
             ExploreTabs: ExploreTabs
         }

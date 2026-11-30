@@ -9,7 +9,6 @@
 						<button type="button" v-on:click="refreshExplore" v-bind:disabled="state.isRefreshing" class="ml-auto mt-2 block rounded-full px-3 py-1 text-par-s text-lab-sc disabled:opacity-50" aria-label="Refresh Explore posts">{{ state.isRefreshing ? 'Refreshing…' : 'Refresh' }}</button>
 				</div>
 				<ExploreTabs></ExploreTabs>
-				<FeedUpdate v-if="newPosts.length" v-bind:posts="newPosts" v-on:click="applyNewPosts"></FeedUpdate>
 				<Border></Border>
 			</div>
 			<template v-if="state.isLoading">
@@ -66,7 +65,6 @@
     import TimelinePublication from '@M/components/timeline/feed/TimelinePublication.vue';
     import TimelinePublicationSkeleton from '@M/components/timeline/feed/TimelinePublicationSkeleton.vue';
     import ExploreTabs from '@M/views/explore/parts/ExploreTabs.vue';
-    import FeedUpdate from '@M/components/timeline/update/FeedUpdate.vue';
 	import AdCard from '@M/components/ads/AdCard.vue';
     import FollowRecommendation from '@M/components/recommend/follow/FollowRecommendation.vue';
     import Soundbar from '@M/components/soundbar/Soundbar.vue';
@@ -97,10 +95,6 @@
 			const { postDeleter } = useDeletePost();
 
             const explorePostsStore = useExplorePostsStore();
-            const newPosts = computed(() => {
-                return explorePostsStore.update;
-            });
-
             const posts = computed(() => {
 				return explorePostsStore.posts;
 			});
@@ -133,6 +127,10 @@
 				try {
 					await explorePostsStore.updateFeed();
 
+					if(explorePostsStore.update.length) {
+						explorePostsStore.applyUpdate();
+					}
+
 				} catch (error) {
 					console.log(error);
 				} finally {
@@ -145,6 +143,7 @@
 				state.isRefreshing = true;
 				try {
 					await explorePostsStore.refreshFirstPage({ refreshReason: 'manual' });
+					explorePostsStore.applyUpdate();
 				}
 				finally {
 					state.isRefreshing = false;
@@ -230,13 +229,14 @@
 				if(state.isLoading) {
 					try {
 						await refreshPromise;
+						explorePostsStore.applyUpdate();
 					}
 					finally {
 						state.isLoading = false;
 					}
 				}
 				else {
-					refreshPromise.catch(() => {});
+					refreshPromise.then(() => explorePostsStore.applyUpdate()).catch(() => {});
 				}
             });
 
@@ -276,11 +276,6 @@
 				feedType: feedType,
 				refreshReason: refreshReason,
 				postSearchQuery: postSearchQuery,
-                newPosts: newPosts,
-                applyNewPosts: async () => {
-					await scrollToTop({ scrollTarget: () => swipeSurfaceRef.value || document });
-                    explorePostsStore.applyUpdate();
-                },
 				handleSearchCancel: () => {
 					postSearchQuery.value = '';
 				},
@@ -296,7 +291,6 @@
             TimelinePublication: TimelinePublication,
             TimelinePublicationSkeleton: TimelinePublicationSkeleton,
             ExploreTabs: ExploreTabs,
-            FeedUpdate: FeedUpdate,
 			AdCard: AdCard,
 			Soundbar: Soundbar,
 			QuickSearch: QuickSearch,

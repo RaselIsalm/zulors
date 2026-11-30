@@ -33,7 +33,6 @@
                             v-on:delete="handlePostDelete(pinnedPostData)"
                         v-bind:key="pinnedPostData.hash_id"></TimelinePublication>
                     </template>
-                    <FeedUpdate v-if="timelineNewPosts.length" v-bind:posts="timelineNewPosts" v-on:click="applyTimelineUpdate"></FeedUpdate>
                     <div v-if="timelinePosts.length">
                         <VirtualizedPostList class="block" v-bind:items="timelinePosts" v-bind:getKey="getTimelinePostKey" v-bind:estimatedItemHeight="760">
                             <template v-slot:default="{ item: postData, index }">
@@ -108,7 +107,6 @@
     import NativeSponsoredPost from '@D/components/ads/NativeSponsoredPost.vue';
     import SidedContentLayout from '@D/components/layout/SidedContentLayout.vue';
     import HomeHeader from '@D/views/home/parts/HomeHeader.vue';
-    import FeedUpdate from '@D/components/timeline/update/FeedUpdate.vue';
 
     const maxRouteLoaderMs = 120;
     const feedLoadTimeoutMs = 10000;
@@ -146,10 +144,6 @@
             const { postDeleter } = useDeletePost();
             const timelineStore = useTimelineStore();
             const pinsStore = usePinsStore();
-
-            const timelineNewPosts = computed(() => {
-                return timelineStore.update;
-            });
 
             const timelinePosts = computed(() => {
                 return timelineStore.posts;
@@ -202,6 +196,10 @@
 
                 try {
                     await timelineStore.updateFeed();
+
+                    if(timelineStore.update.length) {
+                        timelineStore.applyUpdate();
+                    }
 
                 } catch (error) {
                     console.log(error);
@@ -367,16 +365,11 @@
                 timelineFeedType: timelineFeedType,
                 timelineRefreshReason: timelineRefreshReason,
                 state: state,
-                timelineNewPosts: timelineNewPosts,
                 refreshHomeManually: refreshHomeManually,
                 globalPinnedPosts: globalPinnedPosts,
                 handlePostDelete: (postData) => {
                     postDeleter(postData);
                 },
-                applyTimelineUpdate: async () => {
-                    await scrollWindowToTop();
-                    timelineStore.applyUpdate();
-                }
             };
         },
         components: {
@@ -392,7 +385,6 @@
             ScrollTopButton: ScrollTopButton,
             HomeHeader: HomeHeader,
             SidedContentLayout: SidedContentLayout,
-            FeedUpdate: FeedUpdate
         }
     });
 </script>

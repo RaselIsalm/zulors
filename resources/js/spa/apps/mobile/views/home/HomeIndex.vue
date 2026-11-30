@@ -12,7 +12,6 @@
 	        </div>
 	        <Border height="h-2" opacity="opacity-30"></Border>
 			<div class="pb-6">
-	            <FeedUpdate v-if="timelineNewPosts.length" v-bind:posts="timelineNewPosts" v-on:click="applyTimelineUpdate"></FeedUpdate>
 				<div v-if="timelinePosts.length">
 					<VirtualizedPostList class="block" v-bind:items="timelinePosts" v-bind:getKey="getTimelinePostKey" v-bind:estimatedItemHeight="640">
 						<template v-slot:default="{ item: postData, index }">
@@ -76,7 +75,6 @@
     import PublicationOutbox from '@/kernel/vue/components/media/publications/PublicationOutbox.vue';
     import NativeSponsoredPost from '@M/components/ads/NativeSponsoredPost.vue';
     import FollowRecommendation from '@M/components/recommend/follow/FollowRecommendation.vue';
-    import FeedUpdate from '@M/components/timeline/update/FeedUpdate.vue';
 
     const maxRouteLoaderMs = 120;
     const feedLoadTimeoutMs = 10000;
@@ -117,10 +115,6 @@
             const { postDeleter } = useDeletePost();
 
             const timelineStore = useTimelineStore();
-
-            const timelineNewPosts = computed(() => {
-                return timelineStore.update;
-            });
 
             const timelinePosts = computed(() => {
                 return timelineStore.posts;
@@ -171,6 +165,10 @@
 
                 try {
                     await timelineStore.updateFeed();
+
+                    if(timelineStore.update.length) {
+                        timelineStore.applyUpdate();
+                    }
 
                 } catch (error) {
                     console.log(error);
@@ -353,16 +351,11 @@
                 timelineFeedType: timelineFeedType,
                 timelineRefreshReason: timelineRefreshReason,
                 state: state,
-                timelineNewPosts: timelineNewPosts,
                 handlePostDelete: (postData) => {
                     postDeleter(postData, (postId) => {
                         toastSuccess(__t('toast.media.post_deleted'));
                     });
                 },
-                applyTimelineUpdate: async () => {
-                    await scrollWindowToTop();
-                    timelineStore.applyUpdate();
-                }
             };
         },
         components: {
@@ -374,7 +367,6 @@
             StoriesFeed: StoriesFeed,
             NativeSponsoredPost: NativeSponsoredPost,
             FollowRecommendation: FollowRecommendation,
-            FeedUpdate: FeedUpdate
         }
     });
 </script>
