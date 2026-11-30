@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findMatchingMessageIndex, mergeMessageLists } from '../../resources/js/spa/kernel/helpers/chat/message-identity.js';
+import { findMatchingMessageIndex, mergeMessageLists, movePendingMediaToEnd } from '../../resources/js/spa/kernel/helpers/chat/message-identity.js';
 import { canOpenStory } from '../../resources/js/spa/kernel/helpers/story/can-open-story.js';
 import { formatMessageDateSeparator } from '../../resources/js/spa/kernel/helpers/chat/message-presentation.js';
 
@@ -28,6 +28,42 @@ test('canonical replacement releases a local media preview once', () => {
         assert.equal(merged.length, 1);
         assert.deepEqual(revoked, ['blob:preview-1']);
     } finally { globalThis.URL = previousUrl; }
+});
+
+test('pending media stays below messages sent after it', () => {
+    const pendingMedia = {
+        ...local('upload-order', true),
+        type: 'image',
+        meta: {
+            ...local('upload-order', true).meta,
+            message_order: Date.parse('2026-11-30T10:00:03Z') * 1000,
+        },
+    };
+    const hello = { id: 10, date: { iso: '2026-11-30T10:00:01Z' }, meta: {} };
+    const hi = { id: 11, date: { iso: '2026-11-30T10:00:02Z' }, meta: {} };
+    const canonicalMedia = {
+        id: 12,
+        date: { iso: '2026-11-30T09:59:00Z' },
+        meta: { client_uid: 'upload-order' },
+    };
+
+    const merged = mergeMessageLists(
+        movePendingMediaToEnd([pendingMedia, hello, hi]),
+        [canonicalMedia, hello, hi],
+    );
+
+    assert.deepEqual(merged.map(message => message.id), [10, 11, 12]);
+    assert.equal(merged[2].meta.message_order, pendingMedia.meta.message_order);
+});
+
+test('appending a new message moves pending media to the conversation bottom', () => {
+    const pendingMedia = { ...local('upload-bottom', true), type: 'image' };
+    const hello = { id: 21, date: { iso: '2026-11-30T10:00:01Z' }, meta: {} };
+
+    assert.deepEqual(
+        movePendingMediaToEnd([pendingMedia, hello]).map(message => message.id),
+        [21, 'local-upload-bottom'],
+    );
 });
 
 test('story opening requires a valid unexpired story link', () => {

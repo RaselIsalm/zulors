@@ -16,7 +16,7 @@ import {
 import { useInboxStore } from '@M/store/chats/inbox.store.js';
 import { useAuthStore } from '@M/store/auth/auth.store.js';
 import { createChatClientUid } from '@/kernel/helpers/chat/client-uid.js';
-import { findMatchingMessageIndex, isLocalMessage, mergeMessageLists, messageClientUid, revokeOptimisticMedia } from '@/kernel/helpers/chat/message-identity.js';
+import { findMatchingMessageIndex, inheritMessageOrder, isLocalMessage, mergeMessageLists, messageClientUid, movePendingMediaToEnd, revokeOptimisticMedia } from '@/kernel/helpers/chat/message-identity.js';
 
 const CHAT_CACHE_TTL = 1000 * 60 * 60;
 const CHAT_CACHE_NAMESPACE = 'colibri:mobile:messenger-chat:v2:';
@@ -821,7 +821,7 @@ const useChatStore = defineStore('mobile_chats_chat', {
             const sourceMessage = existingIndex !== -1
                 ? this.chatMessages[existingIndex]
                 : (tempIndex !== -1 ? this.chatMessages[tempIndex] : null);
-            const nextMessage = mergeIncomingAudioMessage(sourceMessage, messageData);
+            const nextMessage = inheritMessageOrder(sourceMessage, mergeIncomingAudioMessage(sourceMessage, messageData));
 
             if(sourceMessage && !isLocalMessage(nextMessage)) revokeOptimisticMedia(sourceMessage);
 
@@ -880,7 +880,7 @@ const useChatStore = defineStore('mobile_chats_chat', {
 			});
             const nextMessage = messageIndex === -1
                 ? messageData
-                : mergeIncomingAudioMessage(this.chatMessages[messageIndex], messageData);
+                : inheritMessageOrder(this.chatMessages[messageIndex], mergeIncomingAudioMessage(this.chatMessages[messageIndex], messageData));
 
 			if(messageIndex === -1) {
 				this.appendMessage(nextMessage);
@@ -915,7 +915,8 @@ const useChatStore = defineStore('mobile_chats_chat', {
 				return false;
 			}
 
-			this.chatMessages.push(messageData);
+            this.chatMessages.push(messageData);
+            this.chatMessages = movePendingMediaToEnd(this.chatMessages);
 			this.inboxStore.updateChatFromMessage(messageData, useAuthStore().userData.id, this.chatId);
 			this.persistChatMessagesCache();
 		},
