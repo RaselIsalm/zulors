@@ -136,7 +136,7 @@
 </style>
 
 <script>
-	import { defineComponent, ref, reactive, computed, nextTick, onMounted, onUnmounted } from 'vue';
+	import { defineAsyncComponent, defineComponent, ref, reactive, computed, nextTick, onMounted, onUnmounted } from 'vue';
 	import { useChatStore } from '@M/store/chats/chat.store.js';
     import { useChatMediaPublication } from '@/kernel/vue/composables/media-publication/index.js';
     import PublicationSelection from '@/kernel/vue/components/media/publications/PublicationSelection.vue';
