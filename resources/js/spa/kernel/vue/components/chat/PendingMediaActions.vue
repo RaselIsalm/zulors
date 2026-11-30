@@ -1,10 +1,14 @@
 <template>
-    <div class="px-1 pt-1 text-cap-l text-lab-sc" role="status">
-        <span>{{ statusText }}</span>
+    <div class="px-1 pt-1 text-cap-l text-lab-sc" role="status" :aria-label="statusText">
+        <span class="inline-flex items-center gap-1.5">
+            <span v-if="isActive" class="size-1.5 animate-pulse rounded-full bg-current" aria-hidden="true"></span>
+            <span v-else-if="canRetry" class="size-1.5 rounded-full bg-red-700" aria-hidden="true"></span>
+            <span>{{ statusText }}</span>
+        </span>
         <span v-if="messageError" class="block text-red-900">{{ messageError }}</span>
         <div v-if="canAct" class="mt-1 flex gap-3">
             <button v-if="canRetry" type="button" :disabled="busy" class="underline" @click.stop="retry">Retry</button>
-            <button type="button" :disabled="busy" class="underline" @click.stop="remove">Remove</button>
+            <button type="button" :disabled="busy" class="underline" @click.stop="remove">{{ actionLabel }}</button>
         </div>
         <span v-if="actionError" class="block text-red-900">{{ actionError }}</span>
     </div>
@@ -23,18 +27,18 @@ const actionError = ref('');
 const uid = computed(() => messageClientUid(props.messageData));
 const row = computed(() => publicationRows.value.find(item => item.client_uid === uid.value && String(item.descriptor?.chat_id) === String(props.messageData.chat_uuid)));
 const stage = computed(() => row.value?.status || props.messageData.meta?.local_outgoing?.stage || 'queued');
-const progress = computed(() => row.value?.progress || props.messageData.meta?.local_outgoing?.progress || 0);
 const canRetry = computed(() => ['failed', 'cancelled', 'expired', 'auth_required'].includes(stage.value));
 const canAct = computed(() => stage.value !== 'published' && stage.value !== 'cancelling');
+const isActive = computed(() => ['queued', 'preparing', 'uploading', 'processing', 'publishing', 'waiting'].includes(stage.value));
+const actionLabel = computed(() => isActive.value ? 'Cancel' : 'Remove');
 const messageError = computed(() => {
     const error = row.value?.error || props.messageData.meta?.local_outgoing?.error;
     return typeof error === 'string' ? error : error?.message || '';
 });
 const statusText = computed(() => {
-    if (stage.value === 'uploading') return `Uploading ${progress.value}%`;
-    return ({ queued: 'Preparing upload', preparing: 'Preparing media', processing: 'Processing media', publishing: 'Publishing media',
-        waiting: 'Waiting to resume', failed: 'Upload failed', cancelled: 'Upload cancelled', expired: 'Upload expired',
-        auth_required: 'Sign in to resume', cancelling: 'Cancelling upload', published: 'Finishing message' })[stage.value] || 'Sending media';
+    return ({ queued: 'Sending media', preparing: 'Preparing media', uploading: 'Sending media', processing: 'Finishing media', publishing: 'Finishing media',
+        waiting: 'Waiting to resume', failed: 'Message not sent', cancelled: 'Message cancelled', expired: 'Message expired',
+        auth_required: 'Sign in to resume', cancelling: 'Cancelling message', published: 'Sent' })[stage.value] || 'Sending media';
 });
 async function retry() {
     if (busy.value) return;

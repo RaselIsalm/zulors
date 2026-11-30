@@ -101,6 +101,11 @@
                             </div>
                         </template>
 					</template>
+
+                        <PendingMediaActions
+                            v-if="isPendingOutgoingMessage && hasMedia"
+                            :message-data="messageData"
+                        />
 				</div>
 
 				<div class="block mt-1" v-if="isNotDeleted && hasReactions">
@@ -114,6 +119,9 @@
 					<span v-else-if="isSender && isMessageSeen" class="size-icon-x-small text-brand-900">
 						<SvgIcon type="line" name="message-double-check"></SvgIcon>
 					</span>
+								<span v-else-if="isSender" class="size-icon-x-small text-lab-sc">
+									<SvgIcon type="line" name="message-check"></SvgIcon>
+								</span>
 				</div>
 			</div>
 
@@ -374,6 +382,7 @@
             AudioPlayer: AudioPlayer,
             PendingAudioMessage: PendingAudioMessage,
             PendingVideoMessage: PendingVideoMessage,
+            PendingMediaActions: defineAsyncComponent(() => import('@/kernel/vue/components/chat/PendingMediaActions.vue')),
 			ReactionsPicker: defineAsyncComponent(() => {
                 return import('@D/components/reactions/ReactionsPicker.vue');
             }),

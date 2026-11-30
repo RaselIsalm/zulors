@@ -1,6 +1,5 @@
 <template>
     <CameraCapture :open="state.camera.open" @confirm="confirmCameraCapture" @cancel="closeCamera" @fallback="chooseFromGallery" />
-    <PublicationOutbox v-if="publicationChatId" :chat-id="publicationChatId" @published="refreshPublishedMessages" />
     <PublicationSelection :items="selectedPublicationMedia" :disabled="state.isSubmitting" @remove="removePublicationMedia" />
 	<div class="bg-bg-pr px-6" v-bind:class="[(isReplaying || state.videoRecorder.open || state.audioRecorder.open) ? 'border-t border-t-bord-card' : '']">
         <template v-if="state.videoRecorder.open">
@@ -83,7 +82,6 @@
 	import { useChatStore } from '@D/store/chats/chat.store.js';
     import { useChatMediaPublication } from '@/kernel/vue/composables/media-publication/index.js';
     import PublicationSelection from '@/kernel/vue/components/media/publications/PublicationSelection.vue';
-    import PublicationOutbox from '@/kernel/vue/components/media/publications/PublicationOutbox.vue';
     import ChatQuickEmojiPicker from '@/kernel/vue/components/chat/ChatQuickEmojiPicker.vue';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { colibriSounds } from '@/kernel/services/sounds/index.js';
@@ -403,8 +401,6 @@
 			return {
                 selectedPublicationMedia: mediaPublication.selections,
                 removePublicationMedia: mediaPublication.remove,
-                publicationChatId: computed(() => chatStore.chatId),
-                refreshPublishedMessages: () => chatStore.fetchChatMessages().catch(() => {}),
 				state: state,
 				repliedMessage: repliedMessage,
 				messageInputHandler: messageInputHandler,
@@ -444,7 +440,6 @@
 		},
 		components: {
             PublicationSelection,
-            PublicationOutbox,
             CameraCapture: defineAsyncComponent(() => import('@/kernel/vue/components/media/camera/CameraCapture.vue')),
             ChatQuickEmojiPicker,
             IconButton: IconButton,

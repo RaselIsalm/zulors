@@ -65,6 +65,11 @@
                                 </div>
                             </template>
 
+                            <PendingMediaActions
+                                v-if="isPendingOutgoingMessage && hasMedia"
+                                :message-data="messageData"
+                            />
+
                             <template v-if="isLocationMessage && isNotDeleted">
                                 <div class="w-full mb-1">
                                     <MessageLocation v-bind:locationUrl="messageData.content"></MessageLocation>
@@ -98,6 +103,9 @@
 								<span v-else-if="isSender && isMessageSeen" class="size-4 text-sky-300">
 									<SvgIcon type="line" name="message-double-check"></SvgIcon>
 								</span>
+									<span v-else-if="isSender" class="size-4 text-white opacity-70">
+										<SvgIcon type="line" name="message-check"></SvgIcon>
+									</span>
 							</div>
 						</div>
 					</div>
@@ -304,6 +312,7 @@
             VideoPlayer: VideoPlayer,
             PendingAudioMessage: PendingAudioMessage,
             PendingVideoMessage: PendingVideoMessage,
+            PendingMediaActions: defineAsyncComponent(() => import('@/kernel/vue/components/chat/PendingMediaActions.vue')),
 			ChatMessageReply: ChatMessageReply,
 			LinkSnapshot: defineAsyncComponent(() => {
                 return import('@M/components/media/links/LinkSnapshot.vue');

@@ -1,7 +1,6 @@
 <template>
 	<ToastNotification></ToastNotification>
     <CameraCapture :open="state.camera.open" @confirm="confirmCameraCapture" @cancel="closeCamera" @fallback="chooseFromGallery" />
-    <PublicationOutbox v-if="publicationChatId" :chat-id="publicationChatId" @published="refreshPublishedMessages" />
     <PublicationSelection :items="selectedPublicationMedia" :disabled="state.isSubmitting" @remove="removePublicationMedia" />
 
     <template v-if="state.videoRecorder.open">
@@ -140,7 +139,6 @@
 	import { useChatStore } from '@M/store/chats/chat.store.js';
     import { useChatMediaPublication } from '@/kernel/vue/composables/media-publication/index.js';
     import PublicationSelection from '@/kernel/vue/components/media/publications/PublicationSelection.vue';
-    import PublicationOutbox from '@/kernel/vue/components/media/publications/PublicationOutbox.vue';
     import ChatQuickEmojiPicker from '@/kernel/vue/components/chat/ChatQuickEmojiPicker.vue';
 	import { useInputHandlers } from '@/kernel/vue/composables/input/index.js';
 	import { colibriSounds } from '@/kernel/services/sounds/index.js';
@@ -472,8 +470,6 @@
 			return {
                 selectedPublicationMedia: mediaPublication.selections,
                 removePublicationMedia: mediaPublication.remove,
-                publicationChatId: computed(() => chatStore.chatId),
-                refreshPublishedMessages: () => chatStore.fetchChatMessages().catch(() => {}),
 				state: state,
 				messageContent: messageContent,
 				submitForm: submitForm,
@@ -523,7 +519,6 @@
 		},
 		components: {
             PublicationSelection,
-            PublicationOutbox,
             ChatQuickEmojiPicker,
 			PrimaryIconButton: PrimaryIconButton,
 			ToastNotification: ToastNotification,

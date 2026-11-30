@@ -432,6 +432,32 @@ class PushNotificationsTest extends TestCase
         $this->assertNotEmpty($payload['data']['action_token']);
     }
 
+    public function test_media_message_push_payload_has_canonical_type_and_preview_label(): void
+    {
+        [$sender, $recipient, $chat] = $this->createDirectChat();
+        $this->createPushSettings($recipient, [
+            'direct_messages' => true,
+            'show_message_preview' => true,
+        ]);
+
+        $message = $chat->messages()->create([
+            'chat_uuid' => $chat->chat_id,
+            'user_id' => $sender->id,
+            'participant_id' => $chat->participants()->where('user_id', $sender->id)->value('id'),
+            'content' => '',
+            'text_language' => '',
+            'type' => \App\Enums\Chat\MessageType::AUDIO,
+        ])->load(['chat', 'user']);
+
+        $payload = (new MessageReceivedNotification($message))->toPush($recipient);
+
+        $this->assertSame('voice', $payload['data']['type']);
+        $this->assertSame('audio', $payload['data']['message_type']);
+        $this->assertSame('Voice message', $payload['data']['preview_label']);
+        $this->assertSame('Voice message', $payload['data']['preview_text']);
+        $this->assertSame('Voice message', $payload['body']);
+    }
+
     private function configureFirebaseCredentials(): void
     {
         $key = openssl_pkey_new([

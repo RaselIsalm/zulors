@@ -50,10 +50,23 @@ class MessageReceivedNotification extends Notification
         $sender = $this->messageData?->user;
         $chatUuid = $this->messageData?->chat_uuid;
         $text = trim((string) ($this->messageData?->content ?? ''));
+        $messageType = $this->messageData?->type?->value ?? (string) ($this->messageData?->type ?? 'text');
+        $payloadType = match ($messageType) {
+            'audio' => 'voice',
+            'image' => 'image',
+            'video', 'video_circle' => 'video',
+            default => 'text',
+        };
+        $previewLabel = match ($payloadType) {
+            'voice' => 'Voice message',
+            'image' => 'Photo',
+            'video' => 'Video',
+            default => __('notifications.chat.message_received', locale: $notifiable->language),
+        };
         $showPreview = $notifiable->pushNotificationSettings?->show_message_preview ?? true;
         $body = ($showPreview && filled($text))
             ? Str::limit(html_entity_decode(strip_tags($text)), 140)
-            : __('notifications.chat.message_received', locale: $notifiable->language);
+            : $previewLabel;
         $actionToken = ($chatUuid)
             ? app(NotificationActionTokenService::class)->make(
                 userId: $notifiable->id,
@@ -74,7 +87,10 @@ class MessageReceivedNotification extends Notification
                 'chat_pk' => $this->messageData?->chat_id,
                 'message_id' => $this->messageData?->id,
                 'message_text' => $showPreview ? html_entity_decode(strip_tags($text)) : null,
-                'message_type' => $this->messageData?->type,
+                'message_type' => $messageType,
+                'type' => $payloadType,
+                'preview_label' => $previewLabel,
+                'preview_text' => $body,
                 'created_at' => $this->messageData?->created_at?->toJSON(),
                 'notification_id' => $chatUuid && $this->messageData?->id
                     ? "chat:{$chatUuid}:{$this->messageData->id}"
