@@ -10,6 +10,7 @@ import {
 } from '@/kernel/helpers/chat/pending-audio-message.js';
 import {
 	createOptimisticOutgoingMessage,
+	createOptimisticMediaMessage,
 	findPendingOutgoingMessageIndex,
 } from '@/kernel/helpers/chat/pending-outgoing-message.js';
 
@@ -548,6 +549,17 @@ const useChatStore = defineStore('mobile_chats_chat', {
 
 				throw error;
 			}
+		},
+		appendOptimisticMediaMessage: function(mediaData = {}) {
+			const clientUid = mediaData.clientUid || createChatClientUid();
+			if(this.chatMessages.some(message => message?.meta?.client_uid === clientUid)) return false;
+			this.appendMessage(createOptimisticMediaMessage({
+				chatId: this.chatId,
+				userData: useAuthStore().userData || {},
+				...mediaData,
+				clientUid,
+			}));
+			return true;
 		},
 		forwardMessage: async function(sourceMessage, destinationChatId) {
 			if(! sourceMessage?.id || ! destinationChatId) {

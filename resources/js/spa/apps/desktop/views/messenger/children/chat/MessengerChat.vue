@@ -120,6 +120,7 @@
             let activeLoadToken = 0;
             let activeRealtimeChannel = null;
             let isPreservingScroll = false;
+            let pendingScrollFrame = 0;
 
             const userData = computed(() => {
                 return authStore.userData || {};
@@ -235,6 +236,8 @@
             };
 
             const scrollHistoryDown = function(behavior = 'auto') {
+                if(pendingScrollFrame) window.cancelAnimationFrame(pendingScrollFrame);
+                pendingScrollFrame = window.requestAnimationFrame(() => {
                 nextTick(() => {
                     if(chatContainerBlock.value) {
                         chatContainerBlock.value.scrollTo({
@@ -242,6 +245,7 @@
                             behavior: behavior
                         });
                     }
+                });
                 });
             };
 
@@ -271,7 +275,12 @@
             };
 
             const handleHistoryScroll = () => {
+                const wasNearBottom = shouldStickToBottom.value;
                 syncBottomAffinity();
+
+                if(wasNearBottom && ! shouldStickToBottom.value) {
+                    window.cancelAnimationFrame?.(pendingScrollFrame);
+                }
 
                 if(chatContainerBlock.value && chatContainerBlock.value.scrollTop <= 96) {
                     loadOlderMessages();

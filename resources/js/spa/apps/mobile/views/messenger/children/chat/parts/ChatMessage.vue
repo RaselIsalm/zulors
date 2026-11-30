@@ -90,8 +90,7 @@
 									</template>
 								</p>
 							</div>
-							<div class="leading-none flex items-center justify-end px-1">
-								<time class="text-cap-l mr-1" v-bind:title="messageDateTime" v-bind:datetime="messageData.date.iso" v-bind:class="[isSender ? 'text-white opacity-70' : 'text-lab-sc']">{{ messageTime }}</time>
+							<div v-if="isSender" class="leading-none flex items-center justify-end px-1">
 								<span v-if="isSender && isPendingOutgoingMessage" class="size-4 text-white opacity-70">
 									<SvgIcon type="line" name="message-check"></SvgIcon>
 								</span>
@@ -211,8 +210,6 @@
 				messageRoot: messageRoot,
 				isNotDeleted: isNotDeleted,
 				isMediaOnlyMessage: computed(() => isMediaOnlyMessage(messageData.value)),
-				messageTime: computed(() => formatMessageTime(messageData.value.date?.iso) || messageData.value.date?.time_ago || ''),
-				messageDateTime: computed(() => formatMessageDateTime(messageData.value.date?.iso)),
                 isLocationMessage: computed(() => {
                     return messageData.value.type === 'location';
                 }),

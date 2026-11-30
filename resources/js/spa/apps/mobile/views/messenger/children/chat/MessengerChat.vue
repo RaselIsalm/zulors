@@ -369,7 +369,12 @@
 			}
 
 			const handleHistoryScroll = () => {
+				const wasNearBottom = shouldStickToBottom.value;
 				syncBottomAffinity();
+
+				if(wasNearBottom && ! shouldStickToBottom.value) {
+					clearScrollTimers();
+				}
 
 				if(messagesHistoryContainer.value && messagesHistoryContainer.value.scrollTop <= 96) {
 					loadOlderMessages();

@@ -492,6 +492,7 @@ class PublicationFinalizer
             'user_id' => $actor->id,
             'participant_id' => $participant->id,
             'chat_uuid' => $chat->chat_id,
+            'client_uid' => data_get($publication->payload, 'client_uid'),
             'parent_id' => $parentId,
             'content' => $content,
             'text_language' => $content === '' ? '' : detect_text_language($content),

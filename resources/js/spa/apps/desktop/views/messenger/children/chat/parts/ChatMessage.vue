@@ -106,8 +106,7 @@
 					<ReactionsViewer v-on:add="addReaction" v-bind:reactions="messageData.relations.reactions"></ReactionsViewer>
 				</div>
 
-				<div class="flex items-center gap-1 mt-0.5 px-1" v-bind:class="[isSender ? 'justify-end' : 'justify-start']">
-					<time class="text-cap-l text-lab-sc" v-bind:title="messageDateTime" v-bind:datetime="messageData.date.iso">{{ messageTime }}</time>
+				<div v-if="isSender" class="flex items-center gap-1 mt-0.5 px-1 justify-end">
 					<span v-if="isSender && isPendingOutgoingMessage" class="size-icon-x-small text-lab-sc">
 						<SvgIcon type="line" name="message-check"></SvgIcon>
 					</span>
@@ -300,8 +299,6 @@
                     return (mediaData && ! Array.isArray(mediaData) && Object.keys(mediaData).length > 0);
                 }),
 				isMediaOnlyMessage: computed(() => isMediaOnlyMessage(messageData.value)),
-				messageTime: computed(() => formatMessageTime(messageData.value.date?.iso) || messageData.value.date?.time_ago || ''),
-				messageDateTime: computed(() => formatMessageDateTime(messageData.value.date?.iso)),
 				isNotDeleted: isNotDeleted,
                 isLocationMessage: computed(() => {
                     return messageData.value.type === 'location';

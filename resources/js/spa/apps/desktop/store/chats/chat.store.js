@@ -12,6 +12,7 @@ import { useInboxStore } from '@D/store/chats/inbox.store.js';
 import { useAuthStore } from '@D/store/auth/auth.store.js';
 import {
 	createOptimisticOutgoingMessage,
+	createOptimisticMediaMessage,
 	findPendingOutgoingMessageIndex,
 } from '@/kernel/helpers/chat/pending-outgoing-message.js';
 import { readMessengerCache, writeMessengerCache } from '@/kernel/services/cache/messenger-cache.js';
@@ -520,6 +521,17 @@ const useChatStore = defineStore('chats_chat', {
 
 				throw error;
 			}
+		},
+		appendOptimisticMediaMessage: function(mediaData = {}) {
+			const clientUid = mediaData.clientUid || createChatClientUid();
+			if(this.chatMessages.some(message => message?.meta?.client_uid === clientUid)) return false;
+			this.appendMessage(createOptimisticMediaMessage({
+				chatId: this.chatId,
+				userData: useAuthStore().userData || {},
+				...mediaData,
+				clientUid,
+			}));
+			return true;
 		},
 		forwardMessage: async function(sourceMessage, destinationChatId) {
 			if(! sourceMessage?.id || ! destinationChatId) {
