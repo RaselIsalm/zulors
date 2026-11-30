@@ -171,7 +171,7 @@ class ColdStartTimelineFeedTest extends TestCase
             ->assertHeader('X-Zulors-Feed-Cache', 'hit');
     }
 
-    public function test_home_feed_response_cache_reuses_snapshot_across_session_ids(): void
+    public function test_home_feed_response_cache_keeps_sessions_separate(): void
     {
         Cache::flush();
 
@@ -197,26 +197,28 @@ class ColdStartTimelineFeedTest extends TestCase
 
         $etag = $firstResponse->headers->get('ETag');
 
-        $this->actingAs($viewer)
+        $secondResponse = $this->actingAs($viewer)
             ->withoutMiddleware()
             ->withHeaders([
                 'If-None-Match' => $etag,
             ])
             ->getJson('/api/timeline/feed?type=for_you&page=1&session_id=session-two')
-            ->assertStatus(304)
-            ->assertHeader('ETag', $etag)
-            ->assertHeader('X-Zulors-Feed-Cache', 'hit');
+            ->assertOk()
+            ->assertJsonPath('meta.feed.session_id', 'session-two')
+            ->assertHeader('X-Zulors-Feed-Cache', 'miss');
+
+        $this->assertNotSame($etag, $secondResponse->headers->get('ETag'));
 
         $this->actingAs($viewer)
             ->withoutMiddleware()
             ->withHeaders([
-                'If-None-Match' => '"zulors-home-feed-different"',
+                'If-None-Match' => $secondResponse->headers->get('ETag'),
             ])
-            ->getJson('/api/timeline/feed?type=for_you&page=1&session_id=session-three')
-            ->assertOk()
-            ->assertHeader('ETag', $etag)
+            ->getJson('/api/timeline/feed?type=for_you&page=1&session_id=session-two')
+            ->assertStatus(304)
+            ->assertHeader('ETag', $secondResponse->headers->get('ETag'))
             ->assertHeader('X-Zulors-Feed-Cache', 'hit')
-            ->assertJsonPath('meta.feed.session_id', 'session-three');
+            ;
     }
 
     public function test_home_feed_non_matching_etag_returns_fresh_payload(): void

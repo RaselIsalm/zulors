@@ -22,6 +22,7 @@ use Illuminate\Http\Request;
 use App\Database\Configs\Table;
 use App\Http\Controllers\Controller;
 use App\Services\Timeline\FeedService;
+use App\Services\Timeline\FeedCursor;
 use App\Services\Ad\UserAdInterestService;
 use Illuminate\Support\Facades\DB;
 use App\Traits\Http\Api\SupportsApiResponses;
@@ -80,6 +81,13 @@ class ExploreController extends Controller
         $this->filter['query'] = trim(strval(data_get($filter, 'query', '')));
         $this->filter['session_id'] = substr(trim(strval(data_get($filter, 'session_id', ''))), 0, 80);
         $this->filter['refresh_reason'] = substr(trim(strval(data_get($filter, 'refresh_reason', ''))), 0, 32);
+        $cursor = trim((string) data_get($filter, 'cursor', ''));
+
+        if($cursor !== '' && $this->filter['query'] === '') {
+            $page = app(FeedCursor::class)->decode($cursor, $this->me->id, FeedService::TYPE_FOR_YOU, $this->filter['session_id']);
+            abort_if($page === null, 422, 'Invalid feed cursor.');
+            $this->filter['page'] = $page;
+        }
 
         if($this->filter['query'] === '') {
             $feedResult = app(FeedService::class)->getFeed($this->me, [
@@ -88,6 +96,7 @@ class ExploreController extends Controller
                 'type' => FeedService::TYPE_FOR_YOU,
                 'session_id' => $this->filter['session_id'],
                 'refresh_reason' => $this->filter['refresh_reason'],
+                'cursor' => $cursor,
             ]);
 
             return $this->responseSuccess([

@@ -9,7 +9,9 @@
 				<div class="flex-1 text-center text-par-l font-bold">
 					{{ $t('labels.reels') }}
 				</div>
-				<div class="size-10"></div>
+			<button type="button" v-on:click="refreshReels" v-bind:disabled="state.isRefreshing" class="size-10 inline-flex-center text-white disabled:opacity-50" aria-label="Refresh Reels">
+				<SvgIcon name="refresh-cw-04" type="line" classes="size-5"></SvgIcon>
+			</button>
 			</div>
 			<div class="pointer-events-auto">
 				<ExploreTabs surface="dark"></ExploreTabs>
@@ -23,6 +25,8 @@
 		<div v-else-if="posts.length"
 			ref="scrollerRef"
 			v-on:scroll.passive="handleScroll"
+			v-on:touchstart.passive="handlePullStart"
+			v-on:touchend.passive="handlePullEnd"
 		class="h-full overflow-y-auto snap-y snap-mandatory overscroll-contain reels-scrollbar">
 			<div class="snap-none" v-bind:style="{ height: `${virtualTopSpacerPx}px` }"></div>
 			<template v-for="(postData, index) in visiblePosts" v-bind:key="postData.id">
@@ -40,7 +44,7 @@
 					v-bind:isNext="(visibleWindow.start + index) === activeIndex + 1"
 					v-bind:distanceFromActive="Math.abs(activeIndex - (visibleWindow.start + index))"
 					v-bind:position="visibleWindow.start + index + 1"
-					v-bind:feedSessionId="feedSessionId"
+					v-bind:feedSessionId="postData.feed_session_id || feedSessionId"
 					v-on:interaction="handleReelInteraction"
 				></ReelItem>
 			</template>
@@ -108,10 +112,12 @@
 				initialLoadFailed: false,
 				loadMoreFailed: false,
 				networkProfile: getNetworkProfileSnapshot(),
-				viewportHeight: 0
+				viewportHeight: 0,
+				isRefreshing: false
 			});
 
 			let scrollFrame = null;
+			let pullStart = null;
 			let unsubscribeNetworkProfile = null;
 
 			const posts = computed(() => {
@@ -210,6 +216,7 @@
 				}
 
 				activeIndex.value = nextIndex;
+				reelsStore.activatePendingSession(nextIndex);
 				saveReelsPosition();
 				reelsStore.recordSwipe();
 				reelsStore.maybeRerankTail({
@@ -284,6 +291,38 @@
 				await maybeLoadMore(true);
 			};
 
+			const refreshReels = async () => {
+				if(state.isRefreshing) return;
+				state.isRefreshing = true;
+				try {
+					const activePost = posts.value[activeIndex.value];
+					await reelsStore.refreshFirstPage({
+						refreshReason: 'manual',
+						activeIndex: activeIndex.value,
+						activePostId: activePost?.hash_id || activePost?.id
+					});
+				}
+				finally {
+					state.isRefreshing = false;
+				}
+			};
+
+			const handlePullStart = (event) => {
+				pullStart = scrollerRef.value?.scrollTop <= 2 && event.touches.length === 1
+					? { x: event.touches[0].clientX, y: event.touches[0].clientY }
+					: null;
+			};
+
+			const handlePullEnd = (event) => {
+				if(! pullStart || event.changedTouches.length !== 1) return;
+				const deltaX = event.changedTouches[0].clientX - pullStart.x;
+				const deltaY = event.changedTouches[0].clientY - pullStart.y;
+				pullStart = null;
+				if(deltaY > 80 && Math.abs(deltaX) < 40 && scrollerRef.value?.scrollTop <= 2) {
+					refreshReels().catch(() => {});
+				}
+			};
+
 			const handleScroll = () => {
 				if(scrollFrame) {
 					cancelAnimationFrame(scrollFrame);
@@ -304,7 +343,9 @@
 				activeIndex.value = 0;
 
 				try {
-					await reelsStore.initialLoad(props.hash_id, route.query.ad_id);
+					await reelsStore.initialLoad(props.hash_id, route.query.ad_id, {
+						activePostId: getSavedReelsPosition()?.postId
+					});
 				}
 				catch(error) {
 					// A cached/seeded post remains playable while an expired session or
@@ -377,6 +418,9 @@
 				showInitialLoader: showInitialLoader,
 				showRetryLoadMore: showRetryLoadMore,
 				retryFeed: retryFeed,
+				refreshReels: refreshReels,
+				handlePullStart: handlePullStart,
+				handlePullEnd: handlePullEnd,
 				feedSessionId: feedSessionId,
 				nearRadius: nearRadius,
 				visibleWindow: visibleWindow,

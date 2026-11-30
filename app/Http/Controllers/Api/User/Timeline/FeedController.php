@@ -21,6 +21,8 @@ use Illuminate\Http\Response;
 use App\Enums\Post\PostStatus;
 use App\Http\Controllers\Controller;
 use App\Services\Timeline\FeedService;
+use App\Services\Timeline\FeedCursor;
+use App\Services\Timeline\CandidateGenerationService;
 use App\Http\Resources\Ad\AdResource;
 use App\Services\Ad\TargetedAdService;
 use Illuminate\Support\Facades\Cache;
@@ -51,6 +53,11 @@ class FeedController extends Controller
         $canUseHomeSwr = $this->canUseHomeFeedSwr($filter);
         $responseCacheKey = $canUseHomeSwr ? $this->homeFeedResponseCacheKey($filter) : null;
         $cachedResponse = $responseCacheKey ? Cache::get($responseCacheKey) : null;
+
+        if(is_array($cachedResponse) && ! $this->cachedHomeFeedIsVisible($cachedResponse)) {
+            Cache::forget($responseCacheKey);
+            $cachedResponse = null;
+        }
 
         if($canUseHomeSwr && is_array($cachedResponse) && is_array(data_get($cachedResponse, 'payload'))) {
             $etag = data_get($cachedResponse, 'etag');
@@ -188,6 +195,18 @@ class FeedController extends Controller
             }
         }
 
+        $cursor = trim((string) request()->input('cursor', data_get($filter, 'cursor', '')));
+
+        if($cursor !== '') {
+            $type = app(FeedService::class)->normalizeType((string) data_get($filter, 'type'));
+            $sessionId = substr(trim((string) data_get($filter, 'session_id', '')), 0, 80);
+            $page = app(FeedCursor::class)->decode($cursor, $this->me->id, $type, $sessionId);
+
+            abort_if($page === null, 422, 'Invalid feed cursor.');
+            $filter['page'] = $page;
+            $filter['cursor'] = $cursor;
+        }
+
         if(request()->filled('filter.sponsored_ad_id')) {
             $filter['sponsored_ad_id'] = request()->integer('filter.sponsored_ad_id');
         }
@@ -219,7 +238,36 @@ class FeedController extends Controller
             'seed_hash_id' => substr((string) data_get($filter, 'seed_hash_id', ''), 0, 80),
             'fast_start' => filter_var(data_get($filter, 'fast_start', false), FILTER_VALIDATE_BOOLEAN),
             'refresh_profile' => $this->homeFeedRefreshProfile($filter),
+            'session_id' => substr(trim((string) data_get($filter, 'session_id', '')), 0, 80),
         ]));
+    }
+
+    private function cachedHomeFeedIsVisible(array $cachedResponse): bool
+    {
+        $ids = collect(data_get($cachedResponse, 'payload.data', []))
+            ->pluck('id')
+            ->filter(fn($id) => is_numeric($id) && (int) $id > 0)
+            ->map(fn($id) => (int) $id)
+            ->all();
+
+        if(empty($ids)) {
+            return true;
+        }
+
+        $visibleIds = app(CandidateGenerationService::class)
+            ->visibleRankedPosts($this->me, FeedService::TYPE_FOR_YOU, $ids)
+            ->pluck('id')
+            ->map(fn($id) => (int) $id)
+            ->all();
+        $processingIds = Post::query()
+            ->whereIn('id', $ids)
+            ->where('user_id', $this->me->id)
+            ->where('status', PostStatus::PROCESSING_VIDEO)
+            ->pluck('id')
+            ->map(fn($id) => (int) $id)
+            ->all();
+
+        return empty(array_diff($ids, array_merge($visibleIds, $processingIds)));
     }
 
     private function homeFeedPayloadForRequest(array $payload, array $filter): array
@@ -341,6 +389,7 @@ class FeedController extends Controller
 
         return sha1(json_encode([
             'viewer' => $this->me->id,
+            'session_id' => data_get($payload, 'meta.feed.session_id'),
             'posts' => $postMarkers,
             'meta' => collect(data_get($payload, 'meta.feed', []))->except('session_id')->all(),
         ]));

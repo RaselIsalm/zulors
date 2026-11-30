@@ -5,6 +5,8 @@ const defaultFeedMeta = Object.freeze({
 	reRankAllowed: false,
 	sessionWindowSize: 0,
 	sessionId: '',
+	snapshotId: '',
+	nextCursor: null,
 });
 
 const normalizeCandidateSources = function(candidateSources = []) {
@@ -25,6 +27,8 @@ const extractFeedMeta = function(payload = {}, fallback = {}) {
 		reRankAllowed: Boolean(feedMeta.re_rank_allowed ?? fallback.reRankAllowed ?? defaultFeedMeta.reRankAllowed),
 		sessionWindowSize: Number(feedMeta.session_window_size ?? fallback.sessionWindowSize ?? defaultFeedMeta.sessionWindowSize) || 0,
 		sessionId: String(feedMeta.session_id || fallback.sessionId || defaultFeedMeta.sessionId || ''),
+		snapshotId: String(feedMeta.snapshot_id || fallback.snapshotId || ''),
+		nextCursor: feedMeta.next_cursor ?? null,
 	};
 };
 

@@ -9,6 +9,11 @@
         <template v-slot:content>
             <TimelineContainer>
                 <HomeHeader></HomeHeader>
+                <div class="flex justify-end px-4 py-2">
+                    <button type="button" v-on:click="refreshHomeManually" v-bind:disabled="state.isManualRefreshing" class="rounded-full px-3 py-1.5 text-par-s text-lab-sc hover:bg-fill-tr disabled:opacity-50" aria-label="Refresh Home feed">
+                        {{ state.isManualRefreshing ? 'Refreshing…' : 'Refresh' }}
+                    </button>
+                </div>
                 <PublicationOutbox @published="refreshPublishedMedia" />
 
                 <div class="block">
@@ -128,6 +133,7 @@
                 isLoadingContent: false,
                 noMoreContent: false,
                 isUpdating: false,
+                isManualRefreshing: false,
                 filter: {
                     page: 1
                 }
@@ -197,9 +203,6 @@
                 try {
                     await timelineStore.updateFeed();
 
-                    if(timelineNewPosts.value.length) {
-                        timelineStore.applyUpdate();
-                    }
                 } catch (error) {
                     console.log(error);
                 } finally {
@@ -243,6 +246,19 @@
                     console.log(error);
                 } finally {
                     isHomeTapRefreshing = false;
+                }
+            };
+
+            const refreshHomeManually = async () => {
+                if(state.isManualRefreshing) return;
+                state.isManualRefreshing = true;
+                try {
+                    await timelineStore.refreshFirstPage({ refreshReason: 'manual' });
+                    await scrollWindowToTop();
+                    timelineStore.applyUpdate();
+                }
+                finally {
+                    state.isManualRefreshing = false;
                 }
             };
 
@@ -352,11 +368,13 @@
                 timelineRefreshReason: timelineRefreshReason,
                 state: state,
                 timelineNewPosts: timelineNewPosts,
+                refreshHomeManually: refreshHomeManually,
                 globalPinnedPosts: globalPinnedPosts,
                 handlePostDelete: (postData) => {
                     postDeleter(postData);
                 },
-                applyTimelineUpdate: () => {
+                applyTimelineUpdate: async () => {
+                    await scrollWindowToTop();
                     timelineStore.applyUpdate();
                 }
             };

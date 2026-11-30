@@ -36,8 +36,8 @@
                         <span class="mt-3 block truncate text-center text-cap-s font-semibold text-lab-pr">{{ storyLabel(item) }}</span>
                     </RouterLink>
                     <RouterLink v-else-if="item.user?.username" v-bind:to="{ name: 'profile_index', params: { id: item.user.username } }" class="block rounded-2xl px-1 py-1 text-center text-cap-s font-semibold text-lab-pr">
-                        <img class="mx-auto size-[72px] rounded-full object-cover" v-bind:src="item.user.avatar_url || $embedder('config.user.default_avatar')" v-bind:alt="item.user.name || ''">
-                        <span class="mt-1 block truncate">{{ item.user.name || item.user.username }}</span>
+                        <img class="mx-auto size-[80px] rounded-full object-cover" v-bind:src="item.user.avatar_url || $embedder('config.user.default_avatar')" v-bind:alt="item.user.name || ''">
+                        <span class="mt-3 block truncate">{{ item.user.name || item.user.username }}</span>
                     </RouterLink>
                 </swiper-slide>
             </template>

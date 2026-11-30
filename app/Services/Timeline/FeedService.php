@@ -34,11 +34,45 @@ class FeedService
         $page = data_get_integer($filter, 'page', 1);
         $type = $this->normalizeType(data_get($filter, 'type'));
         $perPage = (int) config('post.paginate_per');
+        $sessionId = $this->sessionId($filter);
+        $fastStartSessionKey = $type === self::TYPE_FOR_YOU && $sessionId
+            ? $this->fastStartSessionKey($user, $sessionId)
+            : null;
+        $isFastStartSession = $fastStartSessionKey && Cache::has($fastStartSessionKey);
 
-        if($type === self::TYPE_LATEST || $this->shouldUseFastStartLatestFeed($user, $type, $filter, $page)) {
-            $timelinePosts = $this->latestFeedPosts($user, $type, $filter, $perPage, $page);
+        if($type === self::TYPE_LATEST || $isFastStartSession || $this->shouldUseFastStartLatestFeed($user, $type, $filter, $page)) {
+            $useStableSession = $type === self::TYPE_FOR_YOU && $sessionId && empty(data_get($filter, 'onset'));
+            $fastStartRankingKey = $useStableSession ? $this->fastStartRankingKey($user, $sessionId) : null;
+            $cachedFastStartRanking = $fastStartRankingKey ? Cache::get($fastStartRankingKey) : null;
+            $allPosts = is_array($cachedFastStartRanking)
+                ? $this->postsFromCachedRanking($user, $type, $cachedFastStartRanking)
+                : null;
+
+            if($allPosts === null) {
+                $allPosts = $this->latestFeedPosts($user, $type, $filter,
+                    $useStableSession ? CandidateGenerationService::DEFAULT_CANDIDATE_LIMIT : $perPage,
+                    $useStableSession ? 1 : $page);
+
+                if($useStableSession) {
+                    $allPosts->each(fn(Post $post) => $post->setAttribute('candidate_source', 'latest'));
+                    Cache::put($fastStartRankingKey, $this->cacheableRanking($allPosts), now()->addMinutes(30));
+                    Cache::put($fastStartSessionKey, true, now()->addMinutes(30));
+                }
+            }
+
+            abort_if($page > 1 && ! empty(data_get($filter, 'cursor')) && $useStableSession && ! is_array($cachedFastStartRanking),
+                409, 'Feed session expired.');
+            $timelinePosts = $useStableSession
+                ? $allPosts->slice(($page - 1) * $perPage, $perPage)->values()
+                : $allPosts;
 
             $posts = $this->withProcessingPosts($user, $page, $timelinePosts);
+            $nextCursor = $useStableSession && $page * $perPage < $allPosts->count()
+                ? app(FeedCursor::class)->encode($user->id, $type, $sessionId, $page + 1)
+                : null;
+            $snapshotId = $useStableSession ? sha1(implode('|', [
+                $user->id, $type, $sessionId, $allPosts->pluck('id')->implode(','),
+            ])) : null;
 
             return new FeedResult($posts, $this->meta($type, [
                 'strategy' => $type === self::TYPE_LATEST ? 'chronological' : $this->fastStartStrategy($user, $filter),
@@ -52,13 +86,15 @@ class FeedService
                 'scored' => false,
                 'page' => $page,
                 'per_page' => $perPage,
+                'session_id' => $sessionId,
+                'snapshot_id' => $snapshotId,
+                'next_cursor' => $nextCursor,
             ]));
         }
 
         $candidateLimit = $this->candidateGenerationService->candidateLimit(
             data_get_integer($filter, 'candidate_limit', CandidateGenerationService::DEFAULT_CANDIDATE_LIMIT)
         );
-        $sessionId = $this->sessionId($filter);
         $seedHashId = $this->seedHashId($filter);
         $cacheKey = ($sessionId && empty(data_get($filter, 'onset')))
             ? $this->sessionCacheKey($user, $type, $sessionId, $candidateLimit, $seedHashId)
@@ -66,8 +102,11 @@ class FeedService
 
         $cachedRanking = $cacheKey ? Cache::get($cacheKey) : null;
 
+        abort_if($page > 1 && ! empty(data_get($filter, 'cursor')) && $cacheKey && ! is_array($cachedRanking),
+            409, 'Feed session expired.');
+
         if(is_array($cachedRanking)) {
-            $rankedPosts = $this->postsFromCachedRanking($cachedRanking);
+            $rankedPosts = $this->postsFromCachedRanking($user, $type, $cachedRanking);
             $candidateCount = count($cachedRanking);
         }
         else {
@@ -80,7 +119,7 @@ class FeedService
             }
 
             if($cacheKey) {
-                Cache::put($cacheKey, $this->cacheableRanking($rankedPosts), now()->addMinutes(15));
+                Cache::put($cacheKey, $this->cacheableRanking($rankedPosts), now()->addMinutes(30));
             }
         }
 
@@ -108,6 +147,15 @@ class FeedService
         $sessionWindowSize = $usedLatestFallback ? 0 : $this->feedRankingService->sessionWindowSize($type);
         $snapshot = $this->feedSessionSnapshotService->remember($user, $type, $sessionId, $rankedPosts, $sessionWindowSize);
         $mixStats = $usedLatestFallback ? [] : $this->mixStats($rankedPosts);
+        $snapshotId = $sessionId ? sha1(implode('|', [
+            $user->id,
+            $type,
+            $sessionId,
+            $rankedPosts->pluck('id')->implode(','),
+        ])) : null;
+        $nextCursor = $sessionId && $page * $perPage < $rankedPosts->count()
+            ? app(FeedCursor::class)->encode($user->id, $type, $sessionId, $page + 1)
+            : null;
         $this->logFeedServed($user, $type, $filter, $page, $perPage, $candidateCount, $rankedPosts, $pagePosts, $mixStats, $snapshot);
 
         return new FeedResult($posts, $this->meta($type, [
@@ -127,6 +175,8 @@ class FeedService
             'page' => $page,
             'per_page' => $perPage,
             'session_id' => $sessionId,
+            'snapshot_id' => $snapshotId,
+            'next_cursor' => $nextCursor,
         ]));
     }
 
@@ -300,6 +350,16 @@ class FeedService
         ]));
     }
 
+    private function fastStartSessionKey(User $user, string $sessionId): string
+    {
+        return 'timeline.feed.fast_start.session.' . sha1($user->id . '|' . $sessionId);
+    }
+
+    private function fastStartRankingKey(User $user, string $sessionId): string
+    {
+        return 'timeline.feed.fast_start.ranking.' . sha1($user->id . '|' . $sessionId);
+    }
+
     private function seedHashId(array $filter): string
     {
         return substr(trim((string) data_get($filter, 'seed_hash_id', '')), 0, 80);
@@ -351,7 +411,7 @@ class FeedService
         })->all();
     }
 
-    private function postsFromCachedRanking(array $ranking): Collection
+    private function postsFromCachedRanking(User $user, string $type, array $ranking): Collection
     {
         $ids = array_map('intval', array_keys($ranking));
 
@@ -359,9 +419,7 @@ class FeedService
             return collect();
         }
 
-        $posts = Post::timelineFormatPosts()
-            ->whereIn('id', $ids)
-            ->get()
+        $posts = $this->candidateGenerationService->visibleRankedPosts($user, $type, $ids)
             ->keyBy('id');
 
         return collect($ids)->map(function(int $postId) use ($posts, $ranking) {

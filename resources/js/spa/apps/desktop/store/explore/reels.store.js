@@ -89,6 +89,10 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 				feedFamily: 'reels'
 			},
 			swipeCount: 0,
+			refreshRequestId: 0,
+			pendingSessionId: '',
+			pendingProtectedUntilIndex: -1,
+			lastActivePostId: '',
 			lastTailRerankAt: 0,
 			isTailReranking: false,
 			pageLoadError: false,
@@ -104,7 +108,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 		};
 	},
 	actions: {
-		initialLoad: async function(seedHashId = '', sponsoredAdId = 0) {
+		initialLoad: async function(seedHashId = '', sponsoredAdId = 0, options = {}) {
 			const nextSeedHashId = normalizeSeedHash(seedHashId);
 			const nextSponsoredAdId = Math.max(0, Number(sponsoredAdId) || 0);
 
@@ -134,7 +138,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 				}).catch(() => []);
 
 				if(warmedPosts.length) {
-					const refreshedEntryPost = warmedPosts.find((postData) => postData?.id == entryPost?.id) || entryPost;
+					const refreshedEntryPost = entryPost;
 					this.posts = [
 						refreshedEntryPost,
 						...warmedPosts.filter((postData) => postData?.id != refreshedEntryPost?.id)
@@ -166,7 +170,8 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 			}
 			else {
 				await this.refreshFirstPage({
-					refreshReason: 'resume'
+					refreshReason: 'resume',
+					activePostId: options.activePostId
 				});
 			}
 		},
@@ -179,10 +184,13 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 			this.directSponsoredEntry = false;
 			this.entryPostHashId = '';
 			this.playbackHandoff = null;
+			this.lastActivePostId = '';
 
 			this.startFeedSession('initial');
 			this.swipeCount = 0;
 			this.lastTailRerankAt = 0;
+			this.pendingSessionId = '';
+			this.pendingProtectedUntilIndex = -1;
 			this.isTailReranking = false;
 			this.pageLoadError = false;
 
@@ -219,38 +227,64 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 			return true;
 		},
 		refreshFirstPage: async function(options = {}) {
-			this.startFeedSession(options.refreshReason || 'refresh');
+			const requestId = ++this.refreshRequestId;
+			const sessionId = createFeedSessionId();
+			const refreshReason = options.refreshReason || 'refresh';
+			const activeIndex = options.activePostId
+				? this.posts.findIndex((post) => String(post.hash_id || post.id) === String(options.activePostId))
+				: (this.posts.length ? Math.max(0, Number(options.activeIndex || 0)) : -1);
+			const protectedUntilIndex = activeIndex < 0 ? -1 : Math.min(this.posts.length - 1, activeIndex + 2);
+			const filter = { ...this.requestFilter(), page: 1, session_id: sessionId, refresh_reason: refreshReason };
+			delete filter.cursor;
 
-			const pageNumber = this.filter.page;
-			this.filter.page = 1;
-
-			return await this.load().then((response) => {
-				const posts = prioritizeIncomingPosts(response.data.data || [], this.filter.seed_hash_id);
-				const visiblePosts = posts.length || ! this.posts.length ? posts : this.posts;
+			return await this.load(filter).then((response) => {
+				if(requestId !== this.refreshRequestId) return response;
+				const posts = prioritizeIncomingPosts(response.data.data || [], this.filter.seed_hash_id)
+					.map((post) => ({ ...post, feed_session_id: sessionId }));
+				if(! posts.length && this.posts.length) return response;
 
 				this.pageLoadError = false;
-				this.posts = visiblePosts;
-				this.applyFeedMeta(response?.data?.meta);
-				prefetchReelsPlaybackWindow(this.posts, 0);
+				if(protectedUntilIndex >= 0 && this.posts.length) {
+					this.posts.forEach((post) => { post.feed_session_id ||= this.feedSessionId; });
+					this.posts = mergeProtectedTail(this.posts, posts, {
+						protectedUntilIndex,
+						maxItems: Math.max(this.posts.length, posts.length + protectedUntilIndex + 1)
+					});
+					this.pendingSessionId = sessionId;
+					this.pendingProtectedUntilIndex = protectedUntilIndex;
+				}
+				else {
+					this.posts = posts;
+					this.feedSessionId = sessionId;
+					this.refreshReason = refreshReason;
+					this.pendingSessionId = '';
+					this.pendingProtectedUntilIndex = -1;
+				}
+				this.filter.page = 1;
+				this.applyFeedMeta(response?.data?.meta, false);
+				prefetchReelsPlaybackWindow(this.posts, Math.max(0, activeIndex));
 				this.persistFirstPage();
 
 				return response;
-			}).finally(() => {
-				this.filter.page = pageNumber;
 			});
 		},
 		loadNextPage: async function() {
+			const sessionId = this.pendingSessionId || this.feedSessionId;
 			try {
 				return await requestNextReelsPage(this.filter.page, (nextPage) => {
 					return requestReelsWithRetry(() => colibriAPI().userTimeline().params({
 						filter: {
-							...this.requestFilter(),
+							...this.requestFilter(nextPage),
 							page: nextPage
 						}
-					}).getFrom('feed'));
-				}, (nextPage) => {
+					}).getFrom('feed')).then((response) => {
+						if(sessionId !== (this.pendingSessionId || this.feedSessionId)) throw new Error('Stale Reels page.');
+						return response;
+					});
+				}, (nextPage, response) => {
 					this.filter.page = nextPage;
 					this.pageLoadError = false;
+					this.applyFeedMeta(response?.data?.meta, false);
 				});
 			}
 			catch(error) {
@@ -258,9 +292,9 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 				throw error;
 			}
 		},
-		load: async function() {
+		load: async function(filter = this.requestFilter()) {
 			return await requestReelsWithRetry(() => colibriAPI().userTimeline().params({
-				filter: this.requestFilter()
+				filter
 			}).getFrom('feed'));
 		},
 		prefetchFirstPage: async function(seedHashId = '', options = {}) {
@@ -453,13 +487,15 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 			this.isTailReranking = true;
 			this.lastTailRerankAt = now;
 			this.swipeCount = 0;
+			const requestId = this.refreshRequestId;
+			const sessionId = createFeedSessionId();
 
 			try {
 				const response = await colibriAPI().userTimeline().params({
 					filter: {
 						page: 1,
 						type: 'reels',
-						session_id: createFeedSessionId(),
+						session_id: sessionId,
 						refresh_reason: 'rerank',
 						seed_hash_id: this.filter.seed_hash_id
 					}
@@ -467,17 +503,20 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 				const incomingPosts = prioritizeIncomingPosts(
 					Array.isArray(response?.data?.data) ? response.data.data : [],
 					this.filter.seed_hash_id
-				);
+				).map((post) => ({ ...post, feed_session_id: sessionId }));
 
-				if(! incomingPosts.length) {
+				if(! incomingPosts.length || requestId !== this.refreshRequestId) {
 					return this.posts;
 				}
 
 				this.applyFeedMeta(response?.data?.meta, false);
+				this.posts.forEach((post) => { post.feed_session_id ||= this.feedSessionId; });
 				this.posts = mergeProtectedTail(this.posts, incomingPosts, {
 					protectedUntilIndex: activeIndex + protectedRadius,
 					maxItems: Math.max(this.posts.length, incomingPosts.length)
 				});
+				this.pendingSessionId = sessionId;
+				this.pendingProtectedUntilIndex = activeIndex + protectedRadius;
 				prefetchReelsPlaybackWindow(this.posts, activeIndex);
 				this.persistFirstPage();
 
@@ -491,8 +530,18 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 			}
 		},
 		startFeedSession: function(refreshReason = 'refresh') {
+			++this.refreshRequestId;
 			this.feedSessionId = createFeedSessionId();
 			this.refreshReason = refreshReason;
+			this.pendingSessionId = '';
+			this.pendingProtectedUntilIndex = -1;
+		},
+		activatePendingSession: function(activeIndex) {
+			if(! this.pendingSessionId || activeIndex <= this.pendingProtectedUntilIndex) return;
+			this.feedSessionId = this.pendingSessionId;
+			this.refreshReason = 'refresh';
+			this.pendingSessionId = '';
+			this.pendingProtectedUntilIndex = -1;
 		},
 		applyFeedMeta: function(meta, replaceSessionId = true) {
 			this.feedMeta = extractFeedMeta(meta, this.feedMeta);
@@ -503,14 +552,16 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 
 			return this.feedMeta;
 		},
-		requestFilter: function() {
+		requestFilter: function(page = this.filter.page) {
 			const filter = {
-				page: this.filter.page,
+				page,
 				type: 'reels',
-				session_id: this.feedSessionId,
+				session_id: this.pendingSessionId || this.feedSessionId,
 				refresh_reason: this.refreshReason,
 				seed_hash_id: this.filter.seed_hash_id
 			};
+
+			if(page > 1 && this.feedMeta.nextCursor) filter.cursor = this.feedMeta.nextCursor;
 
 			if(this.filter.page === 1 && this.filter.sponsored_ad_id > 0) {
 				filter.sponsored_ad_id = this.filter.sponsored_ad_id;

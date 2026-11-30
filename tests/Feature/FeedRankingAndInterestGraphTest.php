@@ -148,6 +148,10 @@ class FeedRankingAndInterestGraphTest extends TestCase
             ->assertOk();
 
         $pageOneIds = array_column($pageOne->json('data'), 'id');
+        $cursor = $pageOne->json('meta.feed.next_cursor');
+
+        $this->assertNotEmpty($cursor);
+        $this->assertNotEmpty($pageOne->json('meta.feed.snapshot_id'));
 
         $this->actingAs($viewer)
             ->withoutMiddleware()
@@ -172,6 +176,13 @@ class FeedRankingAndInterestGraphTest extends TestCase
         $pageTwoIds = array_column($pageTwo->json('data'), 'id');
 
         $this->assertEmpty(array_intersect($pageOneIds, $pageTwoIds));
+
+        $cursorPageTwo = $this->actingAs($viewer)
+            ->withoutMiddleware()
+            ->getJson('/api/timeline/feed?type=for_you&session_id='.$sessionId.'&cursor='.urlencode($cursor))
+            ->assertOk();
+
+        $this->assertSame($pageTwoIds, array_column($cursorPageTwo->json('data'), 'id'));
     }
 
     public function test_v2_feed_meta_exposes_rank_version_and_candidate_sources(): void

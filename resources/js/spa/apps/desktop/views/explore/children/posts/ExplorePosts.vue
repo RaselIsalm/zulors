@@ -7,6 +7,7 @@
 
                 <div class="p-4">
                     <SearchBar v-model.lazy="postSearchQuery" v-bind:placeholder="$t('labels.search')"></SearchBar>
+                    <button type="button" v-on:click="refreshExplore" v-bind:disabled="state.isRefreshing" class="ml-auto mt-2 block rounded-full px-3 py-1 text-par-s text-lab-sc hover:bg-fill-tr disabled:opacity-50" aria-label="Refresh Explore posts">{{ state.isRefreshing ? 'Refreshing…' : 'Refresh' }}</button>
                 </div>
                 <Border></Border>
 
@@ -74,6 +75,7 @@
                 isLoadingContent: false,
                 noMoreContent: false,
                 isUpdating: false,
+                isRefreshing: false,
                 isSearchLoading: false
 			});
 
@@ -114,13 +116,21 @@
                 try {
                     await explorePostsStore.updateFeed();
 
-                    if(newPosts.value.length) {
-                        explorePostsStore.applyUpdate();
-                    }
                 } catch (error) {
                     console.log(error);
                 } finally {
                     state.isUpdating = false;
+                }
+            };
+
+            const refreshExplore = async () => {
+                if(state.isRefreshing) return;
+                state.isRefreshing = true;
+                try {
+                    await explorePostsStore.refreshFirstPage({ refreshReason: 'manual' });
+                }
+                finally {
+                    state.isRefreshing = false;
                 }
             };
 
@@ -211,7 +221,9 @@
                 refreshReason: refreshReason,
                 postSearchQuery: postSearchQuery,
                 newPosts: newPosts,
+                refreshExplore: refreshExplore,
                 applyNewPosts: () => {
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
                     explorePostsStore.applyUpdate();
                 }
             };

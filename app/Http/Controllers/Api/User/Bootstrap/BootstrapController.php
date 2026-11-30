@@ -74,9 +74,10 @@ class BootstrapController extends Controller
     {
         $startedAt = microtime(true);
         $cacheKey = $this->publicHomeFeedSeedCacheKey();
-        $cacheHit = Cache::has($cacheKey);
+        $cacheStore = $this->publicHomeFeedCacheStore();
+        $cacheHit = $cacheStore->has($cacheKey);
         $response = $this->responseSuccess([
-            'data' => $this->resolvePublicHomeFeedSeedPayload($cacheKey),
+            'data' => $this->resolvePublicHomeFeedSeedPayload($cacheKey, cacheStore: $cacheStore),
         ]);
 
         return $response->withHeaders([
@@ -120,13 +121,14 @@ class BootstrapController extends Controller
     }
 
     private function resolvePublicHomeFeedSeedPayload(
-        string $cacheKey = null,
+        ?string $cacheKey = null,
         string $sessionId = 'public-seed',
         string $refreshReason = 'seed',
-        string $strategy = 'public_seed_cache'
+        string $strategy = 'public_seed_cache',
+        $cacheStore = null
     ): array {
         $cacheKey ??= $this->publicHomeFeedSeedCacheKey();
-        $cacheStore = $this->publicHomeFeedCacheStore();
+        $cacheStore ??= $this->publicHomeFeedCacheStore();
         $seedData = $cacheStore->remember(
             $cacheKey,
             now()->addSeconds(self::PUBLIC_HOME_FEED_SEED_TTL_SECONDS),
@@ -177,6 +179,10 @@ class BootstrapController extends Controller
 
     private function publicHomeFeedCacheStore()
     {
+        if(app()->environment('testing')) {
+            return Cache::store('array');
+        }
+
         $redisAvailable = extension_loaded('redis') && class_exists('Redis');
 
         if($redisAvailable && config('cache.default') === 'redis') {

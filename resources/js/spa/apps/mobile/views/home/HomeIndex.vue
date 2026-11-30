@@ -3,8 +3,9 @@
 		<img v-bind:src="$embedder('assets.logos.url')" alt="Logo" class="zulors-boot-logo">
 	</div>
 
-	<div v-else ref="swipeSurfaceRef">
+	<div v-else ref="swipeSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchend.passive="handlePullEnd">
 		<TimelineContainer>
+			<div v-if="state.isManualRefreshing" class="flex justify-center py-2" role="status" aria-label="Refreshing Home feed"><div class="colibri-primary-animation"></div></div>
 	        <div class="px-4 pb-3 pt-3">
 	            <StoriesFeed></StoriesFeed>
                 <PublicationOutbox @published="refreshPublishedMedia" />
@@ -101,6 +102,7 @@
                 isLoadingContent: false,
                 noMoreContent: false,
                 isUpdating: false,
+                isManualRefreshing: false,
                 filter: {
                     page: 1
                 }
@@ -110,6 +112,7 @@
             let realtimeChannel = null;
             let routeLoaderTimer = null;
             let isHomeTapRefreshing = false;
+            let pullStart = null;
 
             const { postDeleter } = useDeletePost();
 
@@ -169,9 +172,6 @@
                 try {
                     await timelineStore.updateFeed();
 
-                    if(timelineNewPosts.value.length) {
-                        timelineStore.applyUpdate();
-                    }
                 } catch (error) {
                     console.log(error);
                 } finally {
@@ -214,6 +214,35 @@
                     console.log(error);
                 } finally {
                     isHomeTapRefreshing = false;
+                }
+            };
+
+            const refreshHomeManually = async () => {
+                if(state.isManualRefreshing) return;
+                state.isManualRefreshing = true;
+                try {
+                    await timelineStore.refreshFirstPage({ refreshReason: 'pull' });
+                    await scrollWindowToTop();
+                    timelineStore.applyUpdate();
+                }
+                finally {
+                    state.isManualRefreshing = false;
+                }
+            };
+
+            const handlePullStart = (event) => {
+                pullStart = window.scrollY <= 2 && event.touches.length === 1
+                    ? { x: event.touches[0].clientX, y: event.touches[0].clientY }
+                    : null;
+            };
+
+            const handlePullEnd = (event) => {
+                if(! pullStart || event.changedTouches.length !== 1) return;
+                const deltaX = event.changedTouches[0].clientX - pullStart.x;
+                const deltaY = event.changedTouches[0].clientY - pullStart.y;
+                pullStart = null;
+                if(deltaY > 80 && Math.abs(deltaX) < 40 && window.scrollY <= 2) {
+                    refreshHomeManually().catch(() => {});
                 }
             };
 
@@ -315,6 +344,8 @@
                     useStoriesStore().fetchStoriesFeed().catch(() => {});
                 },
                 swipeSurfaceRef: swipeSurfaceRef,
+                handlePullStart: handlePullStart,
+                handlePullEnd: handlePullEnd,
                 timelinePosts: timelinePosts,
                 getTimelinePostKey: getTimelinePostKey,
                 timelineStore: timelineStore,
@@ -328,7 +359,8 @@
                         toastSuccess(__t('toast.media.post_deleted'));
                     });
                 },
-                applyTimelineUpdate: () => {
+                applyTimelineUpdate: async () => {
+                    await scrollWindowToTop();
                     timelineStore.applyUpdate();
                 }
             };

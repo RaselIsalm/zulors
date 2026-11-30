@@ -1,11 +1,12 @@
 <template>
-	<div ref="swipeSurfaceRef">
+	<div ref="swipeSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchend.passive="handlePullEnd">
 		<TimelineContainer>
 			<div class="mobile-safe-overlay-top sticky top-0 popup-background-tr z-10 transition-transform duration-300 will-change-transform"
 				v-bind:class="{ '-translate-y-full pointer-events-none': isHeaderHidden, 'translate-y-0': !isHeaderHidden }">
 	            <Soundbar></Soundbar>
 				<div class="px-4 pt-4">
 					<QuickSearch v-on:cancel="handleSearchCancel" v-on:focus="handleSearchFocus" v-model.lazy="postSearchQuery" v-bind:placeholder="$t('labels.search')"></QuickSearch>
+						<button type="button" v-on:click="refreshExplore" v-bind:disabled="state.isRefreshing" class="ml-auto mt-2 block rounded-full px-3 py-1 text-par-s text-lab-sc disabled:opacity-50" aria-label="Refresh Explore posts">{{ state.isRefreshing ? 'Refreshing…' : 'Refresh' }}</button>
 				</div>
 				<ExploreTabs></ExploreTabs>
 				<FeedUpdate v-if="newPosts.length" v-bind:posts="newPosts" v-on:click="applyNewPosts"></FeedUpdate>
@@ -85,11 +86,13 @@
                 isLoadingContent: false,
                 noMoreContent: false,
                 isUpdating: false,
+				isRefreshing: false,
 				isSearchLoading: false
 			});
 
             let updateIntervalId = null;
             let realtimeChannel = null;
+			let pullStart = null;
 
 			const { postDeleter } = useDeletePost();
 
@@ -130,14 +133,36 @@
 				try {
 					await explorePostsStore.updateFeed();
 
-					if(newPosts.value.length) {
-						explorePostsStore.applyUpdate();
-					}
 				} catch (error) {
 					console.log(error);
 				} finally {
 					state.isUpdating = false;
 				}
+			};
+
+			const refreshExplore = async () => {
+				if(state.isRefreshing) return;
+				state.isRefreshing = true;
+				try {
+					await explorePostsStore.refreshFirstPage({ refreshReason: 'manual' });
+				}
+				finally {
+					state.isRefreshing = false;
+				}
+			};
+
+			const handlePullStart = (event) => {
+				pullStart = window.scrollY <= 2 && event.touches.length === 1
+					? { x: event.touches[0].clientX, y: event.touches[0].clientY }
+					: null;
+			};
+
+			const handlePullEnd = (event) => {
+				if(! pullStart || event.changedTouches.length !== 1) return;
+				const deltaX = event.changedTouches[0].clientX - pullStart.x;
+				const deltaY = event.changedTouches[0].clientY - pullStart.y;
+				pullStart = null;
+				if(deltaY > 80 && Math.abs(deltaX) < 40 && window.scrollY <= 2) refreshExplore().catch(() => {});
 			};
 
 			const setupFeedUpdateInterval = () => {
@@ -243,13 +268,17 @@
 				},
                 state: state,
 				swipeSurfaceRef: swipeSurfaceRef,
+				refreshExplore: refreshExplore,
+				handlePullStart: handlePullStart,
+				handlePullEnd: handlePullEnd,
 				posts: posts,
 				feedSessionId: feedSessionId,
 				feedType: feedType,
 				refreshReason: refreshReason,
 				postSearchQuery: postSearchQuery,
                 newPosts: newPosts,
-                applyNewPosts: () => {
+                applyNewPosts: async () => {
+					await scrollToTop({ scrollTarget: () => swipeSurfaceRef.value || document });
                     explorePostsStore.applyUpdate();
                 },
 				handleSearchCancel: () => {

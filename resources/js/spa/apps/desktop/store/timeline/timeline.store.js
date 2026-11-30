@@ -159,6 +159,8 @@ const useTimelineStore = defineStore('timeline_store', {
             feedSessionId: createFeedSessionId(),
             refreshReason: 'initial',
             isRefreshingFirstPage: false,
+            refreshRequestId: 0,
+            pendingSnapshot: null,
             lastFirstPageLoadedAt: 0,
             lastVisibleRefreshAt: 0,
             lastPreparedOpenAt: 0,
@@ -194,6 +196,22 @@ const useTimelineStore = defineStore('timeline_store', {
             });
         },
         applyUpdate: function() {
+            if(this.pendingSnapshot) {
+                const snapshot = this.pendingSnapshot;
+                this.pendingSnapshot = null;
+                this.feedSessionId = snapshot.sessionId;
+                this.refreshReason = 'open';
+                this.filter.page = 1;
+                this.filter.onset = null;
+                this.posts = snapshot.posts;
+                this.applyFeedMeta(snapshot.meta);
+                this.feedEtag = snapshot.etag;
+                this.feedSnapshotHash = snapshot.snapshotHash;
+                this.update = [];
+                this.persistFirstPage();
+                return;
+            }
+
             // Check if post already exists before adding
             // Otherwise, add the post to the beginning of the posts array.
 
@@ -272,9 +290,11 @@ const useTimelineStore = defineStore('timeline_store', {
             });
         },
         refreshFirstPage: async function(options = {}) {
-            this.startFeedSession(options.refreshReason || 'refresh');
+            const requestId = ++this.refreshRequestId;
+            const sessionId = createFeedSessionId();
+            const refreshReason = options.refreshReason || 'refresh';
 
-            return await this.fetchFirstPageWithRetry(options.attempts || 1);
+            return await this.fetchFirstPageWithRetry(options.attempts || 1, { requestId, sessionId, refreshReason });
         },
         warmFirstPage: function() {
             if(this.posts.length) {
@@ -297,9 +317,12 @@ const useTimelineStore = defineStore('timeline_store', {
                 return this.warmPromise;
             }
 
-            this.startFeedSession('warm');
-
-            this.warmPromise = this.fetchFirstPageWithRetry(2)
+            const requestId = ++this.refreshRequestId;
+            this.warmPromise = this.fetchFirstPageWithRetry(2, {
+                requestId,
+                sessionId: createFeedSessionId(),
+                refreshReason: 'warm'
+            })
                 .then((response) => {
                     return response?.data?.data ?? this.posts;
                 })
@@ -312,13 +335,13 @@ const useTimelineStore = defineStore('timeline_store', {
 
             return this.warmPromise;
         },
-        fetchFirstPageWithRetry: async function(attempts = 1) {
+        fetchFirstPageWithRetry: async function(attempts = 1, options = {}) {
             const requestAttempts = Math.max(1, attempts);
             let lastError = null;
 
             for(let attempt = 1; attempt <= requestAttempts; attempt++) {
                 try {
-                    return await this.fetchFirstPage();
+                    return await this.fetchFirstPage(options);
                 } catch (error) {
                     lastError = error;
 
@@ -334,25 +357,34 @@ const useTimelineStore = defineStore('timeline_store', {
 
             throw lastError;
         },
-        fetchFirstPage: async function() {
+        fetchFirstPage: async function(options = {}) {
             this.isRefreshingFirstPage = true;
+            const requestId = options.requestId ?? ++this.refreshRequestId;
+            const sessionId = options.sessionId || createFeedSessionId();
+            const refreshReason = options.refreshReason || 'refresh';
             const request = colibriAPI().userTimeline().params({
                 filter: {
                     page: 1,
                     onset: null,
                     type: this.feedType,
-                    session_id: this.feedSessionId,
-                    refresh_reason: this.refreshReason,
-                    fast_start: this.shouldUseFastStart()
+                    session_id: sessionId,
+                    refresh_reason: refreshReason,
+                    fast_start: ['initial', 'warm'].includes(refreshReason)
                 }
             });
-            const validatorHeaders = buildFeedValidatorHeaders(this.feedEtag);
+            const validatorHeaders = sessionId === this.feedSessionId
+                ? buildFeedValidatorHeaders(this.feedEtag)
+                : {};
 
             if(Object.keys(validatorHeaders).length) {
                 request.withHeaders(validatorHeaders);
             }
 
             return await request.getFrom('feed').then((response) => {
+                if(requestId !== this.refreshRequestId) {
+                    return response;
+                }
+
                 if(isNotModifiedResponse(response)) {
                     this.lastFirstPageLoadedAt = Date.now();
                     this.persistFirstPage({
@@ -368,8 +400,23 @@ const useTimelineStore = defineStore('timeline_store', {
 
                 warmHomeFeedMedia(posts);
 
+                if(this.posts.length && ! ['initial', 'warm'].includes(refreshReason)) {
+                    this.pendingSnapshot = {
+                        posts,
+                        sessionId,
+                        meta: response?.data?.meta,
+                        etag: responseEtag(response),
+                        snapshotHash: responseSnapshotHash(response)
+                    };
+                    this.update = posts.filter((postData) => ! this.posts.some((current) => current.id === postData.id));
+                    return response;
+                }
+
                 this.filter.page = 1;
                 this.filter.onset = null;
+                this.feedSessionId = sessionId;
+                this.refreshReason = refreshReason;
+                this.pendingSnapshot = null;
                 this.posts = posts;
                 this.applyFeedMeta(response?.data?.meta);
                 this.feedEtag = responseEtag(response) || this.feedEtag;
@@ -389,7 +436,9 @@ const useTimelineStore = defineStore('timeline_store', {
 
                 throw error;
             }).finally(() => {
-                this.isRefreshingFirstPage = false;
+                if(requestId === this.refreshRequestId) {
+                    this.isRefreshingFirstPage = false;
+                }
             });
         },
         hydrateBootFeed: function(homeFeed) {
@@ -463,9 +512,21 @@ const useTimelineStore = defineStore('timeline_store', {
             return true;
         },
         loadNextPage: async function() {
+            const previousPage = this.filter.page;
+            const sessionId = this.feedSessionId;
             this.filter.page += 1;
 
-            return await this.load();
+            try {
+                const response = await this.load();
+                if(sessionId === this.feedSessionId) {
+                    this.applyFeedMeta(response?.data?.meta, false);
+                }
+                return response;
+            }
+            catch(error) {
+                this.filter.page = previousPage;
+                throw error;
+            }
         },
         load: async function() {
             return await colibriAPI().userTimeline().params({
@@ -573,6 +634,7 @@ const useTimelineStore = defineStore('timeline_store', {
             this.lastPreparedOpenAt = now;
 
             const sessionId = createFeedSessionId();
+            const currentSessionId = this.feedSessionId;
 
             try {
                 const request = colibriAPI().userTimeline().params({
@@ -604,7 +666,7 @@ const useTimelineStore = defineStore('timeline_store', {
 
                 const posts = Array.isArray(response?.data?.data) ? response.data.data : [];
 
-                if(! posts.length) {
+                if(! posts.length || currentSessionId !== this.feedSessionId) {
                     return this.posts;
                 }
 
@@ -612,14 +674,14 @@ const useTimelineStore = defineStore('timeline_store', {
 
                 const cachedPosts = posts.slice(0, timelineCacheLimit);
 
-                this.applyFeedMeta(response?.data?.meta, false);
-                await writeFeedResponseSnapshot(getFeedViewerKey(), getTimelineCacheKey(), response, cachedPosts, response?.data?.meta ?? this.feedMeta);
-                this.feedEtag = responseEtag(response) || this.feedEtag;
-                this.feedSnapshotHash = responseSnapshotHash(response) || this.feedSnapshotHash;
-
-                if(! isAuthenticatedBoot()) {
-                    await writeFeedResponseSnapshot('guest', getPublicFeedCacheKey(), response, cachedPosts, response?.data?.meta ?? this.feedMeta);
-                }
+                this.pendingSnapshot = {
+                    posts: cachedPosts,
+                    sessionId,
+                    meta: response?.data?.meta,
+                    etag: responseEtag(response),
+                    snapshotHash: responseSnapshotHash(response)
+                };
+                this.update = cachedPosts.filter((postData) => ! this.posts.some((current) => current.id === postData.id));
 
                 return cachedPosts;
             }
@@ -647,10 +709,6 @@ const useTimelineStore = defineStore('timeline_store', {
 
             return this.updateFeed()
                 .then(() => {
-                    if(this.update.length) {
-                        this.applyUpdate();
-                    }
-
                     return this.prefetchOpenFeed({
                         refreshReason: options.refreshReason || 'open'
                     }).catch(() => this.posts);
@@ -663,8 +721,10 @@ const useTimelineStore = defineStore('timeline_store', {
                 });
         },
         startFeedSession: function(refreshReason = 'refresh') {
+            ++this.refreshRequestId;
             this.feedSessionId = createFeedSessionId();
             this.refreshReason = refreshReason;
+            this.pendingSnapshot = null;
         },
         applyFeedMeta: function(meta, replaceSessionId = true) {
             this.feedMeta = extractFeedMeta(meta, this.feedMeta);
@@ -683,7 +743,8 @@ const useTimelineStore = defineStore('timeline_store', {
                 ...this.filter,
                 type: this.feedType,
                 session_id: this.feedSessionId,
-                refresh_reason: this.refreshReason
+                refresh_reason: this.refreshReason,
+                ...(this.filter.page > 1 && this.feedMeta.nextCursor ? { cursor: this.feedMeta.nextCursor } : {})
             };
         }
     }

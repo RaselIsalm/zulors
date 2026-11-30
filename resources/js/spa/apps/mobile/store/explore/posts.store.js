@@ -32,6 +32,9 @@ const useExplorePostsStore = defineStore('mobile_explore_posts_store', {
 			posts: cachedPosts,
 			update: [],
 			warmPromise: null,
+			refreshRequestId: 0,
+			pendingSnapshot: null,
+			nextCursor: null,
 			feedType: 'for_you',
 			feedSessionId: createFeedSessionId(),
 			refreshReason: 'initial',
@@ -66,6 +69,19 @@ const useExplorePostsStore = defineStore('mobile_explore_posts_store', {
             });
         },
 		applyUpdate: function() {
+			if(this.pendingSnapshot) {
+				const snapshot = this.pendingSnapshot;
+				this.pendingSnapshot = null;
+				this.feedSessionId = snapshot.sessionId;
+				this.refreshReason = snapshot.refreshReason;
+				this.filter.page = 1;
+				this.posts = snapshot.posts;
+				this.nextCursor = snapshot.nextCursor;
+				this.update = [];
+				this.persistFirstPage();
+				return;
+			}
+
 			const existingIds = new Set(this.posts.map((post) => post.id));
 
             this.update.forEach((postItem) => {
@@ -81,34 +97,47 @@ const useExplorePostsStore = defineStore('mobile_explore_posts_store', {
             this.update = [];
 			this.persistFirstPage();
         },
-		makeLoadRequest: async function (filter = this.filter) {
+		makeLoadRequest: async function (filter = this.filter, sessionId = this.feedSessionId, refreshReason = this.refreshReason) {
 			return await colibriAPI().explore().with({
-				filter: this.requestFilter(filter)
+				filter: this.requestFilter(filter, sessionId, refreshReason)
 			}).sendTo('posts');
 		},
 		fetchPosts: async function() {
 			await this.makeLoadRequest().then((response) => {
 				this.posts = response.data.data;
+				this.nextCursor = response?.data?.meta?.feed?.next_cursor ?? null;
 				prefetchTimelineMedia(this.posts);
 				this.persistFirstPage();
 			});
 		},
 		refreshFirstPage: async function(options = {}) {
-			let pageNumber = this.filter.page;
-
-			this.startFeedSession(options.refreshReason || 'refresh');
-			this.filter.page = 1;
-
-			try {
-				await this.fetchPosts();
+			const requestId = ++this.refreshRequestId;
+			const sessionId = createFeedSessionId();
+			const refreshReason = options.refreshReason || 'refresh';
+			const response = await this.makeLoadRequest({ ...this.filter, page: 1 }, sessionId, refreshReason);
+			if(requestId !== this.refreshRequestId) return response;
+			const posts = response?.data?.data || [];
+			prefetchTimelineMedia(posts);
+			if(this.posts.length) {
+				this.pendingSnapshot = { posts, sessionId, refreshReason, nextCursor: response?.data?.meta?.feed?.next_cursor ?? null };
+				this.update = posts.filter((postData) => ! this.posts.some((current) => current.id === postData.id));
 			}
-			finally {
-				this.filter.page = pageNumber;
+			else {
+				this.posts = posts;
+				this.feedSessionId = sessionId;
+				this.refreshReason = refreshReason;
+				this.nextCursor = response?.data?.meta?.feed?.next_cursor ?? null;
+				this.filter.page = 1;
+				this.persistFirstPage();
 			}
+			return response;
 		},
 		loadMorePosts: async function() {
+			const sessionId = this.feedSessionId;
 			return await this.makeLoadRequest().then((response) => {
+				if(sessionId !== this.feedSessionId) return false;
 				let posts = response.data.data;
+				this.nextCursor = response?.data?.meta?.feed?.next_cursor ?? null;
 				const existingIds = new Set(this.posts.map((postData) => postData.id));
 				const nextPosts = posts.filter((postData) => ! existingIds.has(postData.id));
 				
@@ -170,8 +199,9 @@ const useExplorePostsStore = defineStore('mobile_explore_posts_store', {
 				prefetchTimelineMedia(posts);
 				writeCache(getExplorePostsCacheKey(), posts.slice(0, explorePostsCacheLimit));
 
-				if(! this.filter.query && this.filter.page === 1) {
+				if(! this.filter.query && this.filter.page === 1 && ! this.posts.length) {
 					this.posts = posts;
+					this.nextCursor = response?.data?.meta?.feed?.next_cursor ?? null;
 				}
 
 				return posts;
@@ -189,15 +219,19 @@ const useExplorePostsStore = defineStore('mobile_explore_posts_store', {
 			writeCache(getExplorePostsCacheKey(this.filter.query), this.posts.slice(0, explorePostsCacheLimit));
 		},
 		startFeedSession: function(refreshReason = 'refresh') {
+			++this.refreshRequestId;
 			this.feedSessionId = createFeedSessionId();
 			this.refreshReason = refreshReason;
+			this.pendingSnapshot = null;
+			this.nextCursor = null;
 		},
-		requestFilter: function(filter = this.filter) {
+		requestFilter: function(filter = this.filter, sessionId = this.feedSessionId, refreshReason = this.refreshReason) {
 			return {
 				...filter,
 				type: this.feedType,
-				session_id: this.feedSessionId,
-				refresh_reason: this.refreshReason
+				session_id: sessionId,
+				refresh_reason: refreshReason,
+				...(filter.page > 1 && ! filter.query && this.nextCursor ? { cursor: this.nextCursor } : {})
 			};
 		}
     }

@@ -52,6 +52,13 @@ class CandidateGenerationService
             ->orderBy('id', 'desc');
     }
 
+    public function visibleRankedPosts(User $user, string $type, array $ids): Collection
+    {
+        return $this->baseTimelineQuery($user, 0, $type)
+            ->whereIn('id', $ids)
+            ->get();
+    }
+
     public function candidateLimit(int $limit): int
     {
         return max(self::MIN_CANDIDATE_LIMIT, min(self::MAX_CANDIDATE_LIMIT, $limit));
