@@ -1,4 +1,5 @@
 <template>
+    <CameraCapture :open="state.camera.open" @confirm="confirmCameraCapture" @cancel="closeCamera" @fallback="chooseFromGallery" />
     <PublicationOutbox v-if="publicationChatId" :chat-id="publicationChatId" @published="refreshPublishedMessages" />
     <PublicationSelection :items="selectedPublicationMedia" :disabled="state.isSubmitting" @remove="removePublicationMedia" />
 	<div class="bg-bg-pr px-6" v-bind:class="[(isReplaying || state.videoRecorder.open || state.audioRecorder.open) ? 'border-t border-t-bord-card' : '']">
@@ -37,6 +38,7 @@
                         <div class="flex gap-4">
                             <IconButton v-if="hasTyped" :disabled="state.isSubmitting" v-on:click="submitForm" iconName="send-03" iconType="solid"></IconButton>
                             <template v-else>
+                                <IconButton v-on:click.stop="openCamera" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line"></IconButton>
                                 <div class="relative">
                                     <IconButton v-on:click.stop="state.attachments.open = ! state.attachments.open" iconName="paperclip" iconType="line"></IconButton>
                                     <div v-if="state.attachments.open" v-outside-click="closeAttachments" class="absolute bottom-8 right-0 z-50 w-56 overflow-hidden rounded-2xl border border-bord-card bg-bg-pr py-1 shadow-xl">
@@ -116,6 +118,9 @@
                 audioRecorder: {
                     open: false,
                 },
+                camera: {
+                    open: false,
+                },
                 attachments: {
                     open: false,
                 },
@@ -158,6 +163,28 @@
             }
 
             const mediaPublication = useChatMediaPublication(chatStore, inputMessageText, repliedMessage, state);
+
+            const openCamera = () => {
+                closeAttachments();
+                state.camera.open = true;
+            };
+
+            const closeCamera = () => {
+                state.camera.open = false;
+            };
+
+            const chooseFromGallery = () => {
+                closeCamera();
+                mediaPublication.pick('image', messageImageFileInput.value).catch(error => alert(error.message));
+            };
+
+            const confirmCameraCapture = async file => {
+                closeCamera();
+                try {
+                    if (!await mediaPublication.select(file)) throw new Error('Camera photos are unavailable right now.');
+                    await mediaPublication.submit();
+                } catch (error) { alert(error.message); }
+            };
 
 			const submitForm = async function(event) {
                 if (state.isSubmitting || mediaPublication.selecting.value) return;
@@ -379,11 +406,16 @@
                 sendLocation: sendLocation,
                 closeAttachments: closeAttachments,
                 triggerFileInput: triggerFileInput,
+				openCamera: openCamera,
+				closeCamera: closeCamera,
+				chooseFromGallery: chooseFromGallery,
+				confirmCameraCapture: confirmCameraCapture,
 			};
 		},
 		components: {
             PublicationSelection,
             PublicationOutbox,
+            CameraCapture: defineAsyncComponent(() => import('@/kernel/vue/components/media/camera/CameraCapture.vue')),
             IconButton: IconButton,
 			EmojisPicker: defineAsyncComponent(() => {
                 return import('@D/components/emojis/EmojisPicker.vue');

@@ -1,5 +1,6 @@
 <template>
 	<ToastNotification></ToastNotification>
+    <CameraCapture :open="state.camera.open" @confirm="confirmCameraCapture" @cancel="closeCamera" @fallback="chooseFromGallery" />
     <PublicationOutbox v-if="publicationChatId" :chat-id="publicationChatId" @published="refreshPublishedMessages" />
     <PublicationSelection :items="selectedPublicationMedia" :disabled="state.isSubmitting" @remove="removePublicationMedia" />
 
@@ -17,7 +18,7 @@
         <div class="chat-composer-shell">
             <div class="chat-composer-pill">
                 <div class="relative shrink-0">
-                    <PrimaryIconButton v-on:click.stop="state.attachments.open = ! state.attachments.open" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line"></PrimaryIconButton>
+                    <PrimaryIconButton v-on:click.stop="openCamera" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line"></PrimaryIconButton>
                     <div v-if="state.attachments.open" v-outside-click="closeAttachments" class="absolute bottom-full left-0 z-[1000] mb-2 w-56 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-bord-card bg-bg-pr py-1 shadow-xl">
                         <button type="button" v-on:click="triggerFileInput(messageImageFileInput)" class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
                                         <span class="size-icon-small shrink-0">
@@ -175,6 +176,9 @@
                 audioRecorder: {
                     open: false,
                 },
+                camera: {
+                    open: false,
+                },
                 attachments: {
                     open: false,
                 },
@@ -204,6 +208,28 @@
 			}
 
             const mediaPublication = useChatMediaPublication(chatStore, messageContent, repliedMessage, state);
+
+            const openCamera = () => {
+                closeAttachments();
+                state.camera.open = true;
+            };
+
+            const closeCamera = () => {
+                state.camera.open = false;
+            };
+
+            const chooseFromGallery = () => {
+                closeCamera();
+                mediaPublication.pick('image', messageImageFileInput.value).catch(error => alert(error.message));
+            };
+
+            const confirmCameraCapture = async file => {
+                closeCamera();
+                try {
+                    if (!await mediaPublication.select(file)) throw new Error('Camera photos are unavailable right now.');
+                    await mediaPublication.submit();
+                } catch (error) { alert(error.message); }
+            };
 
 			const submitForm = async function(event) {
                 if (state.isSubmitting || mediaPublication.selecting.value) return;
@@ -429,6 +455,10 @@
                 sendLocation: sendLocation,
                 triggerFileInput: triggerFileInput,
                 closeAttachments: closeAttachments,
+                openCamera: openCamera,
+                closeCamera: closeCamera,
+                chooseFromGallery: chooseFromGallery,
+                confirmCameraCapture: confirmCameraCapture,
 				cancelReply: () => {
 					repliedMessage.value = null;
 				},
@@ -454,6 +484,7 @@
             VideoRecorder: VideoRecorder,
             VideoRecordPreview: VideoRecordPreview,
             AudioRecorder: AudioRecorder,
+            CameraCapture: defineAsyncComponent(() => import('@/kernel/vue/components/media/camera/CameraCapture.vue')),
 		}
 	});
 </script>
