@@ -304,7 +304,6 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
             const isGroup = type === 'group';
             const items = isGroup ? this.groupsHistory : this.chatsHistory;
             const pagination = isGroup ? this.groupsHistoryPagination : this.chatsHistoryPagination;
-            const hadOlderPages = ! append && Boolean(pagination.nextCursor) && this[itemsKey].length > pagination.limit;
             const timestamp = Date.now();
 
             this[isGroup ? 'groupsHistoryLoaded' : 'chatsHistoryLoaded'] = true;
@@ -417,6 +416,7 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
             const loadedKey = isGroup ? 'groupsHistoryLoaded' : 'chatsHistoryLoaded';
             const fetchedKey = isGroup ? 'groupsHistoryFetchedAt' : 'chatsHistoryFetchedAt';
             const pagination = isGroup ? this.groupsHistoryPagination : this.chatsHistoryPagination;
+            const hadOlderPages = ! append && Boolean(pagination.nextCursor) && this[itemsKey].length > pagination.limit;
 
             if(preferCache && ! force && ! append) {
                 if(this[loadedKey] && isFresh(this[fetchedKey])) {
