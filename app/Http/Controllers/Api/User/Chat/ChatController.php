@@ -100,7 +100,9 @@ class ChatController extends Controller
             return null;
         }
 
-        $lastActiveAt = Carbon::parse($userData->last_active);
+        $lastActiveAt = is_numeric($userData->last_active)
+            ? Carbon::createFromTimestamp((int) $userData->last_active, config('app.timezone'))
+            : Carbon::parse($userData->last_active);
         $minutesAgo = max(0, (int) $lastActiveAt->diffInMinutes(now()));
         $isOnline = $userData->isOnline();
 
@@ -303,20 +305,24 @@ class ChatController extends Controller
     public function getChats(Request $request)
     {
         [$limit, $cursor, $paginated] = $this->messengerListPagination($request);
-        $query = Chat::chatsHistory()
+        // Newly initiated conversations have no last_activity until their first
+        // message is sent. Keep them visible in the inbox using created_at as
+        // their initial activity time instead of hiding the conversation.
+        $query = Chat::participatedChats()
+            ->excludeArchived()
             ->withUnreadMessagesCountForUser(me()->id)
             ->with(['interlocutor.user', 'group', 'lastMessage'])
             ->when($request->filled('type'), fn ($builder) => $builder->where('type', $request->string('type')->toString()))
             ->when($cursor, function ($builder) use ($cursor) {
                 $builder->where(function ($after) use ($cursor) {
-                    $after->where('last_activity', '<', $cursor['sort_value'])
+                    $after->whereRaw('COALESCE(last_activity, created_at) < ?', [$cursor['sort_value']])
                         ->orWhere(function ($sameTimestamp) use ($cursor) {
-                            $sameTimestamp->where('last_activity', '=', $cursor['sort_value'])
+                            $sameTimestamp->whereRaw('COALESCE(last_activity, created_at) = ?', [$cursor['sort_value']])
                                 ->where('id', '<', $cursor['id']);
                         });
                 });
             })
-            ->orderByDesc('last_activity')
+            ->orderByRaw('COALESCE(last_activity, created_at) DESC')
             ->orderByDesc('id');
 
         if(! $paginated) {
@@ -339,7 +345,7 @@ class ChatController extends Controller
                     'limit' => $limit,
                     'has_more' => $hasMore,
                     'next_cursor' => $hasMore && $lastChat
-                        ? $this->encodeMessengerListCursor($lastChat, $lastChat->last_activity->getTimestamp())
+                        ? $this->encodeMessengerListCursor($lastChat, ($lastChat->last_activity ?: $lastChat->created_at)->getTimestamp())
                         : null,
                 ],
             ],

@@ -124,7 +124,9 @@ class ChatResource extends JsonResource
             return null;
         }
 
-        $lastActiveAt = Carbon::parse($userData->last_active);
+        $lastActiveAt = is_numeric($userData->last_active)
+            ? Carbon::createFromTimestamp((int) $userData->last_active, config('app.timezone'))
+            : Carbon::parse($userData->last_active);
         $minutesAgo = max(0, (int) $lastActiveAt->diffInMinutes(now()));
         $isOnline = $userData->isOnline();
 

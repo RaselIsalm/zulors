@@ -70,6 +70,18 @@
 		</div>
 	</template>
 
+	<template v-else-if="isEmptyInbox && state.isLoading">
+		<div class="py-12 text-center">
+			<p class="text-par-s text-lab-sc">{{ $t('labels.loading') }}...</p>
+		</div>
+	</template>
+	<template v-else-if="isEmptyInbox && pagination.error">
+		<div class="px-4 py-12 text-center">
+			<p class="text-par-s text-lab-sc">{{ pagination.error }}</p>
+			<button type="button" class="mt-3 text-par-s font-medium text-brand-900" v-on:click="refreshHistory">{{ $t('labels.retry') }}</button>
+		</div>
+	</template>
+
 	<template v-else-if="isEmptyInbox">
 		<div class="py-16 text-center">
 			<p class="text-par-s text-lab-sc">
@@ -323,6 +335,7 @@
 				pagination: pagination,
 				loadMore: loadMore,
 				loadMoreSentinel: loadMoreSentinel,
+				refreshHistory: refreshHistory,
 				cancelSearch: () => {
 					cancelSearchToList();
 				},

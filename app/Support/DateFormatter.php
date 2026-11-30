@@ -9,9 +9,12 @@ class DateFormatter
 	private string $timestamp;
 	private Carbon $carbon;
 
-	public function __construct(string $timestamp) {
-		$this->timestamp = $timestamp;
-		$this->carbon = (new Carbon($timestamp))->locale(app()->getLocale());
+	public function __construct(string|int $timestamp) {
+		$this->timestamp = (string) $timestamp;
+		$this->carbon = (is_numeric($timestamp)
+			? Carbon::createFromTimestamp((int) $timestamp, config('app.timezone'))
+			: new Carbon($timestamp)
+		)->locale(app()->getLocale());
 	}
 
 	public function getIso()
@@ -66,7 +69,7 @@ class DateFormatter
 
 	public function getRemainingHours()
 	{
-		return floor(max(1, now()->diffInHours(Carbon::parse($this->getTimestamp()))));
+		return floor(max(1, now()->diffInHours($this->carbon)));
 	}
 
 	public function getTime()
