@@ -25,7 +25,7 @@
                                 <div class="w-full mb-1">
                                     <template v-if="messageData.type === 'image'">
                                         <MessageImage v-if="messageData.relations.media.source_url" v-bind:mediaData="{ mediaItem: messageData.relations.media, userName: messageUser.name, date: messageData.date.iso }"></MessageImage>
-                                        <div v-else class="flex h-32 w-48 items-center justify-center rounded-lg bg-fill-qt text-par-s text-lab-sc">Photo uploading</div>
+                                        <div v-else class="h-32 w-48 rounded-lg bg-fill-qt" aria-hidden="true"></div>
                                     </template>
                             <PendingVideoMessage
                                 v-else-if="['video', 'video_circle'].includes(messageData.type) && !messageData.relations.media.source_url && !messageData.relations.media.preview_url"
@@ -64,7 +64,6 @@
                                     </template>
                                 </div>
                             </template>
-							<PendingMediaActions v-if="messageData.meta?.local_outgoing?.media && isPendingOutgoingMessage" :message-data="messageData" @remove="removePendingMedia" />
 
                             <template v-if="isLocationMessage && isNotDeleted">
                                 <div class="w-full mb-1">
@@ -145,7 +144,6 @@
     import CircleVideoPlayer from '@/kernel/vue/components/players/CircleVideoPlayer.vue';
     import PendingAudioMessage from '@/kernel/vue/components/players/PendingAudioMessage.vue';
     import PendingVideoMessage from '@/kernel/vue/components/players/PendingVideoMessage.vue';
-    import PendingMediaActions from '@/kernel/vue/components/chat/PendingMediaActions.vue';
     import AudioPlayer from '@M/components/players/audio/AudioPlayer.vue';
     import VideoPlayer from '@M/components/players/video/VideoPlayer.vue';
     import SharedMediaCard from '@/kernel/vue/components/chat/SharedMediaCard.vue';
@@ -306,7 +304,6 @@
             VideoPlayer: VideoPlayer,
             PendingAudioMessage: PendingAudioMessage,
             PendingVideoMessage: PendingVideoMessage,
-            PendingMediaActions: PendingMediaActions,
 			ChatMessageReply: ChatMessageReply,
 			LinkSnapshot: defineAsyncComponent(() => {
                 return import('@M/components/media/links/LinkSnapshot.vue');

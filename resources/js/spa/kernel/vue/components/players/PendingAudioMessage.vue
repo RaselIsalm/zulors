@@ -12,17 +12,10 @@
                     </svg>
                 </div>
 
-                <div class="mt-1 flex items-center justify-between gap-3 text-cap-l">
+                <div class="mt-1 flex items-center justify-end gap-3 text-cap-l">
                     <p class="truncate opacity-80">
                         {{ $filters.mediaDuration(audioDuration) }}
                     </p>
-                    <p class="truncate opacity-70">
-                        {{ statusText }}
-                    </p>
-                </div>
-
-                <div v-if="showProgress" class="mt-1 h-1 overflow-hidden rounded-full bg-current/10">
-                    <div class="h-full rounded-full bg-current/45 transition-all duration-200" v-bind:style="{ width: progressValue + '%' }"></div>
                 </div>
             </div>
         </div>
@@ -61,12 +54,6 @@
                         props.mediaItem?.metadata?.duration,
                         props.mediaItem?.metadata?.duration_seconds,
                     );
-                }),
-                progressValue: computed(() => {
-                    return Math.max(0, Math.min(100, Math.round(Number(props.uploadProgress) || 0)));
-                }),
-                showProgress: computed(() => {
-                    return props.uploadProgress > 0 && props.uploadProgress < 100;
                 }),
                 visualBars: computed(() => {
                     return buildStableWaveformBars(props.mediaItem);

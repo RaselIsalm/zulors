@@ -92,7 +92,7 @@
 						<template v-else-if="messageData.type === 'image'">
 							<div class="mt-1 min-w-48 max-w-md">
 								<MessageImage v-if="messageData.relations.media.source_url" v-bind:mediaData="{ mediaItem: messageData.relations.media, userName: messageUser.name, date: messageData.date.iso }"></MessageImage>
-								<div v-else class="flex h-32 w-48 items-center justify-center rounded-lg bg-fill-qt text-par-s text-lab-sc">Photo uploading</div>
+								<div v-else class="h-32 w-48 rounded-lg bg-fill-qt" aria-hidden="true"></div>
 							</div>
 						</template>
                         <template v-else-if="messageData.type === 'document'">
@@ -100,7 +100,6 @@
                                 <MessageDocument v-bind:mediaData="messageData.relations.media"></MessageDocument>
                             </div>
                         </template>
-						<PendingMediaActions v-if="messageData.meta?.local_outgoing?.media && isPendingOutgoingMessage" :message-data="messageData" @remove="removePendingMedia" />
 					</template>
 				</div>
 
@@ -178,7 +177,6 @@
     import CircleVideoPlayer from '@/kernel/vue/components/players/CircleVideoPlayer.vue';
     import PendingAudioMessage from '@/kernel/vue/components/players/PendingAudioMessage.vue';
     import PendingVideoMessage from '@/kernel/vue/components/players/PendingVideoMessage.vue';
-    import PendingMediaActions from '@/kernel/vue/components/chat/PendingMediaActions.vue';
     import AudioPlayer from '@D/components/players/audio/AudioPlayer.vue';
     import VideoPlayer from '@D/components/players/video/VideoPlayer.vue';
     import SharedMediaCard from '@/kernel/vue/components/chat/SharedMediaCard.vue';
@@ -376,7 +374,6 @@
             AudioPlayer: AudioPlayer,
             PendingAudioMessage: PendingAudioMessage,
             PendingVideoMessage: PendingVideoMessage,
-            PendingMediaActions: PendingMediaActions,
 			ReactionsPicker: defineAsyncComponent(() => {
                 return import('@D/components/reactions/ReactionsPicker.vue');
             }),
