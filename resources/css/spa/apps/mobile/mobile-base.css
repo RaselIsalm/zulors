@@ -208,16 +208,19 @@ html.zulors-android-app .mobile-safe-chat-header {
 }
 
 .mobile-safe-header__wordmark {
+    min-width: 5.5rem;
     max-width: min(40vw, 8.5rem);
     overflow: hidden;
     text-align: center;
     transform: translateY(1px);
     letter-spacing: -0.03em;
+    white-space: nowrap;
 }
 
 .mobile-safe-action {
     min-width: 2.75rem;
     min-height: 2.75rem;
+    max-width: calc(50vw - 4rem);
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
 }

@@ -1,11 +1,11 @@
 <template>
-    <div class="w-[88px] shrink-0 text-center">
-        <div class="relative">
+    <div class="w-[96px] shrink-0 px-1 py-1 text-center">
+        <div class="relative isolate mx-auto size-[80px]">
             <RouterLink
                 v-bind:to="{ name: 'profile_index', params: { id: userData.username } }"
-                class="group block rounded-2xl px-1 py-1 transition-colors hover:bg-fill-qt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900"
+                class="group block size-full rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900"
             >
-                <div class="relative mx-auto size-[68px] rounded-full bg-gradient-to-br from-brand-900 via-fuchsia-500 to-amber-400 p-[2px] shadow-sm transition-transform group-hover:scale-105">
+                <div class="relative size-full rounded-full bg-gradient-to-br from-brand-900 via-fuchsia-500 to-amber-400 p-[2px] shadow-sm transition-transform group-hover:scale-105">
                     <div class="size-full overflow-hidden rounded-full border-2 border-bg-pr bg-fill-pr">
                         <img
                             class="size-full object-cover"
@@ -17,27 +17,30 @@
                         >
                     </div>
                 </div>
-                <span class="mt-1 block truncate text-cap-s font-semibold text-lab-pr">
-                    {{ userData.name || userData.username }}
-                </span>
             </RouterLink>
 
             <button
-                class="absolute bottom-[22px] right-0 z-10 inline-flex size-6 items-center justify-center rounded-full border-2 border-bg-pr bg-lab-pr2 text-bg-pr shadow-md transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900 disabled:cursor-wait disabled:opacity-70"
+                class="absolute -bottom-1 -right-1 z-20 inline-flex size-7 items-center justify-center rounded-full border-2 border-bg-pr bg-lab-pr2 text-bg-pr shadow-md transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900 disabled:cursor-wait disabled:opacity-70"
                 type="button"
                 v-bind:disabled="isLoading || relationship.following || relationship.requested"
                 v-bind:aria-label="buttonLabel"
                 v-on:click.stop="handleFollow"
             >
-                <span v-if="isLoading" class="size-3.5 rounded-full border-2 border-current border-t-transparent animate-spin"></span>
+                <span v-if="isLoading" class="size-4 rounded-full border-2 border-current border-t-transparent animate-spin"></span>
                 <SvgIcon
                     v-else
                     v-bind:name="relationship.following ? 'user-check-01' : 'user-plus-01'"
                     type="line"
-                    classes="size-3.5"
+                    classes="size-4"
                 ></SvgIcon>
             </button>
         </div>
+        <RouterLink
+            v-bind:to="{ name: 'profile_index', params: { id: userData.username } }"
+            class="mt-3 block truncate rounded-sm text-cap-s font-semibold text-lab-pr focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900"
+        >
+            {{ userData.name || userData.username }}
+        </RouterLink>
     </div>
 </template>
 

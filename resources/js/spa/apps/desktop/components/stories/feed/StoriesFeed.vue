@@ -1,15 +1,15 @@
 <template>
-    <div class="max-w-full">
+    <div class="max-w-full overflow-hidden py-1">
         <swiper-container slides-per-view="auto" space-between="12" speed="220" mousewheel="true" grab-cursor="true" class="w-full">
-            <swiper-slide v-if="userData" class="w-[78px] shrink-0">
-                <button v-on:click="createStory" class="group block w-[78px] cursor-pointer rounded-2xl px-1 py-1 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900" type="button" v-bind:aria-label="$t('labels.new_story')">
-                    <div class="relative mx-auto mb-1 size-[72px] rounded-full bg-fill-qt p-1 shadow-sm transition-transform group-hover:scale-105" v-bind:class="{ 'p-[3px]': hasOwnActiveStory }">
+            <swiper-slide v-if="userData" class="w-[96px] shrink-0">
+                <button v-on:click="createStory" class="group block w-full cursor-pointer rounded-2xl px-1 py-1 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900" type="button" v-bind:aria-label="$t('labels.new_story')">
+                    <div class="relative isolate mx-auto mb-3 size-[80px] rounded-full bg-fill-qt p-1 shadow-sm transition-transform group-hover:scale-105" v-bind:class="{ 'p-[3px]': hasOwnActiveStory }">
                         <span v-if="hasOwnActiveStory" class="story-rgb-ring rounded-full"></span>
                         <div class="relative z-[1] size-full overflow-hidden rounded-full">
                             <img class="size-full object-cover" v-bind:src="userData.avatar_url || $embedder('config.user.default_avatar')" v-on:error="replaceWithDefaultAvatar" alt="" aria-hidden="true" loading="eager" decoding="async" fetchpriority="high">
                         </div>
-                        <span class="story-add-badge absolute bottom-0 right-0 inline-flex size-6 items-center justify-center rounded-full border-2 border-bg-pr bg-lab-pr2 text-bg-pr shadow-md">
-                            <SvgIcon name="create-story-01" type="line" classes="size-3.5"></SvgIcon>
+                        <span class="story-add-badge absolute -bottom-1 -right-1 z-20 inline-flex size-7 items-center justify-center rounded-full border-2 border-bg-pr bg-lab-pr2 text-bg-pr shadow-md">
+                            <SvgIcon name="create-story-01" type="line" classes="relative z-[1] size-4"></SvgIcon>
                         </span>
                     </div>
                     <span class="block truncate text-cap-s font-semibold text-lab-pr">{{ $t('labels.new_story') }}</span>
@@ -17,23 +17,23 @@
             </swiper-slide>
 
             <template v-for="item in railItems" v-bind:key="itemKey(item)">
-                <swiper-slide v-if="item.type === 'suggestion'" class="w-[88px] shrink-0">
+                <swiper-slide v-if="item.type === 'suggestion'" class="w-[96px] shrink-0">
                     <StoryRailSuggestion v-bind:item="item" v-on:followed="handleSuggestionFollowed"></StoryRailSuggestion>
                 </swiper-slide>
 
-                <swiper-slide v-else class="w-[78px] shrink-0">
+                <swiper-slide v-else class="w-[96px] shrink-0">
                     <RouterLink v-if="storyCanOpen(item)" v-bind:to="{ name: 'stories_index', params: { story_uuid: item.story_uuid } }" class="block rounded-2xl px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900">
-                        <div class="relative mx-auto size-[72px] rounded-full p-[3px]" v-bind:class="storyBorderClasses(item)">
+                        <div class="relative isolate mx-auto size-[80px] rounded-full p-[3px]" v-bind:class="storyBorderClasses(item)">
                             <span v-if="hasActiveStory(item)" class="story-rgb-ring rounded-full" v-bind:class="{ 'story-rgb-ring--dim': item.is_seen }"></span>
                             <div class="relative z-[1] size-full overflow-hidden rounded-full">
                                 <img class="size-full object-cover bg-fill-pr" v-bind:src="item.user?.avatar_url || $embedder('config.user.default_avatar')" v-on:error="replaceWithDefaultAvatar" v-bind:alt="item.user?.name || ''" loading="eager" decoding="async">
                             </div>
-                            <div v-if="isStoryProcessing(item)" class="absolute inset-[3px] inline-flex flex-col items-center justify-center rounded-full bg-black/60">
+                            <div v-if="isStoryProcessing(item)" class="absolute inset-[3px] z-[2] inline-flex flex-col items-center justify-center rounded-full bg-black/60">
                                 <span class="text-cap-l font-semibold leading-none text-white">{{ storyProgressText(item) }}</span>
                                 <span class="mt-0.5 max-w-[58px] truncate text-[9px] leading-none text-white/85">{{ storyStageLabel(item) }}</span>
                             </div>
                         </div>
-                        <span class="mt-1 block truncate text-center text-cap-s font-semibold text-lab-pr">{{ storyLabel(item) }}</span>
+                        <span class="mt-3 block truncate text-center text-cap-s font-semibold text-lab-pr">{{ storyLabel(item) }}</span>
                     </RouterLink>
                     <RouterLink v-else-if="item.user?.username" v-bind:to="{ name: 'profile_index', params: { id: item.user.username } }" class="block rounded-2xl px-1 py-1 text-center text-cap-s font-semibold text-lab-pr">
                         <img class="mx-auto size-[72px] rounded-full object-cover" v-bind:src="item.user.avatar_url || $embedder('config.user.default_avatar')" v-bind:alt="item.user.name || ''">
@@ -42,12 +42,12 @@
                 </swiper-slide>
             </template>
 
-            <swiper-slide v-if="! railItems.length" class="w-[88px] shrink-0">
+            <swiper-slide v-if="! railItems.length" class="w-[96px] shrink-0">
                 <RouterLink v-bind:to="{ name: 'explore_people' }" class="group block rounded-2xl px-1 py-1 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900">
-                    <div class="mx-auto inline-flex size-[72px] items-center justify-center rounded-full border border-dashed border-brand-900/50 bg-brand-900/10 text-brand-900 transition-transform group-hover:scale-105">
+                    <div class="mx-auto inline-flex size-[80px] items-center justify-center rounded-full border border-dashed border-brand-900/50 bg-brand-900/10 text-brand-900 transition-transform group-hover:scale-105">
                         <SvgIcon name="users-01" type="line" classes="size-7"></SvgIcon>
                     </div>
-                    <span class="mt-1 block truncate text-cap-s font-semibold text-lab-pr">{{ $t('labels.find_people') }}</span>
+                    <span class="mt-3 block truncate text-cap-s font-semibold text-lab-pr">{{ $t('labels.find_people') }}</span>
                 </RouterLink>
             </swiper-slide>
         </swiper-container>

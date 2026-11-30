@@ -12,7 +12,7 @@
                 <PublicationOutbox @published="refreshPublishedMedia" />
 
                 <div class="block">
-                    <div class="pb-4 px-4">
+                    <div class="px-4 pb-4 pt-2">
                         <StoriesFeed></StoriesFeed>
                     </div>
                     <Border></Border>

@@ -10,14 +10,14 @@
 			</div>
 			<div class="relative z-10 flex items-center justify-between px-3 h-full">
 				<button type="button" v-on:click="state.mainMenu.open" class="mobile-safe-action shrink-0 inline-flex items-center gap-0.5 rounded-full px-1.5 outline-hidden active:bg-fill-tr">
-					<h4 class="text-title-3 font-medium text-lab-pr text-center truncate">
+					<h4 class="min-w-0 truncate text-center text-title-3 font-medium text-lab-pr">
 						{{ $t('labels.home') }}
 					</h4>
 					<div class="size-icon-small shrink-0 text-lab-pr3">
 						<SvgIcon name="chevron-down"></SvgIcon>
 					</div>
 				</button>
-				<div class="ml-auto flex min-h-11 items-center gap-1">
+				<div class="ml-auto flex min-h-11 shrink-0 items-center gap-1">
 					<NotificationsButton></NotificationsButton>
 				</div>
 			</div>

@@ -5,7 +5,7 @@
 
 	<div v-else ref="swipeSurfaceRef">
 		<TimelineContainer>
-	        <div class="px-4 pb-3 pt-1">
+	        <div class="px-4 pb-3 pt-3">
 	            <StoriesFeed></StoriesFeed>
                 <PublicationOutbox @published="refreshPublishedMedia" />
 	        </div>
