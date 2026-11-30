@@ -3,9 +3,79 @@ import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import { useAuthStore } from '@M/store/auth/auth.store.js';
 
 const CACHE_TTL = 1000 * 60 * 5;
+const MESSENGER_PAGE_SIZE = 40;
 const CACHE_NAMESPACE = 'colibri:mobile:messenger-inbox:v2:';
 const LEGACY_CACHE_NAMESPACE = 'colibri:mobile:messenger-inbox:';
 let unreadStateSyncTimer = null;
+
+function createListPagination() {
+    return {
+        limit: MESSENGER_PAGE_SIZE,
+        hasMore: true,
+        nextCursor: null,
+        isLoading: false,
+        isRefreshing: false,
+        error: '',
+        requestToken: 0,
+    };
+}
+
+function listCacheKey(kind = 'chats-history', type = '') {
+    return type ? `${kind}-${type}` : kind;
+}
+
+function normalizeCachedList(payload) {
+    if(Array.isArray(payload?.data)) {
+        return {
+            items: payload.data,
+            pagination: createListPagination(),
+        };
+    }
+
+    return {
+        items: Array.isArray(payload?.data?.items) ? payload.data.items : [],
+        pagination: {
+            ...createListPagination(),
+            ...(payload?.data?.pagination || {}),
+        },
+    };
+}
+
+function mergeListItems(existing = [], incoming = [], key = 'id') {
+    const merged = [...existing];
+
+    incoming.forEach((item) => {
+        if(! item) return;
+        const itemKey = item[key] ?? item.chat_id;
+        const index = merged.findIndex((candidate) => (candidate?.[key] ?? candidate?.chat_id) === itemKey);
+
+        if(index === -1) merged.push(item);
+        else merged.splice(index, 1, item);
+    });
+
+    return merged;
+}
+
+function chatActivityValue(item) {
+    const raw = item?.last_activity?.raw ?? item?.last_activity;
+    const numeric = Number(raw);
+
+    if(Number.isFinite(numeric)) return numeric;
+
+    const parsed = Date.parse(raw || '');
+
+    return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function mergeChatItems(existing = [], incoming = []) {
+    return mergeListItems(existing, incoming, 'chat_id').sort((left, right) => {
+        const activityDifference = chatActivityValue(right) - chatActivityValue(left);
+
+        if(activityDifference !== 0) return activityDifference;
+
+        return Number(right?.chat_id || 0) - Number(left?.chat_id || 0);
+    });
+}
 
 function currentViewerId() {
     const viewerId = useAuthStore().userData?.id;
@@ -84,18 +154,25 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
         return {
             cacheViewerId: currentViewerId(),
             chatsHistory: [],
+            groupsHistory: [],
             chatsArchive: [],
             chatRequests: [],
             chatRequestsCount: 0,
             activeChatId: null,
             chatsHistoryLoaded: false,
             chatsHistoryFetchedAt: 0,
+            groupsHistoryLoaded: false,
+            groupsHistoryFetchedAt: 0,
             chatsArchiveLoaded: false,
             chatsArchiveFetchedAt: 0,
             chatRequestsLoaded: false,
             chatRequestsFetchedAt: 0,
             chatRequestsCountLoaded: false,
             chatRequestsCountFetchedAt: 0,
+            chatsHistoryPagination: createListPagination(),
+            groupsHistoryPagination: createListPagination(),
+            chatsArchivePagination: createListPagination(),
+            chatRequestsPagination: createListPagination(),
             messengerSearchLoaded: false,
             messengerSearchFetchedAt: 0,
             unreadCount: {
@@ -129,21 +206,33 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
 
             return this.chatsHistory.find((chatData) => {
                 return chatData.chat_id == chatId;
+            }) || this.groupsHistory.find((chatData) => {
+                return chatData.chat_id == chatId;
             }) || this.chatsArchive.find((chatData) => {
                 return chatData.chat_id == chatId;
             }) || null;
         },
-        hydrateChatsHistoryCache: function() {
+        getListPagination: function(type = 'direct', list = 'history') {
+            if(list === 'archive') return this.chatsArchivePagination;
+            if(list === 'requests') return this.chatRequestsPagination;
+            return type === 'group' ? this.groupsHistoryPagination : this.chatsHistoryPagination;
+        },
+        hydrateChatsHistoryCache: function(type = 'direct') {
             this.ensureViewerScope();
-            let payload = readCache('chats-history');
+            let payload = readCache(listCacheKey('chats-history', type));
 
             if(! payload) {
                 return false;
             }
 
-            this.chatsHistory = Array.isArray(payload.data) ? payload.data : [];
-            this.chatsHistoryLoaded = true;
-            this.chatsHistoryFetchedAt = payload.timestamp || Date.now();
+            const cached = normalizeCachedList(payload);
+            const target = type === 'group' ? 'groupsHistory' : 'chatsHistory';
+            const paginationTarget = type === 'group' ? 'groupsHistoryPagination' : 'chatsHistoryPagination';
+
+            this[target] = cached.items;
+            this[paginationTarget] = cached.pagination;
+            this[type === 'group' ? 'groupsHistoryLoaded' : 'chatsHistoryLoaded'] = true;
+            this[type === 'group' ? 'groupsHistoryFetchedAt' : 'chatsHistoryFetchedAt'] = payload.timestamp || Date.now();
 
             return true;
         },
@@ -155,7 +244,9 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
                 return false;
             }
 
-            this.chatsArchive = Array.isArray(payload.data) ? payload.data : [];
+            const cached = normalizeCachedList(payload);
+            this.chatsArchive = cached.items;
+            this.chatsArchivePagination = cached.pagination;
             this.chatsArchiveLoaded = true;
             this.chatsArchiveFetchedAt = payload.timestamp || Date.now();
 
@@ -169,7 +260,9 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
                 return false;
             }
 
-            this.chatRequests = Array.isArray(payload.data) ? payload.data : [];
+            const cached = normalizeCachedList(payload);
+            this.chatRequests = cached.items;
+            this.chatRequestsPagination = cached.pagination;
             this.chatRequestsLoaded = true;
             this.chatRequestsFetchedAt = payload.timestamp || Date.now();
 
@@ -206,17 +299,29 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
 
             return true;
         },
-        persistChatsHistoryCache: function() {
+        persistChatsHistoryCache: function(type = 'direct') {
             this.ensureViewerScope();
-            this.chatsHistoryLoaded = true;
-            this.chatsHistoryFetchedAt = Date.now();
-            writeCache('chats-history', this.chatsHistory);
+            const isGroup = type === 'group';
+            const items = isGroup ? this.groupsHistory : this.chatsHistory;
+            const pagination = isGroup ? this.groupsHistoryPagination : this.chatsHistoryPagination;
+            const hadOlderPages = ! append && Boolean(pagination.nextCursor) && this[itemsKey].length > pagination.limit;
+            const timestamp = Date.now();
+
+            this[isGroup ? 'groupsHistoryLoaded' : 'chatsHistoryLoaded'] = true;
+            this[isGroup ? 'groupsHistoryFetchedAt' : 'chatsHistoryFetchedAt'] = timestamp;
+            writeCache(listCacheKey('chats-history', type), {
+                items: items,
+                pagination: pagination,
+            });
         },
         persistChatRequestsCache: function() {
             this.ensureViewerScope();
             this.chatRequestsLoaded = true;
             this.chatRequestsFetchedAt = Date.now();
-            writeCache('chat-requests', this.chatRequests);
+            writeCache('chat-requests', {
+                items: this.chatRequests,
+                pagination: this.chatRequestsPagination,
+            });
         },
         persistMessengerSearchCache: function() {
             this.ensureViewerScope();
@@ -226,9 +331,10 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
         },
         fetchChatRequests: async function(options = {}) {
             this.ensureViewerScope();
-            let { force = false, preferCache = true } = options;
+            let { force = false, preferCache = true, append = false } = options;
+            const pagination = this.chatRequestsPagination;
 
-            if(preferCache && ! force) {
+            if(preferCache && ! force && ! append) {
                 if(this.chatRequestsLoaded && isFresh(this.chatRequestsFetchedAt)) {
                     return this.chatRequests;
                 }
@@ -238,17 +344,40 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
                 }
             }
 
-            return await colibriAPI().messenger().getFrom('chats/requests').then((response) => {
-                this.chatRequests = response.data.data;
+            if(pagination.isLoading || (append && ! pagination.hasMore)) return this.chatRequests;
+
+            const requestToken = ++pagination.requestToken;
+            pagination.isLoading = true;
+            pagination.isRefreshing = ! append;
+            pagination.error = '';
+            const params = {
+                limit: pagination.limit,
+                ...(append && pagination.nextCursor ? { cursor: pagination.nextCursor } : {}),
+            };
+
+            return await colibriAPI().messenger().params(params).getFrom('chats/requests').then((response) => {
+                if(requestToken !== pagination.requestToken) return this.chatRequests;
+
+                const incoming = Array.isArray(response.data.data) ? response.data.data : [];
+                this.chatRequests = append ? mergeListItems(this.chatRequests, incoming) : incoming;
+                const responsePagination = response.data.meta?.pagination || {};
+                pagination.hasMore = Boolean(responsePagination.has_more);
+                pagination.nextCursor = responsePagination.next_cursor || null;
                 this.persistChatRequestsCache();
 
                 return this.chatRequests;
-            }).catch(() => {
+            }).catch((error) => {
+                if(requestToken === pagination.requestToken) pagination.error = error?.response?.data?.message || error?.message || 'Unable to load chat requests.';
                 if(! this.chatRequestsLoaded) {
                     this.chatRequests = [];
                 }
 
                 return this.chatRequests;
+            }).finally(() => {
+                if(requestToken === pagination.requestToken) {
+                    pagination.isLoading = false;
+                    pagination.isRefreshing = false;
+                }
             });
         },
         fetchChatRequestsCount: async function(options = {}) {
@@ -282,29 +411,60 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
         },
         fetchChatsHistory: async function(options = {}) {
             this.ensureViewerScope();
-            let { force = false, preferCache = true } = options;
+            let { force = false, preferCache = true, append = false, type = 'direct' } = options;
+            const isGroup = type === 'group';
+            const itemsKey = isGroup ? 'groupsHistory' : 'chatsHistory';
+            const loadedKey = isGroup ? 'groupsHistoryLoaded' : 'chatsHistoryLoaded';
+            const fetchedKey = isGroup ? 'groupsHistoryFetchedAt' : 'chatsHistoryFetchedAt';
+            const pagination = isGroup ? this.groupsHistoryPagination : this.chatsHistoryPagination;
 
-            if(preferCache && ! force) {
-                if(this.chatsHistoryLoaded && isFresh(this.chatsHistoryFetchedAt)) {
-                    return this.chatsHistory;
+            if(preferCache && ! force && ! append) {
+                if(this[loadedKey] && isFresh(this[fetchedKey])) {
+                    return this[itemsKey];
                 }
 
-                if(! this.chatsHistoryLoaded) {
-                    this.hydrateChatsHistoryCache();
+                if(! this[loadedKey]) {
+                    this.hydrateChatsHistoryCache(type);
                 }
             }
 
-            return await colibriAPI().messenger().getFrom('chats').then((response) => {
-                this.chatsHistory = response.data.data;
-                this.persistChatsHistoryCache();
+            if(pagination.isLoading || (append && ! pagination.hasMore)) return this[itemsKey];
 
-                return this.chatsHistory;
-            }).catch(() => {
-                if(! this.chatsHistoryLoaded) {
-                    this.chatsHistory = [];
+            const requestToken = ++pagination.requestToken;
+            pagination.isLoading = true;
+            pagination.isRefreshing = ! append;
+            pagination.error = '';
+            const params = {
+                limit: pagination.limit,
+                type: type,
+                ...(append && pagination.nextCursor ? { cursor: pagination.nextCursor } : {}),
+            };
+
+            return await colibriAPI().messenger().params(params).getFrom('chats').then((response) => {
+                if(requestToken !== pagination.requestToken) return this[itemsKey];
+
+                const incoming = Array.isArray(response.data.data) ? response.data.data : [];
+                this[itemsKey] = append || hadOlderPages ? mergeChatItems(this[itemsKey], incoming) : incoming;
+                const responsePagination = response.data.meta?.pagination || {};
+                if(! hadOlderPages) {
+                    pagination.hasMore = Boolean(responsePagination.has_more);
+                    pagination.nextCursor = responsePagination.next_cursor || null;
+                }
+                this.persistChatsHistoryCache(type);
+
+                return this[itemsKey];
+            }).catch((error) => {
+                if(requestToken === pagination.requestToken) pagination.error = error?.response?.data?.message || error?.message || 'Unable to load chats.';
+                if(! this[loadedKey]) {
+                    this[itemsKey] = [];
                 }
 
-                return this.chatsHistory;
+                return this[itemsKey];
+            }).finally(() => {
+                if(requestToken === pagination.requestToken) {
+                    pagination.isLoading = false;
+                    pagination.isRefreshing = false;
+                }
             });
         },
         fetchUnreadCount: function() {
@@ -330,7 +490,8 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
                 this.fetchUnreadCount(),
                 this.fetchChatsHistory({
                     force: true,
-                    preferCache: false
+                    preferCache: false,
+                    type: 'direct'
                 })
             ]);
 
@@ -381,7 +542,7 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
 
             let isActiveChat = activeChatId == messageData.chat_uuid;
             let isNewMessage = this.rememberIncomingMessage(messageData.id);
-            let chatExists = this.chatsHistory.some((item) => {
+            let chatExists = [...this.chatsHistory, ...this.groupsHistory].some((item) => {
                 return item.chat_id == messageData.chat_uuid;
             });
 
@@ -401,7 +562,7 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
             return isNewMessage && ! isActiveChat;
         },
         markChatAsRead: function(chatId) {
-            let chatData = this.chatsHistory.find((item) => {
+            let chatData = [...this.chatsHistory, ...this.groupsHistory].find((item) => {
                 return item.chat_id == chatId;
             });
 
@@ -412,13 +573,17 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
                 this.unreadCount.formatted = this.formatCounter(this.unreadCount.raw);
                 chatData.unread_messages_count.raw = 0;
                 chatData.unread_messages_count.formatted = 0;
-                this.persistChatsHistoryCache();
+                this.persistChatsHistoryCache(this.groupsHistory.includes(chatData) ? 'group' : 'direct');
             }
         },
         updateChatFromMessage: function(messageData, currentUserId, activeChatId = null) {
-            let chatIndex = this.chatsHistory.findIndex((item) => {
-                return item.chat_id == messageData.chat_uuid;
-            });
+            let listKey = 'chatsHistory';
+            let chatIndex = this.chatsHistory.findIndex((item) => item.chat_id == messageData.chat_uuid);
+
+            if(chatIndex === -1) {
+                listKey = 'groupsHistory';
+                chatIndex = this.groupsHistory.findIndex((item) => item.chat_id == messageData.chat_uuid);
+            }
 
             if(chatIndex === -1) {
                 this.syncUnreadState();
@@ -426,7 +591,7 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
                 return false;
             }
 
-            let chatData = this.chatsHistory[chatIndex];
+            let chatData = this[listKey][chatIndex];
             let senderId = messageData.user_id ?? messageData.user?.id ?? messageData.relations?.sender?.id;
             let isSender = senderId == currentUserId;
             let isActiveChat = activeChatId == messageData.chat_uuid;
@@ -462,20 +627,24 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
                 this.unreadCount.formatted = this.formatCounter(this.unreadCount.raw);
             }
 
-            this.chatsHistory.splice(chatIndex, 1);
-            this.chatsHistory.unshift(chatData);
-            this.persistChatsHistoryCache();
+            this[listKey].splice(chatIndex, 1);
+            this[listKey].unshift(chatData);
+            this.persistChatsHistoryCache(listKey === 'groupsHistory' ? 'group' : 'direct');
         },
         markChatMessageAsDeleted: function(chatId, messageId) {
-            let chatIndex = this.chatsHistory.findIndex((item) => {
-                return item.chat_id == chatId;
-            });
+            let listKey = 'chatsHistory';
+            let chatIndex = this.chatsHistory.findIndex((item) => item.chat_id == chatId);
+
+            if(chatIndex === -1) {
+                listKey = 'groupsHistory';
+                chatIndex = this.groupsHistory.findIndex((item) => item.chat_id == chatId);
+            }
 
             if(chatIndex === -1) {
                 return false;
             }
 
-            let chatData = this.chatsHistory[chatIndex];
+            let chatData = this[listKey][chatIndex];
 
             if(chatData.last_message_id && chatData.last_message_id != messageId) {
                 return false;
@@ -486,8 +655,8 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
             chatData.last_message_type = null;
             chatData.is_deleted = true;
 
-            this.chatsHistory.splice(chatIndex, 1, chatData);
-            this.persistChatsHistoryCache();
+            this[listKey].splice(chatIndex, 1, chatData);
+            this.persistChatsHistoryCache(listKey === 'groupsHistory' ? 'group' : 'direct');
         },
         getMessagePreview: function(messageData, isSender = false) {
             let previewText = '';
@@ -602,20 +771,26 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
             });
         },
         removeChatFromHistory: function(chatId) {
-            let chatIndex = this.chatsHistory.findIndex((item) => {
-                return item.chat_id == chatId;
-            });
+            let listKey = 'chatsHistory';
+            let chatIndex = this.chatsHistory.findIndex((item) => item.chat_id == chatId);
+
+            if(chatIndex === -1) {
+                listKey = 'groupsHistory';
+                chatIndex = this.groupsHistory.findIndex((item) => item.chat_id == chatId);
+            }
 
             if(chatIndex !== -1) {
-                this.chatsHistory.splice(chatIndex, 1);
-                this.persistChatsHistoryCache();
+                this[listKey].splice(chatIndex, 1);
+                this.persistChatsHistoryCache(listKey === 'groupsHistory' ? 'group' : 'direct');
             }
         },
         fetchChatsArchive: async function(options = {}) {
             this.ensureViewerScope();
-            let { force = false, preferCache = true } = options;
+            let { force = false, preferCache = true, append = false } = options;
+            const pagination = this.chatsArchivePagination;
+            const hadOlderPages = ! append && Boolean(pagination.nextCursor) && this.chatsArchive.length > pagination.limit;
 
-            if(preferCache && ! force) {
+            if(preferCache && ! force && ! append) {
                 if(this.chatsArchiveLoaded && isFresh(this.chatsArchiveFetchedAt)) {
                     return this.chatsArchive;
                 }
@@ -625,19 +800,47 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
                 }
             }
 
-            return await colibriAPI().messenger().getFrom('archive').then((response) => {
-                this.chatsArchive = response.data.data;
+            if(pagination.isLoading || (append && ! pagination.hasMore)) return this.chatsArchive;
+
+            const requestToken = ++pagination.requestToken;
+            pagination.isLoading = true;
+            pagination.isRefreshing = ! append;
+            pagination.error = '';
+            const params = {
+                limit: pagination.limit,
+                ...(append && pagination.nextCursor ? { cursor: pagination.nextCursor } : {}),
+            };
+
+            return await colibriAPI().messenger().params(params).getFrom('archive').then((response) => {
+                if(requestToken !== pagination.requestToken) return this.chatsArchive;
+
+                const incoming = Array.isArray(response.data.data) ? response.data.data : [];
+                this.chatsArchive = append || hadOlderPages ? mergeChatItems(this.chatsArchive, incoming) : incoming;
+                const responsePagination = response.data.meta?.pagination || {};
+                if(! hadOlderPages) {
+                    pagination.hasMore = Boolean(responsePagination.has_more);
+                    pagination.nextCursor = responsePagination.next_cursor || null;
+                }
                 this.chatsArchiveLoaded = true;
                 this.chatsArchiveFetchedAt = Date.now();
-                writeCache('chats-archive', this.chatsArchive);
+                writeCache('chats-archive', {
+                    items: this.chatsArchive,
+                    pagination: pagination,
+                });
 
                 return this.chatsArchive;
-            }).catch(() => {
+            }).catch((error) => {
+                pagination.error = error?.response?.data?.message || error?.message || 'Unable to load archived chats.';
                 if(! this.chatsArchiveLoaded) {
                     this.chatsArchive = [];
                 }
 
                 return this.chatsArchive;
+            }).finally(() => {
+                if(requestToken === pagination.requestToken) {
+                    pagination.isLoading = false;
+                    pagination.isRefreshing = false;
+                }
             });
         }
     }

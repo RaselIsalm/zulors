@@ -11,12 +11,15 @@
 	</template>
 	<template v-else>
 		<RequestItem v-for="requestData in chatRequests" v-bind:requestData="requestData" v-bind:key="requestData.id"></RequestItem>
+		<div ref="loadMoreSentinel" class="h-1 w-full" aria-hidden="true"></div>
+		<div v-if="pagination.isLoading && chatRequests.length" class="px-4 py-4 text-center text-par-s text-lab-sc">{{ $t('labels.loading') }}...</div>
+		<button v-else-if="pagination.error && chatRequests.length" type="button" class="block w-full px-4 py-4 text-center text-par-s text-brand-900" v-on:click="loadMore">{{ pagination.error }} · {{ $t('labels.retry') }}</button>
 	</template>
     </div>
 </template>
 
 <script>
-    import { defineComponent, onMounted, reactive, computed } from 'vue';
+    import { defineComponent, onMounted, onUnmounted, reactive, computed, ref, nextTick } from 'vue';
     
     import { useInboxStore } from '@M/store/chats/inbox.store.js';
 
@@ -31,6 +34,20 @@
             });
 
             const inboxStore = useInboxStore();
+			const loadMoreSentinel = ref(null);
+			let loadMoreObserver = null;
+			const pagination = computed(() => inboxStore.getListPagination('direct', 'requests'));
+			const loadMore = () => inboxStore.fetchChatRequests({ append: true, preferCache: false });
+			const observeLoadMore = () => {
+				nextTick(() => {
+					if(! loadMoreSentinel.value || typeof IntersectionObserver === 'undefined') return;
+					loadMoreObserver?.disconnect();
+					loadMoreObserver = new IntersectionObserver((entries) => {
+						if(entries.some(entry => entry.isIntersecting) && pagination.value.hasMore && ! pagination.value.isLoading) loadMore();
+					}, { rootMargin: '320px' });
+					loadMoreObserver.observe(loadMoreSentinel.value);
+				});
+			};
 
 			const chatRequests = computed(() => {
 				return inboxStore.chatRequests;
@@ -45,8 +62,13 @@
                     preferCache: true
                 }).finally(() => {
                     state.isLoading = false;
+					observeLoadMore();
                 });
+
+				observeLoadMore();
             });
+
+			onUnmounted(() => loadMoreObserver?.disconnect());
 
             return {
                 state: state,
@@ -54,6 +76,9 @@
 				isEmptyList: computed(() => {
                     return ! chatRequests.value.length;
                 }),
+				pagination: pagination,
+				loadMore: loadMore,
+				loadMoreSentinel: loadMoreSentinel,
             }
         },
         components: {

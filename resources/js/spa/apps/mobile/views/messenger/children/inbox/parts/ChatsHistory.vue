@@ -89,12 +89,19 @@
 		</template>
 		<template v-else>
 			<ChatItem v-for="chatData in chatsHistory" v-bind:chatData="chatData" v-bind:key="chatData.chat_id"></ChatItem>
+			<div ref="loadMoreSentinel" class="h-1 w-full" aria-hidden="true"></div>
+			<div v-if="pagination.isLoading && chatsHistory.length" class="px-4 py-4 text-center text-par-s text-lab-sc">
+				{{ $t('labels.loading') }}...
+			</div>
+			<button v-else-if="pagination.error && chatsHistory.length" type="button" class="block w-full px-4 py-4 text-center text-par-s text-brand-900" v-on:click="loadMore">
+				{{ pagination.error }} · {{ $t('labels.retry') }}
+			</button>
 		</template>
 	</template>
 </template>
 
 <script>
-	import { defineComponent, reactive, watch, onMounted, ref, computed } from 'vue';
+	import { defineComponent, reactive, watch, onMounted, onUnmounted, ref, computed, nextTick } from 'vue';
 	import { useRouter } from 'vue-router';
 
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
@@ -129,7 +136,11 @@
 			const inboxStore = useInboxStore();
 			const chatStore = useChatStore();
 			const router = useRouter();
-			const hasInitialHistory = inboxStore.chatsHistory.length > 0 || inboxStore.hydrateChatsHistoryCache();
+			const initialHistoryType = props.historyType === 'groups' ? 'group' : 'direct';
+			const hasInitialHistory = (initialHistoryType === 'group' ? inboxStore.groupsHistory.length : inboxStore.chatsHistory.length) > 0
+				|| inboxStore.hydrateChatsHistoryCache(initialHistoryType);
+			const loadMoreSentinel = ref(null);
+			let loadMoreObserver = null;
 			let searchDebounceTimer = null;
 
 			const state = reactive({
@@ -143,15 +154,7 @@
 				isClosingSearch: false
 			});
 
-			const chatsHistory = computed(() => {
-                if(props.historyType == 'groups') {
-					return inboxStore.chatsHistory.filter((chatItem) => {
-						return chatItem.type == 'group';
-					});
-				}
-				
-				return inboxStore.chatsHistory;
-            });
+			const chatsHistory = computed(() => props.historyType == 'groups' ? inboxStore.groupsHistory : inboxStore.chatsHistory);
 
 			const isDirectHistory = computed(() => {
 				return props.historyType === 'chats';
@@ -161,10 +164,28 @@
 				await Promise.allSettled([
 					inboxStore.fetchChatsHistory({
 						force: true,
-						preferCache: false
+						preferCache: false,
+						type: isDirectHistory.value ? 'direct' : 'group'
 					}),
 					inboxStore.fetchUnreadCount()
 				]);
+			};
+
+			const pagination = computed(() => inboxStore.getListPagination(isDirectHistory.value ? 'direct' : 'group'));
+			const loadMore = () => inboxStore.fetchChatsHistory({
+				type: isDirectHistory.value ? 'direct' : 'group',
+				append: true,
+				preferCache: false
+			});
+			const observeLoadMore = () => {
+				nextTick(() => {
+					if(! loadMoreSentinel.value || typeof IntersectionObserver === 'undefined') return;
+					loadMoreObserver?.disconnect();
+					loadMoreObserver = new IntersectionObserver((entries) => {
+						if(entries.some(entry => entry.isIntersecting) && pagination.value.hasMore && ! pagination.value.isLoading) loadMore();
+					}, { rootMargin: '320px' });
+					loadMoreObserver.observe(loadMoreSentinel.value);
+				});
 			};
 
 			useInstantRevalidation(refreshHistory, {
@@ -206,7 +227,7 @@
 
 				if(! isDirectHistory.value) {
 					localSearchResults.value = chatsHistory.value.filter((item) => {
-						return item.chat_info.name.toLowerCase().includes(queryValue.toLowerCase());
+							return String(item.chat_info?.name || '').toLowerCase().includes(queryValue.toLowerCase());
 					});
 
 					return;
@@ -253,18 +274,24 @@
 			});
 
 				onMounted(() => {
-					let hasCachedHistory = inboxStore.hydrateChatsHistoryCache() || chatsHistory.value.length > 0;
+					const listType = isDirectHistory.value ? 'direct' : 'group';
+					let hasCachedHistory = chatsHistory.value.length > 0 || inboxStore.hydrateChatsHistoryCache(listType);
 
 					state.isLoading = ! hasCachedHistory;
 
 					refreshHistory().finally(() => {
 						state.isLoading = false;
+						observeLoadMore();
 					});
+
+					observeLoadMore();
 
 					if(isDirectHistory.value && inboxStore.hydrateMessengerSearchCache()) {
 						state.bootstrapLoaded = true;
 					}
-            });
+	            });
+
+			onUnmounted(() => loadMoreObserver?.disconnect());
 			
 			return {
 				searchQuery: searchQuery,
@@ -293,6 +320,9 @@
 				isEmptyInbox: computed(() => {
                     return chatsHistory.value.length === 0;
                 }),
+				pagination: pagination,
+				loadMore: loadMore,
+				loadMoreSentinel: loadMoreSentinel,
 				cancelSearch: () => {
 					cancelSearchToList();
 				},

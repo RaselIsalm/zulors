@@ -19,7 +19,7 @@
 			</div>
 			<div class="flex items-center justify-center">
 				<div class="relative">
-					<RouterLink v-bind:to="{ name: 'messenger_index' }" class="block rounded-full transform-gpu transition-transform duration-150 ease-out active:scale-[0.94]">
+					<RouterLink v-bind:to="{ name: 'messenger_inbox' }" v-on:pointerdown="warmMessengerRoute" v-on:click="handleMessengerNavigation" class="block rounded-full transform-gpu transition-transform duration-150 ease-out active:scale-[0.94]">
 						<PrimaryIconButton buttonColor="text-lab-pr" iconName="message-chat-circle" iconType="line"></PrimaryIconButton>
 					</RouterLink>
 					<span class="absolute -top-1.5 -right-1">
@@ -96,6 +96,7 @@
 			let unreadRefreshTimer = null;
 			let navigationWarmHandle = null;
 			let navigationWarmHandleIsIdle = false;
+			let messengerRouteWarmPromise = null;
 
 			const inboxCount = computed(() => {
                 return inboxStore.unreadCount;
@@ -104,6 +105,26 @@
 			const profileRoute = computed(() => {
 				return makeProfileRoute(authStore.userData?.username);
 			});
+
+			const warmMessengerRoute = () => {
+				if(messengerRouteWarmPromise) return messengerRouteWarmPromise;
+
+				messengerRouteWarmPromise = Promise.all([
+					import('@M/views/messenger/MessengerIndex.vue'),
+					import('@M/views/messenger/children/inbox/MessengerInbox.vue'),
+				]).catch(() => null);
+
+				return messengerRouteWarmPromise;
+			};
+
+			const handleMessengerNavigation = (event) => {
+				event?.preventDefault?.();
+				warmMessengerRoute();
+
+				if(route.name === 'messenger_inbox') return;
+
+				router.push({ name: 'messenger_inbox' }).catch(() => {});
+			};
 
 			const getAuthChannel = () => {
 				return BRD.getChannel('AUTH_USER', [authStore.userData.id]);
@@ -312,6 +333,8 @@
 					return actions;
 				}),
 				inboxCount: inboxCount,
+				warmMessengerRoute: warmMessengerRoute,
+				handleMessengerNavigation: handleMessengerNavigation,
 				profileRoute: profileRoute,
 				handleHomeNavigation: (event) => {
 					if(route.name !== 'home_index') {

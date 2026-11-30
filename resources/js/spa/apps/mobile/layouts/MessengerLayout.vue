@@ -4,7 +4,7 @@
 		<RouterView v-slot="{ Component, route }">
 			<component
 				v-bind:is="Component"
-				v-bind:key="renderGeneration + ':' + (route.name === 'messenger_chat' ? 'mobile-messenger-chat-pane' : route.fullPath)"></component>
+				v-bind:key="renderGeneration + ':' + (route.name === 'messenger_chat' ? `mobile-messenger-chat-pane:${route.params.chat_id || ''}` : route.fullPath)"></component>
 		</RouterView>
 
 		<ConfirmationModal></ConfirmationModal>

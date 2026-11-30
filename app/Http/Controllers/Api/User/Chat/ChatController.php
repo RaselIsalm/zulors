@@ -258,38 +258,175 @@ class ChatController extends Controller
         }
     }
 
-    public function getChats()
+    private function decodeMessengerListCursor(Request $request, string $name = 'cursor'): ?array
     {
-        $chatsHistory = Chat::chatsHistory()
+        $value = trim((string) $request->query($name, ''));
+
+        if($value === '') {
+            return null;
+        }
+
+        $decoded = base64_decode(strtr($value, '-_', '+/'), true);
+        $payload = is_string($decoded) ? json_decode($decoded, true) : null;
+
+        abort_unless(
+            is_array($payload)
+            && is_numeric($payload['id'] ?? null)
+            && is_string($payload['sort_value'] ?? null)
+            && filled($payload['sort_value']),
+            422,
+            'Invalid messenger cursor.'
+        );
+
+        return [
+            'id' => (int) $payload['id'],
+            'sort_value' => $payload['sort_value'],
+        ];
+    }
+
+    private function encodeMessengerListCursor($item, string $sortValue): string
+    {
+        return rtrim(strtr(base64_encode(json_encode([
+            'id' => (int) $item->id,
+            'sort_value' => $sortValue,
+        ], JSON_THROW_ON_ERROR)), '+/', '-_'), '=');
+    }
+
+    private function messengerListPagination(Request $request): array
+    {
+        $limit = min(50, max(1, $request->integer('limit', 40)));
+        $cursor = $this->decodeMessengerListCursor($request);
+
+        return [$limit, $cursor, $request->hasAny(['limit', 'cursor', 'type'])];
+    }
+
+    public function getChats(Request $request)
+    {
+        [$limit, $cursor, $paginated] = $this->messengerListPagination($request);
+        $query = Chat::chatsHistory()
             ->withUnreadMessagesCountForUser(me()->id)
             ->with(['interlocutor.user', 'group', 'lastMessage'])
-            ->latest('last_activity')
-            ->get();
+            ->when($request->filled('type'), fn ($builder) => $builder->where('type', $request->string('type')->toString()))
+            ->when($cursor, function ($builder) use ($cursor) {
+                $builder->where(function ($after) use ($cursor) {
+                    $after->where('last_activity', '<', $cursor['sort_value'])
+                        ->orWhere(function ($sameTimestamp) use ($cursor) {
+                            $sameTimestamp->where('last_activity', '=', $cursor['sort_value'])
+                                ->where('id', '<', $cursor['id']);
+                        });
+                });
+            })
+            ->orderByDesc('last_activity')
+            ->orderByDesc('id');
+
+        if(! $paginated) {
+            $chatsHistory = $query->get();
+
+            return $this->responseSuccess([
+                'data' => ChatCollection::make($chatsHistory)
+            ]);
+        }
+
+        $fetchedChats = $query->take($limit + 1)->get();
+        $hasMore = $fetchedChats->count() > $limit;
+        $chatsHistory = $fetchedChats->take($limit)->values();
+        $lastChat = $chatsHistory->last();
 
         return $this->responseSuccess([
-            'data' => ChatCollection::make($chatsHistory)
+            'data' => ChatCollection::make($chatsHistory),
+            'meta' => [
+                'pagination' => [
+                    'limit' => $limit,
+                    'has_more' => $hasMore,
+                    'next_cursor' => $hasMore && $lastChat
+                        ? $this->encodeMessengerListCursor($lastChat, $lastChat->last_activity->getTimestamp())
+                        : null,
+                ],
+            ],
         ]);
     }
 
-    public function getArchive()
+    public function getArchive(Request $request)
     {
-        $chatsHistory = Chat::chatsArchive()
+        [$limit, $cursor, $paginated] = $this->messengerListPagination($request);
+        $query = Chat::chatsArchive()
             ->withUnreadMessagesCountForUser(me()->id)
             ->with(['interlocutor.user', 'group', 'lastMessage'])
-            ->latest('last_activity')
-            ->get();
+            ->when($request->filled('type'), fn ($builder) => $builder->where('type', $request->string('type')->toString()))
+            ->when($cursor, function ($builder) use ($cursor) {
+                $builder->where(function ($after) use ($cursor) {
+                    $after->where('last_activity', '<', $cursor['sort_value'])
+                        ->orWhere(function ($sameTimestamp) use ($cursor) {
+                            $sameTimestamp->where('last_activity', '=', $cursor['sort_value'])
+                                ->where('id', '<', $cursor['id']);
+                        });
+                });
+            })
+            ->orderByDesc('last_activity')
+            ->orderByDesc('id');
+
+        if(! $paginated) {
+            $chatsHistory = $query->get();
+
+            return $this->responseSuccess([
+                'data' => ChatCollection::make($chatsHistory)
+            ]);
+        }
+
+        $fetchedChats = $query->take($limit + 1)->get();
+        $hasMore = $fetchedChats->count() > $limit;
+        $chatsHistory = $fetchedChats->take($limit)->values();
+        $lastChat = $chatsHistory->last();
 
         return $this->responseSuccess([
-            'data' => ChatCollection::make($chatsHistory)
+            'data' => ChatCollection::make($chatsHistory),
+            'meta' => [
+                'pagination' => [
+                    'limit' => $limit,
+                    'has_more' => $hasMore,
+                    'next_cursor' => $hasMore && $lastChat
+                        ? $this->encodeMessengerListCursor($lastChat, $lastChat->last_activity->getTimestamp())
+                        : null,
+                ],
+            ],
         ]);
     }
 
-    public function getChatRequests()
+    public function getChatRequests(Request $request)
     {
-        $chatRequests = ChatInvite::pending()->where('receiver_id', me()->id)->with(['sender', 'chat.group'])->get();
+        $limit = min(50, max(1, $request->integer('limit', 40)));
+        $cursor = $this->decodeMessengerListCursor($request);
+        $paginated = $request->hasAny(['limit', 'cursor']);
+        $query = ChatInvite::pending()
+            ->where('receiver_id', me()->id)
+            ->with(['sender', 'chat.group'])
+            ->when($cursor, fn ($builder) => $builder->where('id', '<', $cursor['id']))
+            ->orderByDesc('id');
+
+        if(! $paginated) {
+            $chatRequests = $query->get();
+
+            return $this->responseSuccess([
+                'data' => RequestCollection::make($chatRequests)
+            ]);
+        }
+
+        $fetchedRequests = $query->take($limit + 1)->get();
+        $hasMore = $fetchedRequests->count() > $limit;
+        $chatRequests = $fetchedRequests->take($limit)->values();
+        $lastRequest = $chatRequests->last();
 
         return $this->responseSuccess([
-            'data' => RequestCollection::make($chatRequests)
+            'data' => RequestCollection::make($chatRequests),
+            'meta' => [
+                'pagination' => [
+                    'limit' => $limit,
+                    'has_more' => $hasMore,
+                    'next_cursor' => $hasMore && $lastRequest
+                        ? $this->encodeMessengerListCursor($lastRequest, (string) $lastRequest->id)
+                        : null,
+                ],
+            ],
         ]);
     }
 

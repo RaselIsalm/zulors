@@ -24,14 +24,17 @@
 			</template>
 			<template v-else>
                 
-				<ChatItem v-for="chatData in chatsArchive" v-bind:chatData="chatData"></ChatItem>
+				<ChatItem v-for="chatData in chatsArchive" v-bind:chatData="chatData" v-bind:key="chatData.chat_id"></ChatItem>
+				<div ref="loadMoreSentinel" class="h-1 w-full" aria-hidden="true"></div>
+				<div v-if="pagination.isLoading && chatsArchive.length" class="px-4 py-4 text-center text-par-s text-lab-sc">{{ $t('labels.loading') }}...</div>
+				<button v-else-if="pagination.error && chatsArchive.length" type="button" class="block w-full px-4 py-4 text-center text-par-s text-brand-900" v-on:click="loadMore">{{ pagination.error }} · {{ $t('labels.retry') }}</button>
 			</template>
 		</template>
 	</div>
 </template>
 
 <script>
-    import { defineComponent, onMounted, ref, computed, reactive, watch } from 'vue';
+    import { defineComponent, onMounted, onUnmounted, ref, computed, reactive, watch, nextTick } from 'vue';
     
     import { useInboxStore } from '@M/store/chats/inbox.store.js';
 
@@ -49,6 +52,20 @@
             const chatsSearchQuery = ref('');
             const inboxStore = useInboxStore();
             const searchResults = ref([]);
+            const loadMoreSentinel = ref(null);
+            let loadMoreObserver = null;
+            const pagination = computed(() => inboxStore.getListPagination('direct', 'archive'));
+            const loadMore = () => inboxStore.fetchChatsArchive({ append: true, preferCache: false });
+            const observeLoadMore = () => {
+                nextTick(() => {
+                    if(! loadMoreSentinel.value || typeof IntersectionObserver === 'undefined') return;
+                    loadMoreObserver?.disconnect();
+                    loadMoreObserver = new IntersectionObserver((entries) => {
+                        if(entries.some(entry => entry.isIntersecting) && pagination.value.hasMore && ! pagination.value.isLoading) loadMore();
+                    }, { rootMargin: '320px' });
+                    loadMoreObserver.observe(loadMoreSentinel.value);
+                });
+            };
             const chatsArchive = computed(() => {
                 return inboxStore.chatsArchive;
             });
@@ -58,8 +75,8 @@
             });
 
             watch(chatsSearchQuery, (queryValue) => {
-                searchResults.value = chatsArchive.value.filter((item) => {
-					return item.chat_info.name.toLowerCase().includes(queryValue.toLowerCase());
+				searchResults.value = chatsArchive.value.filter((item) => {
+					return String(item.chat_info?.name || '').toLowerCase().includes(queryValue.toLowerCase());
                 });
             });
 
@@ -72,8 +89,13 @@
                     preferCache: true
                 }).finally(() => {
                     state.isLoading = false;
+                    observeLoadMore();
                 });
+
+				observeLoadMore();
             });
+
+			onUnmounted(() => loadMoreObserver?.disconnect());
 
             return {
                 state: state,
@@ -85,6 +107,9 @@
                 isEmptyArchive: computed(() => {
                     return ! chatsArchive.value.length;
                 }),
+				pagination: pagination,
+				loadMore: loadMore,
+				loadMoreSentinel: loadMoreSentinel,
                 handleSearchCancel: () => {
                     chatsSearchQuery.value = '';
                     searchResults.value = [];
