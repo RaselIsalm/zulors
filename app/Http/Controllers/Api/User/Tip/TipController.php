@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Api\User\Tip;
 
 use App\Actions\Recommend\FetchFollowRecommendation;
 use App\Http\Controllers\Controller;
-use App\Rules\X\XRule;
 use App\Services\Relations\FollowService;
 use App\Traits\Http\Api\SupportsApiResponses;
 use Illuminate\Http\Request;
@@ -28,7 +27,7 @@ class TipController extends Controller
 
         if(empty($skip)) {
             $request->validate([
-                'bio' => ['required', 'string', XRule::join('min', config('user.validation.bio.min')), XRule::join('max', config('user.validation.bio.max'))]
+                'bio' => ['required', 'string', 'max:' . config('user.validation.bio.max')]
             ]);
 
             $bio = $request->get('bio', '');

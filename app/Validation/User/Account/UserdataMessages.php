@@ -67,8 +67,7 @@ class UserdataMessages
     public static function bio(): array
     {
         return [
-            'min' => __('user.validation.bio.min', ['min' => config('user.validation.bio.min')]),
-            'max' => __('user.validation.bio.max', ['min' => config('user.validation.bio.max')]),
+            'max' => __('user.validation.bio.max', ['max' => config('user.validation.bio.max')]),
         ];
     }
 

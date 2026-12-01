@@ -68,7 +68,7 @@ return [
             'max' => 32
         ],
         'bio' => [
-            'min' => 90,
+            'min' => 0,
             'max' => 240
         ],
         'caption' => [

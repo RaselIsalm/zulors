@@ -19,7 +19,6 @@ return [
             'max' => 'The surname must not exceed :max characters.'
         ],
         'bio' => [
-            'min' => 'The bio must be at least :min characters.',
             'max' => 'The bio must not exceed :max characters.'
         ],
         'gender' => [
