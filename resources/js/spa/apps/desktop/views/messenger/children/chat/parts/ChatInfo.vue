@@ -17,17 +17,14 @@
         </div>
         <Border height="h-3" bg="bg-fill-qt" opacity="opacity-70"></Border>
 		<div v-if="!isGroup" class="px-4 py-3">
-			<label class="block text-par-s font-medium text-lab-pr2">
-				{{ $t('chat.mute_notifications') }}
-				<select v-model="state.muteDurationMinutes" v-on:change="muteNotifications" class="mt-2 block w-full rounded-lg border border-bord-pr bg-bg-pr px-3 py-2 text-par-s">
-					<option value="" disabled>{{ $t('chat.choose_mute_duration') }}</option>
-					<option value="60">{{ $t('chat.mute_one_hour') }}</option>
-					<option value="480">{{ $t('chat.mute_eight_hours') }}</option>
-					<option value="10080">{{ $t('chat.mute_one_week') }}</option>
-					<option value="43200">{{ $t('chat.mute_thirty_days') }}</option>
-				</select>
-			</label>
-			<button v-if="chatData.meta?.is_muted" type="button" class="mt-2 text-par-s font-semibold text-brand-900" v-on:click="unmuteNotifications">{{ $t('chat.unmute_notifications') }}</button>
+			<ChatMuteSettings
+			    v-bind:isOpen="muteState.isOpen"
+			    v-bind:isMuted="Boolean(chatData.meta?.is_muted)"
+			    v-bind:isSubmitting="muteState.isSubmitting"
+			    v-on:open="openMuteDialog"
+			    v-on:close="closeMuteDialog"
+			    v-on:confirm="muteNotifications"
+			    v-on:unmute="unmuteNotifications"></ChatMuteSettings>
 		</div>
 		<Border v-if="!isGroup" height="h-3" bg="bg-fill-qt" opacity="opacity-70"></Border>
 
@@ -51,7 +48,9 @@
 </template>
 
 <script>
-	import { computed, defineComponent, onMounted, onUnmounted, reactive } from 'vue';
+    import ChatMuteSettings from '@/kernel/vue/components/chat/ChatMuteSettings.vue';
+    import { useChatMuteSettings } from '@/kernel/vue/composables/useChatMuteSettings.js';
+	import { computed, defineComponent, onMounted, onUnmounted } from 'vue';
     import { useChatStore } from '@D/store/chats/chat.store.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
     import { useRouter } from 'vue-router';
@@ -67,7 +66,7 @@
 		setup: function (props, context) {
             const router = useRouter();
             const chatStore = useChatStore();
-            const state = reactive({ muteDurationMinutes: '' });
+            const muteSettings = useChatMuteSettings(chatStore);
             const chatData = computed(() => {
                 return chatStore.chatData || {};
             });
@@ -78,7 +77,7 @@
 
             onMounted(() => {
                 hotkeys('esc', () => {
-                    closeInfo();
+                    if(!muteSettings.muteState.isOpen) closeInfo();
                 });
             });
 
@@ -88,7 +87,7 @@
 
 			return {
                 chatData: chatData,
-                state: state,
+                ...muteSettings,
                 closeInfo: closeInfo,
                 isGroup: computed(() => {
                     return chatData.value.type == 'group';
@@ -110,27 +109,6 @@
                     chatData.value.meta.is_archived = false;
 
                     toastSuccess(__t('toast.chat.chat_unarchived'));
-                },
-                muteNotifications: async () => {
-                    if(!state.muteDurationMinutes) return;
-
-                    try {
-                        await chatStore.muteConversation(state.muteDurationMinutes);
-                        state.muteDurationMinutes = '';
-                        toastSuccess(__t('toast.chat.notifications_muted'));
-                    }
-                    catch(error) {
-                        toastError(error);
-                    }
-                },
-                unmuteNotifications: async () => {
-                    try {
-                        await chatStore.unmuteConversation();
-                        toastSuccess(__t('toast.chat.notifications_unmuted'));
-                    }
-                    catch(error) {
-                        toastError(error);
-                    }
                 },
                 toggleBlockUser: () => {
                     const isCurrentlyBlocked = Boolean(chatData.value.chat_info?.meta?.relationship?.block?.is_blocked_by_viewer);
@@ -204,6 +182,7 @@
 			};
 		},
 		components: {
+            ChatMuteSettings,
             ChatOverview: ChatOverview,
             ModalRowButton: ModalRowButton,
             PageTitle: PageTitle,

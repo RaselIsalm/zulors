@@ -445,6 +445,7 @@ const useChatStore = defineStore('chats_chat', {
 
 			const response = await colibriAPI().messenger().with({ duration_minutes: Number(durationMinutes) }).sendTo(`chat/${targetChatId}/mute`);
 			const mutedUntil = response.data.data?.muted_until || null;
+			if(this.chatId !== targetChatId) return false;
 			this.chatData.meta = { ...(this.chatData.meta || {}), is_muted: Boolean(mutedUntil), notifications_muted_until: mutedUntil };
 			this.persistChatCache();
 			return mutedUntil;
@@ -454,6 +455,7 @@ const useChatStore = defineStore('chats_chat', {
 			if(!targetChatId) return false;
 
 			await colibriAPI().messenger().delete(`chat/${targetChatId}/mute`);
+			if(this.chatId !== targetChatId) return false;
 			this.chatData.meta = { ...(this.chatData.meta || {}), is_muted: false, notifications_muted_until: null };
 			this.persistChatCache();
 			return true;
