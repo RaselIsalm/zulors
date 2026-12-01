@@ -2,11 +2,11 @@
 
 @section('pageContent')
     <x-page-title titleText="{{ __('business/wallet.index_title') }}"></x-page-title>
-	<div class="rounded-3xl border border-bord-sc bg-bg-pr p-2">
-        <div class="rounded-2xl bg-fill-qt p-4 sm:p-6">
+	<div class="rounded-3xl bg-fill-fv p-0">
+		<div class="rounded-3xl bg-fill-fv p-4 sm:p-6">
             <div class="mb-4 flex flex-col gap-4 sm:flex-row sm:items-start">
                 <div class="min-w-0 flex-1">
-                    <p class="text-par-m text-lab-sc">
+                    <p class="text-par-s text-lab-sc">
                         {{ __('business/wallet.total_balance') }}
                     </p>
                     <h2 class="mt-1 text-4xl font-bold leading-none text-mint sm:text-5xl">
@@ -20,8 +20,8 @@
                         {{ __('business/wallet.reward_balance_helper') }}
                     </p>
                 </div>
-                <div class="min-w-0 shrink-0 sm:max-w-xs" x-data="colibriUICode">
-                    <div class="flex items-start gap-3 sm:text-right">
+				<div class="mt-4 min-w-0 rounded-2xl bg-bg-pr px-3 py-3 sm:mt-0 sm:max-w-xs" x-data="colibriUICode">
+					<div class="flex items-start gap-3 sm:text-right">
                         <div class="min-w-0 flex-1">
                             <h4 class="text-par-n font-bold text-lab-pr2 break-all" x-ref="code">{{ $walletData->wallet_number }}</h4>
                             <p class="text-par-s text-lab-sc">
@@ -36,9 +36,9 @@
                 </div>
             </div>
 
-            <div class="business-wallet-actions mt-8 grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:mt-12 sm:grid-cols-3">
-                <a href="{{ url('wallet?action=deposit') }}" class="group min-h-32 rounded-3xl bg-bg-pr p-4 transition-all duration-300 ease-in-out active:bg-fill-tr sm:rounded-2xl">
-                    <span class="mb-4 inline-flex size-10 items-center justify-center rounded-2xl bg-brand-900 text-white">
+			<div class="business-wallet-actions mt-4 grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:mt-8 sm:grid-cols-3">
+				<a href="{{ url('wallet?action=deposit') }}" class="group min-h-28 rounded-3xl bg-bg-pr p-4 transition-all duration-300 ease-in-out active:bg-fill-tr sm:min-h-32 sm:rounded-2xl">
+					<span class="mb-3 inline-flex size-10 items-center justify-center rounded-2xl bg-brand-900 text-white">
                         <x-ui-icon name="plus" type="solid"></x-ui-icon>
                     </span>
                     <strong class="block text-par-m font-bold leading-5 text-lab-pr2">
@@ -49,8 +49,8 @@
                     </span>
                 </a>
 
-                <a href="{{ url('wallet?action=transfer') }}" class="group min-h-32 rounded-3xl bg-bg-pr p-4 transition-all duration-300 ease-in-out active:bg-fill-tr sm:rounded-2xl">
-                    <span class="mb-4 inline-flex size-10 items-center justify-center rounded-2xl bg-fill-pr text-brand-900">
+				<a href="{{ url('wallet?action=transfer') }}" class="group min-h-28 rounded-3xl bg-bg-pr p-4 transition-all duration-300 ease-in-out active:bg-fill-tr sm:min-h-32 sm:rounded-2xl">
+					<span class="mb-3 inline-flex size-10 items-center justify-center rounded-2xl bg-fill-pr text-brand-900">
                         <x-ui-icon name="arrow-up-right" type="line"></x-ui-icon>
                     </span>
                     <strong class="block text-par-m font-bold leading-5 text-lab-pr2">
@@ -61,8 +61,8 @@
                     </span>
                 </a>
 
-                <a href="{{ route('business.wallet.create-cashout') }}" class="business-wallet-action-wide group min-h-32 rounded-3xl bg-bg-pr p-4 transition-all duration-300 ease-in-out active:bg-fill-tr min-[360px]:col-span-2 sm:col-span-1 sm:rounded-2xl">
-                    <span class="mb-4 inline-flex size-10 items-center justify-center rounded-2xl bg-fill-pr text-brand-900">
+				<a href="{{ route('business.wallet.create-cashout') }}" class="business-wallet-action-wide group min-h-28 rounded-3xl bg-bg-pr p-4 transition-all duration-300 ease-in-out active:bg-fill-tr min-[360px]:col-span-2 sm:min-h-32 sm:col-span-1 sm:rounded-2xl">
+					<span class="mb-3 inline-flex size-10 items-center justify-center rounded-2xl bg-fill-pr text-brand-900">
                         <x-ui-icon name="wallet-01" type="solar"></x-ui-icon>
                     </span>
                     <strong class="block text-par-m font-bold leading-5 text-lab-pr2">
