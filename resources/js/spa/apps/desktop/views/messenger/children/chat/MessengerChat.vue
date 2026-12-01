@@ -103,7 +103,8 @@
     import ChatFormLock from '@D/views/messenger/children/chat/parts/ChatFormLock.vue';
     import ForwardMessageDialog from '@/kernel/vue/components/chat/ForwardMessageDialog.vue';
     import ChatDateSeparator from '@/kernel/vue/components/chat/ChatDateSeparator.vue';
-    import { messageDateGroup } from '@/kernel/helpers/chat/message-presentation.js';
+    import { hasMessageDateSeparator, isMessageCompacted } from '@/kernel/helpers/chat/message-presentation.js';
+    import { hasConversationDetails } from '@/kernel/helpers/chat/chat-data-readiness.js';
     import { canOpenStory } from '@/kernel/helpers/story/can-open-story.js';
 
     import BRD from '@/kernel/websockets/brd/index.js';
@@ -143,7 +144,7 @@
             });
 
             const hasChatData = computed(() => {
-                return Boolean(chatData.value?.chat_info);
+                return hasConversationDetails(chatData.value, route.params.chat_id);
             });
 
             const isGroup = computed(() => {
@@ -283,6 +284,29 @@
                 });
             };
 
+            const scrollToMessage = async (messageId) => {
+                await nextTick();
+                await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+
+                const container = chatContainerBlock.value;
+                const target = container && Array.from(container.querySelectorAll('[data-chat-message-id]')).find((element) => element.dataset.chatMessageId === String(messageId));
+
+                if(! container || ! target) return false;
+
+                cancelPendingBottom();
+                shouldStickToBottom.value = false;
+                const offset = target.getBoundingClientRect().top - container.getBoundingClientRect().top;
+                container.scrollTo({ top: container.scrollTop + offset - (container.clientHeight - target.clientHeight) / 2, behavior: 'smooth' });
+                return true;
+            };
+
+            const clearNotificationMessageQuery = () => {
+                if(!route.query.message_id) return;
+                const query = { ...route.query };
+                delete query.message_id;
+                router.replace({ name: route.name, params: route.params, query });
+            };
+
             const observeHistorySize = () => {
                 resizeObserver?.disconnect();
                 if(!window.ResizeObserver || !chatContainerBlock.value) return;
@@ -362,6 +386,7 @@
                 if(state.realtimeReady) {
                     stopListenEventInChat(BRD.getEvent('CHAT_MESSAGE_RECEIVED'));
                     stopListenEventInChat(BRD.getEvent('CHAT_MESSAGE_READ'));
+                    stopListenEventInChat(BRD.getEvent('CHAT_MESSAGE_DELIVERED'));
                     stopListenEventInChat(BRD.getEvent('CHAT_MESSAGE_DELETED'));
                     stopListenEventInChat(BRD.getEvent('CHAT_MESSAGE_REACTIONS_UPDATED'));
                     stopListenEventInChat(BRD.getEvent('CHAT_MEDIA_READY'));
@@ -454,6 +479,10 @@
                     chatStore.updateLastReadMessageForParticipant(event.data);
                 });
 
+                listenEventInChat(BRD.getEvent('CHAT_MESSAGE_DELIVERED'), function (event) {
+                    chatStore.updateLastDeliveredMessageForParticipant(event.data);
+                });
+
                 state.realtimeReady = true;
             };
 
@@ -515,6 +544,10 @@
                 }
             };
 
+            const handleNetworkOnline = () => {
+                chatStore.flushPendingTextMessages(route.params.chat_id);
+            };
+
             const loadChat = async (chatId) => {
                 if(! chatId) {
                     return false;
@@ -541,9 +574,14 @@
                 observeHistorySize();
                 if(chatMessages.value.length) scrollHistoryDown('auto', true);
 
+                const notificationMessageId = Number(route.query.message_id) || null;
                 const [chatDataResult, messagesResult] = await Promise.allSettled([
                     chatStore.fetchChatData(chatId, { preferCache: true }),
-                    chatStore.fetchChatMessages({ preferCache: true })
+                    chatStore.fetchChatMessages({
+                        preferCache: !notificationMessageId,
+                        force: Boolean(notificationMessageId),
+                        aroundMessageId: notificationMessageId
+                    })
                 ]);
 
                 if(loadToken !== activeLoadToken || route.params.chat_id !== chatId) {
@@ -562,7 +600,20 @@
                 state.isLoading = false;
                 bindRealtimeChannel(chatData.value?.chat_id || chatId);
                 observeHistorySize();
-                if(! restoreStoryReturn(chatId)) {
+                chatStore.flushPendingTextMessages(chatId);
+                if(notificationMessageId) {
+                    const foundTarget = messagesResult.status === 'fulfilled' && await scrollToMessage(notificationMessageId);
+
+                    if(foundTarget) {
+                        clearNotificationMessageQuery();
+                    }
+                    else {
+                        toastError(__t('chat.notification_message_unavailable'));
+                        clearNotificationMessageQuery();
+                        scrollHistoryDown('auto', true);
+                    }
+                }
+                else if(! restoreStoryReturn(chatId)) {
                     scrollHistoryDown('auto', true);
                 }
             };
@@ -571,7 +622,7 @@
                 routeKey: () => {
                     return route.params.chat_id;
                 },
-                interval: 10000,
+				interval: 60000,
                 minDelay: 1500
             });
 
@@ -579,13 +630,21 @@
                 whisperToChat(BRD.getEvent('CHAT_MESSAGE_TYPING'), payload);
             });
 
+            const scrollToViewerReply = (chatId) => {
+                if (String(chatId) === String(chatStore.chatId)) scrollHistoryDown('auto', true);
+            };
+
             onMounted(async function() {
+                colibriEventBus.on('messenger-message:scroll-to-reply', scrollToViewerReply);
                 window.addEventListener('colibri:ws-status', handleWSStatus);
+                window.addEventListener('online', handleNetworkOnline);
                 await loadChat(route.params.chat_id);
             });
 
             onUnmounted(() => {
+                colibriEventBus.off('messenger-message:scroll-to-reply', scrollToViewerReply);
                 window.removeEventListener('colibri:ws-status', handleWSStatus);
+                window.removeEventListener('online', handleNetworkOnline);
                 outgoingTyping.stop(null, { silent: true });
                 remoteTyping.stop();
                 detachRealtimeListeners();
@@ -598,6 +657,12 @@
             }, (chatId, previousChatId) => {
                 if(chatId && chatId !== previousChatId) {
                     loadChat(chatId);
+                }
+            });
+
+            watch(() => route.query.message_id, (messageId, previousMessageId) => {
+                if(messageId && messageId !== previousMessageId && route.params.chat_id) {
+                    loadChat(route.params.chat_id);
                 }
             });
 
@@ -707,18 +772,10 @@
                     }
                 },
                 showDateSeparator: (messageIndex) => {
-                    if(messageIndex === 0) {
-                        return true;
-                    }
-
-                    return messageDateGroup(chatMessages.value[messageIndex - 1]) !== messageDateGroup(chatMessages.value[messageIndex]);
+                    return hasMessageDateSeparator(chatMessages.value, messageIndex);
                 },
                 isCompacted: (messageIndex) => {
-                    if(messageIndex > 0 && ! showDateSeparator(messageIndex) && chatMessages.value[messageIndex - 1].user_id === chatMessages.value[messageIndex].user_id) {
-                        return true;
-                    }
-
-                    return false;
+                    return isMessageCompacted(chatMessages.value, messageIndex);
                 }
             }
         },

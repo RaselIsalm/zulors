@@ -4,6 +4,7 @@ namespace App\Jobs\Media;
 
 use App\Models\MediaPublication;
 use App\Services\Media\Cloudflare\R2DirectUploadService;
+use App\Services\Media\Publication\InvalidChatAttachment;
 use Aws\S3\Exception\S3Exception;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -36,7 +37,9 @@ class CleanupPublication implements ShouldQueue
         $publication = MediaPublication::with('items')->find($this->publicationId);
         if(! $publication) return;
         foreach($publication->items as $item) {
-            if($publication->status !== 'cancelled' && $item->status !== 'processed') continue;
+            $invalidAttachment = $publication->kind === 'chat' && $publication->status === 'failed'
+                && $publication->error === InvalidChatAttachment::MESSAGE && $item->status === 'failed';
+            if($publication->status !== 'cancelled' && $item->status !== 'processed' && !$invalidAttachment) continue;
             $upload = $item->upload;
             if($upload && ! $item->original_deleted_at) {
                 if(($upload['upload_type'] ?? '') === 'multipart') {

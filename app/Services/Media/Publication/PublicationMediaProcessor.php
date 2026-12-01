@@ -5,6 +5,7 @@ namespace App\Services\Media\Publication;
 use App\Models\MediaPublicationItem;
 use App\Services\Media\Cloudflare\R2DirectUploadService;
 use App\Services\Media\VideoPosterStorageService;
+use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
@@ -16,7 +17,7 @@ class PublicationMediaProcessor
 
     /**
      * Complete a publication by validating R2 metadata and copying the object
-     * inside R2. User media bytes never enter the queue worker or VPS disk.
+     * inside R2. Chat attachments are checked using a bounded header read.
      */
     public function process(MediaPublicationItem $item): array
     {
@@ -74,6 +75,29 @@ class PublicationMediaProcessor
             $extension = $item->type === 'image' ? 'jpg' : 'mp4';
         }
 
+        $imageDimensions = null;
+        if ($kind === 'chat' && in_array($item->type, ['image', 'video', 'document'], true)) {
+            $header = $this->attachmentHeader($sourceDisk, $sourcePath);
+            $detected = (new \finfo(FILEINFO_MIME_TYPE))->buffer($header);
+            $compatible = match ($extension) {
+                'mp4', 'm4v', 'mov', '3gp', '3g2' => ['video/mp4', 'video/x-m4v', 'video/quicktime', 'video/3gpp', 'video/3gpp2'],
+                'avi' => ['video/x-msvideo', 'video/avi'],
+                'mkv', 'webm' => ['video/x-matroska', 'video/webm'],
+                'doc', 'xls', 'ppt' => [$mime, 'application/x-ole-storage', 'application/CDFV2'],
+                'docx', 'xlsx', 'pptx' => [$mime, 'application/zip'],
+                'zip' => ['application/zip', 'application/x-zip-compressed'],
+                'rar' => ['application/vnd.rar', 'application/x-rar', 'application/x-rar-compressed'],
+                default => [$mime],
+            };
+            if (!in_array($detected, $compatible, true)) {
+                throw new InvalidChatAttachment(InvalidChatAttachment::MESSAGE);
+            }
+            if ($item->type === 'image') {
+                $imageDimensions = @getimagesizefromstring($header);
+                if (!$imageDimensions) throw new InvalidChatAttachment(InvalidChatAttachment::MESSAGE);
+            }
+        }
+
         $prefix = $this->finalPrefix($publication->getKey(), $item->getKey(), $item->generation);
         $output = $this->r2->publishUploadedObject($sourcePath, $prefix, $extension, $mime, $sourceDisk);
         $metadata = [
@@ -97,6 +121,10 @@ class PublicationMediaProcessor
         $duration = (float) data_get($item->metadata, 'duration_seconds', data_get($item->metadata, 'seconds', 0));
         $width = (int) data_get($item->metadata, 'width', data_get($item->metadata, 'dimensions.width', 0));
         $height = (int) data_get($item->metadata, 'height', data_get($item->metadata, 'dimensions.height', 0));
+        // The picker can report display dimensions after applying EXIF rotation.
+        if ($imageDimensions && !($width === $imageDimensions[1] && $height === $imageDimensions[0])) {
+            [$width, $height] = $imageDimensions;
+        }
         if ($duration > 0) {
             $metadata['duration'] = parse_duration((int) floor($duration));
             $metadata['duration_seconds'] = $duration;
@@ -105,6 +133,9 @@ class PublicationMediaProcessor
             $metadata['dimensions'] = ['width' => $width, 'height' => $height];
             $metadata['aspect_ratio'] = round($width / $height, 6);
             $metadata['is_portrait'] = $width < $height;
+            if ($item->type === 'image') {
+                $metadata['orientation'] = $width === $height ? 'square' : ($width < $height ? 'portrait' : 'landscape');
+            }
         }
 
         if ($item->type === 'video') {
@@ -123,7 +154,7 @@ class PublicationMediaProcessor
             'metadata' => $metadata,
         ];
 
-        if ($item->type === 'video') {
+        if ($item->type === 'video' || ($kind === 'chat' && $item->type === 'image')) {
             $poster = app(VideoPosterStorageService::class)->store(
                 data_get($item->metadata, 'thumbnail_data_url'),
                 $output['disk'],
@@ -136,6 +167,33 @@ class PublicationMediaProcessor
         }
 
         return $output;
+    }
+
+    private function attachmentHeader(string $diskName, string $path): string
+    {
+        $disk = Storage::disk($diskName);
+        $limit = 256 * 1024;
+        if ($disk instanceof AwsS3V3Adapter) {
+            $object = $disk->getClient()->getObject([
+                'Bucket' => config("filesystems.disks.$diskName.bucket"),
+                'Key' => $disk->path($path),
+                'Range' => 'bytes=0-'.($limit - 1),
+            ]);
+
+            try {
+                return $object['Body']->read($limit);
+            } finally {
+                $object['Body']->close();
+            }
+        }
+
+        $stream = $disk->readStream($path);
+        if (!is_resource($stream)) throw new RuntimeException('Unable to read uploaded attachment.');
+        try {
+            return stream_get_contents($stream, $limit) ?: '';
+        } finally {
+            fclose($stream);
+        }
     }
 
     private function finalPrefix(mixed $publicationId, mixed $itemId, mixed $generation): string

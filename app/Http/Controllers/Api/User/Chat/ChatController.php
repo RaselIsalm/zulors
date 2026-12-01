@@ -25,6 +25,7 @@ use App\Enums\Media\MediaStatus;
 use App\Enums\Media\MediaType;
 use App\Enums\User\PrivacyPermit;
 use App\Events\User\Chat\MessageDeletedEvent;
+use App\Events\User\Chat\MessageDeliveredEvent;
 use App\Events\User\Chat\MessageMediaReadyEvent;
 use App\Events\User\Chat\MessageReadEvent;
 use App\Events\User\Chat\MessageReceivedEvent;
@@ -483,10 +484,14 @@ class ChatController extends Controller
                 $statusUpdated = false;
 
                 if($lastMessageData && $userParticipant) {
-                    if($userParticipant->last_read_message_id < $lastMessageData->id) {
+                    $needsReadUpdate = (int) $userParticipant->last_read_message_id < (int) $lastMessageData->id;
+                    $needsDeliveryUpdate = (int) ($userParticipant->last_delivered_message_id ?? 0) < (int) $lastMessageData->id;
+
+                    if($needsReadUpdate || $needsDeliveryUpdate) {
                         $statusUpdated = true;
                         $userParticipant->update([
-                            'last_read_message_id' => $lastMessageData->id,
+                            'last_read_message_id' => max((int) $userParticipant->last_read_message_id, (int) $lastMessageData->id),
+                            'last_delivered_message_id' => max((int) $userParticipant->last_delivered_message_id, (int) $lastMessageData->id),
                             'last_read_at' => now()
                         ]);
 
@@ -511,6 +516,98 @@ class ChatController extends Controller
         }
 
         return $this->responseResourceNotFoundError('Chat', $chatId);
+    }
+
+    public function markAsDelivered(Request $request, string $chatId)
+    {
+        $validated = $request->validate([
+            'message_id' => ['required', 'integer', 'min:1'],
+        ]);
+
+        $chatData = Str::isUuid($chatId)
+            ? Chat::participatedChats()->where('chat_id', $chatId)->first()
+            : null;
+
+        if(! $chatData) {
+            return $this->responseResourceNotFoundError('Chat', $chatId);
+        }
+
+        $message = $chatData->messages()->whereKey($validated['message_id'])->first();
+        $participant = $chatData->participants()->where('user_id', me()->id)->first();
+
+        if(! $message || ! $participant || (int) $message->user_id === (int) me()->id) {
+            return $this->responseSuccess(['data' => ['status_updated' => false]]);
+        }
+
+        $lastDeliveredId = (int) ($participant->last_delivered_message_id ?? 0);
+        if((int) $message->id <= $lastDeliveredId) {
+            return $this->responseSuccess(['data' => ['status_updated' => false]]);
+        }
+
+        $participant->update(['last_delivered_message_id' => $message->id]);
+
+        try {
+            event(new MessageDeliveredEvent([
+                'chat_uuid' => $chatId,
+                'user_id' => me()->id,
+                'last_delivered_message_id' => $message->id,
+            ]));
+        }
+        catch(Throwable $exception) {
+            // Delivery is persisted even when realtime publication is temporarily unavailable.
+        }
+
+        return $this->responseSuccess([
+            'data' => [
+                'status_updated' => true,
+                'last_delivered_message_id' => $message->id,
+            ],
+        ]);
+    }
+
+    public function muteConversation(Request $request, string $chatId)
+    {
+        $validated = $request->validate([
+            'duration_minutes' => ['required', 'integer', 'min:15', 'max:43200'],
+        ]);
+
+        $chatData = Str::isUuid($chatId)
+            ? Chat::participatedChats()->where('chat_id', $chatId)->first()
+            : null;
+
+        if(! $chatData) {
+            return $this->responseResourceNotFoundError('Chat', $chatId);
+        }
+
+        $mutedUntil = now()->addMinutes((int) $validated['duration_minutes']);
+        $chatData->participants()->where('user_id', me()->id)->update([
+            'notifications_muted_until' => $mutedUntil,
+        ]);
+
+        return $this->responseSuccess(['data' => [
+            'chat_id' => $chatId,
+            'muted_until' => $mutedUntil->toIso8601String(),
+        ]]);
+    }
+
+    public function unmuteConversation(string $chatId)
+    {
+        $chatData = Str::isUuid($chatId)
+            ? Chat::participatedChats()->where('chat_id', $chatId)->first()
+            : null;
+
+        if(! $chatData) {
+            return $this->responseResourceNotFoundError('Chat', $chatId);
+        }
+
+        $chatData->participants()->where('user_id', me()->id)->update([
+            'notifications_muted_until' => null,
+        ]);
+
+        return $this->responseSuccess(['data' => [
+            'chat_id' => $chatId,
+            'muted_until' => null,
+        ]]);
     }
 
     public function getChatParticipants(string $chatId)
@@ -538,6 +635,7 @@ class ChatController extends Controller
             if($chatData) {
                 $limit = min(50, max(1, $request->integer('limit', 30)));
                 $beforeId = $request->integer('before_id');
+                $aroundMessageId = $request->integer('around_message_id');
                 $chatMessagesQuery = $chatData->messages()->excludeDeleted()->with([
                     'reactions',
                     'media',
@@ -550,24 +648,60 @@ class ChatController extends Controller
                     'linkSnapshot'
                 ]);
 
-                if($beforeId > 0) {
+                $pagination = null;
+
+                if($aroundMessageId > 0) {
+                    $targetMessage = (clone $chatMessagesQuery)->whereKey($aroundMessageId)->first();
+
+                    if(! $targetMessage) {
+                        return $this->responseResourceNotFoundError('Message', $aroundMessageId);
+                    }
+
+                    $beforeLimit = intdiv($limit - 1, 2);
+                    $afterLimit = $limit - $beforeLimit - 1;
+                    $beforeMessages = (clone $chatMessagesQuery)
+                        ->where('id', '<', $targetMessage->id)
+                        ->latest('id')
+                        ->take($beforeLimit + 1)
+                        ->get();
+                    $afterMessages = (clone $chatMessagesQuery)
+                        ->where('id', '>', $targetMessage->id)
+                        ->oldest('id')
+                        ->take($afterLimit + 1)
+                        ->get();
+                    $hasMoreBefore = $beforeMessages->count() > $beforeLimit;
+                    $hasMoreAfter = $afterMessages->count() > $afterLimit;
+                    $beforeMessages = $beforeMessages->take($beforeLimit)->reverse()->values();
+                    $afterMessages = $afterMessages->take($afterLimit);
+                    $chatMessages = $beforeMessages->concat([$targetMessage])->concat($afterMessages)->values();
+                    $pagination = [
+                        'limit' => $limit,
+                        'has_more' => $hasMoreBefore,
+                        'oldest_id' => $chatMessages->first()?->id,
+                        'next_before_id' => $hasMoreBefore ? $chatMessages->first()?->id : null,
+                        'has_more_newer' => $hasMoreAfter,
+                        'target_message_id' => $targetMessage->id,
+                    ];
+                }
+                else if($beforeId > 0) {
                     $chatMessagesQuery->where('id', '<', $beforeId);
                 }
 
-                $fetchedMessages = $chatMessagesQuery->latest('id')->take($limit + 1)->get();
-                $hasMoreMessages = $fetchedMessages->count() > $limit;
-                $chatMessages = $fetchedMessages->take($limit)->reverse()->values();
+                if(! $pagination) {
+                    $fetchedMessages = $chatMessagesQuery->latest('id')->take($limit + 1)->get();
+                    $hasMoreMessages = $fetchedMessages->count() > $limit;
+                    $chatMessages = $fetchedMessages->take($limit)->reverse()->values();
+                    $pagination = [
+                        'limit' => $limit,
+                        'has_more' => $hasMoreMessages,
+                        'oldest_id' => $chatMessages->first()?->id,
+                        'next_before_id' => $hasMoreMessages ? $chatMessages->first()?->id : null,
+                    ];
+                }
 
                 return $this->responseSuccess([
                     'data' => MessageCollection::make($chatMessages),
-                    'meta' => [
-                        'pagination' => [
-                            'limit' => $limit,
-                            'has_more' => $hasMoreMessages,
-                            'oldest_id' => $chatMessages->first()?->id,
-                            'next_before_id' => $hasMoreMessages ? $chatMessages->first()?->id : null
-                        ]
-                    ]
+                    'meta' => ['pagination' => $pagination]
                 ]);
             }
         }
@@ -730,6 +864,8 @@ class ChatController extends Controller
             if($chatData) {
                 $participantsCount = $chatData->participants()->count();
                 $isParticipant = $chatData->isParticipant(me()->id);
+                $viewerParticipant = $chatData->participants()->where('user_id', me()->id)->first();
+                $mutedUntil = $viewerParticipant?->notifications_muted_until;
 
                 $chatInfo = [
                     'type' => $chatData->type->value,
@@ -737,7 +873,9 @@ class ChatController extends Controller
                     'chat_id' => $chatData->chat_id,
                     'meta' => [
                         'is_participant' => $isParticipant,
-                        'is_archived' => $chatData->isArchived(me()->id)
+                        'is_archived' => $chatData->isArchived(me()->id),
+                        'notifications_muted_until' => $mutedUntil?->toIso8601String(),
+                        'is_muted' => $mutedUntil && $mutedUntil->isFuture(),
                     ],
                     'date' => [
                         'timestamp' => $chatData->created_at->getTimestamp(),
@@ -768,12 +906,14 @@ class ChatController extends Controller
                         ->select([
                             'user_id',
                             'last_read_message_id',
+                            'last_delivered_message_id',
                             'last_read_at',
                         ])->get()->toArray();
 
                     // TODO: Add deleted user support.
 
                     $blockedAny = $this->isBlockedAny($interlocutorData);
+                    $blockedByViewer = (new BlockService(me(), $interlocutorData))->isBlocked();
 
                     $chatInfo['chat_info']['id'] = $interlocutorData->id;
                     $chatInfo['chat_info']['name'] = $interlocutorData->name;
@@ -800,7 +940,8 @@ class ChatController extends Controller
                                 Relationship::FOLLOWED_BY => ($blockedAny) ? false : (new FollowService($interlocutorData, me()))->isFollowing(),
                             ],
                             Relationship::BLOCK_GROUP => [
-                                Relationship::BLOCKING => $blockedAny
+                                Relationship::BLOCKING => $blockedAny,
+                                'is_blocked_by_viewer' => $blockedByViewer,
                             ],
                         ]
                     ];
@@ -2070,7 +2211,15 @@ class ChatController extends Controller
 
         $chatData = $chatData->first();
 
-        if(empty($chatData)) {
+        if($chatData) {
+            // Starting a chat with someone whose conversation was hidden
+            // should reopen that same conversation. Otherwise the create
+            // endpoint returns an ID that getChatData rejects as hidden.
+            HiddenChat::where('chat_id', $chatData->id)
+                ->where('user_id', me()->id)
+                ->delete();
+        }
+        else {
             $chatData = Chat::create([
                 'chat_id' => Str::uuid(),
                 'type' => ChatType::DIRECT,

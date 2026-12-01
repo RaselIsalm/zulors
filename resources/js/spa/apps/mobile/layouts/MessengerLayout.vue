@@ -13,6 +13,8 @@
 
 		<LightboxPlayer></LightboxPlayer>
 
+		<ChatMediaViewer :register-back="registerNativeBackHandler"></ChatMediaViewer>
+
 		<CallOverlay v-bind:callStore="callStore"></CallOverlay>
 	</template>
 </template>
@@ -33,6 +35,8 @@
 
 	import ReportModal from '@M/components/reports/ReportModal.vue';
 	import LightboxPlayer from '@M/components/lightbox/LightboxPlayer.vue';
+	import ChatMediaViewer from '@/kernel/vue/components/chat/ChatMediaViewer.vue';
+	import { registerNativeBackHandler } from '@M/core/services/native-back/index.js';
 	import CallOverlay from '@/kernel/vue/components/calls/CallOverlay.vue';
 	import MessengerRenderError from '@/kernel/vue/components/chat/MessengerRenderError.vue';
 
@@ -179,6 +183,7 @@
 			});
 
 			return {
+				registerNativeBackHandler,
 				callStore: callStore,
 				renderFailed: renderFailed,
 				renderGeneration: renderGeneration,
@@ -190,6 +195,7 @@
 			ConfirmationModal: ConfirmationModal,
 			ReportModal: ReportModal,
 			LightboxPlayer: LightboxPlayer,
+			ChatMediaViewer: ChatMediaViewer,
 			CallOverlay: CallOverlay,
 			MessengerRenderError: MessengerRenderError
 		}

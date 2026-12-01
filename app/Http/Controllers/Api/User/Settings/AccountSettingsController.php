@@ -95,7 +95,6 @@ class AccountSettingsController extends Controller
             'username' => UserdataMessages::username(),
             'first_name' => UserdataMessages::firstName(),
             'last_name' => UserdataMessages::lastName(),
-            'bio' => UserdataMessages::bio(),
             'website' => UserdataMessages::website(),
             'gender' => UserdataMessages::gender(),
             'caption' => UserdataMessages::caption()

@@ -17,11 +17,31 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 final class UploadFiles {
     private static final long MAX_FILE_BYTES = 8L * 1024 * 1024 * 1024;
+
+    private static boolean documentMime(String mime) {
+        return mime.equals("application/pdf") || mime.equals("application/msword")
+            || mime.equals("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+            || mime.equals("application/vnd.ms-powerpoint")
+            || mime.equals("application/vnd.openxmlformats-officedocument.presentationml.presentation")
+            || mime.equals("application/vnd.ms-excel")
+            || mime.equals("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            || mime.equals("text/plain") || mime.equals("application/zip")
+            || mime.equals("application/x-zip-compressed") || mime.equals("application/x-rar-compressed")
+            || mime.equals("application/vnd.rar");
+    }
+
+    private static String mediaType(String mime) {
+        if (mime.startsWith("video/")) return "video";
+        if (mime.startsWith("image/")) return "image";
+        if (documentMime(mime)) return "document";
+        return "";
+    }
 
     static String normalizeContainerMime(String mime, String name) {
         String normalizedMime = mime == null ? "" : mime.toLowerCase(java.util.Locale.ROOT).split(";", 2)[0].trim();
@@ -46,11 +66,11 @@ final class UploadFiles {
         return normalizedMime;
     }
 
-    static JSONObject importFile(Context context, UploadStore store, String account, Uri uri) throws Exception {
+    static JSONObject importFile(Context context, UploadStore store, String account, Uri uri, List<String> allowedMimes) throws Exception {
         if (!"content".equals(uri.getScheme())) throw new IllegalArgumentException("invalid_picker_uri");
         String mime = context.getContentResolver().getType(uri);
         String handle = UUID.randomUUID().toString();
-        String name = mime != null && mime.startsWith("video/") ? "video" : "image";
+        String name = mime != null && mime.startsWith("video/") ? "video" : "attachment";
         try (Cursor cursor = context.getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {
                 name = cursor.getString(0);
@@ -58,7 +78,14 @@ final class UploadFiles {
             }
         }
         mime = normalizeContainerMime(mime, name);
-        if (mime.isEmpty() || !(mime.equals("image/jpeg") || mime.equals("image/png") || mime.equals("image/webp") || mime.startsWith("video/"))) throw new IllegalArgumentException("unsupported_media");
+        String type = mediaType(mime);
+        if (!allowedMimes.contains(mime) && !(type.equals("video") && allowedMimes.contains("video/*"))) {
+            throw new IllegalArgumentException("unsupported_media");
+        }
+        if (mime.isEmpty() || type.isEmpty()
+            || (type.equals("image") && !(mime.equals("image/jpeg") || mime.equals("image/png") || mime.equals("image/webp")))) {
+            throw new IllegalArgumentException("unsupported_media");
+        }
         File target = store.path(handle), temporary = new File(store.directory, handle + ".import");
         boolean committed = false;
         try {
@@ -78,9 +105,11 @@ final class UploadFiles {
             java.io.FileDescriptor directory = android.system.Os.open(store.directory.getAbsolutePath(), android.system.OsConstants.O_RDONLY, 0);
             try { android.system.Os.fsync(directory); } finally { android.system.Os.close(directory); }
             JSONObject metadata = new JSONObject().put("native_file_id", handle).put("name", name == null ? "media" : name)
-                .put("size", size).put("mime", mime).put("type", mime.startsWith("video/") ? "video" : "image")
-                .put("preview_url", UploadPolicy.origin(BuildConfig.APP_URL) + UploadPolicy.PREVIEW + handle);
-            if (mime.startsWith("video/")) {
+                .put("size", size).put("mime", mime).put("type", type);
+            if (!type.equals("document")) {
+                metadata.put("preview_url", UploadPolicy.origin(BuildConfig.APP_URL) + UploadPolicy.PREVIEW + handle);
+            }
+            if (type.equals("video")) {
                 MediaMetadataRetriever retriever = new MediaMetadataRetriever();
                 try {
                     retriever.setDataSource(target.getAbsolutePath());
@@ -101,7 +130,7 @@ final class UploadFiles {
                 } catch (Exception ignored) { /* Metadata is optional; the server validates the media. */ }
                 finally { retriever.release(); }
                 addTrackMetadata(target, metadata);
-            } else {
+            } else if (type.equals("image")) {
                 BitmapFactory.Options options = new BitmapFactory.Options(); options.inJustDecodeBounds = true;
                 BitmapFactory.decodeFile(target.getAbsolutePath(), options);
                 if (options.outWidth > 0) metadata.put("width", options.outWidth).put("height", options.outHeight);

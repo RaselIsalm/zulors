@@ -15,6 +15,8 @@
 
 		<LightboxPlayer></LightboxPlayer>
 
+		<ChatMediaViewer></ChatMediaViewer>
+
 		<CallOverlay v-bind:callStore="callStore"></CallOverlay>
 	</template>
 </template>
@@ -24,6 +26,7 @@
 	import { useRoute, useRouter } from 'vue-router';
 	import { useAuthStore } from '@D/store/auth/auth.store.js';
 	import { useInboxStore } from '@D/store/chats/inbox.store.js';
+	import { useChatStore } from '@D/store/chats/chat.store.js';
 	import { useCallStore } from '@D/store/calls/call.store.js';
 	import useToastNotificationStore from '@D/store/toast/toast.store.js';
 	import { colibriSounds } from '@/kernel/services/sounds/index.js';
@@ -36,6 +39,7 @@
 	import ToastNotification from '@D/components/notifications/toast/ToastNotification.vue';
 	import AccountSwitcherModal from '@D/components/accounts/AccountSwitcherModal.vue';
     import LightboxPlayer from '@D/components/lightbox/LightboxPlayer.vue';
+    import ChatMediaViewer from '@/kernel/vue/components/chat/ChatMediaViewer.vue';
     import CallOverlay from '@/kernel/vue/components/calls/CallOverlay.vue';
 	import MessengerRenderError from '@/kernel/vue/components/chat/MessengerRenderError.vue';
 
@@ -43,6 +47,7 @@
 		setup: function() {
 			const authStore = useAuthStore();
 			const inboxStore = useInboxStore();
+			const chatStore = useChatStore();
 			const callStore = useCallStore();
 			const toastStore = useToastNotificationStore();
 			const route = useRoute();
@@ -68,6 +73,11 @@
 			});
 
 			const retryMessengerView = () => {
+				if(route.name === 'messenger_chat' && route.params.chat_id) {
+					chatStore.clearChatCache(route.params.chat_id);
+					chatStore.resetChatState(route.params.chat_id);
+				}
+
 				renderGeneration.value++;
 				renderFailed.value = false;
 			};
@@ -234,6 +244,7 @@
 			ReportModal: ReportModal,
 			ToastNotification: ToastNotification,
             LightboxPlayer: LightboxPlayer,
+            ChatMediaViewer: ChatMediaViewer,
             CallOverlay: CallOverlay,
 			MessengerRenderError: MessengerRenderError,
 		}

@@ -642,6 +642,71 @@ self.addEventListener('message', (event) => {
     }
 });
 
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+
+    const rawTarget = event.notification?.data?.url
+        || event.notification?.data?.data?.url
+        || event.notification?.data?.link
+        || '/messenger/inbox';
+    let target;
+
+    try {
+        target = new URL(String(rawTarget), self.location.origin);
+    }
+    catch(error) {
+        target = new URL('/messenger/inbox', self.location.origin);
+    }
+
+    if(target.origin !== self.location.origin || target.username || target.password) {
+        target = new URL('/messenger/inbox', self.location.origin);
+    }
+
+    event.waitUntil((async () => {
+        const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        const existingClient = clients.find(client => {
+            try {
+                return new URL(client.url).origin === self.location.origin;
+            }
+            catch(error) {
+                return false;
+            }
+        });
+
+        if(existingClient) {
+            try {
+                const navigatedInApp = await new Promise((resolve) => {
+                    const channel = new MessageChannel();
+                    const timeout = setTimeout(() => resolve(false), 250);
+                    channel.port1.onmessage = (messageEvent) => {
+                        clearTimeout(timeout);
+                        resolve(Boolean(messageEvent.data?.handled));
+                        channel.port1.close();
+                    };
+                    existingClient.postMessage({
+                        type: 'zulors:navigate-notification-target',
+                        url: target.href,
+                    }, [channel.port2]);
+                });
+
+                if(navigatedInApp) {
+                    await existingClient.focus();
+                    return;
+                }
+
+                const navigatedClient = await existingClient.navigate(target.href);
+                if(navigatedClient) {
+                    await navigatedClient.focus();
+                    return;
+                }
+            }
+            catch(error) {}
+        }
+
+        await self.clients.openWindow(target.href);
+    })());
+});
+
 self.addEventListener('fetch', (event) => {
     const request = event.request;
 

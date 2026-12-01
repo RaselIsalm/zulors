@@ -76,6 +76,7 @@ class MessageResource extends JsonResource
     {
         if($this->parent) {
             return [
+                'id' => $this->parent->id,
                 'content' => Str::limit($this->parent->content, 120),
                 'type' => $this->parent->type,
                 'relations' => [

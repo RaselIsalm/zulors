@@ -17,9 +17,20 @@
 					<DirectChatOverview v-bind:chatData="chatData"></DirectChatOverview>
 				</div>
 
+				<div v-if="chatData.type === 'direct'" class="mb-4 px-4">
+					<ChatMuteSettings
+					    v-bind:isOpen="muteState.isOpen"
+					    v-bind:isMuted="Boolean(chatData.meta?.is_muted)"
+					    v-bind:isSubmitting="muteState.isSubmitting"
+					    v-on:open="openMuteDialog"
+					    v-on:close="closeMuteDialog"
+					    v-on:confirm="muteNotifications"
+					    v-on:unmute="unmuteNotifications"></ChatMuteSettings>
+				</div>
+
 				<div class="mb-4">
 					<ActionSheetGroup>
-						<RouterLink v-bind:to="{ name: 'profile_index', params: { id: chatData.chat_info.username }}">
+						<RouterLink v-if="chatData.type === 'direct' && chatData.chat_info.username" v-bind:to="{ name: 'profile_index', params: { id: chatData.chat_info.username }}">
 							<ActionSheetItem
 								v-bind:notLast="true"
 								v-bind:textLabel="$t('labels.view_profile')"
@@ -50,7 +61,7 @@
 				<div class="mb-4">
 					<div class="px-4 mb-2">
 						<h3 class="text-par-m font-bold text-lab-pr2">
-							{{ $t('chat.participants_count', { count: chatData.chat_info.participants_count.formatted }) }}
+							{{ $t('chat.participants_count', { count: chatData.chat_info.participants_count?.formatted || 0 }) }}
 						</h3>
 					</div>
 
@@ -79,6 +90,13 @@
 				<div class="mb-4">
 					<ActionSheetGroup>
 						<ActionSheetItem
+							v-if="chatData.type === 'direct'"
+							v-on:click="toggleBlockUser"
+							v-bind:notLast="true"
+							itemColor="text-red-900"
+							v-bind:textLabel="isBlockedByViewer ? $t('labels.unblock') : $t('labels.block_this_user', { user_name: chatData.chat_info.name })"
+						iconName="slash-circle-01"></ActionSheetItem>
+						<ActionSheetItem
 							v-on:click="reportChat"
 							v-bind:notLast="true"
 							itemColor="text-red-900"
@@ -95,7 +113,7 @@
 
 				<div class="px-4 pb-6 text-center">
 					<span class="text-lab-sc text-cap-l">
-						{{ $t('chat.chat_created_date', { date: chatData.date.iso })}}
+						{{ $t('chat.chat_created_date', { date: chatData.date?.iso || '' })}}
 					</span>
 				</div>
 			</template>
@@ -104,10 +122,13 @@
 </template>
 
 <script>
+    import ChatMuteSettings from '@/kernel/vue/components/chat/ChatMuteSettings.vue';
+    import { useChatMuteSettings } from '@/kernel/vue/composables/useChatMuteSettings.js';
 	import { computed, defineComponent, onMounted, reactive } from 'vue';
 	import { useRoute, useRouter } from 'vue-router';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { useChatStore } from '@M/store/chats/chat.store.js';
+	import { hasConversationDetails } from '@/kernel/helpers/chat/chat-data-readiness.js';
 
 	import Toolbar from '@M/components/layout/Toolbar.vue';
 	import ActionSheetGroup from '@M/components/general/sheets/ActionSheetGroup.vue';
@@ -120,6 +141,7 @@
 			const route = useRoute();
 			const router = useRouter();
 			const chatStore = useChatStore();
+            const muteSettings = useChatMuteSettings(chatStore);
 			const state = reactive({
 				isLoading: true,
 				isParticipantsLoading: true
@@ -138,7 +160,7 @@
 
 			onMounted(async () => {
 				try {
-					if(chatStore.chatId !== route.params.chat_id || ! chatStore.chatData?.chat_info) {
+					if(! hasConversationDetails(chatStore.chatData, route.params.chat_id)) {
 						await chatStore.fetchChatData(route.params.chat_id);
 					}
 
@@ -155,6 +177,7 @@
 
 			return {
 				state: state,
+                ...muteSettings,
 				chatData: chatData,
 				chatParticipants: computed(() => {
 					return chatStore.chatParticipants;
@@ -162,7 +185,26 @@
 				hasChatData: computed(() => {
 					return Boolean(chatData.value?.chat_info);
 				}),
+				isBlocked: computed(() => Boolean(chatData.value?.chat_info?.meta?.relationship?.block?.blocking)),
+				isBlockedByViewer: computed(() => Boolean(chatData.value?.chat_info?.meta?.relationship?.block?.is_blocked_by_viewer)),
 				goBack: goBack,
+				toggleBlockUser: () => {
+					const isCurrentlyBlocked = Boolean(chatData.value.chat_info?.meta?.relationship?.block?.is_blocked_by_viewer);
+					const prompt = isCurrentlyBlocked ? __t('prompt.unblock_user') : __t('prompt.block_user');
+					colibriEventBus.emit('confirmation-modal:open', {
+						title: prompt.title,
+						description: prompt.description,
+						confirmButtonText: prompt.confirm,
+						onConfirm: async () => {
+							try {
+								const isNowBlocked = await chatStore.blockChatParticipant();
+								toastSuccess(__t(isNowBlocked ? 'toast.chat.user_blocked' : 'toast.chat.user_unblocked'));
+								if(isNowBlocked) goBack();
+							}
+							catch(error) { toastError(error); }
+						}
+					});
+				},
 				archiveChat: async () => {
 					await chatStore.archiveChat(chatData.value.chat_id);
 					chatData.value.meta.is_archived = true;
@@ -219,6 +261,7 @@
 			};
 		},
 		components: {
+            ChatMuteSettings,
 			Toolbar: Toolbar,
 			ActionSheetGroup: ActionSheetGroup,
 			ActionSheetItem: ActionSheetItem,

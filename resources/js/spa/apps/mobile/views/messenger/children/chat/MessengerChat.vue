@@ -136,6 +136,7 @@
 	import ChatDateSeparator from '@/kernel/vue/components/chat/ChatDateSeparator.vue';
     import { messageDateGroup } from '@/kernel/helpers/chat/message-presentation.js';
     import { canOpenStory } from '@/kernel/helpers/story/can-open-story.js';
+	import { hasConversationDetails } from '@/kernel/helpers/chat/chat-data-readiness.js';
 
 	export default defineComponent({
 		setup: function() {
@@ -197,7 +198,7 @@
 			initializeRouteChat();
 
 			const hasChatData = computed(() => {
-				return Boolean(chatData.value?.chat_info);
+				return hasConversationDetails(chatData.value, route.params.chat_id);
 			});
 
 			const isEditorBlocked = computed(() => {
@@ -357,6 +358,29 @@
 						: snapshot.scrollTop + container.scrollHeight - snapshot.scrollHeight;
 					syncBottomAffinity();
 				});
+			}
+
+			const scrollToMessage = async (messageId) => {
+				await nextTick();
+				await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+
+				const container = messagesHistoryContainer.value;
+				const target = container && Array.from(container.querySelectorAll('[data-chat-message-id]')).find((element) => element.dataset.chatMessageId === String(messageId));
+
+				if(! container || ! target) return false;
+
+				cancelPendingBottom();
+				shouldStickToBottom.value = false;
+				const offset = target.getBoundingClientRect().top - container.getBoundingClientRect().top;
+				container.scrollTo({ top: container.scrollTop + offset - (container.clientHeight - target.clientHeight) / 2, behavior: 'smooth' });
+				return true;
+			}
+
+			const clearNotificationMessageQuery = () => {
+				if(!route.query.message_id) return;
+				const query = { ...route.query };
+				delete query.message_id;
+				router.replace({ name: route.name, params: route.params, query });
 			}
 
 			const isNearBottom = (threshold = 120) => {
@@ -524,6 +548,10 @@
 					chatStore.updateLastReadMessageForParticipant(event.data);
 				});
 
+				listenEventInChat(BRD.getEvent('CHAT_MESSAGE_DELIVERED'), function (event) {
+					chatStore.updateLastDeliveredMessageForParticipant(event.data);
+				});
+
 				state.realtimeReady = true;
 			}
 
@@ -551,6 +579,10 @@
 					bindRealtimeChannel(chatData.value?.chat_id || chatStore.chatId || route.params.chat_id);
 					refreshActiveChat();
 				}
+			}
+
+			const handleNetworkOnline = () => {
+				chatStore.flushPendingTextMessages(route.params.chat_id);
 			}
 
 			const prepareChatForRoute = (chatId) => {
@@ -581,9 +613,14 @@
 				observeHistorySize();
 				scrollHistoryDownSettled(true);
 
+				const notificationMessageId = Number(route.query.message_id) || null;
 				const [chatDataResult, messagesResult] = await Promise.allSettled([
 						chatStore.fetchChatData(chatId),
-						chatStore.fetchChatMessages({ preferCache: true })
+						chatStore.fetchChatMessages({
+							preferCache: !notificationMessageId,
+							force: Boolean(notificationMessageId),
+							aroundMessageId: notificationMessageId
+						})
 				]);
 
 				if(loadToken !== activeLoadToken) {
@@ -603,7 +640,20 @@
 
 				bindRealtimeChannel(chatData.value?.chat_id || chatId);
 				observeHistorySize();
-				if(! restoreStoryReturn(chatId)) {
+				chatStore.flushPendingTextMessages(chatId);
+				if(notificationMessageId) {
+					const foundTarget = messagesResult.status === 'fulfilled' && await scrollToMessage(notificationMessageId);
+
+					if(foundTarget) {
+						clearNotificationMessageQuery();
+					}
+					else {
+						toastError(__t('chat.notification_message_unavailable'));
+						clearNotificationMessageQuery();
+						scrollHistoryDownSettled(true);
+					}
+				}
+				else if(! restoreStoryReturn(chatId)) {
 					scrollHistoryDownSettled(true);
 				}
 			}
@@ -640,7 +690,7 @@
 				routeKey: () => {
 					return route.params.chat_id;
 				},
-				interval: 10000,
+				interval: 60000,
 				minDelay: 1500
 			});
 
@@ -650,15 +700,23 @@
 				}
 			}
 
+			const scrollToViewerReply = (chatId) => {
+			    if (String(chatId) === String(chatStore.chatId)) scrollHistoryDownSettled(true);
+			};
+
 			onMounted(async function() {
+			    colibriEventBus.on('messenger-message:scroll-to-reply', scrollToViewerReply);
 				window.addEventListener('colibri:ws-status', handleWSStatus);
+				window.addEventListener('online', handleNetworkOnline);
 				document.addEventListener('visibilitychange', handleVisibilityRefresh);
 				window.addEventListener('focus', refreshActiveChat);
 				await loadChat(route.params.chat_id);
 			});
 
 			onUnmounted(() => {
+			    colibriEventBus.off('messenger-message:scroll-to-reply', scrollToViewerReply);
 				window.removeEventListener('colibri:ws-status', handleWSStatus);
+				window.removeEventListener('online', handleNetworkOnline);
 				document.removeEventListener('visibilitychange', handleVisibilityRefresh);
 				window.removeEventListener('focus', refreshActiveChat);
 				outgoingTyping.stop(null, { silent: true });
@@ -676,6 +734,12 @@
 			}, (chatId) => {
 				if(chatId) {
 					loadChat(chatId);
+				}
+			});
+
+			watch(() => route.query.message_id, (messageId, previousMessageId) => {
+				if(messageId && messageId !== previousMessageId && route.params.chat_id) {
+					loadChat(route.params.chat_id);
 				}
 			});
 

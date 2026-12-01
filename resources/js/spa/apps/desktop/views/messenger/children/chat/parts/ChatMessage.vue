@@ -17,9 +17,15 @@
 						{{ $t('chat.forwarded_from', { name: messageData.meta.forwarded_from.user.name }) }}
 					</div>
 					<template v-if="messageData.has_parent">
-						<div class="mb-1">
-							<ChatMessageReply v-bind:replyData="replyData"></ChatMessageReply>
+						<div v-if="replyData" class="mb-1">
+						    <button v-if="replyData.id && ['image', 'video', 'video_circle'].includes(replyData.type)"
+						        type="button" aria-label="Show original media message" class="block max-w-full text-left"
+						        @click.stop="jumpToChatMediaReply($event, replyData.id)">
+						        <ChatMessageReply :reply-data="replyData" />
+						    </button>
+						    <ChatMessageReply v-else :reply-data="replyData" />
 						</div>
+						<span v-else class="block px-2 text-cap-s">{{ $t('chat.message_is_deleted') }}</span>
 					</template>
 
 					<div v-if="isTranslatable && state.isTranslated" class="leading-none mb-1">
@@ -56,8 +62,13 @@
 					</template>
 
 						<template v-if="hasMedia && isNotDeleted">
+                            <ChatMediaCard
+                                v-if="['image', 'video'].includes(messageData.type)"
+                                v-bind:messageData="messageData"
+                                variant="desktop"
+                            ></ChatMediaCard>
                             <PendingVideoMessage
-                                v-if="['video', 'video_circle'].includes(messageData.type) && !messageData.relations.media.source_url && !messageData.relations.media.preview_url"
+                                v-else-if="messageData.type === 'video_circle' && !messageData.relations.media.source_url && !messageData.relations.media.preview_url"
                                 :media="messageData.relations.media" />
                             <template v-else-if="messageData.type === 'video_circle'">
 								<div class="mt-1">
@@ -65,14 +76,6 @@
 										v-bind:thumbnailUrl="messageData.relations.media.thumbnail_url"
 										v-bind:duration="messageData.relations.media.metadata.duration"
 									v-bind:videoUrl="messageData.relations.media.preview_url || messageData.relations.media.source_url"></CircleVideoPlayer>
-								</div>
-							</template>
-							<template v-else-if="messageData.type === 'video'">
-								<div class="mt-1 w-[min(68vw,288px)] overflow-hidden rounded-xl bg-black">
-									<VideoPlayer
-										v-bind:thumbnailUrl="messageData.relations.media.thumbnail_url"
-										v-bind:duration="messageData.relations.media.metadata.duration"
-									v-bind:videoUrl="messageData.relations.media.preview_url || messageData.relations.media.source_url"></VideoPlayer>
 								</div>
 							</template>
 							<template v-else-if="messageData.type === 'audio'">
@@ -89,12 +92,6 @@
 								        v-bind:label="messageUser.name"></AudioPlayer>
 							    </div>
 						    </template>
-						<template v-else-if="messageData.type === 'image'">
-							<div class="mt-1 min-w-48 max-w-md">
-								<MessageImage v-if="messageData.relations.media.source_url" v-bind:mediaData="{ mediaItem: messageData.relations.media, userName: messageUser.name, date: messageData.date.iso }"></MessageImage>
-								<div v-else class="h-32 w-48 rounded-lg bg-fill-qt" aria-hidden="true"></div>
-							</div>
-						</template>
                         <template v-else-if="messageData.type === 'document'">
                             <div class="mt-1 min-w-64 max-w-md">
                                 <MessageDocument v-bind:mediaData="messageData.relations.media"></MessageDocument>
@@ -105,6 +102,7 @@
                         <PendingMediaActions
                             v-if="isPendingOutgoingMessage && hasMedia"
                             :message-data="messageData"
+                                :inline-status="['image', 'video'].includes(messageData.type)"
                         />
 				</div>
 
@@ -113,10 +111,13 @@
 				</div>
 
 				<div v-if="isSender" class="flex items-center gap-1 mt-0.5 px-1 justify-end">
-					<span v-if="isSender && isPendingOutgoingMessage" class="size-icon-x-small text-lab-sc">
-						<SvgIcon type="line" name="message-check"></SvgIcon>
+					<span v-if="isSender && isPendingOutgoingMessage" class="size-icon-x-small text-lab-sc" v-bind:aria-label="isQueuedOutgoingMessage ? $t('chat.queued_for_send') : $t('chat.sending_message')">
+						<SvgIcon type="line" v-bind:name="isQueuedOutgoingMessage ? 'clock' : 'message-check'"></SvgIcon>
 					</span>
 					<span v-else-if="isSender && isMessageSeen" class="size-icon-x-small text-brand-900">
+						<SvgIcon type="line" name="message-double-check"></SvgIcon>
+					</span>
+					<span v-else-if="isSender && isMessageDelivered" class="size-icon-x-small text-lab-sc">
 						<SvgIcon type="line" name="message-double-check"></SvgIcon>
 					</span>
 								<span v-else-if="isSender" class="size-icon-x-small text-lab-sc">
@@ -167,12 +168,13 @@
 </template>
 
 <script>
-	import { defineComponent, ref, toRef, computed, reactive, defineAsyncComponent } from 'vue';
+	import { defineComponent, ref, computed, reactive, defineAsyncComponent } from 'vue';
     import { isPendingAudioMessage as isPendingAudioMessageHelper } from '@/kernel/helpers/chat/pending-audio-message.js';
 	import { useChatStore } from '@D/store/chats/chat.store.js';
 	import { useAuthStore } from '@D/store/auth/auth.store.js';
 	import { colibriTranslator } from '@/kernel/services/translator/index.js';
     import { isMediaOnlyMessage, isSharedMediaSnapshot } from '@/kernel/helpers/chat/message-presentation.js';
+    import { normalizeMessageForDisplay } from '@/kernel/helpers/chat/normalize-message-for-display.js';
 
 	import AvatarSmall from '@D/components/general/avatars/AvatarSmall.vue';
 	import PrimaryIconButton from '@D/components/inter-ui/buttons/PrimaryIconButton.vue';
@@ -184,9 +186,10 @@
 	import TextTranslateButton from '@D/components/inter-ui/buttons/TextTranslateButton.vue';
     import CircleVideoPlayer from '@/kernel/vue/components/players/CircleVideoPlayer.vue';
     import PendingAudioMessage from '@/kernel/vue/components/players/PendingAudioMessage.vue';
-    import PendingVideoMessage from '@/kernel/vue/components/players/PendingVideoMessage.vue';
     import AudioPlayer from '@D/components/players/audio/AudioPlayer.vue';
-    import VideoPlayer from '@D/components/players/video/VideoPlayer.vue';
+    import ChatMediaCard from '@/kernel/vue/components/chat/ChatMediaCard.vue';
+    import PendingVideoMessage from '@/kernel/vue/components/players/PendingVideoMessage.vue';
+    import { jumpToChatMediaReply } from '@/kernel/services/media/chat-media-presentation.js';
     import SharedMediaCard from '@/kernel/vue/components/chat/SharedMediaCard.vue';
 
 	export default defineComponent({
@@ -213,7 +216,7 @@
 			const authStore = useAuthStore();
 			const chatStore = useChatStore();
 			const userData = ref(authStore.userData);
-			const messageData = toRef(props, 'messageData');
+			const messageData = computed(() => normalizeMessageForDisplay(props.messageData));
 
 			const openReactionsPicker = function() {
 				state.isDropdownOpen = false;
@@ -246,6 +249,7 @@
 			});
 
 			return {
+                jumpToChatMediaReply,
 				state: state,
 				isSender: isSender,
 				closeReactionsPicker: closeReactionsPicker,
@@ -347,6 +351,15 @@
 						return p.last_read_message_id >= messageData.value.id;
 					});
 				}),
+				isMessageDelivered: computed(() => {
+					if(! isSender.value || ! chatStore.otherParticipants?.length) {
+						return false;
+					}
+
+					const allDelivered = chatStore.otherParticipants.every((participant) => Number(participant.last_delivered_message_id || 0) >= Number(messageData.value.id));
+					return allDelivered;
+				}),
+				isQueuedOutgoingMessage: computed(() => messageData.value.meta?.local_outgoing?.stage === 'queued'),
 				translate: async () => {
                     if (state.isTranslating || state.isTranslated) {
                         return false;
@@ -378,10 +391,10 @@
 			TextTranslateButton: TextTranslateButton,
 			DropdownReactions: DropdownReactions,
             CircleVideoPlayer: CircleVideoPlayer,
-            VideoPlayer: VideoPlayer,
+            ChatMediaCard: ChatMediaCard,
+            PendingVideoMessage: PendingVideoMessage,
             AudioPlayer: AudioPlayer,
             PendingAudioMessage: PendingAudioMessage,
-            PendingVideoMessage: PendingVideoMessage,
             PendingMediaActions: defineAsyncComponent(() => import('@/kernel/vue/components/chat/PendingMediaActions.vue')),
 			ReactionsPicker: defineAsyncComponent(() => {
                 return import('@D/components/reactions/ReactionsPicker.vue');
@@ -391,9 +404,6 @@
             }),
 			LinkSnapshot: defineAsyncComponent(() => {
                 return import('@D/components/media/links/LinkSnapshot.vue');
-            }),
-            MessageImage: defineAsyncComponent(() => {
-                return import('@D/views/messenger/children/chat/parts/media/MessageImage.vue');
             }),
             MessageDocument: defineAsyncComponent(() => {
                 return import('@D/views/messenger/children/chat/parts/media/MessageDocument.vue');

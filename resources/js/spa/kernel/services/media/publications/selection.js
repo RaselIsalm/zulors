@@ -1,4 +1,4 @@
-import { buildVideoPresentationMetadata } from '../video-metadata.js';
+import { buildVideoPresentationMetadata, readVideoFileMetadata } from '../video-metadata.js';
 import { captureVideoPoster } from '../video-poster.js';
 import { durationSecondsToObject } from '../../../helpers/media/audio/index.js';
 
@@ -56,6 +56,88 @@ export function publicationMediaType(file) {
 
 export function isPublicationMedia(file) { return Boolean(publicationMediaType(file)) && !/\.gif$/i.test(file?.name || ''); }
 
+const categoryError = (expectedType) => ({
+    image: 'Only JPEG, PNG, or WebP photos can be selected here.',
+    video: 'Only supported videos can be selected here.',
+    document: 'Choose a supported document or archive.',
+    audio: 'Only a recorded audio file can be selected here.',
+}[expectedType] || 'Choose a supported media file.');
+
+export function assertPublicationMediaType(file, expectedType = null) {
+    const actualType = publicationMediaType(file);
+
+    if(! actualType || /\.gif$/i.test(file?.name || '')) {
+        throw new Error(categoryError(expectedType));
+    }
+
+    if(expectedType && actualType !== expectedType) {
+        throw new Error(categoryError(expectedType));
+    }
+
+    if(expectedType && file?.name) {
+        const extension = file.name.toLowerCase().split('.').pop();
+        const namedType = publicationMediaType({ name: file.name });
+        const mime = publicationMediaMime(file);
+        const allowedAlias = (extension === 'avi' && mime === 'video/avi')
+            || (extension === 'zip' && mime === 'application/x-zip-compressed')
+            || (extension === 'rar' && mime === 'application/x-rar-compressed')
+            || (extension === 'wav' && mime === 'audio/x-wav')
+            || (extension === 'm4a' && mime === 'audio/x-m4a')
+            || (expectedType === 'audio' && ['webm', 'mp4'].includes(extension));
+        if(!allowedAlias && (namedType !== expectedType || mimeByExtension[extension] !== mime)) {
+            throw new Error(categoryError(expectedType));
+        }
+    }
+    if(expectedType && (!Number.isFinite(file?.size) || file.size <= 0)) {
+        throw new Error('Choose a non-empty attachment.');
+    }
+
+    return actualType;
+}
+
+const imagePresentationMetadata = async (file, previewUrl = '', makeThumbnail = false) => {
+    let width = Math.max(0, Math.round(Number(file?.width || 0)));
+    let height = Math.max(0, Math.round(Number(file?.height || 0)));
+    let thumbnail = '';
+
+    if((!width || !height || makeThumbnail) && previewUrl && typeof Image === 'function') {
+        await new Promise((resolve) => {
+            const image = new Image();
+            image.onload = () => {
+                width = Math.max(0, Math.round(Number(image.naturalWidth || image.width || 0)));
+                height = Math.max(0, Math.round(Number(image.naturalHeight || image.height || 0)));
+                if (makeThumbnail && width && height && Math.max(width, height) > 480) {
+                    try {
+                        const canvas = document.createElement('canvas');
+                        const scale = 480 / Math.max(width, height);
+                        canvas.width = Math.max(1, Math.round(width * scale));
+                        canvas.height = Math.max(1, Math.round(height * scale));
+                        const context = canvas.getContext('2d');
+                        context.fillStyle = '#fff';
+                        context.fillRect(0, 0, canvas.width, canvas.height);
+                        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+                        const jpeg = canvas.toDataURL('image/jpeg', 0.7);
+                        if (jpeg.length < 96000) thumbnail = jpeg;
+                    } catch { /* The original remains available to the viewer. */ }
+                }
+                resolve();
+            };
+            image.onerror = resolve;
+            image.src = previewUrl;
+        });
+    }
+
+    if(! width || ! height) return {};
+
+    return {
+        dimensions: { width, height },
+        aspect_ratio: width / height,
+        is_portrait: width < height,
+        orientation: width === height ? 'square' : (width < height ? 'portrait' : 'landscape'),
+        ...(thumbnail ? { thumbnail_data_url: thumbnail } : {}),
+    };
+};
+
 // Android document providers can return a File whose backing permission expires
 // while the editor remains open. Copy the bytes while the picker grant is live
 // so IndexedDB retries and later uploads never depend on that stale handle.
@@ -81,29 +163,39 @@ export async function materializePublicationFile(file, mime = '') {
     }
 }
 
-export async function selectPublicationMedia(file, account = null) {
-    if (!isPublicationMedia(file)) throw new Error('Select a photo or video.');
+export async function selectPublicationMedia(file, account = null, options = {}) {
+    const expectedType = options?.expectedType || null;
+    const type = assertPublicationMediaType(file, expectedType);
     const mime = publicationMediaMime(file);
-    const type = publicationMediaType(file);
     const native = Boolean(file.native_file_id);
     const stableFile = native ? file : await materializePublicationFile(file, mime);
-    const url = native ? file.preview_url || '' : URL.createObjectURL(stableFile);
+    const canPreview = type !== 'document';
+    const url = canPreview ? (native ? file.preview_url || '' : URL.createObjectURL(stableFile)) : '';
     const metadata = {};
     const client_uid = crypto.randomUUID();
     const seconds = Math.max(0, Math.ceil(file.duration_seconds || 0));
-    const presentationMetadata = type === 'video' ? buildVideoPresentationMetadata(
-        file.width,
-        file.height,
-        file.duration_seconds
-    ) : {};
+    let presentationMetadata = type === 'video'
+        ? buildVideoPresentationMetadata(file.width, file.height, file.duration_seconds)
+        : (type === 'image' ? await imagePresentationMetadata(file, url, options.chatMedia) : {});
+    if (type === 'video' && options.chatMedia && !native && !presentationMetadata.dimensions && typeof document !== 'undefined') {
+        presentationMetadata = await readVideoFileMetadata(stableFile);
+    }
+    const { thumbnail_data_url, ...displayMetadata } = presentationMetadata;
     const item = {
         id: client_uid, client_uid, type, mime, size: file.size, account,
         name: file.name || ({ video: 'video.mp4', image: 'image.jpg', audio: 'audio.webm', document: 'document.pdf' }[type] || 'media.bin'),
         ...(native ? { native_file_id: file.native_file_id } : { file: stableFile }),
-        duration_seconds: file.duration_seconds || null,
+        duration_seconds: presentationMetadata.duration_seconds || file.duration_seconds || null,
         width: presentationMetadata.dimensions?.width, height: presentationMetadata.dimensions?.height,
-        source_url: url, preview_url: url, thumbnail_url: '', is_local_preview: true,
-        metadata: { ...metadata, ...presentationMetadata, duration: seconds ? durationSecondsToObject(seconds) : null },
+        source_url: url, preview_url: url, thumbnail_url: thumbnail_data_url || '', is_local_preview: true,
+        ...(thumbnail_data_url ? { thumbnail_data_url } : {}),
+        metadata: {
+            ...metadata,
+            ...displayMetadata,
+            duration: (presentationMetadata.duration_seconds || seconds)
+                ? durationSecondsToObject(presentationMetadata.duration_seconds || seconds)
+                : null,
+        },
         deleted: false,
     };
     if (type === 'video' && (!native || file.preview_url)) {

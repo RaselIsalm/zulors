@@ -64,6 +64,7 @@ function buildReplySnapshot(messageData = null) {
 
 	if(messageData.user && ! messageData.relations?.user && Object.prototype.hasOwnProperty.call(messageData, 'participant')) {
 		return {
+			id: messageData.id,
 			content: messageData.content ?? '',
 			type: messageData.type || 'text',
 			relations: {
@@ -88,6 +89,7 @@ function buildReplySnapshot(messageData = null) {
 	const linkSnapshot = messageData.relations?.link_snapshot || messageData.link_snapshot || null;
 
 	return {
+		id: messageData.id,
 		content: messageData.content ?? '',
 		type: messageData.type || 'text',
 		relations: {
@@ -240,7 +242,7 @@ function createOptimisticMediaMessage({
 } = {}) {
 	const safeClientUid = clientUid || `media-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 	const mediaType = selection.type || 'image';
-	const messageType = mediaType === 'video' ? 'video_circle' : mediaType;
+	const messageType = mediaType;
 	const blobUrl = typeof Blob !== 'undefined' && selection.file instanceof Blob && typeof URL !== 'undefined'
 		? URL.createObjectURL(selection.file)
 		: (selection.preview_url || selection.source_url || null);
@@ -251,10 +253,17 @@ function createOptimisticMediaMessage({
 		status: 'processing',
 		source_url: blobUrl,
 		preview_url: blobUrl,
+		thumbnail_url: selection.thumbnail_url || null,
 		name: selection.name || 'Media',
 		extension: selection.name?.split('.').pop() || '',
 		size: Number(selection.size || selection.file?.size || 0),
-		metadata: { duration: selection.metadata?.duration || duration, duration_seconds: duration, file_name: selection.name || 'Media', upload_progress: 0 }
+		metadata: {
+			...(selection.metadata || {}),
+			duration: selection.metadata?.duration || duration,
+			duration_seconds: duration,
+			file_name: selection.name || 'Media',
+			upload_progress: 0,
+		}
 	};
 	const replySnapshot = buildReplySnapshot(parentMessage);
 	return {

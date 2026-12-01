@@ -16,8 +16,9 @@ const videoPath = path.join(scratch, 'video.mp4');
 const imagesOnly = process.env.PUBLICATION_IMAGES_ONLY === '1';
 const kinds = imagesOnly ? ['post'] : process.env.PUBLICATION_KIND ? [process.env.PUBLICATION_KIND] : ['post', 'story', 'chat'];
 const mediaKinds = imagesOnly ? ['image'] : process.env.PUBLICATION_MEDIA ? [process.env.PUBLICATION_MEDIA] : ['image', 'video'];
-if (!imagesOnly && !process.env.MEDIA_TEST_VIDEO_PATH) execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=12', '-t', '2', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', videoPath]);
-const video = imagesOnly ? Buffer.alloc(0) : await readFile(process.env.MEDIA_TEST_VIDEO_PATH || videoPath);
+const needsVideo = mediaKinds.includes('video') || !process.env.PUBLICATION_KIND;
+if (needsVideo && !imagesOnly && !process.env.MEDIA_TEST_VIDEO_PATH) execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=12', '-t', '2', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', videoPath]);
+const video = !needsVideo || imagesOnly ? Buffer.alloc(0) : await readFile(process.env.MEDIA_TEST_VIDEO_PATH || videoPath);
 const server = await createServer({ configFile: false, root, cacheDir: path.join(scratch, 'vite-cache'), plugins: [vue(), tailwindcss()],
     optimizeDeps: { noDiscovery: true, include: ['vue', 'pinia', 'vue-router', 'vue-i18n', 'axios', 'howler', 'mitt', 'autolinker', 'hotkeys-js', 'hls.js', 'recordrtc', '@giphy/js-fetch-api', '@headlessui/vue'] },
     resolve: { alias: { '@': path.join(root, 'resources/js/spa'), '@M': path.join(root, 'resources/js/spa/apps/mobile'), '@D': path.join(root, 'resources/js/spa/apps/desktop') } },
@@ -40,9 +41,9 @@ try {
         const context = await browser.newContext({ viewport });
         const requests = [];
         await context.route('**/api/**', route => {
-            const request = route.request(); requests.push({ url: request.url(), method: request.method() });
+            const request = route.request(); requests.push({ url: request.url(), method: request.method(), body: request.postData() });
             const data = request.url().endsWith('/capabilities') ? { enabled: true, user_id: 1, kinds: ['post', 'story', 'chat'], privacy_options: ['all'], upload_concurrency: 2 }
-                : request.url().includes('/media-publications') ? [] : request.url().includes('/draft') ? { draft: null } : {};
+                : request.url().includes('/media-publications') || request.url().endsWith('/chats') ? [] : request.url().includes('/draft') ? { draft: null } : {};
             return route.fulfill({ json: { data } });
         });
         const page = await context.newPage();
@@ -180,6 +181,44 @@ try {
         });
         assert.deepEqual(result, { count: 1, items: expectedItems, kind, content: 'Durable caption', privacy: 'all', selected_user_ids: [], status: 'queued', size: expectedFileSize });
         assert.equal(requests.some(request => request.method !== 'GET'), false, 'Publish saves locally before the worker sends HTTP');
+        if (kind === 'chat' && media === 'image') {
+            const photoInput = page.locator('input[type=file][accept^="image/"]').first();
+            const rejected = page.waitForEvent('dialog').then(async dialog => {
+                assert.match(dialog.message(), /Only JPEG, PNG, or WebP/);
+                await dialog.dismiss();
+            });
+            await photoInput.setInputFiles({ name: 'movie.mp4', mimeType: 'video/mp4', buffer: png });
+            await rejected;
+            assert.equal(await photoInput.inputValue(), '');
+
+            await page.evaluate(source => window.publicationTest.showMedia(source), 'data:image/png;base64,' + png.toString('base64'));
+            const card = page.getByRole('button', { name: 'Open photo preview' });
+            assert.equal(await card.evaluate(element => getComputedStyle(element).aspectRatio), '0.5625 / 1');
+            await card.click();
+            await page.getByRole('dialog', { name: 'Media preview' }).waitFor();
+            await page.keyboard.press('Escape');
+            assert.equal(await page.getByRole('dialog', { name: 'Media preview' }).count(), 0);
+            await card.click();
+            await page.evaluate(() => window.publicationTest.back());
+            await page.getByRole('dialog', { name: 'Media preview' }).waitFor({ state: 'hidden' });
+            await card.click();
+            await page.getByRole('textbox', { name: 'Reply to this media' }).fill('Photo reply');
+            const replyRequest = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/send'));
+            await page.getByRole('button', { name: 'Send', exact: true }).click();
+            await page.waitForFunction(() => window.publicationTest.store.chatMessages.some(message => message.content === 'Photo reply'));
+            assert.equal((await replyRequest).postDataJSON().parent_id, 42);
+        }
+        if (kind === 'chat' && media === 'video') {
+            await page.evaluate(source => window.publicationTest.showMedia(source, 'video'), 'data:video/mp4;base64,' + video.toString('base64'));
+            const card = page.getByRole('button', { name: 'Open video preview' });
+            assert.equal(await card.locator('video').count(), 0);
+            await card.click();
+            const player = page.getByRole('dialog', { name: 'Media preview' }).locator('video');
+            await player.evaluate(async element => { element.muted = true; await element.play(); });
+            await page.waitForFunction(() => document.querySelector('[role=dialog] video')?.currentTime > 0);
+            await page.getByRole('button', { name: 'Close preview' }).click();
+            assert.equal(await player.count(), 0);
+        }
         await page.evaluate(() => window.publicationTest.close());
         const queuedStatus = kind === 'story' ? 'Starting story upload' : 'Queued';
         await page.getByRole('status').filter({ hasText: queuedStatus }).waitFor();

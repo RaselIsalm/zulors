@@ -5,6 +5,8 @@ import { publicationManager, publicationRows } from '/resources/js/spa/kernel/se
 import { PublicationDatabase } from '/resources/js/spa/kernel/services/media/publications/database.js';
 import PublicationOutbox from '/resources/js/spa/kernel/vue/components/media/publications/PublicationOutbox.vue';
 import SvgIcon from '/resources/js/spa/kernel/vue/components/icons/SvgIcon.vue';
+import ChatMediaCard from '/resources/js/spa/kernel/vue/components/chat/ChatMediaCard.vue';
+import ChatMediaViewer from '/resources/js/spa/kernel/vue/components/chat/ChatMediaViewer.vue';
 import '/resources/css/spa/apps/mobile/main.css';
 
 const params = new URLSearchParams(location.search);
@@ -50,6 +52,7 @@ if (kind === 'story') {
     store = (await import(/* @vite-ignore */ `/resources/js/spa/apps/${platform}/store/timeline/editor.store.js`)).usePostEditorStore();
 }
 const vm = ref(null);
+const sampleMessage = ref(null);
 const showEditor = ref(!params.has('outbox'));
 const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/', name: 'home_index', component: passthrough },
@@ -58,6 +61,8 @@ const router = createRouter({ history: createMemoryHistory(), routes: [
 await router.push('/editor');
 const app = createApp({ setup: () => () => [
     showEditor.value ? h(Editor, { ref: vm }) : null,
+    sampleMessage.value ? h(ChatMediaCard, { messageData: sampleMessage.value, variant: platform }) : null,
+    kind === 'chat' ? h(ChatMediaViewer) : null,
     kind !== 'chat' || !showEditor.value ? h(PublicationOutbox, { chatId: kind === 'chat' ? store.chatId : null }) : null,
 ] });
 app.use(pinia); app.use(router);
@@ -77,5 +82,14 @@ window.publicationTest = {
         await store.uploadMedia(new File([new Uint8Array(bytes)], mime.startsWith('video/') ? 'video.mp4' : 'photo.png', { type: mime }));
     },
     async submit() { await vm.value.submitForm({ preventDefault() {}, shiftKey: false }); },
+    back() { router.back(); },
+    showMedia(source, type = 'image') {
+        sampleMessage.value = {
+            id: 42, chat_uuid: store.chatId, type,
+            date: { time_ago: 'Just now' },
+            relations: { user: { name: 'Sender' }, participant: { color: '#4f46e5' }, media: { id: 43, source_url: source, metadata: { aspect_ratio: 9 / 16 } } },
+            meta: {},
+        };
+    },
     close() { showEditor.value = false; },
 };

@@ -12,7 +12,7 @@
                 v-bind:inputError="validationError"
                 v-bind:placeholder="$t('labels.about_you')"
                 v-bind:hasLabel="false"
-            v-bind:textLength="$embedder('config.validation.user.bio.max')">
+            >
                 <template v-slot:feedbackInfo>
                     {{ $t('tips.onboarding_bio.input_helper_text') }}
                 </template>

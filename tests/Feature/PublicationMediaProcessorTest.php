@@ -149,6 +149,34 @@ class PublicationMediaProcessorTest extends TestCase
         }
     }
 
+    public function test_chat_attachment_header_must_match_its_declared_category(): void
+    {
+        $item = $this->item('chat', 'image', 'image/jpeg', 'photo.jpg', "%PDF-1.7\nsource document");
+        $this->mock(R2DirectUploadService::class)->shouldNotReceive('publishUploadedObject');
+
+        $this->expectExceptionMessage('Uploaded attachment does not match its declared format.');
+        app(PublicationMediaProcessor::class)->process($item);
+    }
+
+    public function test_chat_photo_keeps_dimensions_and_publishes_a_small_preview(): void
+    {
+        $image = imagecreatetruecolor(64, 128);
+        ob_start();
+        imagejpeg($image);
+        $jpeg = ob_get_clean();
+        $item = $this->item('chat', 'image', 'image/jpeg', 'photo.jpg', $jpeg, [
+            'thumbnail_data_url' => 'data:image/jpeg;base64,'.base64_encode($jpeg),
+        ]);
+        $this->mock(R2DirectUploadService::class)->shouldReceive('publishUploadedObject')->once()
+            ->andReturn(['disk' => 'r2_final', 'path' => $this->targetPath($item, 'jpg'), 'size' => $item->size]);
+
+        $output = app(PublicationMediaProcessor::class)->process($item);
+
+        $this->assertSame(['width' => 64, 'height' => 128], $output['metadata']['dimensions']);
+        $this->assertSame('portrait', $output['metadata']['orientation']);
+        Storage::disk('r2_final')->assertExists($output['thumbnail_path']);
+    }
+
     private function item(string $kind, string $type, string $mime, string $name, string $bytes, array $metadata = []): MediaPublicationItem
     {
         $publicationId = (string) Str::uuid();

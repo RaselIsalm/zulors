@@ -64,14 +64,6 @@ class UserdataMessages
         ];
     }
 
-    public static function bio(): array
-    {
-        return [
-            'min' => __('user.validation.bio.min', ['min' => config('user.validation.bio.min')]),
-            'max' => __('user.validation.bio.max', ['min' => config('user.validation.bio.max')]),
-        ];
-    }
-
     public static function gender(): array
     {
         return [

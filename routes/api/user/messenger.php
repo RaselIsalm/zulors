@@ -68,6 +68,9 @@ Route::get('/chat/{chatId}', [App\Http\Controllers\Api\User\Chat\ChatController:
 Route::post('/chat/message/add-reaction', [App\Http\Controllers\Api\User\Chat\ChatController::class, 'addReaction']);
 Route::delete('/chat/message/delete', [App\Http\Controllers\Api\User\Chat\ChatController::class, 'deleteMessage']);
 Route::get('/chat/{chatId}/messages', [App\Http\Controllers\Api\User\Chat\ChatController::class, 'getChatMessages']);
+Route::post('/chat/{chatId}/delivered', [App\Http\Controllers\Api\User\Chat\ChatController::class, 'markAsDelivered']);
+Route::post('/chat/{chatId}/mute', [App\Http\Controllers\Api\User\Chat\ChatController::class, 'muteConversation']);
+Route::delete('/chat/{chatId}/mute', [App\Http\Controllers\Api\User\Chat\ChatController::class, 'unmuteConversation']);
 Route::get('/chat/{chatId}/participants', [App\Http\Controllers\Api\User\Chat\ChatController::class, 'getChatParticipants']);
 Route::delete('/chat/{chatId}/clear', [App\Http\Controllers\Api\User\Chat\ChatController::class, 'clearConversation']);
 Route::delete('/chat/{chatId}/delete', [App\Http\Controllers\Api\User\Chat\ChatController::class, 'deleteChat']);

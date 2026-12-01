@@ -384,6 +384,11 @@ public class ZulorsFirebaseMessagingService extends FirebaseMessagingService {
     }
 
     private String buildMessageUrl(Map<String, String> data) {
+		String explicitTarget = firstNonBlank(data.get("url"), data.get("target"));
+		if (!isBlank(explicitTarget)) {
+			return buildTargetUrl(explicitTarget);
+		}
+
         String chatId = data.get("chat_id");
 
         if (!isBlank(chatId)) {
@@ -393,7 +398,9 @@ public class ZulorsFirebaseMessagingService extends FirebaseMessagingService {
                 baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
             }
 
-            return baseUrl + "/messenger/c/" + chatId;
+            String messageId = firstNonBlank(data.get("message_id"), data.get("id"));
+			String chatUrl = baseUrl + "/messenger/c/" + chatId;
+			return isBlank(messageId) ? chatUrl : chatUrl + "?message_id=" + Uri.encode(messageId);
         }
 
         return buildTargetUrl(firstNonBlank(data.get("target"), data.get("url"), BuildConfig.APP_URL));

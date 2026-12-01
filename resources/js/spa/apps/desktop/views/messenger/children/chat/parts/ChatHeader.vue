@@ -12,7 +12,7 @@
 				</h4>
 				<span class="block text-par-s text-lab-sc">
 					<template v-if="chatData.is_group">
-						{{ $t('chat.participants_count', { count: chatData.chat_info.participants_count.formatted }) }}
+						{{ $t('chat.participants_count', { count: chatData.chat_info.participants_count?.formatted || 0 }) }}
 					</template>
 					<template v-else>
 						<template v-if="isTyping">
@@ -78,6 +78,13 @@
 			const router = useRouter();
             const audioStore = useAudioStore();
             const storiesStore = useStoriesStore();
+			const participantStory = computed(() => {
+				if(chatData.value.is_group || chatData.value.type === 'group') return null;
+				const participantId = Number(chatData.value.chat_info?.id || 0);
+				return (storiesStore.storyRail || []).find((item) =>
+					Number(item.user?.id || 0) === participantId && canOpenStory(item)
+				) || null;
+			});
 
             onMounted(() => {
                 if(! storiesStore.storyRail?.length) {
@@ -109,17 +116,7 @@
 
 			return {
 				chatData: chatData,
-				participantStory: computed(() => {
-					if(chatData.value.is_group || chatData.value.type === 'group') {
-						return null;
-					}
-
-					const participantId = Number(chatData.value.chat_info?.id || 0);
-
-					return (storiesStore.storyRail || []).find((item) => {
-						return Number(item.user?.id || 0) === participantId && canOpenStory(item);
-					}) || null;
-				}),
+				participantStory: participantStory,
 				isTyping: computed(() => {
 					return props.typingUser.is_typing === true;
 				}),

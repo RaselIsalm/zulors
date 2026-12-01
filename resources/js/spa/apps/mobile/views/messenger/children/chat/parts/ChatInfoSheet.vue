@@ -5,7 +5,7 @@
 		</div>
 		<div class="mb-4" v-on:click="$emit('close')">
 			<ActionSheetGroup>
-				<RouterLink v-bind:to="{ name: 'profile_index', params: { id: chatData.chat_info.username }}">
+				<RouterLink v-if="chatData.chat_info.username" v-bind:to="{ name: 'profile_index', params: { id: chatData.chat_info.username }}">
 					<ActionSheetItem
 						v-bind:notLast="true"
 						v-bind:textLabel="$t('labels.view_profile')"
@@ -13,7 +13,7 @@
 				</RouterLink>
 				<ActionSheetItem
 					v-on:click="$emit('open-participants')"
-					v-bind:textLabel="$t('chat.participants_count', { count: chatData.chat_info.participants_count.formatted })"
+					v-bind:textLabel="$t('chat.participants_count', { count: chatData.chat_info.participants_count?.formatted || 0 })"
 				iconName="users-01"></ActionSheetItem>
 
 				<ActionSheetItem
@@ -38,7 +38,7 @@
 
 		<div class="px-4 mt-4 text-center">
 			<span class="text-lab-sc text-cap-l">
-				{{ $t('chat.chat_created_date', { date: chatData.date.iso })}}
+				{{ $t('chat.chat_created_date', { date: chatData.date?.iso || '' })}}
 			</span>
 		</div>
 	</ActionSheet>

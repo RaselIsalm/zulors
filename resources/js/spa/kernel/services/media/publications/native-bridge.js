@@ -52,7 +52,22 @@ export class NativePublicationBridge {
     }
 
     async pick(type) {
-        const result = await this.request('pick', { type, kinds: type === 'media' ? ['image', 'video'] : [type], mime_types: type === 'video' ? ['video/*'] : type === 'image' ? ['image/jpeg', 'image/png', 'image/webp'] : ['image/jpeg', 'image/png', 'image/webp', 'video/*'], multiple: false }, 180000);
+        const mimeTypes = type === 'video'
+            ? ['video/*']
+            : type === 'image'
+                ? ['image/jpeg', 'image/png', 'image/webp']
+                : type === 'document'
+                    ? [
+                        'application/pdf', 'application/msword',
+                        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                        'application/vnd.ms-powerpoint',
+                        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+                        'application/vnd.ms-excel',
+                        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                        'text/plain', 'application/zip', 'application/vnd.rar'
+                    ]
+                    : ['image/jpeg', 'image/png', 'image/webp', 'video/*'];
+        const result = await this.request('pick', { type, kinds: type === 'media' ? ['image', 'video'] : [type], mime_types: mimeTypes, multiple: false }, 180000);
         const items = Array.isArray(result) ? result : result?.items || (result?.native_file_id ? [result] : []);
         return items.filter(item => item.native_file_id && item.size > 0);
     }

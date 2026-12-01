@@ -2,7 +2,7 @@ import { ref, onBeforeUnmount, watch } from 'vue';
 import { publicationManager, publicationRows } from '@/kernel/services/media/publications/index.js';
 import { colibriEventBus } from '@/kernel/events/bus/index.js';
 import { messageClientUid } from '@/kernel/helpers/chat/message-identity.js';
-import { isPublicationMedia, publicationMediaType, selectPublicationMedia, releasePublicationSelection } from '@/kernel/services/media/publications/selection.js';
+import { assertPublicationMediaType, isPublicationMedia, publicationMediaType, selectPublicationMedia, releasePublicationSelection } from '@/kernel/services/media/publications/selection.js';
 
 export function useMediaPublication(kind) {
     const selections = ref([]);
@@ -19,29 +19,40 @@ export function useMediaPublication(kind) {
         });
         selections.value = [];
     };
-    const select = async file => {
-        if (selecting.value) return true;
+    const select = async (file, options = {}) => {
+        if (selecting.value) return false;
+        const selectionSequence = sequence;
         selecting.value = true;
         try {
-            if (!file || !isPublicationMedia(file) || !await publicationManager.enabled(kind)) return false;
+            if (!file) return false;
+            const expectedType = options?.expectedType || null;
+            if (expectedType) assertPublicationMediaType(file, expectedType);
+            else if (!isPublicationMedia(file)) return false;
+            if (!await publicationManager.enabled(kind)) return false;
+            if (!mounted || selectionSequence !== sequence) return false;
             if (kind !== 'post' && selections.value.length) clear();
             if (selections.value.length >= 10 || (selections.value.length && (selections.value[0].type !== 'image' || publicationMediaType(file) !== 'image'))) throw new Error('Choose one media file, or up to 10 photos.');
             const token = sequence;
             const account = publicationManager.account;
-            const item = await selectPublicationMedia(file, account);
+            const item = await selectPublicationMedia(file, account, { expectedType, chatMedia: kind === 'chat' });
             if (!mounted || token !== sequence) { releasePublicationSelection(item); return true; }
+            if (kind === 'chat') item.capture_poster?.();
             selections.value.push(item);
             return true;
         } finally { selecting.value = false; }
     };
     const pick = async (type, input) => {
         if (picking || selecting.value) return;
+        if (!publicationManager.bridge.connect?.() || (type === 'document' && !publicationManager.nativeCapability?.document_picker)) {
+            input?.click();
+            return;
+        }
         picking = true;
         try {
             const items = await publicationManager.pick(kind, type);
             if (items === null) input?.click();
             else for (const item of items) {
-                if (!await select(item)) throw new Error('Choose a JPEG, PNG, WebP photo or a supported video.');
+                if (!await select(item, { expectedType: type === 'media' ? null : type })) throw new Error('Choose a supported file for this attachment category.');
             }
         } finally { picking = false; }
     };
@@ -107,6 +118,13 @@ export function useChatMediaPublication(chatStore, content, reply, state) {
             parentMessage: submittedReply,
             parentId: submittedReply?.id || null,
             clientUid: publicationClientUid,
+        });
+        selection.poster_promise?.then(poster => {
+            if (!poster || chatStore.chatId !== chatId) return;
+            const pending = chatStore.chatMessages.find(message =>
+                messageClientUid(message) === publicationClientUid && message.meta?.local_outgoing?.pending
+            );
+            if (pending?.relations?.media) pending.relations.media.thumbnail_url = poster;
         });
         try {
             const row = await composer.enqueue({ chat_id: chatId, content: submittedContent, ...(submittedReply ? { parent_id: submittedReply.id } : {}) });

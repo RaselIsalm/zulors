@@ -148,7 +148,8 @@ export class PublicationManager {
             client_uid: item.client_uid, type: item.type, name: item.name, mime: item.mime, size: item.size,
             ...(item.duration_seconds ? { duration_seconds: item.duration_seconds } : {}),
             ...(item.width ? { width: item.width, height: item.height } : {}),
-            ...(item.type === 'video' && item.thumbnail_data_url ? { thumbnail_data_url: item.thumbnail_data_url } : {}),
+            ...(item.thumbnail_data_url && (item.type === 'video' || (descriptor.kind === 'chat' && item.type === 'image'))
+                ? { thumbnail_data_url: item.thumbnail_data_url } : {}),
             ...(native ? { native_file_id: item.native_file_id } : {}),
         }));
         const payload = JSON.parse(JSON.stringify({ content: '', privacy: 'all', selected_user_ids: [], ...descriptor, client_uid, items }));

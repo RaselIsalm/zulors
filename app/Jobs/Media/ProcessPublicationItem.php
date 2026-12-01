@@ -3,6 +3,7 @@
 namespace App\Jobs\Media;
 
 use App\Models\MediaPublicationItem;
+use App\Services\Media\Publication\InvalidChatAttachment;
 use App\Services\Media\Publication\PublicationMediaProcessor;
 use App\Services\Media\Publication\PublicationFinalizer;
 use App\Services\Media\Publication\PublicationService;
@@ -62,7 +63,12 @@ class ProcessPublicationItem implements ShouldQueue, ShouldBeUnique
             return true;
         });
         if(! $start) return;
-        $output = $processor->process($item->fresh('publication'));
+        try {
+            $output = $processor->process($item->fresh('publication'));
+        } catch (InvalidChatAttachment $error) {
+            $this->failed($error);
+            return;
+        }
         $accepted = $service->locked($item->publication_id, function ($publication) use ($item, $output, $finalizer) {
             $current = $publication->items()->whereKey($item->id)->first();
             if(! $current || $current->generation !== $this->generation || $publication->status === 'cancelled') return false;
@@ -91,14 +97,19 @@ class ProcessPublicationItem implements ShouldQueue, ShouldBeUnique
     {
         $item = MediaPublicationItem::find($this->itemId);
         if(! $item) return;
-        app(PublicationService::class)->locked($item->publication_id, function ($publication) use ($item) {
+        $invalidAttachment = $exception instanceof InvalidChatAttachment;
+        app(PublicationService::class)->locked($item->publication_id, function ($publication) use ($item, $invalidAttachment) {
             if($publication->status === 'cancelled') return;
             $current = $item->fresh();
             if($current->generation !== $this->generation || $current->status === 'processed') return;
             if($publication->status === 'published' && ! $this->canOptimizePublishedItem($current)) return;
             $current->update(['status' => 'failed']);
             if($publication->status !== 'published') {
-                $publication->update(['status' => 'failed', 'error' => 'Media processing failed. Retry or remove this publication.']);
+                $publication->update([
+                    'status' => 'failed',
+                    'error' => $invalidAttachment ? InvalidChatAttachment::MESSAGE : 'Media processing failed. Retry or remove this publication.',
+                ]);
+                if ($invalidAttachment) CleanupPublication::dispatch($publication->id)->afterCommit();
             }
         });
     }

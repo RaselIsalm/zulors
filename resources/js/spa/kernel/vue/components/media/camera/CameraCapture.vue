@@ -9,12 +9,11 @@
 
                 <div class="relative flex min-h-0 flex-1 items-center justify-center bg-black">
                     <video v-if="phase !== 'preview'" ref="videoElement" autoplay playsinline muted class="max-h-[70vh] w-full object-contain" :class="{ hidden: phase === 'error' }"></video>
-                    <img v-else-if="phase === 'preview'" :src="previewUrl" alt="Captured photo preview" class="max-h-[70vh] w-full object-contain">
-                    <div v-else-if="phase === 'error'" class="flex min-h-64 flex-col items-center justify-center gap-4 px-6 text-center">
+                    <img v-if="phase === 'preview'" :src="previewUrl" alt="Captured photo preview" class="max-h-[70vh] w-full object-contain">
+                    <div v-if="phase === 'error'" class="flex min-h-64 flex-col items-center justify-center gap-4 px-6 text-center">
                         <p class="text-par-s text-white/85">{{ error }}</p>
                         <button type="button" class="rounded-full bg-white px-5 py-2 text-par-s font-semibold text-black" @click="chooseFromGallery">Choose from gallery</button>
                     </div>
-                    <div v-else class="min-h-64"></div>
                 </div>
 
                 <div class="flex items-center justify-center gap-4 px-4 py-4">

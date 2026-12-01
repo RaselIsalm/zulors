@@ -14,6 +14,7 @@
     import { defineComponent, reactive, onMounted } from 'vue';
     import { useRoute, useRouter } from 'vue-router';
     import { useChatStore } from '@D/store/chats/chat.store.js';
+    import { hasConversationDetails } from '@/kernel/helpers/chat/chat-data-readiness.js';
 
     import ChatInfo from '@D/views/messenger/children/chat/parts/ChatInfo.vue';
 
@@ -35,7 +36,7 @@
 
             onMounted(async () => {
                 try {
-                    if(chatStore.chatId !== route.params.chat_id || ! chatStore.chatData?.chat_info) {
+                    if(! hasConversationDetails(chatStore.chatData, route.params.chat_id)) {
                         await chatStore.fetchChatData(route.params.chat_id);
                     }
 

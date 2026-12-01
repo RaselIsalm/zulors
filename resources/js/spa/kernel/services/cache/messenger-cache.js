@@ -75,12 +75,28 @@ const writeMessengerCache = (scope, key, data) => {
     }
 };
 
+const removeMessengerCache = (scope, key) => {
+    if(! canUseStorage() || ! String(scope || '').startsWith(VIEWER_SCOPE_PREFIX)) {
+        return false;
+    }
+
+    try {
+        window.localStorage.removeItem(cacheKey(scope, key));
+        return true;
+    }
+    catch(error) {
+        return false;
+    }
+};
+
 export {
     readMessengerCache,
     writeMessengerCache,
+    removeMessengerCache,
 };
 
 export default {
     read: readMessengerCache,
     write: writeMessengerCache,
+    remove: removeMessengerCache,
 };

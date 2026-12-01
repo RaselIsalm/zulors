@@ -1,7 +1,7 @@
 <template>
 	<ActionSheet v-bind:isMuted="true">
 		<div class="mb-4 px-4 text-center">
-			<SheetTitle v-bind:title="$t('chat.participants_count', { count: chatData.chat_info.participants_count.formatted })"></SheetTitle>
+			<SheetTitle v-bind:title="$t('chat.participants_count', { count: chatData.chat_info.participants_count?.formatted || 0 })"></SheetTitle>
 		</div>
 		<div v-if="state.isLoading" class="block">
 			<div class="flex-center h-24">

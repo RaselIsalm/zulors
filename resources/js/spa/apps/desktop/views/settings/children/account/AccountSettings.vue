@@ -66,7 +66,6 @@
             <div class="mb-6">
                 <TextInput
                     v-model.trim="formData.bio"
-                    v-bind:textLength="validationRules.bio.max"
                     v-bind:asText="true"
                     v-bind:inputErrors="state.formErrors.bio"
                     v-bind:labelText="$t('settings.forms.account_settings.bio')"

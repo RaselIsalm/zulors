@@ -1,7 +1,7 @@
 <template>
 	<div class="block">
 		<div class="px-4 mb-4" v-on:click="openSearch">
-			<QuickSearch v-on:cancel="handleSearchCancel" v-model="chatsSearchQuery" v-bind:placeholder="$t('chat.search')"></QuickSearch>
+			<QuickSearch ref="quickSearch" v-on:cancel="handleSearchCancel" v-model="chatsSearchQuery" v-bind:placeholder="$t('chat.search')"></QuickSearch>
 		</div>
 
 		<template v-if="isSearchPanelOpen">
@@ -27,7 +27,10 @@
 							<SearchUserItem v-for="userData in searchResults.users" v-bind:key="userData.id" v-bind:userData="userData" v-on:select="openUserChat"></SearchUserItem>
 						</div>
 
-						<div v-if="isEmptySearchResults" class="py-12 text-center">
+					<div v-if="state.searchError" class="px-4 py-12 text-center" role="alert">
+						<p class="text-par-s text-lab-sc">{{ state.searchError }}</p>
+					</div>
+					<div v-else-if="isEmptySearchResults" class="py-12 text-center">
 							<p class="text-par-s text-lab-sc">
 								{{  $t('chat.no_chats_found') }}
 							</p>
@@ -96,11 +99,12 @@
 </template>
 
 <script>
-    import { defineComponent, onMounted, ref, computed, reactive, watch } from 'vue';
-	import { useRouter } from 'vue-router';
+	import { defineComponent, nextTick, onMounted, ref, computed, reactive, watch } from 'vue';
+	import { useRoute, useRouter } from 'vue-router';
 
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
     import { useInboxStore } from '@D/store/chats/inbox.store.js';
+	import { useChatStore } from '@D/store/chats/chat.store.js';
 	import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
 
     import ChatItemSkeleton from '@D/views/messenger/history/parts/ChatItemSkeleton.vue';
@@ -129,13 +133,17 @@
 				bootstrapLoaded: false,
 				showAllRecents: false,
 				openingUserId: null,
-				isClosingSearch: false
+				isClosingSearch: false,
+				searchError: ''
             });
 
 			let searchDebounceTimer = null;
             const chatsSearchQuery = ref('');
             const inboxStore = useInboxStore();
+			const chatStore = useChatStore();
+			const route = useRoute();
 			const router = useRouter();
+			const quickSearch = ref(null);
             const localSearchResults = ref([]);
 			const searchResults = ref({
 				chats: [],
@@ -166,8 +174,35 @@
 			};
 
 			useInstantRevalidation(refreshHistory, {
-				interval: 10000,
+				interval: 60000,
 				minDelay: 1500
+			});
+
+			const openSearch = async () => {
+				if(state.isClosingSearch) return;
+
+				if(isDirectHistory.value) {
+					state.isSearchOpen = true;
+					context.emit('search-mode-change', true);
+
+					if(!state.bootstrapLoaded) fetchSearchBootstrap();
+					await nextTick();
+					quickSearch.value?.focus?.();
+				}
+			};
+
+			const clearNewChatQuery = () => {
+				if(!route.query.new_chat) return;
+				const query = { ...route.query };
+				delete query.new_chat;
+				router.replace({ name: route.name, params: route.params, query });
+			};
+
+			watch(() => route.query.new_chat, (requested, previous) => {
+				if(requested && requested !== previous && isDirectHistory.value) {
+					openSearch();
+					clearNewChatQuery();
+				}
 			});
 
 			const hasSearchQuery = computed(() => {
@@ -192,12 +227,18 @@
 
 					state.isBootstrapLoading = ! hasCachedBootstrap && ! recentUsers.value.length && ! suggestionUsers.value.length;
 
-					await inboxStore.fetchSearchBootstrap({
-						preferCache: true
-					});
-
-					state.bootstrapLoaded = true;
-					state.isBootstrapLoading = false;
+					try {
+						await inboxStore.fetchSearchBootstrap({
+							preferCache: true
+						});
+						state.bootstrapLoaded = true;
+					}
+					catch(error) {
+						// The search field remains usable even if suggestions cannot load.
+					}
+					finally {
+						state.isBootstrapLoading = false;
+					}
 				}
 			};
 
@@ -216,6 +257,7 @@
 				};
 				state.isSearchOpen = false;
 				state.isSearching = false;
+				state.searchError = '';
 				state.showAllRecents = false;
 				context.emit('search-mode-change', false);
 
@@ -231,7 +273,7 @@
 
 				if(! isDirectHistory.value) {
 					localSearchResults.value = chatsHistory.value.filter((item) => {
-						return item.chat_info.name.toLowerCase().includes(queryValue.toLowerCase());
+						return String(item.chat_info?.name || '').toLowerCase().includes(queryValue.toLowerCase());
 					});
 
 					return;
@@ -247,6 +289,7 @@
 					chats: [],
 					users: []
 				};
+				state.searchError = '';
 
 				if(queryValue.trim().length === 0) {
 					state.isSearching = false;
@@ -258,16 +301,26 @@
 				searchDebounceTimer = window.setTimeout(async () => {
 					const currentSearchQuery = queryValue.trim();
 
-					const responseData = await inboxStore.searchMessenger(currentSearchQuery);
+					try {
+						const responseData = await inboxStore.searchMessenger(currentSearchQuery);
 
-					if(chatsSearchQuery.value.trim() === currentSearchQuery) {
-						searchResults.value = {
-							chats: responseData.chats || [],
-							users: responseData.users || []
-						};
+						if(chatsSearchQuery.value.trim() === currentSearchQuery) {
+							searchResults.value = {
+								chats: responseData.chats || [],
+								users: responseData.users || []
+							};
+						}
 					}
-
-					state.isSearching = false;
+					catch(error) {
+						if(chatsSearchQuery.value.trim() === currentSearchQuery) {
+							state.searchError = error.response?.data?.message || 'Unable to search right now. Please try again.';
+						}
+					}
+					finally {
+						if(chatsSearchQuery.value.trim() === currentSearchQuery) {
+							state.isSearching = false;
+						}
+					}
 				}, 250);
             });
 
@@ -289,10 +342,16 @@
 				if(isDirectHistory.value && inboxStore.hydrateMessengerSearchCache()) {
 					state.bootstrapLoaded = true;
 				}
+
+				if(route.query.new_chat && isDirectHistory.value) {
+					openSearch();
+					clearNewChatQuery();
+				}
             });
 
             return {
                 state: state,
+				quickSearch: quickSearch,
 				isDirectHistory: isDirectHistory,
                 isSearching: isSearching,
 				hasSearchQuery: hasSearchQuery,
@@ -317,20 +376,7 @@
                 isEmptyInbox: computed(() => {
                     return chatsHistory.value.length === 0;
                 }),
-				openSearch: async () => {
-					if(state.isClosingSearch) {
-						return;
-					}
-
-					if(isDirectHistory.value) {
-						state.isSearchOpen = true;
-						context.emit('search-mode-change', true);
-
-						if(! state.bootstrapLoaded) {
-							fetchSearchBootstrap();
-						}
-					}
-                },
+				openSearch: openSearch,
                 handleSearchCancel: () => {
 					closeSearchToList();
                 },
@@ -350,23 +396,31 @@
 					state.openingUserId = userData.id;
 
 					try {
-						await inboxStore.storeSearchRecent(userData.id);
+						inboxStore.storeSearchRecent(userData.id).catch(() => {});
 
-						await colibriAPI().messenger().with({
+						const response = await colibriAPI().messenger().with({
 							user_id: userData.id
-						}).sendTo('chats/create').then(async (response) => {
-							await inboxStore.fetchChatsHistory();
+						}).sendTo('chats/create');
+						const chatData = response.data?.data;
+						const chatId = chatData?.chat_id;
 
-							router.push({
-								name: 'messenger_chat',
-								params: {
-									chat_id: response.data.data.chat_id
-								}
-							});
+						if(! chatId) {
+							throw new Error('The conversation could not be opened. Please try again.');
+						}
+
+						if(chatData.chat) {
+							chatStore.primeChatDataFromInbox(chatData.chat);
+						}
+
+						await router.push({
+							name: 'messenger_chat',
+							params: { chat_id: chatId }
 						});
+
+						inboxStore.fetchChatsHistory({ force: true, preferCache: false }).catch(() => {});
 					}
 					catch(error) {
-						alert(error.response?.data?.message || __t('chat.blocked_user_message'));
+						toastError(error.response?.data?.message || error.message || __t('chat.blocked_user_message'));
 					}
 					finally {
 						state.openingUserId = null;
