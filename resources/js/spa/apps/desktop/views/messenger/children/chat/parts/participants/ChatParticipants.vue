@@ -2,7 +2,7 @@
 	<div class="block">
 		<div class="mb-4 px-4">
 			<h4 class="text-lab-pr text-par-m font-medium">
-				{{ $t('chat.participants_count', { count: chatData.chat_info.participants_count.formatted }) }}
+				{{ $t('chat.participants_count', { count: chatData.chat_info.participants_count?.formatted || 0 }) }}
 			</h4>
 		</div>
 		<div v-if="state.isLoading" class="block">

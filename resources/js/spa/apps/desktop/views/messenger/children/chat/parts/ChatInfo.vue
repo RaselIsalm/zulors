@@ -31,7 +31,7 @@
 		</div>
 		<Border v-if="!isGroup" height="h-3" bg="bg-fill-qt" opacity="opacity-70"></Border>
 
-        <ModalRowButton v-if="chatData.meta.is_archived" v-on:click="unarchiveChat" v-bind:buttonText="$t('chat.unarchive_chat')" iconName="archive"></ModalRowButton>
+        <ModalRowButton v-if="chatData.meta?.is_archived" v-on:click="unarchiveChat" v-bind:buttonText="$t('chat.unarchive_chat')" iconName="archive"></ModalRowButton>
         <ModalRowButton v-else v-on:click="archiveChat" v-bind:buttonText="$t('chat.archive_chat')" iconName="archive"></ModalRowButton>
 
         <ModalRowButton v-on:click="clearConversation" v-bind:buttonText="$t('chat.clear_conversation')" iconName="brush-03"></ModalRowButton>
@@ -44,7 +44,7 @@
         <Border height="h-3" bg="bg-fill-qt" opacity="opacity-70"></Border>
         <div class="px-4 py-4">
             <span class="text-lab-sc text-cap-l">
-                {{ $t('chat.chat_created_date', { date: chatData.date.iso })}}
+                {{ $t('chat.chat_created_date', { date: chatData.date?.iso || '' })}}
             </span>
         </div>
     </div>

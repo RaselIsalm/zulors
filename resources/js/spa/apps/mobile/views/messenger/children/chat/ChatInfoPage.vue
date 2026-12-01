@@ -35,7 +35,7 @@
 
 				<div class="mb-4">
 					<ActionSheetGroup>
-						<RouterLink v-bind:to="{ name: 'profile_index', params: { id: chatData.chat_info.username }}">
+						<RouterLink v-if="chatData.type === 'direct' && chatData.chat_info.username" v-bind:to="{ name: 'profile_index', params: { id: chatData.chat_info.username }}">
 							<ActionSheetItem
 								v-bind:notLast="true"
 								v-bind:textLabel="$t('labels.view_profile')"
@@ -66,7 +66,7 @@
 				<div class="mb-4">
 					<div class="px-4 mb-2">
 						<h3 class="text-par-m font-bold text-lab-pr2">
-							{{ $t('chat.participants_count', { count: chatData.chat_info.participants_count.formatted }) }}
+							{{ $t('chat.participants_count', { count: chatData.chat_info.participants_count?.formatted || 0 }) }}
 						</h3>
 					</div>
 
@@ -118,7 +118,7 @@
 
 				<div class="px-4 pb-6 text-center">
 					<span class="text-lab-sc text-cap-l">
-						{{ $t('chat.chat_created_date', { date: chatData.date.iso })}}
+						{{ $t('chat.chat_created_date', { date: chatData.date?.iso || '' })}}
 					</span>
 				</div>
 			</template>
@@ -131,6 +131,7 @@
 	import { useRoute, useRouter } from 'vue-router';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { useChatStore } from '@M/store/chats/chat.store.js';
+	import { hasConversationDetails } from '@/kernel/helpers/chat/chat-data-readiness.js';
 
 	import Toolbar from '@M/components/layout/Toolbar.vue';
 	import ActionSheetGroup from '@M/components/general/sheets/ActionSheetGroup.vue';
@@ -162,7 +163,7 @@
 
 			onMounted(async () => {
 				try {
-					if(chatStore.chatId !== route.params.chat_id || ! chatStore.chatData?.chat_info) {
+					if(! hasConversationDetails(chatStore.chatData, route.params.chat_id)) {
 						await chatStore.fetchChatData(route.params.chat_id);
 					}
 

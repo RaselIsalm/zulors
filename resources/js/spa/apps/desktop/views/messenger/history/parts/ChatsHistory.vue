@@ -27,7 +27,10 @@
 							<SearchUserItem v-for="userData in searchResults.users" v-bind:key="userData.id" v-bind:userData="userData" v-on:select="openUserChat"></SearchUserItem>
 						</div>
 
-						<div v-if="isEmptySearchResults" class="py-12 text-center">
+					<div v-if="state.searchError" class="px-4 py-12 text-center" role="alert">
+						<p class="text-par-s text-lab-sc">{{ state.searchError }}</p>
+					</div>
+					<div v-else-if="isEmptySearchResults" class="py-12 text-center">
 							<p class="text-par-s text-lab-sc">
 								{{  $t('chat.no_chats_found') }}
 							</p>
@@ -96,7 +99,7 @@
 </template>
 
 <script>
-    import { defineComponent, onMounted, ref, computed, reactive, watch } from 'vue';
+	import { defineComponent, nextTick, onMounted, ref, computed, reactive, watch } from 'vue';
 	import { useRoute, useRouter } from 'vue-router';
 
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
@@ -130,7 +133,8 @@
 				bootstrapLoaded: false,
 				showAllRecents: false,
 				openingUserId: null,
-				isClosingSearch: false
+				isClosingSearch: false,
+				searchError: ''
             });
 
 			let searchDebounceTimer = null;
@@ -223,12 +227,18 @@
 
 					state.isBootstrapLoading = ! hasCachedBootstrap && ! recentUsers.value.length && ! suggestionUsers.value.length;
 
-					await inboxStore.fetchSearchBootstrap({
-						preferCache: true
-					});
-
-					state.bootstrapLoaded = true;
-					state.isBootstrapLoading = false;
+					try {
+						await inboxStore.fetchSearchBootstrap({
+							preferCache: true
+						});
+						state.bootstrapLoaded = true;
+					}
+					catch(error) {
+						// The search field remains usable even if suggestions cannot load.
+					}
+					finally {
+						state.isBootstrapLoading = false;
+					}
 				}
 			};
 
@@ -247,6 +257,7 @@
 				};
 				state.isSearchOpen = false;
 				state.isSearching = false;
+				state.searchError = '';
 				state.showAllRecents = false;
 				context.emit('search-mode-change', false);
 
@@ -262,7 +273,7 @@
 
 				if(! isDirectHistory.value) {
 					localSearchResults.value = chatsHistory.value.filter((item) => {
-						return item.chat_info.name.toLowerCase().includes(queryValue.toLowerCase());
+						return String(item.chat_info?.name || '').toLowerCase().includes(queryValue.toLowerCase());
 					});
 
 					return;
@@ -278,6 +289,7 @@
 					chats: [],
 					users: []
 				};
+				state.searchError = '';
 
 				if(queryValue.trim().length === 0) {
 					state.isSearching = false;
@@ -289,16 +301,26 @@
 				searchDebounceTimer = window.setTimeout(async () => {
 					const currentSearchQuery = queryValue.trim();
 
-					const responseData = await inboxStore.searchMessenger(currentSearchQuery);
+					try {
+						const responseData = await inboxStore.searchMessenger(currentSearchQuery);
 
-					if(chatsSearchQuery.value.trim() === currentSearchQuery) {
-						searchResults.value = {
-							chats: responseData.chats || [],
-							users: responseData.users || []
-						};
+						if(chatsSearchQuery.value.trim() === currentSearchQuery) {
+							searchResults.value = {
+								chats: responseData.chats || [],
+								users: responseData.users || []
+							};
+						}
 					}
-
-					state.isSearching = false;
+					catch(error) {
+						if(chatsSearchQuery.value.trim() === currentSearchQuery) {
+							state.searchError = error.response?.data?.message || 'Unable to search right now. Please try again.';
+						}
+					}
+					finally {
+						if(chatsSearchQuery.value.trim() === currentSearchQuery) {
+							state.isSearching = false;
+						}
+					}
 				}, 250);
             });
 

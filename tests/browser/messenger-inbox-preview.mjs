@@ -43,6 +43,14 @@ try {
     }), chatId);
     assert.deepEqual(directDetails.errors, [], 'complete direct conversation renders');
     assert.match(directDetails.html, /href="\/profile\/friend"/, 'profile link appears when the detailed endpoint supplies username');
+    await page.locator('.h-16 .cursor-pointer').first().click();
+    assert.deepEqual(await page.evaluate(() => window.messengerPreviewTest.currentRoute()),
+        { name: 'messenger_chat_info', chat_id: chatId }, 'desktop profile click opens this chat information');
+    assert.deepEqual(await page.evaluate(() => window.messengerPreviewTest.errors), [], 'desktop profile click does not crash');
+    await page.locator('#mobile-app .cursor-pointer').first().click();
+    assert.deepEqual(await page.evaluate(() => window.messengerPreviewTest.currentRoute()),
+        { name: 'messenger_chat_info', chat_id: chatId }, 'mobile profile click opens this chat information');
+    assert.deepEqual(await page.evaluate(() => window.messengerPreviewTest.errors), [], 'mobile profile click does not crash');
 
     const group = await page.evaluate(chatId => window.messengerPreviewTest.show({
         chat_id: chatId, type: 'group', is_group: true,

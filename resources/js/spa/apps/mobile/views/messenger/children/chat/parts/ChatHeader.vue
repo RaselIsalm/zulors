@@ -27,7 +27,7 @@
 				</template>
 				<template v-else>
 					<template v-if="chatData.is_group">
-						{{ $t('chat.participants_count', { count: chatData.chat_info.participants_count.formatted }) }}
+						{{ $t('chat.participants_count', { count: chatData.chat_info.participants_count?.formatted || 0 }) }}
 					</template>
 					<template v-else>
 						<span v-if="statusText" v-bind:class="[presence?.is_online ? 'text-green-600 font-medium' : '']">
@@ -75,6 +75,13 @@
 			const router = useRouter();
 			const callStore = useCallStore();
 			const storiesStore = useStoriesStore();
+			const participantStory = computed(() => {
+				if(props.chatData.is_group || props.chatData.type === 'group') return null;
+				const participantId = Number(props.chatData.chat_info?.id || 0);
+				return (storiesStore.storyRail || []).find((item) =>
+					Number(item.user?.id || 0) === participantId && canOpenStory(item)
+				) || null;
+			});
 
 			onMounted(() => {
 				if(! storiesStore.storyRail?.length) {
@@ -84,24 +91,14 @@
 
 			const openInfo = () => {
 				if(props.chatData.is_group) {
-					router.push({ name: 'messenger_group', params: { chat_id: props.chatData.id } });
+				router.push({ name: 'messenger_group', params: { chat_id: props.chatData.chat_id } });
 				} else {
-					router.push({ name: 'messenger_chat_info', params: { chat_id: props.chatData.id } });
+				router.push({ name: 'messenger_chat_info', params: { chat_id: props.chatData.chat_id } });
 				}
 			};
 
 			return {
-				participantStory: computed(() => {
-					if(props.chatData.is_group) {
-						return null;
-					}
-
-					const participantId = Number(props.chatData.chat_info?.id || 0);
-
-					return (storiesStore.storyRail || []).find((item) => {
-						return Number(item.user?.id || 0) === participantId && canOpenStory(item);
-					}) || null;
-				}),
+				participantStory: participantStory,
 				isTyping: computed(() => {
 					return props.typingUser.is_typing === true;
 				}),
