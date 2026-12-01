@@ -12,7 +12,7 @@
 				</h4>
 				<span class="block text-par-s text-lab-sc">
 					<template v-if="chatData.is_group">
-						{{ $t('chat.participants_count', { count: chatData.chat_info.participants_count.formatted }) }}
+						{{ $t('chat.participants_count', { count: chatData.chat_info.participants_count?.formatted || 0 }) }}
 					</template>
 					<template v-else>
 						<template v-if="isTyping">

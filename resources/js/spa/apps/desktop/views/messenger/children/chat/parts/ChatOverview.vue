@@ -14,7 +14,7 @@
 					</h2>
 					<span class="block text-par-s text-lab-sc">
 						<template v-if="chatData.is_group">
-							{{ $t('labels.group') }} — {{ $t('chat.participants_count', { count: chatData.chat_info.participants_count.formatted }) }}
+							{{ $t('labels.group') }} — {{ $t('chat.participants_count', { count: chatData.chat_info.participants_count?.formatted || 0 }) }}
 						</template>
 						<template v-else>
 							<span v-if="statusText" v-bind:class="[presence?.is_online ? 'text-green-600 font-medium' : '']">
@@ -35,7 +35,7 @@
 					</template>
 				</div>
 				<div v-if="isDirect" class="flex justify-center mt-4">
-					<RouterLink v-if="! isBlocked" v-bind:to="{ name: 'profile_index', params: { id: chatData.chat_info.username }}">
+					<RouterLink v-if="! isBlocked && chatData.chat_info.username" v-bind:to="{ name: 'profile_index', params: { id: chatData.chat_info.username }}">
 						<PrimaryPillButton buttonType="submit" buttonSize="md" v-bind:buttonText="$t('labels.view_profile')"></PrimaryPillButton>
 					</RouterLink>
 				</div>

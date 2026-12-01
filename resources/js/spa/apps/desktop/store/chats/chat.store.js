@@ -16,6 +16,7 @@ import {
 } from '@/kernel/helpers/chat/pending-outgoing-message.js';
 import { readMessengerCache, removeMessengerCache, writeMessengerCache } from '@/kernel/services/cache/messenger-cache.js';
 import { createChatClientUid } from '@/kernel/helpers/chat/client-uid.js';
+import { hasConversationDetails } from '@/kernel/helpers/chat/chat-data-readiness.js';
 import { findMatchingMessageIndex, inheritMessageOrder, isLocalMessage, mergeMessageLists, messageClientUid, movePendingMediaToEnd, revokeOptimisticMedia } from '@/kernel/helpers/chat/message-identity.js';
 
 const CHAT_CACHE_TTL = 1000 * 60 * 60 * 24;
@@ -160,8 +161,6 @@ const useChatStore = defineStore('chats_chat', {
 			this.chatId = chatData.chat_id;
 			this.chatData = chatData;
 			this.chatDataChatId = chatData.chat_id;
-			this.persistChatCache();
-
 			return true;
 		},
 		prepareChatForRoute: function(chatId, options = {}) {
@@ -202,7 +201,7 @@ const useChatStore = defineStore('chats_chat', {
 			const cachedChat = readMessengerCache(cacheScope, `${chatId}:data`, null, CHAT_CACHE_TTL);
 			const cachedMessages = readMessengerCache(cacheScope, `${chatId}:messages`, null, CHAT_CACHE_TTL);
 
-			if(cachedChat?.data && cachedMessages?.data) {
+			if(hasConversationDetails(cachedChat?.data, chatId) && cachedMessages?.data) {
 				return Promise.resolve(true);
 			}
 
@@ -245,7 +244,7 @@ const useChatStore = defineStore('chats_chat', {
 			const participantsEntry = readMessengerCache(cacheScope, `${chatId}:participants`, null, CHAT_CACHE_TTL);
 			let hydrated = false;
 
-			if(chatEntry?.data) {
+			if(hasConversationDetails(chatEntry?.data, chatId)) {
 				this.chatData = chatEntry.data;
 				this.chatDataChatId = chatId;
 				hydrated = true;
@@ -299,7 +298,7 @@ const useChatStore = defineStore('chats_chat', {
 				return false;
 			}
 
-			if(this.chatData?.chat_info && this.chatDataChatId === this.chatId) {
+			if(hasConversationDetails(this.chatData, this.chatId) && this.chatDataChatId === this.chatId) {
 				writeMessengerCache(cacheScope, `${this.chatId}:data`, this.chatData);
 			}
 

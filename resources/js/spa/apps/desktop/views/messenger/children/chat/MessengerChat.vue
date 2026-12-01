@@ -104,6 +104,7 @@
     import ForwardMessageDialog from '@/kernel/vue/components/chat/ForwardMessageDialog.vue';
     import ChatDateSeparator from '@/kernel/vue/components/chat/ChatDateSeparator.vue';
     import { messageDateGroup } from '@/kernel/helpers/chat/message-presentation.js';
+    import { hasConversationDetails } from '@/kernel/helpers/chat/chat-data-readiness.js';
     import { canOpenStory } from '@/kernel/helpers/story/can-open-story.js';
 
     import BRD from '@/kernel/websockets/brd/index.js';
@@ -143,7 +144,7 @@
             });
 
             const hasChatData = computed(() => {
-                return Boolean(chatData.value?.chat_info);
+                return hasConversationDetails(chatData.value, route.params.chat_id);
             });
 
             const isGroup = computed(() => {
