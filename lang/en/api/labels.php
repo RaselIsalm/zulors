@@ -235,6 +235,7 @@ return [
 	'find_people' => 'Find people',
 	'more_suggestions' => 'See more suggestions',
 	'nav_menu' => [
+		'home_options' => 'Home options',
 		'switch_account' => [
 			'title' => 'Switch account',
 			'description' => 'Switch account to another account or link existing one.',
