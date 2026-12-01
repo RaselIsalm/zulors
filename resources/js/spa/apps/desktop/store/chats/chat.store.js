@@ -14,7 +14,7 @@ import {
 	createOptimisticOutgoingMessage,
 	createOptimisticMediaMessage,
 } from '@/kernel/helpers/chat/pending-outgoing-message.js';
-import { readMessengerCache, writeMessengerCache } from '@/kernel/services/cache/messenger-cache.js';
+import { readMessengerCache, removeMessengerCache, writeMessengerCache } from '@/kernel/services/cache/messenger-cache.js';
 import { createChatClientUid } from '@/kernel/helpers/chat/client-uid.js';
 import { findMatchingMessageIndex, inheritMessageOrder, isLocalMessage, mergeMessageLists, messageClientUid, movePendingMediaToEnd, revokeOptimisticMedia } from '@/kernel/helpers/chat/message-identity.js';
 
@@ -121,6 +121,19 @@ const useChatStore = defineStore('chats_chat', {
 			this.chatMessagesPagination = createMessagesPagination();
 			this.chatParticipants = [];
 			this.chatParticipantsChatId = null;
+		},
+		clearChatCache: function(chatId = this.chatId) {
+			const cacheScope = viewerChatCacheScope();
+
+			if(! chatId || !cacheScope) {
+				return false;
+			}
+
+			removeMessengerCache(cacheScope, `${chatId}:data`);
+			removeMessengerCache(cacheScope, `${chatId}:messages`);
+			removeMessengerCache(cacheScope, `${chatId}:participants`);
+
+			return true;
 		},
 		clearChatSlicesForTarget: function(chatId) {
 			if(this.chatDataChatId !== chatId) {

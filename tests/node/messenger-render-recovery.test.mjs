@@ -37,6 +37,14 @@ test('mobile and desktop Messenger layouts catch child render errors and show re
 	}
 });
 
+test('desktop Messenger retry clears the active conversation cache before remounting', () => {
+	const filename = 'resources/js/spa/apps/desktop/layouts/ApplicationMessengerLayout.vue';
+	const source = fs.readFileSync(filename, 'utf8');
+
+	assert.match(source, /chatStore\.clearChatCache\(route\.params\.chat_id\)/);
+	assert.match(source, /chatStore\.resetChatState\(route\.params\.chat_id\)/);
+});
+
 test('shared Messenger recovery view compiles with an alert and both actions', () => {
 	const { descriptor, template } = compileSfc('resources/js/spa/kernel/vue/components/chat/MessengerRenderError.vue');
 

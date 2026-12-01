@@ -26,6 +26,7 @@
 	import { useRoute, useRouter } from 'vue-router';
 	import { useAuthStore } from '@D/store/auth/auth.store.js';
 	import { useInboxStore } from '@D/store/chats/inbox.store.js';
+	import { useChatStore } from '@D/store/chats/chat.store.js';
 	import { useCallStore } from '@D/store/calls/call.store.js';
 	import useToastNotificationStore from '@D/store/toast/toast.store.js';
 	import { colibriSounds } from '@/kernel/services/sounds/index.js';
@@ -46,6 +47,7 @@
 		setup: function() {
 			const authStore = useAuthStore();
 			const inboxStore = useInboxStore();
+			const chatStore = useChatStore();
 			const callStore = useCallStore();
 			const toastStore = useToastNotificationStore();
 			const route = useRoute();
@@ -71,6 +73,11 @@
 			});
 
 			const retryMessengerView = () => {
+				if(route.name === 'messenger_chat' && route.params.chat_id) {
+					chatStore.clearChatCache(route.params.chat_id);
+					chatStore.resetChatState(route.params.chat_id);
+				}
+
 				renderGeneration.value++;
 				renderFailed.value = false;
 			};

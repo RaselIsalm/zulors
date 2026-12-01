@@ -165,12 +165,13 @@
 </template>
 
 <script>
-	import { defineComponent, ref, toRef, computed, reactive, defineAsyncComponent } from 'vue';
+	import { defineComponent, ref, computed, reactive, defineAsyncComponent } from 'vue';
     import { isPendingAudioMessage as isPendingAudioMessageHelper } from '@/kernel/helpers/chat/pending-audio-message.js';
 	import { useChatStore } from '@D/store/chats/chat.store.js';
 	import { useAuthStore } from '@D/store/auth/auth.store.js';
 	import { colibriTranslator } from '@/kernel/services/translator/index.js';
     import { isMediaOnlyMessage, isSharedMediaSnapshot } from '@/kernel/helpers/chat/message-presentation.js';
+    import { normalizeMessageForDisplay } from '@/kernel/helpers/chat/normalize-message-for-display.js';
 
 	import AvatarSmall from '@D/components/general/avatars/AvatarSmall.vue';
 	import PrimaryIconButton from '@D/components/inter-ui/buttons/PrimaryIconButton.vue';
@@ -212,7 +213,7 @@
 			const authStore = useAuthStore();
 			const chatStore = useChatStore();
 			const userData = ref(authStore.userData);
-			const messageData = toRef(props, 'messageData');
+			const messageData = computed(() => normalizeMessageForDisplay(props.messageData));
 
 			const openReactionsPicker = function() {
 				state.isDropdownOpen = false;
