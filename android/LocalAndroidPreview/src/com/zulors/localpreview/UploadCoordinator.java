@@ -88,6 +88,7 @@ final class UploadCoordinator {
     JSONObject capabilities() throws Exception {
         JSONObject caps = new UploadHttp().capabilities(null);
         caps.put("supported", true).put("protocol_version", 1).put("native_picker", true).put("upload_concurrency", 2);
+        caps.put("document_picker", true);
         return caps;
     }
 

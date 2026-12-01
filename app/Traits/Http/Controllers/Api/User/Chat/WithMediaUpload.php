@@ -289,8 +289,11 @@ trait WithMediaUpload
     {
         try {
             $imageStorageDisk = $this->roundRobinService->getNextDisk();
-            $imageData = $this->imageUploadService
-                ->load($mediaData->getRealPath())
+            $imageUpload = $this->imageUploadService->load($mediaData->getRealPath());
+            $dimensions = $imageUpload->dimensions();
+            $width = max(0, (int) ($dimensions['width'] ?? 0));
+            $height = max(0, (int) ($dimensions['height'] ?? 0));
+            $imageData = $imageUpload
                 ->setNamespace(Filesystem::mediaNamespace('chats/images'))
                 ->setStorageDisk($imageStorageDisk)
                 ->watermark()
@@ -306,7 +309,12 @@ trait WithMediaUpload
                 'mime' => $imageData['image_mime'] ?? 'image/webp',
                 'size' => $imageData['image_size'],
                 'lqip_base64' => null,
-                'metadata' => []
+                'metadata' => $width > 0 && $height > 0 ? [
+                    'dimensions' => ['width' => $width, 'height' => $height],
+                    'aspect_ratio' => round($width / $height, 6),
+                    'is_portrait' => $width < $height,
+                    'orientation' => $width === $height ? 'square' : ($width < $height ? 'portrait' : 'landscape'),
+                ] : []
             ]);
 
             $this->messageData->update([

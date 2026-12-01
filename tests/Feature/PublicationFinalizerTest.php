@@ -632,7 +632,7 @@ class PublicationFinalizerTest extends TestCase
         $published = $this->finalize($publication);
         $message = Message::with('media')->findOrFail($published->result['id']);
         $this->assertSame('message', $published->result['type']);
-        $this->assertSame('video_circle', $message->type->value);
+        $this->assertSame('video', $message->type->value);
         $this->assertSame($parent->id, $message->parent_id);
         $this->assertSame(MediaStatus::PROCESSED, $message->media->status);
         $this->assertSame($message->id, $chat->participants()->where('user_id', $actor->id)->value('last_read_message_id'));

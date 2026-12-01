@@ -36,8 +36,10 @@ final class ZulorsUploadBridge implements UploadCoordinator.Listener {
         final JavaScriptReplyProxy proxy;
         final int document;
         final int limit;
-        Pick(Object id, String account, JavaScriptReplyProxy proxy, int document, int limit) {
+        final List<String> allowedMimes;
+        Pick(Object id, String account, JavaScriptReplyProxy proxy, int document, int limit, List<String> allowedMimes) {
             this.id = id; this.account = account; this.proxy = proxy; this.document = document; this.limit = limit;
+            this.allowedMimes = allowedMimes;
         }
     }
 
@@ -110,17 +112,29 @@ final class ZulorsUploadBridge implements UploadCoordinator.Listener {
             if (types == null) types = payload.optJSONArray("kinds");
             if (types == null && payload.has("type") && !payload.optString("type").equals("media")) types = new JSONArray().put(payload.optString("type"));
             List<String> mimes = new ArrayList<>();
-            boolean image = types == null, video = types == null;
+            boolean image = types == null, video = types == null, documentType = false;
             if (types != null) for (int i = 0; i < types.length(); i++) {
-                image |= types.optString(i).equals("image"); video |= types.optString(i).equals("video");
+                image |= types.optString(i).equals("image");
+                video |= types.optString(i).equals("video");
+                documentType |= types.optString(i).equals("document");
             }
             if (image) { mimes.add("image/jpeg"); mimes.add("image/png"); mimes.add("image/webp"); }
             if (video) mimes.add("video/*");
+            if (documentType) {
+                mimes.add("application/pdf"); mimes.add("application/msword");
+                mimes.add("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+                mimes.add("application/vnd.ms-powerpoint");
+                mimes.add("application/vnd.openxmlformats-officedocument.presentationml.presentation");
+                mimes.add("application/vnd.ms-excel");
+                mimes.add("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+                mimes.add("text/plain"); mimes.add("application/zip"); mimes.add("application/vnd.rar");
+            }
             if (mimes.isEmpty()) throw new IllegalArgumentException("unsupported_media");
-            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            String pickerType = image && !video && !documentType ? "image/*" : video && !image && !documentType ? "video/*" : "*/*";
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(pickerType)
                 .putExtra(Intent.EXTRA_MIME_TYPES, mimes.toArray(new String[0])).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            pendingPick = new Pick(id, coordinator.account(), proxy, currentDocument, multiple ? 30 : 1);
+            pendingPick = new Pick(id, coordinator.account(), proxy, currentDocument, multiple ? 30 : 1, mimes);
             activity.startActivityForResult(intent, PICK_REQUEST);
         } catch (Exception error) { pendingPick = null; reply(proxy, id, null, error, currentDocument); }
     }
@@ -148,7 +162,7 @@ final class ZulorsUploadBridge implements UploadCoordinator.Listener {
                         // Some providers grant one-shot access only. importFile
                         // copies the bytes before this result is released.
                     }
-                    items.put(UploadFiles.importFile(activity.getApplicationContext(), coordinator.store, pick.account, uri));
+                    items.put(UploadFiles.importFile(activity.getApplicationContext(), coordinator.store, pick.account, uri, pick.allowedMimes));
                 }
                 if (!pick.account.equals(coordinator.account())) throw new IllegalArgumentException("account_changed");
                 reply(pick.proxy, pick.id, new JSONObject().put("items", items), null, pick.document);

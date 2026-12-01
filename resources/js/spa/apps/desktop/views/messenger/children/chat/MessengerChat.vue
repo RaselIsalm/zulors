@@ -579,12 +579,18 @@
                 whisperToChat(BRD.getEvent('CHAT_MESSAGE_TYPING'), payload);
             });
 
+            const scrollToViewerReply = (chatId) => {
+                if (String(chatId) === String(chatStore.chatId)) scrollHistoryDown('auto', true);
+            };
+
             onMounted(async function() {
+                colibriEventBus.on('messenger-message:scroll-to-reply', scrollToViewerReply);
                 window.addEventListener('colibri:ws-status', handleWSStatus);
                 await loadChat(route.params.chat_id);
             });
 
             onUnmounted(() => {
+                colibriEventBus.off('messenger-message:scroll-to-reply', scrollToViewerReply);
                 window.removeEventListener('colibri:ws-status', handleWSStatus);
                 outgoingTyping.stop(null, { silent: true });
                 remoteTyping.stop();

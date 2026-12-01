@@ -15,6 +15,8 @@
 
 		<LightboxPlayer></LightboxPlayer>
 
+		<ChatMediaViewer></ChatMediaViewer>
+
 		<CallOverlay v-bind:callStore="callStore"></CallOverlay>
 	</template>
 </template>
@@ -36,6 +38,7 @@
 	import ToastNotification from '@D/components/notifications/toast/ToastNotification.vue';
 	import AccountSwitcherModal from '@D/components/accounts/AccountSwitcherModal.vue';
     import LightboxPlayer from '@D/components/lightbox/LightboxPlayer.vue';
+    import ChatMediaViewer from '@/kernel/vue/components/chat/ChatMediaViewer.vue';
     import CallOverlay from '@/kernel/vue/components/calls/CallOverlay.vue';
 	import MessengerRenderError from '@/kernel/vue/components/chat/MessengerRenderError.vue';
 
@@ -234,6 +237,7 @@
 			ReportModal: ReportModal,
 			ToastNotification: ToastNotification,
             LightboxPlayer: LightboxPlayer,
+            ChatMediaViewer: ChatMediaViewer,
             CallOverlay: CallOverlay,
 			MessengerRenderError: MessengerRenderError,
 		}

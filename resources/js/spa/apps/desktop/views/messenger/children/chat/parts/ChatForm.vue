@@ -69,7 +69,7 @@
     </template>
 
     <div class="hidden">
-        <input v-on:change="sendImage" type="file" accept="image/jpeg, image/png, image/webp, image/gif, image/heic, image/heif, image/heif-sequence, image/heic-sequence" ref="messageImageFileInput">
+        <input v-on:change="sendImage" type="file" accept="image/jpeg,image/png,image/webp" ref="messageImageFileInput">
         <input v-on:change="sendVideoFile" type="file" accept="video/mp4, video/webm, video/quicktime" ref="messageVideoFileInput">
         <input v-on:change="sendDocument" type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.zip,.rar,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/plain,application/zip,application/x-zip-compressed,application/x-rar-compressed,application/vnd.rar" ref="messageDocumentFileInput">
     </div>
@@ -138,12 +138,41 @@
 				}
 			};
 
+			const handleQuickReplyEvent = async (event = {}) => {
+				const content = String(event.content || '').trim();
+				const parentMessage = event.messageData;
+
+				if(! content || !parentMessage?.id || String(event.chatId) !== String(chatStore.chatId)) return;
+
+				try {
+					const sending = chatStore.sendMessage({
+						content,
+						parent_id: parentMessage.id,
+						parent_message: parentMessage,
+						client_uid: event.clientUid || createChatClientUid(),
+					});
+					nextTick(() => colibriEventBus.emit('messenger-message:scroll-to-reply', event.chatId));
+					await sending;
+					colibriSounds.chatMessageSent();
+				}
+				catch(error) {
+					if(String(event.chatId) === String(chatStore.chatId) && !inputMessageText.value) {
+						inputMessageText.value = content;
+						repliedMessage.value = parentMessage;
+						state.retry = { content, parent_id: parentMessage.id, client_uid: event.clientUid };
+					}
+					alert(error?.message || error);
+				}
+			};
+
 			onMounted(() => {
 				colibriEventBus.on('messenger-message:reply', handleReplyEvent);
+				colibriEventBus.on('messenger-message:quick-reply', handleQuickReplyEvent);
 			});
 
 			onUnmounted(() => {
 				colibriEventBus.off('messenger-message:reply', handleReplyEvent);
+				colibriEventBus.off('messenger-message:quick-reply', handleQuickReplyEvent);
 			});
 
             const sendMessage = async function(payload = null) {
@@ -210,7 +239,7 @@
             const confirmCameraCapture = async file => {
                 closeCamera();
                 try {
-                    if (!await mediaPublication.select(file)) throw new Error('Camera photos are unavailable right now.');
+                    if (!await mediaPublication.select(file, { expectedType: 'image', source: 'camera' })) throw new Error('Camera photos are unavailable right now.');
                     await mediaPublication.submit();
                 } catch (error) { alert(error.message); }
             };
@@ -260,7 +289,7 @@
             const sendVideo = async (videoData) => {
                 state.videoRecorder.open = false;
                 try {
-                    if (await mediaPublication.select(videoData.blob)) {
+                    if (await mediaPublication.select(videoData.blob, { expectedType: 'video', source: 'video-recorder' })) {
                         await mediaPublication.submit();
                         return;
                     }
@@ -274,7 +303,7 @@
                 const mime = audioData.mimeType || audioData.blob.type || `audio/${extension}`;
                 const file = new File([audioData.blob], `voice-note-${Date.now()}.${extension}`, { type: mime === 'video/webm' ? 'audio/webm' : mime });
                 file.duration_seconds = audioData.duration;
-                if (!await mediaPublication.select(file)) { alert('Direct R2 audio uploads are unavailable. The recording was not sent to the application server.'); return; }
+                if (!await mediaPublication.select(file, { expectedType: 'audio', source: 'recorder' })) { alert('Direct R2 audio uploads are unavailable. The recording was not sent to the application server.'); return; }
                 await mediaPublication.submit();
                 clearReplyAfterSend();
                 colibriSounds.chatMessageSent();
@@ -318,8 +347,10 @@
 
             const sendImage = async (event) => {
                 const file = event.target.files[0];
+                resetFileInput(event);
+                if (!file) return;
                 try {
-                    if (await mediaPublication.select(file)) { resetFileInput(event); return; }
+                    if (await mediaPublication.select(file, { expectedType: 'image', source: 'gallery' })) { resetFileInput(event); return; }
                 } catch (error) { alert(error.message); return; }
 
                 if(file) alert('Direct R2 photo uploads are unavailable. The file was not sent to the application server.');
@@ -329,7 +360,7 @@
             const sendVideoFile = async (event) => {
                 const file = event.target.files[0];
                 try {
-                    if (await mediaPublication.select(file)) { resetFileInput(event); return; }
+                    if (await mediaPublication.select(file, { expectedType: 'video', source: 'video-picker' })) { resetFileInput(event); return; }
                     throw new Error('Resumable R2 uploads are unavailable. The video was not sent to the application server.');
                 } catch (error) { if (file) alert(error.message); }
                 resetFileInput(event);
@@ -339,7 +370,7 @@
                 const file = event.target.files[0];
                 if(!file) return;
                 try {
-                    if (!await mediaPublication.select(file)) throw new Error('Direct R2 document uploads are unavailable. The file was not sent to the application server.');
+                    if (!await mediaPublication.select(file, { expectedType: 'document', source: 'document-picker' })) throw new Error('Direct R2 document uploads are unavailable. The file was not sent to the application server.');
                     await mediaPublication.submit();
                     clearReplyAfterSend();
                 } catch(error) { alert(error.message); }
@@ -352,8 +383,11 @@
 
             const triggerFileInput = (fileInput) => {
                 closeAttachments();
-                if (fileInput === messageImageFileInput.value || fileInput === messageVideoFileInput.value) {
-                    mediaPublication.pick(fileInput === messageImageFileInput.value ? 'image' : 'video', fileInput).catch(error => alert(error.message));
+                if (fileInput === messageImageFileInput.value || fileInput === messageVideoFileInput.value || fileInput === messageDocumentFileInput.value) {
+                    const type = fileInput === messageImageFileInput.value
+                        ? 'image'
+                        : (fileInput === messageVideoFileInput.value ? 'video' : 'document');
+                    mediaPublication.pick(type, fileInput).catch(error => alert(error.message));
                     return;
                 }
 

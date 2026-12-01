@@ -202,6 +202,7 @@ class PublicationService
         return Cache::lock('media-publications:admission', 15)->block(5, function () use ($publication) {
             return $this->locked($publication->id, function ($publication) {
                 abort_if($publication->terminal(), 409, 'This publication cannot be retried.');
+                abort_if($publication->error === InvalidChatAttachment::MESSAGE, 422, 'Select a new attachment in the correct format.');
                 $this->assertMayPublish($publication->user, $publication->payload);
                 if($publication->status === 'failed' || $publication->expires_at->isPast()) {
                     $this->assertCapacity($publication->user, $publication->has_video, $publication->id);

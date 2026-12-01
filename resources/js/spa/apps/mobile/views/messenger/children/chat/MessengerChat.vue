@@ -650,7 +650,12 @@
 				}
 			}
 
+			const scrollToViewerReply = (chatId) => {
+			    if (String(chatId) === String(chatStore.chatId)) scrollHistoryDownSettled(true);
+			};
+
 			onMounted(async function() {
+			    colibriEventBus.on('messenger-message:scroll-to-reply', scrollToViewerReply);
 				window.addEventListener('colibri:ws-status', handleWSStatus);
 				document.addEventListener('visibilitychange', handleVisibilityRefresh);
 				window.addEventListener('focus', refreshActiveChat);
@@ -658,6 +663,7 @@
 			});
 
 			onUnmounted(() => {
+			    colibriEventBus.off('messenger-message:scroll-to-reply', scrollToViewerReply);
 				window.removeEventListener('colibri:ws-status', handleWSStatus);
 				document.removeEventListener('visibilitychange', handleVisibilityRefresh);
 				window.removeEventListener('focus', refreshActiveChat);

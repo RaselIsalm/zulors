@@ -497,7 +497,7 @@ class PublicationFinalizer
             'content' => $content,
             'text_language' => $content === '' ? '' : detect_text_language($content),
             'type' => match ($publication->items->first()->type) {
-                'video' => 'video_circle',
+                'video' => 'video',
                 'audio' => 'audio',
                 'document' => 'document',
                 default => 'image',
