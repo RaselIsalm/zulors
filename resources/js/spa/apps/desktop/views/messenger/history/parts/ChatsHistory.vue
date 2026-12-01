@@ -101,6 +101,7 @@
 
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
     import { useInboxStore } from '@D/store/chats/inbox.store.js';
+	import { useChatStore } from '@D/store/chats/chat.store.js';
 	import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
 
     import ChatItemSkeleton from '@D/views/messenger/history/parts/ChatItemSkeleton.vue';
@@ -135,6 +136,7 @@
 			let searchDebounceTimer = null;
             const chatsSearchQuery = ref('');
             const inboxStore = useInboxStore();
+			const chatStore = useChatStore();
 			const route = useRoute();
 			const router = useRouter();
 			const quickSearch = ref(null);
@@ -374,21 +376,29 @@
 					try {
 						inboxStore.storeSearchRecent(userData.id).catch(() => {});
 
-						await colibriAPI().messenger().with({
+						const response = await colibriAPI().messenger().with({
 							user_id: userData.id
-						}).sendTo('chats/create').then(async (response) => {
-							router.push({
-								name: 'messenger_chat',
-								params: {
-									chat_id: response.data.data.chat_id
-								}
-							});
+						}).sendTo('chats/create');
+						const chatData = response.data?.data;
+						const chatId = chatData?.chat_id;
 
-							inboxStore.fetchChatsHistory({ force: true, preferCache: false });
+						if(! chatId) {
+							throw new Error('The conversation could not be opened. Please try again.');
+						}
+
+						if(chatData.chat) {
+							chatStore.primeChatDataFromInbox(chatData.chat);
+						}
+
+						await router.push({
+							name: 'messenger_chat',
+							params: { chat_id: chatId }
 						});
+
+						inboxStore.fetchChatsHistory({ force: true, preferCache: false }).catch(() => {});
 					}
 					catch(error) {
-						toastError(error.response?.data?.message || __t('chat.blocked_user_message'));
+						toastError(error.response?.data?.message || error.message || __t('chat.blocked_user_message'));
 					}
 					finally {
 						state.openingUserId = null;

@@ -136,6 +136,7 @@
 	import ChatDateSeparator from '@/kernel/vue/components/chat/ChatDateSeparator.vue';
     import { messageDateGroup } from '@/kernel/helpers/chat/message-presentation.js';
     import { canOpenStory } from '@/kernel/helpers/story/can-open-story.js';
+	import { hasConversationDetails } from '@/kernel/helpers/chat/chat-data-readiness.js';
 
 	export default defineComponent({
 		setup: function() {
@@ -197,7 +198,7 @@
 			initializeRouteChat();
 
 			const hasChatData = computed(() => {
-				return Boolean(chatData.value?.chat_info);
+				return hasConversationDetails(chatData.value, route.params.chat_id);
 			});
 
 			const isEditorBlocked = computed(() => {

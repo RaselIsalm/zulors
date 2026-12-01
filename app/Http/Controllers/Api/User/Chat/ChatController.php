@@ -2211,7 +2211,15 @@ class ChatController extends Controller
 
         $chatData = $chatData->first();
 
-        if(empty($chatData)) {
+        if($chatData) {
+            // Starting a chat with someone whose conversation was hidden
+            // should reopen that same conversation. Otherwise the create
+            // endpoint returns an ID that getChatData rejects as hidden.
+            HiddenChat::where('chat_id', $chatData->id)
+                ->where('user_id', me()->id)
+                ->delete();
+        }
+        else {
             $chatData = Chat::create([
                 'chat_id' => Str::uuid(),
                 'type' => ChatType::DIRECT,

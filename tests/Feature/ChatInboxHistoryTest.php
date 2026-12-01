@@ -6,6 +6,7 @@ use App\Enums\User\UserRole;
 use App\Enums\User\UserStatus;
 use App\Enums\User\UserType;
 use App\Models\Chat;
+use App\Models\HiddenChat;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -35,6 +36,38 @@ class ChatInboxHistoryTest extends TestCase
             ->assertJsonPath('data.0.chat_id', $chatId)
             ->assertJsonPath('data.0.last_message', null)
             ->assertJsonPath('meta.pagination.has_more', false);
+    }
+
+    public function test_starting_a_hidden_direct_conversation_reopens_it(): void
+    {
+        $sender = $this->createUser('hidden-chat-sender');
+        $recipient = $this->createUser('hidden-chat-recipient');
+        $recipient->permitSettings()->create([]);
+        Sanctum::actingAs($sender);
+
+        $chatId = $this->postJson('/api/messenger/chats/create', ['user_id' => $recipient->id])
+            ->assertOk()
+            ->json('data.chat_id');
+        $chat = Chat::where('chat_id', $chatId)->firstOrFail();
+
+        $this->deleteJson('/api/messenger/chat/' . $chatId . '/delete')->assertOk();
+        $this->assertDatabaseHas((new HiddenChat())->getTable(), [
+            'chat_id' => $chat->id,
+            'user_id' => $sender->id,
+        ]);
+
+        $reopenedChatId = $this->postJson('/api/messenger/chats/create', ['user_id' => $recipient->id])
+            ->assertOk()
+            ->json('data.chat_id');
+
+        $this->assertSame($chatId, $reopenedChatId);
+        $this->assertDatabaseMissing((new HiddenChat())->getTable(), [
+            'chat_id' => $chat->id,
+            'user_id' => $sender->id,
+        ]);
+        $this->getJson('/api/messenger/chat/' . $chatId)
+            ->assertOk()
+            ->assertJsonPath('data.chat_id', $chatId);
     }
 
     public function test_chat_messages_can_be_loaded_around_a_notification_target(): void

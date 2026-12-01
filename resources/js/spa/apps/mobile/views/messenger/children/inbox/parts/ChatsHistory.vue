@@ -393,30 +393,29 @@
 					try {
 						inboxStore.storeSearchRecent(userData.id).catch(() => {});
 
-						await colibriAPI().messenger().with({
+						const response = await colibriAPI().messenger().with({
 							user_id: userData.id
-						}).sendTo('chats/create').then(async (response) => {
-							let chatData = response.data.data;
+						}).sendTo('chats/create');
+						const chatData = response.data?.data;
+						const chatId = chatData?.chat_id;
 
-							if(chatData.chat) {
-								chatStore.primeChatDataFromInbox(chatData.chat);
-							}
+						if(! chatId) {
+							throw new Error('The conversation could not be opened. Please try again.');
+						}
 
-							inboxStore.fetchChatsHistory({
-								force: true,
-								preferCache: false
-							});
+						if(chatData.chat) {
+							chatStore.primeChatDataFromInbox(chatData.chat);
+						}
 
-							router.push({
-								name: 'messenger_chat',
-								params: {
-									chat_id: chatData.chat_id
-								}
-							});
+						await router.push({
+							name: 'messenger_chat',
+							params: { chat_id: chatId }
 						});
+
+						inboxStore.fetchChatsHistory({ force: true, preferCache: false }).catch(() => {});
 					}
 					catch(error) {
-						toastError(error.response?.data?.message || __t('chat.blocked_user_message'));
+						toastError(error.response?.data?.message || error.message || __t('chat.blocked_user_message'));
 					}
 					finally {
 						state.openingUserId = null;
