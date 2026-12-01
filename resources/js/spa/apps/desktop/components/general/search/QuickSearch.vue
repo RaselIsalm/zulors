@@ -5,7 +5,7 @@
 				<SvgIcon name="search-lg"></SvgIcon>
 			</span>
 		</div>
-		<input v-on:input="updateModelValue"
+		<input ref="searchInput" v-on:input="updateModelValue"
 			v-bind:value="modelValue"
 			class="block w-full bg-transparent placeholder-shown:text-center outline-hidden text-par-m text-lab-pr px-10 h-10"
 		v-bind:placeholder="placeholder" type="text">
@@ -19,7 +19,7 @@
 </template>
 
 <script>
-	import { defineComponent, computed } from 'vue';
+	import { defineComponent, computed, ref } from 'vue';
 
 	export default defineComponent({
 		props: {
@@ -34,7 +34,11 @@
 		},
 		emits: ['cancel', 'update:modelValue'],
 		setup(props, context) {
+			const searchInput = ref(null);
+			context.expose({ focus: () => searchInput.value?.focus() });
+
 			return {
+				searchInput: searchInput,
 				modelValue: computed(() => {
                     return props.modelValue;
                 }),

@@ -6,6 +6,7 @@
 			</span>
 		</div>
 		<input
+			ref="searchInput"
 			v-on:input="updateModelValue"
 			v-on:focus="focusSearch"
 			v-bind:value="modelValue"
@@ -20,7 +21,7 @@
 </template>
 
 <script>
-	import { defineComponent, computed } from 'vue';
+	import { defineComponent, computed, ref } from 'vue';
 
 	import ClearButton from '@M/components/inter-ui/buttons/ClearButton.vue';
 
@@ -37,7 +38,11 @@
 		},
 		emits: ['cancel', 'focus', 'update:modelValue'],
 		setup(props, context) {
+		const searchInput = ref(null);
+		context.expose({ focus: () => searchInput.value?.focus() });
+
 			return {
+				searchInput: searchInput,
 				modelValue: computed(() => {
                     return props.modelValue;
                 }),

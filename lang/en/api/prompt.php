@@ -54,4 +54,9 @@ return [
         'description' => 'This user will now be able to see your posts, follow and message you. They won’t be notified you unblocked them.',
         'confirm' => 'Unblock user',
     ],
+	'block_user' => [
+		'title' => 'Block this user?',
+		'description' => 'They will not be able to message you or interact with your account.',
+		'confirm' => 'Block user',
+	],
 ];

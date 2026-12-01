@@ -11,11 +11,13 @@ import {
 import { useInboxStore } from '@D/store/chats/inbox.store.js';
 import { useAuthStore } from '@D/store/auth/auth.store.js';
 import {
+	buildReplySnapshot,
 	createOptimisticOutgoingMessage,
 	createOptimisticMediaMessage,
 } from '@/kernel/helpers/chat/pending-outgoing-message.js';
 import { readMessengerCache, removeMessengerCache, writeMessengerCache } from '@/kernel/services/cache/messenger-cache.js';
 import { createChatClientUid } from '@/kernel/helpers/chat/client-uid.js';
+import { pendingTextMessagesForChat, queuePendingTextMessage, removePendingTextMessage } from '@/kernel/services/chat/text-outbox.js';
 import { hasConversationDetails } from '@/kernel/helpers/chat/chat-data-readiness.js';
 import { findMatchingMessageIndex, inheritMessageOrder, isLocalMessage, mergeMessageLists, messageClientUid, movePendingMediaToEnd, revokeOptimisticMedia } from '@/kernel/helpers/chat/message-identity.js';
 
@@ -27,6 +29,11 @@ function viewerChatCacheScope() {
 	const viewerId = useAuthStore().userData?.id;
 
 	return viewerId ? `viewer-${viewerId}:chat` : null;
+}
+
+function isTemporaryMessageSendError(error) {
+	const status = Number(error?.response?.status || 0);
+	return !status || status === 408 || status === 429 || status >= 500;
 }
 
 function createMessagesPagination() {
@@ -187,8 +194,58 @@ const useChatStore = defineStore('chats_chat', {
 			if(primeChatData?.chat_id === chatId && ! this.chatData?.chat_info) {
 				this.primeChatDataFromInbox(primeChatData);
 			}
+			this.restorePendingTextMessages(chatId);
 
 			return hasCachedChat || Boolean(primeChatData?.chat_id === chatId);
+		},
+		restorePendingTextMessages: function(chatId = this.chatId) {
+			const viewerId = useAuthStore().userData?.id;
+			if(!viewerId || !chatId || this.chatId !== chatId) return 0;
+
+			let restored = 0;
+			pendingTextMessagesForChat(viewerId, chatId).forEach((pendingMessage) => {
+				const alreadyPresent = this.chatMessages.some((message) => messageClientUid(message) === pendingMessage.client_uid);
+				if(alreadyPresent) return;
+
+				const optimisticMessage = createOptimisticOutgoingMessage({
+					chatId,
+					userData: useAuthStore().userData || {},
+					content: pendingMessage.content,
+					parentMessage: pendingMessage.parent_message || null,
+					parentId: pendingMessage.parent_id || null,
+					clientUid: pendingMessage.client_uid,
+				});
+				optimisticMessage.meta.local_outgoing.stage = 'queued';
+				optimisticMessage.meta.local_outgoing.retryable = true;
+				this.appendMessage(optimisticMessage);
+				restored++;
+			});
+
+			return restored;
+		},
+		flushPendingTextMessages: async function(chatId = this.chatId) {
+			const viewerId = useAuthStore().userData?.id;
+			if(!viewerId || !chatId || this.chatId !== chatId || (typeof navigator !== 'undefined' && navigator.onLine === false)) return 0;
+
+			let sentCount = 0;
+			for(const pendingMessage of pendingTextMessagesForChat(viewerId, chatId)) {
+				try {
+					await this.sendMessage({
+						chat_id: chatId,
+						content: pendingMessage.content,
+						parent_id: pendingMessage.parent_id || null,
+						...(pendingMessage.message_type ? { message_type: pendingMessage.message_type } : {}),
+						client_uid: pendingMessage.client_uid,
+						...(pendingMessage.parent_message ? { parent_message: pendingMessage.parent_message } : {}),
+					});
+					sentCount++;
+				}
+				catch(error) {
+					if(isTemporaryMessageSendError(error)) break;
+				}
+			}
+
+			return sentCount;
 		},
 		prefetchChatForRoute: function(chatId) {
 			this.ensureViewerScope();
@@ -382,15 +439,49 @@ const useChatStore = defineStore('chats_chat', {
 				alert(error.response.data.message);
 			});
 		},
+		muteConversation: async function(durationMinutes) {
+			const targetChatId = this.chatId;
+			if(!targetChatId) return false;
+
+			const response = await colibriAPI().messenger().with({ duration_minutes: Number(durationMinutes) }).sendTo(`chat/${targetChatId}/mute`);
+			const mutedUntil = response.data.data?.muted_until || null;
+			this.chatData.meta = { ...(this.chatData.meta || {}), is_muted: Boolean(mutedUntil), notifications_muted_until: mutedUntil };
+			this.persistChatCache();
+			return mutedUntil;
+		},
+		unmuteConversation: async function() {
+			const targetChatId = this.chatId;
+			if(!targetChatId) return false;
+
+			await colibriAPI().messenger().delete(`chat/${targetChatId}/mute`);
+			this.chatData.meta = { ...(this.chatData.meta || {}), is_muted: false, notifications_muted_until: null };
+			this.persistChatCache();
+			return true;
+		},
+		blockChatParticipant: async function() {
+			const userId = this.chatData.chat_info?.id;
+			if(!userId) return false;
+
+			const response = await colibriAPI().relations().with({ blocked_id: userId }).sendTo('block/user');
+			const relationship = response.data.data?.relationship || {};
+			const chatInfo = this.chatData.chat_info;
+			chatInfo.meta = { ...(chatInfo.meta || {}), relationship: { ...(chatInfo.meta?.relationship || {}), ...relationship } };
+			chatInfo.meta.relationship.block = { ...(chatInfo.meta.relationship.block || {}), is_blocked_by_viewer: Boolean(relationship.block?.blocking) };
+			await this.fetchChatData(this.chatId, { preferCache: false });
+			this.persistChatCache();
+			return Boolean(relationship.block?.blocking);
+		},
 		fetchChatMessages: async function(options = {}) {
 			const {
 				preferCache = true,
 				force = false,
 				beforeId = null,
+				aroundMessageId = null,
 				limit = MESSAGE_PAGE_SIZE
 			} = options;
 			const targetChatId = this.chatId;
 			const isLoadingOlder = Boolean(beforeId);
+			const isTargetJump = Boolean(aroundMessageId);
 			let hasCache = false;
 
 			if(! targetChatId) {
@@ -410,7 +501,8 @@ const useChatStore = defineStore('chats_chat', {
 
 			await colibriAPI().messenger().params({
 				limit: limit,
-				...(beforeId ? { before_id: beforeId } : {})
+				...(beforeId ? { before_id: beforeId } : {}),
+				...(isTargetJump ? { around_message_id: aroundMessageId } : {})
 			}).getFrom(`chat/${targetChatId}/messages`).then((response) => {
 				if(requestToken !== (isLoadingOlder ? this.chatOlderMessagesRequestToken : this.chatMessagesRequestToken) || this.chatId !== targetChatId) {
 					return;
@@ -420,7 +512,7 @@ const useChatStore = defineStore('chats_chat', {
 				const responsePagination = response.data.meta?.pagination || {};
 				const updatePagination = isLoadingOlder || (!this.chatMessagesPagination.isLoadingOlder && this.chatMessagesPagination.nextBeforeId === cursorAtStart);
 
-				this.chatMessages = mergeMessageLists(isLoadingOlder ? responseMessages : this.chatMessages, isLoadingOlder ? this.chatMessages : responseMessages);
+				this.chatMessages = mergeMessageLists((isLoadingOlder || isTargetJump) ? responseMessages : this.chatMessages, (isLoadingOlder || isTargetJump) ? this.chatMessages : responseMessages);
 				this.chatMessagesChatId = targetChatId;
 				this.chatMessagesLoaded = true;
 				this.chatMessagesFetchedAt = Date.now();
@@ -428,7 +520,9 @@ const useChatStore = defineStore('chats_chat', {
 					...this.chatMessagesPagination,
 					hasMore: updatePagination ? Boolean(responsePagination.has_more) : this.chatMessagesPagination.hasMore,
 					nextBeforeId: updatePagination ? (responsePagination.next_before_id || this.chatMessages.find(message => !isLocalMessage(message))?.id || null) : this.chatMessagesPagination.nextBeforeId,
-					isLoadingOlder: !isLoadingOlder && this.chatMessagesPagination.isLoadingOlder
+					isLoadingOlder: !isLoadingOlder && this.chatMessagesPagination.isLoadingOlder,
+					hasMoreNewer: isTargetJump ? Boolean(responsePagination.has_more_newer) : this.chatMessagesPagination.hasMoreNewer,
+					targetMessageId: isTargetJump ? (responsePagination.target_message_id || Number(aroundMessageId)) : this.chatMessagesPagination.targetMessageId
 				};
 				this.persistChatCache();
 			}).catch((error) => {
@@ -461,9 +555,21 @@ const useChatStore = defineStore('chats_chat', {
 		sendMessage: async function(messageData = {}) {
 			const targetChatId = this.chatId;
 			const clientUid = messageData.client_uid || createChatClientUid();
-			const optimisticMessage = createOptimisticOutgoingMessage({
+			const authUser = useAuthStore().userData || {};
+			const queuedPayload = {
+				chat_id: targetChatId,
+				content: String(messageData.content || ''),
+				parent_id: messageData.parent_id || null,
+				client_uid: clientUid,
+				...(messageData.message_type ? { message_type: messageData.message_type } : {}),
+				...(messageData.parent_message ? { parent_message: buildReplySnapshot(messageData.parent_message) } : {}),
+			};
+			const isQueueableText = (messageData.message_type || messageData.type || 'text') === 'text' && !messageData.media;
+			const outboxSaved = isQueueableText && queuePendingTextMessage(authUser.id, queuedPayload);
+			const existingOptimisticMessage = this.chatMessages.find((message) => isLocalMessage(message) && messageClientUid(message) === clientUid);
+			const optimisticMessage = existingOptimisticMessage || createOptimisticOutgoingMessage({
 				chatId: targetChatId,
-				userData: useAuthStore().userData || {},
+				userData: authUser,
 				content: messageData.content || '',
 				messageType: messageData.message_type || messageData.type || 'text',
 				parentMessage: messageData.parent_message || null,
@@ -471,7 +577,7 @@ const useChatStore = defineStore('chats_chat', {
 				clientUid: clientUid,
 			});
 
-			this.appendMessage(optimisticMessage);
+			if(!existingOptimisticMessage) this.appendMessage(optimisticMessage);
 
 			try {
 				const response = await colibriAPI().messenger().with({
@@ -481,6 +587,7 @@ const useChatStore = defineStore('chats_chat', {
 				}).sendTo('send');
 
 				if(response.data.data) {
+					if(isQueueableText) removePendingTextMessage(authUser.id, clientUid);
 					if(this.chatId === targetChatId) {
 						this.upsertMessage(response.data.data);
 					}
@@ -490,7 +597,14 @@ const useChatStore = defineStore('chats_chat', {
 				}
 			}
 			catch(error) {
-				if(this.chatId === targetChatId) {
+				const canQueueForRetry = isQueueableText && outboxSaved && isTemporaryMessageSendError(error);
+				if(isQueueableText && !canQueueForRetry) removePendingTextMessage(authUser.id, clientUid);
+
+				if(canQueueForRetry) {
+					optimisticMessage.meta.local_outgoing.stage = 'queued';
+					optimisticMessage.meta.local_outgoing.retryable = true;
+				}
+				else if(this.chatId === targetChatId) {
 					this.removeMessage(optimisticMessage.id);
 				}
 
@@ -883,6 +997,14 @@ const useChatStore = defineStore('chats_chat', {
 
 			if(participantData) {
 				participantData.last_read_message_id = data.last_read_message_id;
+				participantData.last_delivered_message_id = Math.max(Number(participantData.last_delivered_message_id || 0), Number(data.last_read_message_id || 0));
+			}
+		},
+		updateLastDeliveredMessageForParticipant: function(data) {
+			const participantData = this.chatData.relations?.participants?.find((participant) => Number(participant.user_id) === Number(data.user_id));
+
+			if(participantData) {
+				participantData.last_delivered_message_id = Math.max(Number(participantData.last_delivered_message_id || 0), Number(data.last_delivered_message_id || 0));
 			}
 		},
 		syncMessageReactions: function(messageId, reactions = [], actorUserId = null) {

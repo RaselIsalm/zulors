@@ -111,10 +111,13 @@
 				</div>
 
 				<div v-if="isSender" class="flex items-center gap-1 mt-0.5 px-1 justify-end">
-					<span v-if="isSender && isPendingOutgoingMessage" class="size-icon-x-small text-lab-sc">
-						<SvgIcon type="line" name="message-check"></SvgIcon>
+					<span v-if="isSender && isPendingOutgoingMessage" class="size-icon-x-small text-lab-sc" v-bind:aria-label="isQueuedOutgoingMessage ? $t('chat.queued_for_send') : $t('chat.sending_message')">
+						<SvgIcon type="line" v-bind:name="isQueuedOutgoingMessage ? 'clock' : 'message-check'"></SvgIcon>
 					</span>
 					<span v-else-if="isSender && isMessageSeen" class="size-icon-x-small text-brand-900">
+						<SvgIcon type="line" name="message-double-check"></SvgIcon>
+					</span>
+					<span v-else-if="isSender && isMessageDelivered" class="size-icon-x-small text-lab-sc">
 						<SvgIcon type="line" name="message-double-check"></SvgIcon>
 					</span>
 								<span v-else-if="isSender" class="size-icon-x-small text-lab-sc">
@@ -348,6 +351,15 @@
 						return p.last_read_message_id >= messageData.value.id;
 					});
 				}),
+				isMessageDelivered: computed(() => {
+					if(! isSender.value || ! chatStore.otherParticipants?.length) {
+						return false;
+					}
+
+					const allDelivered = chatStore.otherParticipants.every((participant) => Number(participant.last_delivered_message_id || 0) >= Number(messageData.value.id));
+					return allDelivered;
+				}),
+				isQueuedOutgoingMessage: computed(() => messageData.value.meta?.local_outgoing?.stage === 'queued'),
 				translate: async () => {
                     if (state.isTranslating || state.isTranslated) {
                         return false;

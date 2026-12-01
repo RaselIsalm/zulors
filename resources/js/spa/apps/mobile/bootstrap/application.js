@@ -123,6 +123,15 @@ window.__zulorsNavigateToNotificationTarget = (rawUrl) => {
 	}
 };
 
+if('serviceWorker' in navigator) {
+	navigator.serviceWorker.addEventListener('message', (event) => {
+		if(event.data?.type !== 'zulors:navigate-notification-target') return;
+
+		const handled = Boolean(window.__zulorsNavigateToNotificationTarget?.(event.data.url));
+		event.ports?.[0]?.postMessage({ handled });
+	});
+}
+
 Application.component('Border', defineAsyncComponent(() => {
     return import("@/kernel/vue/components/general/Border.vue");
 }));

@@ -11,6 +11,9 @@
 				<ActionBarButton v-on:click.stop="state.mainMenu.open" v-bind:hasBg="state.mainMenu.status" iconName="plus" iconType="solid"></ActionBarButton>
 				<div class="absolute w-96 top-10 left-10 z-50">
 					<RichMenu v-outside-click="state.mainMenu.close" v-on:click="state.mainMenu.close" v-if="state.mainMenu.status">
+						<RouterLink v-bind:to="{ name: 'messenger_inbox', query: { new_chat: '1' } }">
+						<RichMenuItem iconName="message-chat-circle" v-bind:title="$t('chat.new_chat')" v-bind:description="$t('chat.start_chat')"></RichMenuItem>
+						</RouterLink>
 						<RouterLink v-bind:to="{ name: 'messenger_group_create' }">
 							<RichMenuItem
 								iconName="users-01"

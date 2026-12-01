@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\User\UserRole;
 use App\Enums\User\UserStatus;
 use App\Enums\User\UserType;
+use App\Models\Chat;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -34,6 +35,71 @@ class ChatInboxHistoryTest extends TestCase
             ->assertJsonPath('data.0.chat_id', $chatId)
             ->assertJsonPath('data.0.last_message', null)
             ->assertJsonPath('meta.pagination.has_more', false);
+    }
+
+    public function test_chat_messages_can_be_loaded_around_a_notification_target(): void
+    {
+        [$sender, $recipient, $chatId] = $this->createDirectConversation('around-message');
+        $messageIds = [];
+
+        for($index = 1; $index <= 5; $index++) {
+            $this->postJson('/api/messenger/send', [
+                'chat_id' => $chatId,
+                'content' => 'Test message ' . $index,
+                'client_uid' => (string) Str::uuid(),
+            ])->assertOk();
+
+            $messageIds[] = Chat::where('chat_id', $chatId)->firstOrFail()->messages()->latest('id')->value('id');
+        }
+
+        $targetMessageId = $messageIds[2];
+
+        $this->getJson('/api/messenger/chat/' . $chatId . '/messages?around_message_id=' . $targetMessageId)
+            ->assertOk()
+            ->assertJsonPath('meta.pagination.target_message_id', $targetMessageId)
+            ->assertJsonPath('data.2.id', $targetMessageId);
+    }
+
+    public function test_direct_chat_supports_mute_and_delivery_receipts(): void
+    {
+        [$sender, $recipient, $chatId] = $this->createDirectConversation('chat-controls');
+        $this->postJson('/api/messenger/send', [
+            'chat_id' => $chatId,
+            'content' => 'Delivered message',
+            'client_uid' => (string) Str::uuid(),
+        ])->assertOk();
+
+        $chat = Chat::where('chat_id', $chatId)->firstOrFail();
+        $messageId = $chat->messages()->latest('id')->value('id');
+
+        $this->postJson('/api/messenger/chat/' . $chatId . '/mute', ['duration_minutes' => 60])
+            ->assertOk()
+            ->assertJsonPath('data.chat_id', $chatId);
+
+        $this->assertTrue($chat->participants()->where('user_id', $sender->id)->firstOrFail()->notifications_muted_until->isFuture());
+
+        $this->deleteJson('/api/messenger/chat/' . $chatId . '/mute')->assertOk();
+        $this->assertNull($chat->participants()->where('user_id', $sender->id)->firstOrFail()->fresh()->notifications_muted_until);
+
+        Sanctum::actingAs($recipient);
+        $this->postJson('/api/messenger/chat/' . $chatId . '/delivered', ['message_id' => $messageId])
+            ->assertOk()
+            ->assertJsonPath('data.last_delivered_message_id', $messageId);
+
+        $this->assertSame((int) $messageId, (int) $chat->participants()->where('user_id', $recipient->id)->firstOrFail()->fresh()->last_delivered_message_id);
+    }
+
+    private function createDirectConversation(string $prefix): array
+    {
+        $sender = $this->createUser($prefix . '-sender');
+        $recipient = $this->createUser($prefix . '-recipient');
+        $recipient->permitSettings()->create([]);
+        Sanctum::actingAs($sender);
+
+        $response = $this->postJson('/api/messenger/chats/create', ['user_id' => $recipient->id])
+            ->assertOk();
+
+        return [$sender, $recipient, $response->json('data.chat_id')];
     }
 
     private function createUser(string $prefix): User

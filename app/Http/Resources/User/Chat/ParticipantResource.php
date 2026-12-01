@@ -25,6 +25,8 @@ class ParticipantResource extends JsonResource
     {
         $apiData = [
             'participant_id' => $this->id,
+            'last_read_message_id' => (int) ($this->last_read_message_id ?? 0),
+            'last_delivered_message_id' => (int) ($this->last_delivered_message_id ?? 0),
             'joined_at' => [
                 'time_ago' => $this->joined_at->getTimeAgo(),
                 'raw' => $this->joined_at->getTimestamp(),

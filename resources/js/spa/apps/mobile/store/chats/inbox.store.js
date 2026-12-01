@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import { useAuthStore } from '@M/store/auth/auth.store.js';
+import { acknowledgeIncomingChatMessage } from '@/kernel/services/chat/message-delivery.js';
 
 const CACHE_TTL = 1000 * 60 * 5;
 const MESSENGER_PAGE_SIZE = 40;
@@ -539,6 +540,8 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
             if(senderId == currentUserId) {
                 return false;
             }
+
+            acknowledgeIncomingChatMessage(messageData, currentUserId);
 
             let isActiveChat = activeChatId == messageData.chat_uuid;
             let isNewMessage = this.rememberIncomingMessage(messageData.id);

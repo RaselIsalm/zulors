@@ -1,6 +1,6 @@
 <template>
 	<div class="px-4 pt-4" v-on:click="openSearch">
-		<QuickSearch v-model="searchQuery" v-on:cancel="cancelSearch" v-bind:placeholder="searchPlaceholder"></QuickSearch>
+		<QuickSearch ref="quickSearch" v-model="searchQuery" v-on:cancel="cancelSearch" v-bind:placeholder="searchPlaceholder"></QuickSearch>
 	</div>
 
 	<template v-if="isSearchPanelOpen">
@@ -87,6 +87,9 @@
 			<p class="text-par-s text-lab-sc">
 				{{  $t('chat.no_chat_history') }}
 			</p>
+			<button type="button" class="mt-4 rounded-lg bg-brand-900 px-4 py-2 text-par-s font-semibold text-white" v-on:click="openSearch">
+				{{ $t('chat.start_chat') }}
+			</button>
 		</div>
 	</template>
 
@@ -114,7 +117,7 @@
 
 <script>
 	import { defineComponent, reactive, watch, onMounted, onUnmounted, ref, computed, nextTick } from 'vue';
-	import { useRouter } from 'vue-router';
+	import { useRoute, useRouter } from 'vue-router';
 
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 	import { useInboxStore } from '@M/store/chats/inbox.store.js';
@@ -147,7 +150,9 @@
 			});
 			const inboxStore = useInboxStore();
 			const chatStore = useChatStore();
+			const route = useRoute();
 			const router = useRouter();
+			const quickSearch = ref(null);
 			const initialHistoryType = props.historyType === 'groups' ? 'group' : 'direct';
 			const hasInitialHistory = (initialHistoryType === 'group' ? inboxStore.groupsHistory.length : inboxStore.chatsHistory.length) > 0
 				|| inboxStore.hydrateChatsHistoryCache(initialHistoryType);
@@ -201,8 +206,32 @@
 			};
 
 			useInstantRevalidation(refreshHistory, {
-				interval: 10000,
+				interval: 60000,
 				minDelay: 1500
+			});
+
+			const openSearch = async () => {
+				if(state.isClosingSearch || !isDirectHistory.value) return;
+
+				state.isSearchOpen = true;
+				context.emit('search-mode-change', true);
+				if(!state.bootstrapLoaded) fetchSearchBootstrap();
+				await nextTick();
+				quickSearch.value?.focus?.();
+			};
+
+			const clearNewChatQuery = () => {
+				if(!route.query.new_chat) return;
+				const query = { ...route.query };
+				delete query.new_chat;
+				router.replace({ name: route.name, params: route.params, query });
+			};
+
+			watch(() => route.query.new_chat, (requested, previous) => {
+				if(requested && requested !== previous && isDirectHistory.value) {
+					openSearch();
+					clearNewChatQuery();
+				}
 			});
 
 			const hasSearchQuery = computed(() => {
@@ -301,11 +330,17 @@
 					if(isDirectHistory.value && inboxStore.hydrateMessengerSearchCache()) {
 						state.bootstrapLoaded = true;
 					}
+
+					if(route.query.new_chat && isDirectHistory.value) {
+						openSearch();
+						clearNewChatQuery();
+					}
 	            });
 
 			onUnmounted(() => loadMoreObserver?.disconnect());
 			
 			return {
+				quickSearch: quickSearch,
 				searchQuery: searchQuery,
 				state: state,
 				chatsHistory: chatsHistory,
@@ -339,20 +374,7 @@
 				cancelSearch: () => {
 					cancelSearchToList();
 				},
-				openSearch: async () => {
-					if(state.isClosingSearch) {
-						return;
-					}
-
-					if(isDirectHistory.value) {
-						state.isSearchOpen = true;
-						context.emit('search-mode-change', true);
-
-						if(! state.bootstrapLoaded) {
-							fetchSearchBootstrap();
-						}
-					}
-				},
+				openSearch: openSearch,
 				removeRecent: async (userData) => {
 					await inboxStore.deleteSearchRecent(userData.id).catch(() => {});
 				},
@@ -369,7 +391,7 @@
 					state.openingUserId = userData.id;
 
 					try {
-						await inboxStore.storeSearchRecent(userData.id);
+						inboxStore.storeSearchRecent(userData.id).catch(() => {});
 
 						await colibriAPI().messenger().with({
 							user_id: userData.id
@@ -394,7 +416,7 @@
 						});
 					}
 					catch(error) {
-						alert(error.response?.data?.message || __t('chat.blocked_user_message'));
+						toastError(error.response?.data?.message || __t('chat.blocked_user_message'));
 					}
 					finally {
 						state.openingUserId = null;

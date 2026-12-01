@@ -76,10 +76,15 @@ class MessageReceivedNotification extends Notification
             )
             : null;
 
+        $url = url($chatUuid ? "/messenger/c/{$chatUuid}" : '/messenger');
+        if($chatUuid && $this->messageData?->id) {
+            $url .= '?message_id=' . rawurlencode((string) $this->messageData->id);
+        }
+
         return [
             'title' => $sender?->name ?: config('app.name', 'Zulors'),
             'body' => $body,
-            'url' => url($chatUuid ? "/messenger/c/{$chatUuid}" : '/messenger'),
+            'url' => $url,
             'type' => $this->notificationType,
             'channel_id' => 'zulors_messages',
             'data' => [
