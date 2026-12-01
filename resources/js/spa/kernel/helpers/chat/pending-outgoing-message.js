@@ -1,3 +1,5 @@
+import { nextClientMessageOrder } from '@/kernel/helpers/chat/message-identity.js';
+
 const DEFAULT_OUTGOING_PARTICIPANT_COLOR = '#4f46e5';
 
 const HTML_ESCAPE_MAP = {
@@ -210,6 +212,7 @@ function createOptimisticOutgoingMessage({
 		},
 		meta: {
 			client_uid: safeClientUid,
+			message_order: nextClientMessageOrder(),
 			is_deleted: false,
 			is_translatable: false,
 			permissions: {
@@ -272,6 +275,7 @@ function createOptimisticMediaMessage({
 		},
 		meta: {
 			client_uid: safeClientUid,
+			message_order: nextClientMessageOrder(),
 			is_deleted: false,
 			is_translatable: false,
 			permissions: { can_edit: false, can_delete: false },

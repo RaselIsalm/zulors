@@ -1,4 +1,5 @@
 import { resolveMediaDuration } from '@/kernel/helpers/media/audio/index.js';
+import { nextClientMessageOrder } from '@/kernel/helpers/chat/message-identity.js';
 
 function buildUserName(userData = {}) {
     if(userData?.name) {
@@ -135,6 +136,7 @@ export function createPendingAudioMessage({
             link_snapshot: null,
         },
         meta: {
+            message_order: nextClientMessageOrder(),
             is_deleted: false,
             is_translatable: false,
             permissions: {
