@@ -86,8 +86,7 @@ class UserdataRules
         return [
             'bail',
             'nullable', 
-            'string', 
-            XRule::join('max', config('user.validation.bio.max'))
+            'string'
         ];
     }
 

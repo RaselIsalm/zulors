@@ -16,24 +16,25 @@ class AccountBioLengthTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_account_settings_accepts_a_short_bio(): void
+    public function test_account_settings_accepts_a_bio_longer_than_the_previous_cap(): void
     {
         $user = $this->createUser();
         Sanctum::actingAs($user);
+        $bio = str_repeat('A profile bio without a length cap. ', 39) . 'A profile bio without a length cap.';
 
         $this->putJson('/api/settings/account/update', [
             'first_name' => $user->first_name,
             'last_name' => $user->last_name,
             'username' => $user->username,
             'gender' => 'male',
-            'bio' => 'Today',
+            'bio' => $bio,
             'website' => '',
             'caption' => '',
         ])
             ->assertOk()
-            ->assertJsonPath('data.bio', 'Today');
+            ->assertJsonPath('data.bio', $bio);
 
-        $this->assertSame('Today', $user->fresh()->bio);
+        $this->assertSame($bio, $user->fresh()->bio);
     }
 
     public function test_onboarding_bio_tip_accepts_a_short_bio(): void
@@ -55,8 +56,7 @@ class AccountBioLengthTest extends TestCase
 
         $this->getJson('/api/settings/account/settings')
             ->assertOk()
-            ->assertJsonPath('data.validation_rules.bio.min', 0)
-            ->assertJsonPath('data.validation_rules.bio.max', 240);
+            ->assertJsonPath('data.validation_rules.bio', []);
     }
 
     private function createUser(): User

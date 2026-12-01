@@ -32,6 +32,10 @@ class User extends Authenticatable
 
     protected $guarded = [];
 
+    protected $attributes = [
+        'bio' => '',
+    ];
+
     protected function casts(): array
     {
         return [

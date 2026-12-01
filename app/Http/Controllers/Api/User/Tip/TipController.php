@@ -27,7 +27,7 @@ class TipController extends Controller
 
         if(empty($skip)) {
             $request->validate([
-                'bio' => ['required', 'string', 'max:' . config('user.validation.bio.max')]
+                'bio' => ['required', 'string']
             ]);
 
             $bio = $request->get('bio', '');
