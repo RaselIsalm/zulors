@@ -323,6 +323,35 @@ $horizon = [
             ],
         ],
 
+        // The testing site runs with APP_ENV=staging. Give it an explicit
+        // Horizon profile so its isolated Redis queues are actually consumed.
+        'staging' => [
+            'supervisor-default' => [
+                'maxProcesses' => 1,
+            ],
+            'supervisor-high' => [
+                'maxProcesses' => 1,
+            ],
+            'supervisor-low' => [
+                'maxProcesses' => 1,
+            ],
+            'supervisor-media-video' => [
+                'maxProcesses' => 1,
+            ],
+            'supervisor-media-video-high' => [
+                'maxProcesses' => 1,
+            ],
+            'supervisor-media-audio' => [
+                'maxProcesses' => 1,
+            ],
+            'supervisor-media-image' => [
+                'maxProcesses' => 1,
+            ],
+            'supervisor-media-cleanup' => [
+                'maxProcesses' => 1,
+            ],
+        ],
+
         'local' => [
             'supervisor-default' => [
                 'maxProcesses' => 2,
