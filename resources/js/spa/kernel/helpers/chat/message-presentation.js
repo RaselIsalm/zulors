@@ -65,6 +65,16 @@ export const messageDateGroup = (messageData) => {
     return messageData?.date?.generic || messageData?.date?.date || messageData?.date?.iso || '';
 };
 
+export const hasMessageDateSeparator = (messages, index) => {
+    return index === 0 || messageDateGroup(messages?.[index - 1]) !== messageDateGroup(messages?.[index]);
+};
+
+export const isMessageCompacted = (messages, index) => {
+    return index > 0
+        && !hasMessageDateSeparator(messages, index)
+        && messages?.[index - 1]?.user_id === messages?.[index]?.user_id;
+};
+
 export const isSharedMediaSnapshot = (snapshot) => {
     const metadata = snapshot?.metadata || {};
     const mediaKind = String(metadata.media_kind || metadata.entity || '').toLowerCase();

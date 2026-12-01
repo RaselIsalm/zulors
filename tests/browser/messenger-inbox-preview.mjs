@@ -55,6 +55,11 @@ try {
         chat_info: { id: 2, name: 'Group', avatar_url: '/avatar.png', participants_count: { formatted: '3' } },
     }), chatId);
     assert.deepEqual(groupDetails.errors, [], 'complete group conversation renders');
+
+    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/browser/messenger-thread-render.html`);
+    await page.waitForFunction(() => Boolean(window.messengerThreadTest));
+    await page.locator('.test-message').nth(1).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.messengerThreadTest.errors), [], 'second desktop message renders without a ReferenceError');
     console.log('Messenger desktop inbox previews render without errors');
 } finally {
     await browser?.close();

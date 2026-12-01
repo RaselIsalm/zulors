@@ -103,7 +103,7 @@
     import ChatFormLock from '@D/views/messenger/children/chat/parts/ChatFormLock.vue';
     import ForwardMessageDialog from '@/kernel/vue/components/chat/ForwardMessageDialog.vue';
     import ChatDateSeparator from '@/kernel/vue/components/chat/ChatDateSeparator.vue';
-    import { messageDateGroup } from '@/kernel/helpers/chat/message-presentation.js';
+    import { hasMessageDateSeparator, isMessageCompacted } from '@/kernel/helpers/chat/message-presentation.js';
     import { hasConversationDetails } from '@/kernel/helpers/chat/chat-data-readiness.js';
     import { canOpenStory } from '@/kernel/helpers/story/can-open-story.js';
 
@@ -714,18 +714,10 @@
                     }
                 },
                 showDateSeparator: (messageIndex) => {
-                    if(messageIndex === 0) {
-                        return true;
-                    }
-
-                    return messageDateGroup(chatMessages.value[messageIndex - 1]) !== messageDateGroup(chatMessages.value[messageIndex]);
+                    return hasMessageDateSeparator(chatMessages.value, messageIndex);
                 },
                 isCompacted: (messageIndex) => {
-                    if(messageIndex > 0 && ! showDateSeparator(messageIndex) && chatMessages.value[messageIndex - 1].user_id === chatMessages.value[messageIndex].user_id) {
-                        return true;
-                    }
-
-                    return false;
+                    return isMessageCompacted(chatMessages.value, messageIndex);
                 }
             }
         },
