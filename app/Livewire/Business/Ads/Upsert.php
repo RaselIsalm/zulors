@@ -722,7 +722,8 @@ class Upsert extends Component
                 ->orderByDesc('id');
         }
 
-        $posts = $query->skip(($page - 1) * $perPage)->take($perPage + 1)->get();
+        // Browsing creatives in the builder should not register post views.
+        $posts = Post::withoutEvents(fn () => $query->skip(($page - 1) * $perPage)->take($perPage + 1)->get());
 
         return [
             'hasMore' => $posts->count() > $perPage,
@@ -757,13 +758,13 @@ class Upsert extends Component
             return null;
         }
 
-        return Post::query()
+        return Post::withoutEvents(fn () => Post::query()
             ->where('id', $postId)
             ->where('user_id', me()->id)
             ->where('status', PostStatus::ACTIVE)
             ->whereIn('type', $this->supportedBoostPostTypes())
             ->with(['media', 'topics'])
-            ->first();
+            ->first());
     }
 
     private function selectedSourcePost(): ?Post

@@ -1217,7 +1217,8 @@ class VideoSafetyAdsTest extends TestCase
         ])
             ->call('setSourceType', 'post')
             ->call('browseBoostPosts', 'evergreen', 'views')
-            ->assertReturned(fn ($result) => array_column($result['posts'], 'id') === [$highReachPost->id, $lowReachPost->id])
+            ->assertReturned(fn ($result) => array_column($result['posts'], 'id') === [$highReachPost->id, $lowReachPost->id]
+                && array_column($result['posts'], 'views') === ['5,000 views', '2 views'])
             ->call('chooseBoostPost', $highReachPost->id)
             ->assertSet('formData.source_post_id', $highReachPost->id);
     }
