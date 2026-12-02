@@ -1,10 +1,10 @@
-<div class="ad-upload" x-data="adCreativeTransfer" wire:key="ad-direct-creative"
+<div class="ad-upload" x-data="adCreativeTransfer($el.dataset)" wire:key="ad-direct-creative"
     data-upload-endpoint="{{ route('business.ads.creative.status', $adData->id) }}"
     data-max-video="{{ config('media.uploads.video.max_bytes') }}"
     data-max-image="{{ \App\Services\Ad\AdCreativeTransfer::imageLimit() }}"
     data-max-duration="{{ config('ads.ad.validation.video.max_duration_seconds', 30) }}">
     <label for="ad-file-creative" class="ad-field-label">
-        <x-ads.icon name="upload-01" />
+        <x-ads.icon name="upload-01" type="line" />
         <span x-text="selectedType === 'video' ? @js(__('business/ads.form.upload_video')) : @js(__('business/ads.form.upload_image'))"></span>
     </label>
     <p id="ad-file-creative-help" class="ad-help">
@@ -25,7 +25,7 @@
         <template x-if="preview && selectedType === 'image'"><img x-bind:src="preview" alt="{{ __('business/ads.builder.creative_preview') }}"></template>
     </div>
     <div x-cloak x-show="hasSelection" class="ad-upload-summary">
-        <x-ads.icon name="doc-01" />
+        <x-ads.icon name="file-02" type="line" />
         <span x-text="upload.name"></span>
         <button type="button" class="ad-button" x-on:click="remove()" x-bind:disabled="Boolean(upload.published)"><x-ads.icon name="trash-04" type="line" />{{ __('business/ads.builder.remove') }}</button>
     </div>

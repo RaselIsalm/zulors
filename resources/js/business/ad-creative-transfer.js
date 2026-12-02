@@ -3,7 +3,7 @@ import { transferItem } from '../spa/kernel/services/media/publications/transfer
 const retryable = error => [0, 408, 429, 500, 502, 503, 504].includes(error.status ?? 0);
 
 window.addEventListener('alpine:init', () => {
-    Alpine.data('adCreativeTransfer', () => {
+    Alpine.data('adCreativeTransfer', ({ uploadEndpoint, maxVideo, maxImage, maxDuration }) => {
         let file;
         let controller;
         let previewUrl = '';
@@ -18,7 +18,6 @@ window.addEventListener('alpine:init', () => {
             preview: '',
             phase: '',
 
-            get endpoint() { return this.$el.dataset.uploadEndpoint; },
             get selectedType() { return this.$wire.formData.media_type; },
             get hasSelection() { return this.upload.id && this.upload.type === this.selectedType; },
 
@@ -39,7 +38,7 @@ window.addEventListener('alpine:init', () => {
             async api(action = '', data = null, signal) {
                 let response;
                 try {
-                    response = await fetch(action ? `${this.endpoint}/${action}` : this.endpoint, {
+                    response = await fetch(action ? `${uploadEndpoint}/${action}` : uploadEndpoint, {
                         method: data ? 'POST' : 'GET', credentials: 'same-origin', signal,
                         cache: 'no-store',
                         headers: { Accept: 'application/json', 'Content-Type': 'application/json',
@@ -89,7 +88,7 @@ window.addEventListener('alpine:init', () => {
                 if (!selection) return;
                 const type = this.selectedType;
                 this.error = '';
-                if (selection.size > Number(this.$el.dataset[type === 'video' ? 'maxVideo' : 'maxImage'])) {
+                if (selection.size > Number(type === 'video' ? maxVideo : maxImage)) {
                     this.error = 'size_limit';
                     return;
                 }
@@ -109,7 +108,7 @@ window.addEventListener('alpine:init', () => {
                         type === 'video' ? this.duration(previewUrl) : null, this.fileIdentity(selection),
                     ]);
                     if (sequence !== revision) return;
-                    if (duration > Number(this.$el.dataset.maxDuration)) {
+                    if (duration > Number(maxDuration)) {
                         this.error = 'duration_limit';
                         return;
                     }
