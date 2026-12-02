@@ -17,7 +17,7 @@
         ]) }}</span>
     </p>
     <input id="ad-file-creative" x-ref="file" type="file" x-on:change="choose($el)"
-        x-bind:disabled="phase === 'starting' || Boolean(upload.published)"
+        x-bind:disabled="loadingSelection || phase === 'starting' || Boolean(upload.published)"
         x-bind:accept="selectedType === 'video' ? 'video/*,.mp4,.webm,.mov,.avi,.mpeg,.mkv' : 'image/jpeg,image/png,image/webp'"
         aria-describedby="ad-file-creative-help">
     <div class="ad-upload-local-preview" x-cloak x-show="preview && (hasSelection || phase)">

@@ -13,6 +13,7 @@ window.addEventListener('alpine:init', () => {
 
         return {
             upload: {},
+            loadingSelection: true,
             progress: 0,
             error: '',
             preview: '',
@@ -23,9 +24,15 @@ window.addEventListener('alpine:init', () => {
 
             async init() {
                 try {
-                    this.apply(await this.api());
+                    const state = await this.api();
+                    if (!alive) return;
+                    this.apply(state);
                     this.poll();
-                } catch { /* The server form still displays existing saved assets. */ }
+                } catch {
+                    // The server form still displays existing saved assets.
+                } finally {
+                    this.loadingSelection = false;
+                }
             },
 
             destroy() {
@@ -83,6 +90,7 @@ window.addEventListener('alpine:init', () => {
             },
 
             async choose(input) {
+                if (this.loadingSelection) return;
                 const selection = input.files?.[0];
                 input.value = '';
                 if (!selection) return;
