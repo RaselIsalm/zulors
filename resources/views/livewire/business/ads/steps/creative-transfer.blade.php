@@ -17,7 +17,7 @@
         ]) }}</span>
     </p>
     <input id="ad-file-creative" x-ref="file" type="file" x-on:change="choose($el)"
-        x-bind:disabled="phase === 'starting' || upload.published"
+        x-bind:disabled="phase === 'starting' || Boolean(upload.published)"
         x-bind:accept="selectedType === 'video' ? 'video/*,.mp4,.webm,.mov,.avi,.mpeg,.mkv' : 'image/jpeg,image/png,image/webp'"
         aria-describedby="ad-file-creative-help">
     <div class="ad-upload-local-preview" x-cloak x-show="preview && (hasSelection || phase)">
@@ -27,7 +27,7 @@
     <div x-cloak x-show="hasSelection" class="ad-upload-summary">
         <x-ads.icon name="doc-01" />
         <span x-text="upload.name"></span>
-        <button type="button" class="ad-button" x-on:click="remove()" x-bind:disabled="upload.published"><x-ads.icon name="trash-04" type="line" />{{ __('business/ads.builder.remove') }}</button>
+        <button type="button" class="ad-button" x-on:click="remove()" x-bind:disabled="Boolean(upload.published)"><x-ads.icon name="trash-04" type="line" />{{ __('business/ads.builder.remove') }}</button>
     </div>
     <div x-cloak x-show="phase === 'uploading'" role="status">
         <p>{{ __('business/ads.builder.uploading') }} <span x-text="progress + '%'"></span></p>
