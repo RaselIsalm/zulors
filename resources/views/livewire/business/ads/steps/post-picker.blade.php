@@ -87,7 +87,7 @@
                         x-bind:aria-busy="pendingPost === post.id" x-bind:disabled="pendingPost !== null">
                         <span class="ad-post-thumb">
                             @foreach($postIcons as $type => $icon)
-                                <x-ads.icon :name="$icon" x-show="post.type === @js($type)" />
+                                <x-ads.icon :name="$icon" data-post-type="{{ $type }}" x-show="post.type === $el.dataset.postType" />
                             @endforeach
                             <template x-if="post.thumbnail">
                                 <img x-bind:src="post.thumbnail" alt="" loading="lazy" decoding="async" x-on:error="$el.hidden = true">

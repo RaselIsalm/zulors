@@ -121,7 +121,10 @@ try {
 
   for (const [width, height, theme, postCount] of [[320, 740, 'dark', 0], [390, 844, 'light', 100], [768, 1024, 'dark', 1], [1440, 900, 'light', 100]]) {
     const picker = await browser.newPage({ viewport: { width, height }, hasTouch: width < 768, reducedMotion: 'reduce' });
-    picker.on('pageerror', error => errors.push(error.message));
+    picker.on('pageerror', error => errors.push(error.stack ?? error.message));
+    picker.on('console', message => {
+      if (message.text().includes('Alpine Expression Error')) errors.push(message.text());
+    });
     await start(picker, `kind=portrait&theme=${theme}&picker=${postCount}`);
     await picker.getByRole('button', { name: /Boost existing post/ }).click();
     await next(picker);
