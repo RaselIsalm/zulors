@@ -198,12 +198,10 @@
 .ad-dirty-status { min-height: 21px; }
 .ad-progress { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-block: 16px; padding: 0; list-style: none; }
 .ad-progress button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 52px; padding: 8px; text-align: left; border-bottom: 2px solid var(--color-bord-pr); font-size: 12px; }
-.ad-progress [aria-current] { opacity: 1; color: var(--color-brand-900); border-color: var(--color-brand-900); font-weight: 700; }
 .ad-step-number { flex-shrink: 0; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--color-fill-qt); }
 .ad-review-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
 .ad-sections { display: grid; gap: 12px; }
 .ad-section { border: 1px solid var(--color-bord-pr); border-radius: 16px; background: var(--color-bg-pr); min-width: 0; }
-.ad-section.is-current { border-color: var(--color-brand-900); }
 .ad-section-heading { padding: 18px; }
 .ad-section-heading > div { flex: 1; min-width: 0; }
 .ad-section-heading h2, .ad-review-panel h2 { font-size: 17px; font-weight: 700; line-height: 1.4; }
@@ -215,7 +213,9 @@
 .business-ad-builder input:not([type=checkbox]):not([type=radio]), .business-ad-builder select, .business-ad-builder textarea { width: 100%; min-width: 0; min-height: 44px; border: 1px solid var(--color-bord-pr); background: var(--color-input-pr); color: var(--color-lab-pr2); border-radius: 10px; padding: 10px 12px; font-size: 16px; }
 .business-ad-builder input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--color-brand-900); }
 .business-ad-builder textarea { min-height: 112px; resize: vertical; }
-.business-ad-builder :is(input, select, textarea, button, a):focus-visible { outline: 2px solid var(--color-brand-900); outline-offset: 3px; }
+.business-ad-builder :is(input, select, textarea, button, a):focus-visible { outline: 2px solid var(--color-lab-sc); outline-offset: 3px; }
+.business-ad-builder :is(input:not([type=checkbox]), select, textarea):focus-visible { outline-offset: -2px; }
+.business-ad-builder .hover\:border-brand-900:hover { border-color: transparent; }
 .business-ad-builder [aria-invalid=true] { border-color: var(--color-red-900); }
 .business-ad-builder button { cursor: pointer; }
 .business-ad-builder button:disabled { cursor: not-allowed; opacity: .55; }
@@ -224,7 +224,6 @@
 .ad-options { display: flex; flex-wrap: wrap; gap: 10px; }
 .business-ad-builder .ad-choice { display: flex; align-items: center; flex: 1 1 180px; gap: 12px; padding: 14px; min-height: 48px; border: 1px solid var(--color-bord-pr); border-radius: 12px; text-align: left; }
 .ad-choice small { display: block; margin-top: 5px; color: var(--color-lab-sc); line-height: 1.5; }
-.business-ad-builder .ad-choice.is-selected { border-color: var(--color-brand-900); background: var(--color-fill-qt); }
 .ad-placement-options .ad-choice { flex-basis: 100px; }
 .ad-step-actions { justify-content: flex-end; border-top: 1px solid var(--color-bord-pr); padding-top: 16px; }
 .ad-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
@@ -242,7 +241,7 @@
 .ad-error-summary ul { list-style: disc; padding-left: 20px; }
 .ad-review-panel { min-width: 0; padding: 20px; border: 1px solid var(--color-bord-pr); border-radius: 16px; background: var(--color-bg-pr); }
 .ad-preview { max-width: 440px; margin: 16px auto 0; }
-.ad-preview-card { margin-top: 12px; max-height: 560px; overflow-y: auto; border: 1px solid var(--color-bord-pr); border-radius: 14px; background: var(--color-bg-pr); box-shadow: 0 2px 8px #00000008; overflow-wrap: anywhere; }
+.ad-preview-card { margin-top: 12px; max-height: 560px; overflow-y: auto; border: 1px solid var(--color-bord-pr); border-radius: 14px; background: var(--color-bg-pr); overflow-wrap: anywhere; }
 .ad-preview-profile { display: flex; gap: 10px; align-items: center; padding: 14px; }
 .ad-preview-profile img { width: 40px; height: 40px; object-fit: cover; border-radius: 50%; }
 .ad-preview-profile strong { display: block; font-size: 14px; }
@@ -299,7 +298,7 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
 .business-ad-builder .ad-post-filters select { width: auto; }
 .ad-post-results { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 12px 16px 16px; }
 .ad-post-result { width: 100%; margin-bottom: 8px; min-height: 64px; text-align: start; }
-.ad-post-result[aria-pressed=true], .ad-post-result[aria-busy=true] { border-color: var(--color-brand-900); background: var(--color-fill-qt); }
+.ad-post-result[aria-pressed=true], .ad-post-result[aria-busy=true] { border-color: var(--ad-selection-border); }
 .business-ad-builder .ad-post-result[aria-busy=true] { opacity: 1; }
 .ad-post-result, .ad-post-actions button { transition: background-color 120ms ease, border-color 120ms ease, transform 100ms ease; }
 .ad-post-result:active, .ad-post-actions button:active { transform: scale(.99); }
@@ -310,9 +309,6 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
 .ad-post-feedback { color: var(--color-lab-sc); font-size: 14px; }
 .ad-post-feedback span { display: block; margin: 0; padding: 8px 16px 12px; }
 @keyframes ad-post-spin { to { transform: rotate(360deg); } }
-@media (hover: hover) {
-    .ad-post-result:hover, .business-ad-builder .ad-post-actions button:hover { border-color: var(--color-brand-900); background: var(--color-fill-qt); }
-}
 @media (max-width: 767px) {
     .ad-post-dialog { inset: auto 0 var(--ad-post-viewport-bottom, 0); margin: 0; width: 100%; border-radius: 16px 16px 0 0; }
     .ad-post-panel { height: min(36rem, 88dvh, var(--ad-post-viewport-height, 100dvh)); padding-bottom: env(safe-area-inset-bottom); }
@@ -361,14 +357,12 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
 }
 
 .business-ad-builder {
-    --ad-tint: color-mix(in srgb, var(--color-brand-900) 4%, var(--color-bg-pr));
-    --ad-edge: color-mix(in srgb, var(--color-brand-900) 28%, var(--color-bord-pr));
+    --ad-selection-border: color-mix(in srgb, var(--color-lab-sc) 25%, var(--color-bord-pr));
     color-scheme: light;
 }
 
 [data-theme="dark"] .business-ad-builder {
     color-scheme: dark;
-    --ad-tint: color-mix(in srgb, var(--color-brand-900) 8%, var(--color-bg-pr));
 }
 
 .ad-builder-intro {
@@ -424,15 +418,14 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
     background: var(--color-fill-qt);
 }
 
-.ad-progress [aria-current="step"] {
-    border-color: var(--ad-edge);
-    background: var(--ad-tint);
-    color: var(--color-lab-pr2) !important;
+.business-ad-builder .ad-progress button[aria-current="step"] {
+    border-color: var(--ad-selection-border);
+    color: var(--color-lab-pr2);
+    font-weight: 700;
 }
 
 .ad-progress [aria-current="step"] .ad-progress-icon {
     color: var(--color-brand-900);
-    background: transparent;
 }
 
 .business-ad-builder .ad-progress .ad-progress-done {
@@ -452,16 +445,6 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
 .ad-section,
 .ad-review-panel {
     border-radius: 18px;
-    box-shadow: 0 2px 8px rgb(15 24 40 / 3%);
-}
-
-.ad-section.is-current {
-    border-color: var(--ad-edge);
-}
-
-.ad-section.is-current .ad-section-heading {
-    border-radius: 17px 17px 0 0;
-    background: var(--ad-tint);
 }
 
 .ad-review-panel .ad-section-heading {
@@ -478,7 +461,7 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
     height: 42px;
     flex-basis: 42px;
     padding: 9px;
-    background: color-mix(in srgb, var(--color-brand-900) 6%, var(--color-bg-pr));
+    background: var(--color-fill-qt);
     color: var(--color-brand-900);
     border-radius: 12px;
 }
@@ -489,16 +472,6 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
 
 .ad-section-body > * + * {
     margin-top: clamp(14px, 2vw, 20px);
-}
-
-.ad-section-body,
-.ad-review-panel {
-    animation: ad-step-enter 160ms ease-out;
-}
-
-@keyframes ad-step-enter {
-    from { opacity: .72; transform: translateY(4px); }
-    to { opacity: 1; transform: translateY(0); }
 }
 
 .business-ad-builder :is(h2, input, select, textarea, .ad-error-summary) {
@@ -557,8 +530,7 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
 
 .business-ad-builder .ad-choice[aria-pressed="true"],
 .business-ad-builder .ad-choice:has(input:checked) {
-    border-color: var(--ad-edge);
-    background: var(--ad-tint);
+    border-color: var(--ad-selection-border);
 }
 
 .ad-choice[aria-pressed="true"] .ad-choice-check {
@@ -568,7 +540,6 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
 .ad-choice[aria-pressed="true"] .ad-choice-icon,
 .ad-choice:has(input:checked) .ad-choice-icon {
     color: var(--color-brand-900);
-    background: var(--color-bg-pr);
 }
 
 .ad-placement-options input {
@@ -620,9 +591,8 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
 }
 
 @media (hover: hover) {
-    .business-ad-builder :is(.ad-button:not(.ad-primary), .ad-choice, .ad-progress button):hover:not(:disabled) {
-        border-color: var(--ad-edge);
-        background: var(--ad-tint);
+    .business-ad-builder :is(.ad-button:not(.ad-primary), .ad-choice, .ad-progress button, .ad-post-result):hover:not(:disabled) {
+        border-color: var(--ad-selection-border);
     }
 
     .business-ad-builder .ad-primary:hover:not(:disabled) {
