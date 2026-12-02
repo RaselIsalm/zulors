@@ -3,7 +3,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const scratch = await mkdtemp(path.join(tmpdir(), 'zulors-ad-builder-'));
@@ -118,6 +118,121 @@ try {
   await responsiveness.waitForFunction(() => document.querySelector('[data-ad-builder]').dataset.adPending === '');
   await responsiveness.close();
   console.log('PASS immediate control changes and Back with a held Livewire request');
+
+  for (const [width, height, theme, postCount] of [[320, 740, 'dark', 0], [390, 844, 'light', 100], [768, 1024, 'dark', 1], [1440, 900, 'light', 100]]) {
+    const picker = await browser.newPage({ viewport: { width, height }, hasTouch: width < 768, reducedMotion: 'reduce' });
+    picker.on('pageerror', error => errors.push(error.message));
+    await start(picker, `kind=portrait&theme=${theme}&picker=${postCount}`);
+    await picker.getByRole('button', { name: /Boost existing post/ }).click();
+    await next(picker);
+    const trigger = picker.getByRole('button', { name: /^Select post/ });
+    const dialog = picker.getByRole('dialog', { name: 'All active posts' });
+    const results = dialog.locator('[data-ad-post-result]');
+    const scrollHeight = await picker.locator('body').evaluate(body => body.scrollHeight);
+    let releaseBrowse;
+    const browsePaused = new Promise(resolve => { releaseBrowse = resolve; });
+    await picker.route('**/livewire-*/update', async route => {
+      if (route.request().postDataJSON().components.some(component => component.calls.some(call => call.method === 'browseBoostPosts'))) {
+        await browsePaused;
+      }
+      await route.continue();
+    });
+    await trigger.click();
+    await expect(dialog).toBeVisible({ timeout: 1000 });
+    await expect(dialog.getByText('Loading posts…')).toBeVisible();
+    assert.equal(await picker.locator('body').evaluate(body => body.scrollHeight), scrollHeight);
+    releaseBrowse();
+    await expect(results).toHaveCount(Math.min(12, postCount));
+    const box = await dialog.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= width + 1 && box.y >= 0 && box.y + box.height <= height + 1);
+    assert.ok(await picker.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Picker creates no horizontal scrolling');
+    if (postCount === 0) {
+      await expect(dialog.getByText('You have no active posts available to boost.')).toBeVisible();
+    } else if (postCount === 100) {
+      await expect(results.first()).toContainText('Picker post 1');
+      await dialog.getByRole('button', { name: 'Load more posts' }).click();
+      await expect(results).toHaveCount(24);
+      await expect(results.last()).toContainText('Picker post 24');
+      await dialog.getByRole('combobox', { name: 'Sort posts' }).selectOption('views');
+      await expect(results).toHaveCount(12);
+      await expect(results.first()).toContainText('Picker post 100');
+      const search = dialog.getByRole('searchbox', { name: 'Search posts' });
+      if (width === 390) {
+        await picker.route('**/livewire-*/update', route => route.fulfill({
+          status: 503, contentType: 'text/plain', body: 'Temporarily unavailable',
+        }), { times: 1 });
+        await search.fill('Picker post 99');
+        await expect(dialog.getByText('Posts could not be loaded.')).toBeVisible();
+        await dialog.getByRole('button', { name: 'Retry' }).click();
+        await expect(results).toHaveCount(1);
+      }
+      await search.fill('missing');
+      await expect(dialog.getByText('No posts match your search.')).toBeVisible();
+      await search.fill('Picker post 99');
+      await expect(results).toHaveCount(1);
+    }
+    if (postCount > 0) {
+      const selectedCard = picker.locator('[data-ad-selected-post]');
+      let releaseSelection;
+      const selectionPaused = new Promise(resolve => { releaseSelection = resolve; });
+      let rejectReplacement = false;
+      await picker.route('**/livewire-*/update', async route => {
+        const data = route.request().postDataJSON();
+        const selection = data.components.flatMap(component => component.calls).find(call => call.method === 'chooseBoostPost');
+        if (selection) {
+          await selectionPaused;
+          if (rejectReplacement) {
+            selection.params = [-1];
+            return route.continue({ postData: JSON.stringify(data) });
+          }
+        }
+        await route.fallback();
+      });
+      await results.first().click();
+      await expect(dialog.getByText('Attaching post…')).toBeVisible({ timeout: 1000 });
+      releaseSelection();
+      await expect(dialog).toBeHidden();
+      const expected = postCount === 100 ? 'Picker post 99' : 'Picker post 1';
+      await expect(selectedCard).toContainText(expected);
+      const replace = picker.getByRole('button', { name: 'Replace post' });
+      await expect(replace).toBeFocused();
+      await replace.click();
+      await expect(results).toHaveCount(Math.min(12, postCount));
+      await dialog.getByRole('searchbox').fill(expected);
+      await expect(dialog.getByRole('button', { name: new RegExp(expected), pressed: true })).toBeVisible();
+      await picker.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      await expect(replace).toBeFocused();
+      if (postCount === 100) {
+        await replace.click();
+        await results.first().waitFor();
+        rejectReplacement = true;
+        await results.first().click();
+        await expect(dialog.getByText('This post is no longer available to boost. Choose another post.')).toBeVisible();
+        rejectReplacement = false;
+        await results.first().click();
+        await expect(dialog).toBeHidden();
+        await expect(selectedCard).toContainText('Picker post 1');
+        await picker.getByRole('button', { name: 'Save Draft' }).click();
+        await picker.getByText('Draft saved. You can return to this campaign later.', { exact: true }).waitFor();
+        await picker.reload();
+        await next(picker);
+        await expect(selectedCard).toContainText('Picker post 1');
+        for (let step = 2; step < 6; step++) await next(picker);
+        await expect(picker.locator('.ad-preview-card')).toContainText('Published caption 1');
+        await picker.getByRole('button', { name: 'Edit Creative', exact: true }).click();
+      }
+      await picker.getByRole('button', { name: 'Remove post' }).click();
+      await expect(trigger).toBeFocused();
+      await expect(selectedCard).toHaveCount(0);
+    } else {
+      await picker.keyboard.press('Escape');
+      await expect(trigger).toBeFocused();
+    }
+    await picker.close({ runBeforeUnload: false });
+    console.log(`PASS post picker ${theme} at ${width}×${height} with ${postCount} posts`);
+  }
+
   const sizes = [[320,740], [375,812], [390,844], [412,915], [768,1024], [1024,768], [1366,768], [1440,900], [1920,1080]];
   for (const theme of ['light', 'dark']) {
     for (const [width, height] of (process.env.AD_TEST_QUICK ? [] : sizes)) {

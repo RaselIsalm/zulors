@@ -15,6 +15,16 @@ $loginRoute = Illuminate\Support\Facades\Route::middleware('web')->get('/__ad-bu
     $user->update(['theme' => request('theme') === 'dark' ? 'dark' : 'light']);
     $user->wallet()->create(['wallet_number' => 'TEST-' . $user->id, 'balance' => 0, 'currency' => 'USD']);
     Illuminate\Support\Facades\Auth::guard('web')->login($user);
+    for ($index = 1; $index <= min(100, request()->integer('picker')); $index++) {
+        $user->posts()->create([
+            'title' => "Picker post $index",
+            'content' => "Published caption $index",
+            'status' => 'active',
+            'type' => 'text',
+            'views_count' => $index,
+            'created_at' => now()->subMinutes($index),
+        ]);
+    }
     $kind = in_array(request('kind'), ['square', 'portrait', 'landscape', 'vertical', 'video', 'empty'], true) ? request('kind') : 'portrait';
     $ad = $user->advertising()->create([
         'status' => 'draft', 'title' => $kind === 'empty' ? null : 'A clear offer from Zulors',

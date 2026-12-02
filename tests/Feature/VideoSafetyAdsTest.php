@@ -1093,7 +1093,7 @@ class VideoSafetyAdsTest extends TestCase
         $this->assertCount(0, $ad->media);
     }
 
-    public function test_boost_post_search_reuses_recent_active_posts_when_search_is_empty(): void
+    public function test_boost_post_picker_fetches_recent_posts_on_demand(): void
     {
         $advertiser = $this->createUser('boost-search-owner');
         $this->actingAs($advertiser);
@@ -1113,10 +1113,11 @@ class VideoSafetyAdsTest extends TestCase
             'upsertType' => 'create',
         ])
             ->call('setSourceType', 'post')
-            ->set('boostPostSearch', '')
-            ->assertSee('Recent posts')
-            ->assertSee('Latest campaign')
-            ->assertDontSee('No matching posts');
+            ->assertDontSee('Latest campaign')
+            ->call('browseBoostPosts')
+            ->assertReturned(fn ($result) => array_column($result['posts'], 'id') === [$recentPost->id]
+                && ! $result['hasMore'])
+            ->assertDontSee('Latest campaign');
     }
 
     public function test_boost_post_search_matches_title_content_and_hashtag_topics(): void
@@ -1146,12 +1147,14 @@ class VideoSafetyAdsTest extends TestCase
             'upsertType' => 'create',
         ])
             ->call('setSourceType', 'post')
-            ->set('boostPostSearch', 'summer')
-            ->assertSee('Summer sale announcement')
-            ->set('boostPostSearch', 'weekend')
-            ->assertSee('This content mentions the weekend special offer')
-            ->set('boostPostSearch', 'launchweek')
-            ->assertSee('Launch week teaser');
+            ->call('browseBoostPosts', 'sale announcement')
+            ->assertReturned(fn ($result) => array_column($result['posts'], 'id') === [$titlePost->id])
+            ->call('browseBoostPosts', 'special offer')
+            ->assertReturned(fn ($result) => array_column($result['posts'], 'id') === [$contentPost->id])
+            ->call('browseBoostPosts', '#launchweek')
+            ->assertReturned(fn ($result) => array_column($result['posts'], 'id') === [$topicPost->id])
+            ->call('browseBoostPosts', 'no-matches')
+            ->assertReturned(['posts' => [], 'hasMore' => false]);
     }
 
     public function test_boost_post_picker_browses_older_posts_and_loads_more(): void
@@ -1174,22 +1177,21 @@ class VideoSafetyAdsTest extends TestCase
             'upsertType' => 'create',
         ])
             ->call('setSourceType', 'post')
-            ->assertSee('Older post 1')
-            ->assertSee('Older post 3')
+            ->assertDontSee('Older post 1')
             ->assertDontSee('Older post 14')
-            ->call('openBoostPostPicker')
-            ->assertSet('boostPostPickerOpen', true)
             ->assertSee('All active posts')
-            ->assertSee('Older post 12')
-            ->assertDontSee('Older post 14')
-            ->call('loadMoreBoostPosts')
-            ->assertSee('Older post 14')
+            ->call('browseBoostPosts', '', 'recent', 1)
+            ->assertReturned(fn ($result) => array_column($result['posts'], 'id') === array_map(fn ($post) => $post->id, array_slice($posts, 0, 12))
+                && $result['hasMore'])
+            ->call('browseBoostPosts', '', 'recent', 2)
+            ->assertReturned(fn ($result) => array_column($result['posts'], 'id') === [$posts[13]->id, $posts[14]->id]
+                && ! $result['hasMore'])
             ->call('chooseBoostPost', $posts[14]->id)
-            ->assertSet('formData.source_post_id', $posts[14]->id)
-            ->assertSet('boostPostPickerOpen', false);
+            ->assertReturned(true)
+            ->assertSet('formData.source_post_id', $posts[14]->id);
     }
 
-    public function test_boost_post_picker_searches_old_posts_and_sorts_by_reach(): void
+    public function test_boost_post_picker_searches_old_posts_and_sorts_by_views(): void
     {
         $advertiser = $this->createUser('boost-picker-reach-owner');
         $this->actingAs($advertiser);
@@ -1214,11 +1216,8 @@ class VideoSafetyAdsTest extends TestCase
             'upsertType' => 'create',
         ])
             ->call('setSourceType', 'post')
-            ->set('boostPostSearch', 'not-found')
-            ->call('openBoostPostPicker')
-            ->set('boostPostPickerSearch', 'evergreen')
-            ->set('boostPostPickerSort', 'reach')
-            ->assertSeeInOrder(['Evergreen high reach', 'Evergreen low reach'])
+            ->call('browseBoostPosts', 'evergreen', 'views')
+            ->assertReturned(fn ($result) => array_column($result['posts'], 'id') === [$highReachPost->id, $lowReachPost->id])
             ->call('chooseBoostPost', $highReachPost->id)
             ->assertSet('formData.source_post_id', $highReachPost->id);
     }
@@ -1260,14 +1259,11 @@ class VideoSafetyAdsTest extends TestCase
             'upsertType' => 'create',
         ])
             ->call('setSourceType', 'post')
-            ->set('boostPostSearch', 'summer')
-            ->assertSee('Matching post')
-            ->assertDontSee('Other user matching post')
-            ->assertDontSee('Draft matching post')
-            ->assertDontSee('Unsupported matching post');
+            ->call('browseBoostPosts', 'summer')
+            ->assertReturned(fn ($result) => array_column($result['posts'], 'id') === [$validPost->id]);
     }
 
-    public function test_boost_post_selection_updates_source_post_id_and_keeps_selection_when_search_clears(): void
+    public function test_boost_post_picker_keeps_selection_until_a_valid_replacement_or_removal(): void
     {
         $advertiser = $this->createUser('boost-select-owner');
         $this->actingAs($advertiser);
@@ -1277,6 +1273,11 @@ class VideoSafetyAdsTest extends TestCase
             'type' => PostType::IMAGE,
         ]);
         $this->createImageMedia($post);
+        $replacement = $this->createPost($advertiser, 'Replacement offer', now(), ['type' => PostType::TEXT]);
+        $unavailable = $this->createPost($advertiser, 'Unavailable offer', now(), [
+            'type' => PostType::TEXT,
+            'status' => PostStatus::DRAFT,
+        ]);
 
         $ad = $advertiser->advertising()->create([
             'status' => AdStatus::DRAFT,
@@ -1294,9 +1295,19 @@ class VideoSafetyAdsTest extends TestCase
             ->assertSet('formData.cta_type', 'NO_BUTTON')
             ->assertSet('formData.cta_text', 'No Button')
             ->assertSet('formData.target_url', null)
-            ->set('boostPostSearch', '')
+            ->call('browseBoostPosts', 'no-matches')
+            ->assertReturned(['posts' => [], 'hasMore' => false])
+            ->call('chooseBoostPost', $unavailable->id)
+            ->assertReturned(false)
             ->assertSet('formData.source_post_id', $post->id)
-            ->assertSee('Selected post');
+            ->assertSee('Selected post')
+            ->call('chooseBoostPost', $replacement->id)
+            ->assertReturned(true)
+            ->assertSet('formData.source_post_id', $replacement->id)
+            ->assertSee('Replacement offer')
+            ->call('clearBoostPostSelection')
+            ->assertSet('formData.source_post_id', null)
+            ->assertSee('Select post');
     }
 
     public function test_boost_post_submit_rejects_invalid_source_post_id(): void
@@ -1353,9 +1364,10 @@ class VideoSafetyAdsTest extends TestCase
             'upsertType' => 'create',
         ])
             ->call('setSourceType', 'post')
-            ->assertSee('Own active boostable post')
-            ->assertDontSee('Other user post should not appear')
-            ->assertDontSee('Draft post should not appear')
+            ->call('browseBoostPosts')
+            ->assertReturned(fn ($result) => array_column($result['posts'], 'id') === [$ownPost->id])
+            ->call('chooseBoostPost', $otherPost->id)
+            ->assertReturned(false)
             ->set('formData.source_post_id', $otherPost->id)
             ->set('formData.cta_text', 'Learn More')
             ->set('formData.target_url', $otherPost->url)

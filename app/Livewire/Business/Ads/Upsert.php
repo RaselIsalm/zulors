@@ -8,6 +8,7 @@ use App\Models\Post;
 use App\Rules\X\XRule;
 use Livewire\Component;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use App\Services\Ad\AdCreativeUpload;
 use App\Services\Ad\AdBuilderPersistence;
 use App\Services\Ad\AdDestinationResolver;
@@ -37,12 +38,6 @@ class Upsert extends Component
     public $reelsCreative = null;
     #[Locked]
     public $adMedia = null;
-    public string $boostPostSearch = '';
-    public bool $boostPostPickerOpen = false;
-    public string $boostPostPickerSearch = '';
-    public string $boostPostPickerSort = 'recent';
-    public int $boostPostPickerPage = 1;
-    public int $boostPostPickerPerPage = 12;
     public array $targetTopicChips = [];
 
     #[Locked] public int $currentStep = 1;
@@ -309,17 +304,13 @@ class Upsert extends Component
 
     public function render()
     {
-        $boostPicker = $this->boostPostPickerOpen
-            ? $this->boostPostPickerResults()
-            : ['posts' => collect(), 'hasMore' => false];
+        $selectedPost = ($this->formData['source_type'] ?? '') === 'post'
+            ? $this->selectedSourcePost()
+            : null;
 
         return view('livewire.business.ads.upsert', [
-            'boostablePosts' => ($this->formData['source_type'] ?? '') === 'post'
-                ? $this->boostablePosts($this->boostPostSearch, filled($this->boostPostSearch) ? 8 : 3)
-                : collect(),
-            'boostPickerPosts' => $boostPicker['posts'],
-            'boostPickerHasMore' => $boostPicker['hasMore'],
-            'selectedSourcePost' => $this->selectedSourcePost(),
+            'selectedSourcePost' => $selectedPost,
+            'selectedBoostPost' => $selectedPost ? $this->boostPostSummary($selectedPost) : null,
             'previewData' => $this->currentStep === 6 && $this->reviewFingerprint ? $this->previewData() : [],
         ]);
     }
@@ -518,8 +509,6 @@ class Upsert extends Component
     public function updatedFormDataSourceType($value): void
     {
         $this->creative = null;
-        $this->boostPostPickerOpen = false;
-        $this->boostPostPickerPage = 1;
 
         if ($value === 'post') {
             $this->formData['source_post_id'] ??= null;
@@ -553,71 +542,28 @@ class Upsert extends Component
         $this->formData['destination_type'] = 'external_url';
     }
 
-    public function chooseBoostPost(int $postId): void
+    public function chooseBoostPost(int $postId): bool
     {
-        $this->invalidateReview(2);
-        $post = $this->validBoostPost($postId);
-
-        if(! $post) {
-            $this->addError('formData.source_post_id', __('business/ads.form.source_post_required'));
-
-            return;
+        if (($this->formData['source_type'] ?? '') !== 'post' || ! $this->validBoostPost($postId)) {
+            $this->skipRender();
+            return false;
         }
 
-        $this->formData['source_post_id'] = $post->id;
-        $this->resetBoostPostCtaState();
-        $this->boostPostSearch = '';
-        $this->boostPostPickerSearch = '';
-        $this->boostPostPickerPage = 1;
-        $this->boostPostPickerOpen = false;
-    }
-
-    public function openBoostPostPicker(): void
-    {
-        $this->boostPostPickerOpen = true;
-        $this->boostPostPickerPage = 1;
-        $this->boostPostPickerSearch = trim($this->boostPostSearch);
-    }
-
-    public function closeBoostPostPicker(): void
-    {
-        $this->boostPostPickerOpen = false;
-    }
-
-    public function updatedBoostPostPickerSearch(): void
-    {
-        $this->boostPostPickerPage = 1;
-    }
-
-    public function updatedBoostPostPickerSort(): void
-    {
-        $this->boostPostPickerPage = 1;
-    }
-
-    public function loadMoreBoostPosts(): void
-    {
-        if($this->boostPostPickerOpen) {
-            $this->boostPostPickerPage++;
+        if ((int) ($this->formData['source_post_id'] ?? 0) !== $postId) {
+            $this->invalidateReview(2);
+            $this->formData['source_post_id'] = $postId;
+            $this->resetBoostPostCtaState();
         }
-    }
-
-    public function clearBoostPostSearch(): void
-    {
-        $this->boostPostSearch = '';
+        $this->resetValidation('formData.source_post_id');
+        return true;
     }
 
     public function clearBoostPostSelection(): void
     {
         $this->invalidateReview(2);
         $this->formData['source_post_id'] = null;
-        $this->formData['cta_type'] = 'NO_BUTTON';
-        $this->formData['cta_text'] = __('business/ads.form.cta_presets.no_button');
-        $this->formData['target_url'] = null;
-        $this->formData['cta_message'] = null;
-        $this->formData['destination_type'] = 'external_url';
-        $this->boostPostPickerOpen = false;
-        $this->boostPostPickerSearch = '';
-        $this->boostPostPickerPage = 1;
+        $this->resetBoostPostCtaState();
+        $this->resetValidation('formData.source_post_id');
     }
 
     public function setMediaType(string $value): void
@@ -730,21 +676,25 @@ class Upsert extends Component
         $this->removeReels = true;
     }
 
-    private function boostablePosts(?string $search = null, int $limit = 3, ?string $sort = null)
+    #[Renderless]
+    public function browseBoostPosts(string $search = '', string $sort = 'recent', int $page = 1): array
     {
-        $search = trim((string) ($search ?? ''));
+        if (($this->formData['source_type'] ?? '') !== 'post') {
+            return ['posts' => [], 'hasMore' => false];
+        }
+
+        $perPage = 12;
+        $page = max(1, min($page, intdiv(PHP_INT_MAX, $perPage)));
+        $search = mb_substr(trim($search), 0, 160);
         $normalizedSearch = app(TopicExtractionService::class)->normalizeTopic($search) ?? $search;
 
         $query = Post::query()
             ->where('user_id', me()->id)
             ->where('status', PostStatus::ACTIVE)
             ->whereIn('type', $this->supportedBoostPostTypes())
-            ->with([
-                'media' => fn($mediaQuery) => $mediaQuery->orderBy('order')->orderBy('id'),
-                'topics' => fn($topicQuery) => $topicQuery->select(['id', 'post_id', 'topic']),
-            ]);
+            ->with(['media' => fn($mediaQuery) => $mediaQuery->orderBy('order')->orderBy('id')]);
 
-        if(filled($search) && mb_strlen($search, 'UTF-8') >= 2) {
+        if ($search !== '') {
             $searchTerm = str_replace(['%', '_'], ['\\%', '\\_'], $search);
             $normalizedTerm = str_replace(['%', '_'], ['\\%', '\\_'], $normalizedSearch);
 
@@ -759,7 +709,7 @@ class Upsert extends Component
             });
         }
 
-        if($sort === 'reach') {
+        if ($sort === 'views') {
             $query
                 ->orderByDesc('views_count')
                 ->orderByDesc('comments_count')
@@ -772,21 +722,30 @@ class Upsert extends Component
                 ->orderByDesc('id');
         }
 
-        return $query->limit(max(1, $limit))->get();
-    }
-
-    private function boostPostPickerResults(): array
-    {
-        $limit = max(1, $this->boostPostPickerPage * $this->boostPostPickerPerPage);
-        $posts = $this->boostablePosts(
-            $this->boostPostPickerSearch,
-            $limit + 1,
-            $this->boostPostPickerSort
-        );
+        $posts = $query->skip(($page - 1) * $perPage)->take($perPage + 1)->get();
 
         return [
-            'hasMore' => $posts->count() > $limit,
-            'posts' => $posts->take($limit),
+            'hasMore' => $posts->count() > $perPage,
+            'posts' => $posts->take($perPage)->map(fn (Post $post) => $this->boostPostSummary($post))->all(),
+        ];
+    }
+
+    private function boostPostSummary(Post $post): array
+    {
+        $media = $post->media->first();
+        $label = $post->type->label();
+        $title = trim($post->title ?: strip_tags($post->content));
+
+        return [
+            'id' => $post->id,
+            'type' => $post->type->value,
+            'title' => $title === '' ? $label : (string) str($title)->squish()->limit(96),
+            'date' => $post->created_at?->getDate(),
+            'label' => $label,
+            'views' => trans_choice('business/ads.form.post_views', $post->views_count, ['count' => number_format($post->views_count)]),
+            'thumbnail' => $media?->type->isVideo()
+                ? $media->thumbnail_url
+                : ($media?->thumbnail_url ?: $media?->source_url),
         ];
     }
 
