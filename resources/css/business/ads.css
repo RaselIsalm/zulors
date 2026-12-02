@@ -361,14 +361,14 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
 }
 
 .business-ad-builder {
-    --ad-tint: color-mix(in srgb, var(--color-brand-900) 9%, var(--color-bg-pr));
-    --ad-edge: color-mix(in srgb, var(--color-brand-900) 42%, var(--color-bord-pr));
+    --ad-tint: color-mix(in srgb, var(--color-brand-900) 4%, var(--color-bg-pr));
+    --ad-edge: color-mix(in srgb, var(--color-brand-900) 28%, var(--color-bord-pr));
     color-scheme: light;
 }
 
 [data-theme="dark"] .business-ad-builder {
     color-scheme: dark;
-    --ad-tint: color-mix(in srgb, var(--color-brand-900) 17%, var(--color-bg-pr));
+    --ad-tint: color-mix(in srgb, var(--color-brand-900) 8%, var(--color-bg-pr));
 }
 
 .ad-builder-intro {
@@ -452,7 +452,7 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
 .ad-section,
 .ad-review-panel {
     border-radius: 18px;
-    box-shadow: 0 6px 18px rgb(15 24 40 / 4%);
+    box-shadow: 0 2px 8px rgb(15 24 40 / 3%);
 }
 
 .ad-section.is-current {
@@ -461,7 +461,7 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
 
 .ad-section.is-current .ad-section-heading {
     border-radius: 17px 17px 0 0;
-    background: linear-gradient(110deg, var(--ad-tint), var(--color-bg-pr) 78%);
+    background: var(--ad-tint);
 }
 
 .ad-review-panel .ad-section-heading {
@@ -478,7 +478,7 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
     height: 42px;
     flex-basis: 42px;
     padding: 9px;
-    background: var(--ad-tint);
+    background: color-mix(in srgb, var(--color-brand-900) 6%, var(--color-bg-pr));
     color: var(--color-brand-900);
     border-radius: 12px;
 }
@@ -626,7 +626,7 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
     }
 
     .business-ad-builder .ad-primary:hover:not(:disabled) {
-        background: color-mix(in srgb, var(--ad-primary-bg) 90%, black);
+        background: color-mix(in srgb, var(--ad-primary-bg) 95%, black);
     }
 }
 
