@@ -18,7 +18,7 @@
         'BOOK_NOW' => 'calendar-01', 'GET_OFFER' => 'tag-03', 'WHATSAPP_MESSAGE' => 'message-chat-circle']" />
 <div class="ad-conditional-fields" x-show="$wire.formData.cta_type !== 'NO_BUTTON'" @if($formData['cta_type'] === 'NO_BUTTON') style="display:none" @endif>
 <x-form.text-input labelIcon="message-chat-circle" labelIconType="line" name="formData.cta_text" wire:model="formData.cta_text" labelText="{{ __('business/ads.builder.button_label') }}" inputType="text" maxlength="32">
-
+ <x-slot:feedbackInfo>{{ __('business/ads.builder.button_name_help') }}</x-slot:feedbackInfo>
 </x-form.text-input>
 <x-ads.picker field="destination_type" :value="$formData['destination_type']"
     :label="__('business/ads.form.destination_type')" icon="arrow-up-right" :options="__('business/ads.form.destinations')"
