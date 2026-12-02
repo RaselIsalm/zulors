@@ -1,5 +1,7 @@
 @props(['data', 'placements', 'advertiser'])
-@php($initialPlacement = in_array('feed', $placements) ? 'feed' : $placements[0])
+@php
+    $initialPlacement = in_array('feed', $placements) ? 'feed' : $placements[0];
+@endphp
 <div class="ad-preview" x-data="{ placement: @js($initialPlacement), expanded: false }" x-effect="placement; $nextTick(() => $el.querySelectorAll('video').forEach(video => video.pause()))">
     <p class="ad-field-label" id="ad-preview-placement"><x-ads.icon name="grid-01" type="line" />{{ __('business/ads.builder.placement_preview') }}</p>
     <div class="ad-preview-placements" role="group" aria-labelledby="ad-preview-placement">
