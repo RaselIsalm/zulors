@@ -99,7 +99,8 @@ try {
   assert.equal(await choice.getAttribute('aria-pressed'), 'true');
   assert.equal(await responsiveness.getByLabel('Campaign title *', { exact: true }).isVisible(), false);
   await responsiveness.getByRole('button', { name: /Create new ad/ }).click();
-  await responsiveness.getByLabel('Objective', { exact: true }).selectOption('message');
+  await responsiveness.locator('#ad-picker-objective').click();
+  await responsiveness.getByRole('dialog', { name: 'Objective' }).getByRole('button', { name: 'Messages' }).click();
   assert.equal(requests, 0, 'Source and objective change immediately without a Livewire request');
   const captureNextRequest = () => { heldRequest = new Promise(resolve => { releaseRequest = resolve; }); };
   captureNextRequest();
@@ -291,7 +292,7 @@ try {
     if (kind === 'video') {
       await p.locator('.ad-preview-media video').evaluate(async video => { await video.play(); });
       await p.waitForFunction(() => document.querySelector('.ad-preview-media video')?.currentTime > 0);
-      await p.getByLabel('Preview placement').selectOption('sidebar');
+      await p.getByRole('group', { name: 'Preview placement' }).getByRole('button', { name: 'Sidebar' }).click();
     }
     await p.screenshot({ path: path.join(screenshots, `${kind}.png`), fullPage: true });
     await p.close();

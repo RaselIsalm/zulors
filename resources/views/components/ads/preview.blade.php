@@ -1,9 +1,15 @@
 @props(['data', 'placements', 'advertiser'])
-<div class="ad-preview" x-data="{ placement: @js(in_array('feed', $placements) ? 'feed' : $placements[0]), expanded: false }" x-effect="placement; $nextTick(() => $el.querySelectorAll('video').forEach(video => video.pause()))">
-    <label class="ad-field-label" for="ad-preview-placement"><x-ads.icon name="dash-02" />{{ __('business/ads.builder.placement_preview') }}</label>
-    <div class="ad-select-wrap">
-    <select id="ad-preview-placement" x-model="placement">@foreach($placements as $placement)<option value="{{ $placement }}">{{ __('business/ads.form.' . $placement) }}</option>@endforeach</select>
-        <x-ads.icon name="chevron-down" type="solid" class="ad-select-chevron" />
+@php($initialPlacement = in_array('feed', $placements) ? 'feed' : $placements[0])
+<div class="ad-preview" x-data="{ placement: @js($initialPlacement), expanded: false }" x-effect="placement; $nextTick(() => $el.querySelectorAll('video').forEach(video => video.pause()))">
+    <p class="ad-field-label" id="ad-preview-placement"><x-ads.icon name="grid-01" type="line" />{{ __('business/ads.builder.placement_preview') }}</p>
+    <div class="ad-preview-placements" role="group" aria-labelledby="ad-preview-placement">
+        @foreach($placements as $placement)
+            <button type="button" class="ad-button ad-preview-placement"
+                aria-pressed="{{ $initialPlacement === $placement ? 'true' : 'false' }}"
+                x-bind:aria-pressed="String(placement === @js($placement))" x-on:click="placement = @js($placement)">
+                {{ __('business/ads.form.' . $placement) }}
+            </button>
+        @endforeach
     </div>
     <article class="ad-preview-card" aria-label="{{ __('business/ads.preview.title') }}">
         <header class="ad-preview-profile"><img src="{{ $advertiser->avatar_url }}" alt="" width="40" height="40"><div><strong>{{ $advertiser->name }}</strong><small>{{ __('api/labels.ad') }} · <span x-text="placement"></span></small></div></header>

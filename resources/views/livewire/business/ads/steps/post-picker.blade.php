@@ -1,5 +1,5 @@
 @php
-    $postIcons = ['text' => 'doc-01', 'image' => 'image-01', 'video' => 'video-lib', 'gif' => 'sticker-01'];
+    $postIcons = ['text' => 'file-02', 'image' => 'image-05', 'video' => 'film-02', 'gif' => 'play'];
 @endphp
 
 <div class="ad-post-picker" x-data="adPostPicker">
@@ -7,7 +7,7 @@
         @if($selectedBoostPost)
             <div class="ad-post-card" data-ad-selected-post>
                 <span class="ad-post-thumb">
-                    <x-ads.icon :name="$postIcons[$selectedBoostPost['type']]" />
+                    <x-ads.icon :name="$postIcons[$selectedBoostPost['type']]" type="line" />
                     @if($selectedBoostPost['thumbnail'])
                         <img src="{{ $selectedBoostPost['thumbnail'] }}" alt="" decoding="async" x-on:error="$el.hidden = true">
                     @endif
@@ -35,7 +35,7 @@
             <button type="button" class="ad-choice ad-post-trigger" data-ad-post-trigger aria-haspopup="dialog" aria-controls="ad-post-dialog"
                 x-on:click="openPicker()" x-bind:disabled="Boolean(pendingAction)"
                 @error('formData.source_post_id') aria-invalid="true" aria-describedby="ad-source-post-error" @enderror>
-                <x-ads.icon name="doc-01" class="ad-choice-icon" />
+                <x-ads.icon name="file-02" type="line" class="ad-choice-icon" />
                 <span class="ad-choice-text"><strong>{{ __('business/ads.form.select_a_post') }}</strong>
                     <small>{{ __('business/ads.form.browse_all_posts_helper') }}</small>
                 </span>
@@ -53,7 +53,8 @@
         x-on:close="pickerClosed()" x-on:cancel.prevent="closePicker()" x-on:keydown.escape.stop.prevent="closePicker()">
         <div class="ad-post-panel">
             <div class="ad-post-header">
-                <div>
+                <span class="ad-picker-badge"><x-ads.icon name="file-02" type="line" /></span>
+                <div class="ad-post-heading">
                     <h3 id="ad-post-dialog-title" tabindex="-1" x-ref="title">{{ __('business/ads.form.all_posts') }}</h3>
                     <p>{{ __('business/ads.form.source_post_helper') }}</p>
                 </div>
@@ -87,7 +88,7 @@
                         x-bind:aria-busy="pendingPost === post.id" x-bind:disabled="pendingPost !== null">
                         <span class="ad-post-thumb">
                             @foreach($postIcons as $type => $icon)
-                                <x-ads.icon :name="$icon" data-post-type="{{ $type }}" x-show="post.type === $el.dataset.postType" />
+                                <x-ads.icon :name="$icon" type="line" data-post-type="{{ $type }}" x-show="post.type === $el.dataset.postType" />
                             @endforeach
                             <template x-if="post.thumbnail">
                                 <img x-bind:src="post.thumbnail" alt="" loading="lazy" decoding="async" x-on:error="$el.hidden = true">

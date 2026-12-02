@@ -4,6 +4,7 @@
     'labelText' => '',
     'labelTextBrackets' => '',
     'labelIcon' => null,
+    'labelIconType' => 'solar',
     'isReadonly' => false,
     'inputType' => 'text',
     'isPassword' => false,
@@ -24,7 +25,7 @@
     @if ($hasLabel)
         <x-form.label :for="$inputId" :class="$labelIcon ? 'ad-field-label' : ''">
             @if($labelIcon)
-                <x-ads.icon :name="$labelIcon" />
+                <x-ads.icon :name="$labelIcon" :type="$labelIconType" />
             @endif
             {{ $labelText }}
             @if (!empty($labelTextBrackets))
