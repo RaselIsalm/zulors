@@ -60,9 +60,12 @@ test('create and edit forms are one-use cache entries while read pages can be st
   assert.equal(cache.get('/business/market/create', 50), null);
 });
 
-test('unsaved-form confirmation is limited to product and job creation pages', () => {
+test('unsaved-form confirmation includes ad create and edit alongside product and job creation', () => {
   assert.equal(isBusinessUnsavedFormPath('/business/market/create'), true);
   assert.equal(isBusinessUnsavedFormPath('/business/jobs/create'), true);
   assert.equal(isBusinessUnsavedFormPath('/business/market/42/edit'), false);
   assert.equal(isBusinessUnsavedFormPath('/business/settings/edit'), false);
+  assert.equal(isBusinessUnsavedFormPath('/business/ads/create'), true);
+  assert.equal(isBusinessUnsavedFormPath('/business/ads/42/edit'), true);
+  assert.equal(isBusinessUnsavedFormPath('/business/ads/42/show'), false);
 });

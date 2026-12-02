@@ -10,6 +10,9 @@
             </div>
         </div>
 
+        @if($hasDraft)
+            <a href="{{ route('business.ads.create') }}" class="business-ads-empty-action mb-4">{{ __('business/ads.builder.resume_draft') }}</a>
+        @endif
         <div class="business-ads-tabs">
             <x-tabs.tabs>
                 <x-tabs.tab-item :active="$type == 'all'" href="{{ route('business.ads.index', ['type' => 'all']) }}" textLabel="{{ __('business/ads.tabs.all') }}"></x-tabs.tab-item>

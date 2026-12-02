@@ -1,12 +1,12 @@
 @extends('businessLayout::index')
 
 @section('pageContent')
-    <x-page-title titleText="{{ __('business/ads.edit_title') }}"></x-page-title>
+    <div class="business-ad-page">
+        <h1 class="ad-page-title">{{ __('business/ads.edit_title') }}</h1>
 
-    <x-content width="w-full max-w-[1280px]">
         @livewire('business.ads.upsert', [
             'adData' => $adData,
             'upsertType' => 'edit'
         ])
-    </x-content>
+    </div>
 @endsection

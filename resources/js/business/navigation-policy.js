@@ -49,7 +49,7 @@ export function isOneShotBusinessPath(pathname) {
 }
 
 export function isBusinessUnsavedFormPath(pathname) {
-	return /^\/business\/(?:market|jobs)\/create\/?$/.test(pathname);
+	return /^\/business\/(?:(?:market|jobs)\/create|ads\/(?:create|\d+\/edit))\/?$/.test(pathname);
 }
 
 export class BusinessPageCache {

@@ -21,6 +21,9 @@ use Illuminate\Http\Request;
 use App\Actions\Ad\DeleteAdAction;
 use App\Http\Controllers\Controller;
 use App\Services\Ad\AdRewardService;
+use App\Models\Ad;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
 
 class AdsController extends Controller
 {
@@ -43,7 +46,8 @@ class AdsController extends Controller
 
         return view('business::ads.index.index', [
             'type' => $type,
-            'adsList' => $adsList
+            'adsList' => $adsList,
+            'hasDraft' => me()->advertising()->where('status', AdStatus::DRAFT)->whereNotNull('source_type')->exists()
         ]);
     }
 
@@ -63,21 +67,13 @@ class AdsController extends Controller
         ]);
     }
 
-    private function fetchOrInitializeDraftAd()
+    private function fetchOrInitializeDraftAd(): Ad
     {
-        $adData = me()->advertising()->where('status', AdStatus::DRAFT)->first();
-    
-        if(empty($adData)) {
-            me()->advertising()->create([
-                'status' => AdStatus::DRAFT
-            ]);
-
-            return me()->advertising()->where('status', AdStatus::DRAFT)->first();
-        }
-
-        else {
-            return $adData;
-        }
+        return DB::transaction(function () {
+            $owner = User::query()->lockForUpdate()->findOrFail(me()->id);
+            return $owner->advertising()->where('status', AdStatus::DRAFT)->oldest('id')->first()
+                ?? $owner->advertising()->create(['status' => AdStatus::DRAFT]);
+        });
     }
 
     public function show($adId)

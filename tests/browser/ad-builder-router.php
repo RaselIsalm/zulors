@@ -1,0 +1,47 @@
+<?php
+if (! in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)) { http_response_code(403); exit; }
+$path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+$static = realpath(dirname(__DIR__, 2) . '/public' . $path);
+if ($static && str_starts_with($static, realpath(dirname(__DIR__, 2) . '/public') . DIRECTORY_SEPARATOR) && is_file($static) && pathinfo($static, PATHINFO_EXTENSION) !== 'php') return false;
+$app = require __DIR__ . '/ad-builder-bootstrap.php';
+$assetRoute = Illuminate\Support\Facades\Route::get('/__ad-assets/{file}', function ($file) {
+    $root = realpath(getenv('AD_BUILDER_TEST_DIR') . '/public');
+    $asset = realpath($root . '/' . $file);
+    abort_unless($asset && str_starts_with($asset, $root . DIRECTORY_SEPARATOR) && is_file($asset), 404);
+    return response()->file($asset);
+})->where('file', '.*');
+$loginRoute = Illuminate\Support\Facades\Route::middleware('web')->get('/__ad-builder/start', function () {
+    $user = Tests\Support\AdBuilderFixtures::createUser('browser-' . bin2hex(random_bytes(5)));
+    $user->update(['theme' => request('theme') === 'dark' ? 'dark' : 'light']);
+    $user->wallet()->create(['wallet_number' => 'TEST-' . $user->id, 'balance' => 0, 'currency' => 'USD']);
+    Illuminate\Support\Facades\Auth::guard('web')->login($user);
+    $kind = in_array(request('kind'), ['square', 'portrait', 'landscape', 'vertical', 'video', 'empty'], true) ? request('kind') : 'portrait';
+    $ad = $user->advertising()->create([
+        'status' => 'draft', 'title' => $kind === 'empty' ? null : 'A clear offer from Zulors',
+        'content' => $kind === 'empty' ? null : str_repeat('সুন্দর অভিজ্ঞতা — a useful offer for our community. ', 10),
+        'cta_type' => 'NO_BUTTON', 'cta_text' => 'No Button', 'source_type' => 'creative',
+        'type' => $kind === 'video' ? 'video' : 'image', 'total_budget' => $kind === 'empty' ? 0 : 20,
+        'price_per_view' => 0.05, 'placement_flags' => ['feed', 'sidebar'], 'objective' => 'awareness',
+    ]);
+    if ($kind !== 'empty') $ad->media()->create([
+        'type' => $kind === 'video' ? 'video' : 'image', 'status' => 'processed', 'disk' => 'public',
+        'source_path' => $kind === 'video' ? 'vertical.mp4' : "$kind.png",
+        'mime' => $kind === 'video' ? 'video/mp4' : 'image/png',
+    ]);
+    return redirect('/business/ads/create');
+});
+// Put fixture routes ahead of the application's GET catch-all.
+$router = $app['router'];
+$routes = new Illuminate\Routing\RouteCollection();
+$routes->add($assetRoute);
+$routes->add($loginRoute);
+foreach ($router->getRoutes() as $route) {
+    if ($route !== $loginRoute && $route !== $assetRoute) $routes->add($route);
+}
+$routes->refreshNameLookups();
+$router->setRoutes($routes);
+$request = Illuminate\Http\Request::capture();
+$kernel = $app->make(Illuminate\Contracts\Http\Kernel::class);
+$response = $kernel->handle($request);
+$response->send();
+$kernel->terminate($request, $response);

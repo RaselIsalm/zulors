@@ -13,9 +13,15 @@
     'value' => ''
 ])
 
+@php
+    $inputId = $attributes->get('id') ?: ($name ? 'input-' . str_replace('.', '-', $name) : 'input-' . Illuminate\Support\Str::uuid());
+    $hasError = $errors->has($errorKey ?? $name);
+    $describedBy = trim((isset($feedbackInfo) ? $inputId . '-help ' : '') . ($hasError ? $inputId . '-error' : ''));
+    $attributes = $attributes->merge(['id' => $inputId, 'aria-invalid' => $hasError ? 'true' : 'false', 'aria-describedby' => $describedBy]);
+@endphp
 <div class="block">
     @if ($hasLabel)
-        <x-form.label>
+        <x-form.label :for="$inputId">
             {{ $labelText }}
             @if (!empty($labelTextBrackets))
                 <span class="text-lab-sc">({{ $labelTextBrackets }})</span>
@@ -24,7 +30,7 @@
     @endif
 
     @if (isset($feedbackInfo))
-        <div class="flex justify-between mb-3">
+        <div id="{{ $inputId }}-help" class="flex justify-between mb-3">
             @if (isset($feedbackIcon))
                 <span class="mr-2.5">
                     {{ $feedbackIcon }}
@@ -85,7 +91,7 @@
 
     @if($errors->has($errorKey ?? $name))
         @error($errorKey ?? $name)
-            <div class="mt-2">
+            <div id="{{ $inputId }}-error" class="mt-2" role="alert">
                 <x-form.valerr>
                     {{ $message }}
                 </x-form.valerr>

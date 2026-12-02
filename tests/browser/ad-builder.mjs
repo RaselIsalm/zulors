@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { chromium } from '@playwright/test';
+
+const root = path.resolve(import.meta.dirname, '../..');
+const scratch = await mkdtemp(path.join(tmpdir(), 'zulors-ad-builder-'));
+const port = Number(process.env.AD_TEST_PORT || 8794);
+const origin = `http://127.0.0.1:${port}`;
+await writeFile(path.join(scratch, 'testing.sqlite'), '');
+const env = { ...process.env, APP_ENV: 'testing', APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+  APP_URL: origin, DB_CONNECTION: 'sqlite', DB_DATABASE: path.join(scratch, 'testing.sqlite'),
+  AD_BUILDER_TEST_DIR: scratch, BROADCAST_CONNECTION: 'null', CACHE_STORE: 'array', SESSION_DRIVER: 'file',
+  QUEUE_CONNECTION: 'sync', MAIL_MAILER: 'array', BACKUP_EMAIL: 'tests@example.test', MAIL_FROM_ADDRESS: 'tests@example.test', MAIL_FROM_NAME: 'Testing' };
+execFileSync('php', ['tests/browser/ad-builder-setup.php'], { cwd: root, env, stdio: 'pipe' });
+if (env.AD_TEST_FFMPEG) execFileSync(env.AD_TEST_FFMPEG, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=180x320:rate=12', '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', path.join(scratch, 'public/vertical.mp4')]);
+const server = spawn('php', ['-d', 'upload_max_filesize=60M', '-d', 'post_max_size=64M', '-S', `127.0.0.1:${port}`, '-t', 'public', 'tests/browser/ad-builder-router.php'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+let serverLog = '';
+server.stdout.on('data', chunk => { serverLog += chunk; });
+server.stderr.on('data', chunk => { serverLog += chunk; });
+let browser;
+const errors = [];
+const screenshots = process.env.AD_TEST_SCREENSHOTS || path.join(scratch, 'screenshots');
+await mkdir(screenshots, { recursive: true });
+async function ready() {
+  for (let i = 0; i < 40; i++) {
+    try { if ((await fetch(`${origin}/up`)).ok) return; } catch {}
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  throw new Error('Local ad test server did not start.');
+}
+async function start(page, options = '') {
+  page.on('response', response => {
+    if (response.status() >= 400 && response.request().method() === 'POST') {
+      console.error(`HTTP ${response.status()} ${new URL(response.url()).pathname}`);
+    }
+  });
+  page.on('requestfailed', request => { if (request.method() === 'POST') console.error(request.failure()?.errorText, new URL(request.url()).pathname); });
+  const response = await page.goto(`${origin}/__ad-builder/start?${options}`);
+  assert.equal(new URL(page.url()).pathname, '/business/ads/create', `Unexpected page: ${page.url()}`);
+  assert.ok(response.ok(), `Builder response: ${response.status()}`);
+  await page.locator('[data-ad-builder]').waitFor();
+  await page.waitForFunction(() => Boolean(window.Livewire?.all().length));
+}
+async function next(page) {
+  const current = Number(await page.locator('.ad-eyebrow').innerText().then(t => t.match(/Step (\d+)/)[1]));
+  await page.locator('.ad-section-body:visible button[type=submit]').click();
+  await page.waitForFunction(step => document.querySelector('.ad-eyebrow')?.textContent.includes(`Step ${step + 1}`), current);
+
+}
+async function review(page) { for (let i = 0; i < 5; i++) await next(page); await page.locator('.ad-preview-card').waitFor(); }
+async function bounds(page, width) {
+  await page.waitForFunction(() => {
+    const media = document.querySelector('.ad-preview-media img, .ad-preview-media video');
+    return media && (media.tagName === 'VIDEO' ? media.readyState >= 1 : media.naturalWidth > 0);
+  });
+  const box = await page.evaluate(() => {
+    const card = document.querySelector('.ad-preview-card');
+    const media = card?.querySelector('img:not(.ad-preview-profile img), video');
+    const footer = document.querySelector('.ad-action-footer');
+    const rect = card?.getBoundingClientRect();
+    const footerTop = footer?.getBoundingClientRect().top;
+    return { overflow: document.documentElement.scrollWidth - innerWidth, width: rect?.width, height: rect?.height, viewport: innerHeight,
+      footerBelow: footerTop >= document.querySelector('.ad-review-layout').getBoundingClientRect().bottom,
+      mediaFit: media ? getComputedStyle(media).objectFit : null, footerPosition: footer ? getComputedStyle(footer).position : null,
+      broken: media?.tagName === 'IMG' ? !media.complete || !media.naturalWidth : false };
+  });
+  assert.ok(box.overflow <= 1, `No horizontal overflow at ${width}: ${JSON.stringify(box)}`);
+  assert.ok(box.width <= 440 && box.width <= width, `Compact card at ${width}`);
+  assert.ok(box.height <= (width < 768 ? box.viewport * .7 : 560) + 1, `Bounded height at ${width}`);
+  assert.equal(box.mediaFit, 'contain');
+  assert.equal(box.broken, false, 'Media loads');
+  assert.equal(box.footerPosition, 'static');
+  assert.ok(box.footerBelow, 'Footer does not overlay review content');
+}
+try {
+  browser = await chromium.launch({ headless: true, executablePath: process.env.AD_TEST_CHROMIUM || undefined });
+  await ready();
+  const sizes = [[320,740], [375,812], [390,844], [412,915], [768,1024], [1024,768], [1366,768], [1440,900], [1920,1080]];
+  for (const theme of ['light', 'dark']) {
+    for (const [width, height] of (process.env.AD_TEST_QUICK ? [] : sizes)) {
+      const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
+      page.on('pageerror', error => errors.push(error.message));
+      await start(page, `theme=${theme}&kind=vertical`);
+      assert.equal(await page.locator('.ad-preview-card').count(), 0, 'No preview before setup');
+      assert.equal(await page.locator('.ad-action-footer').count(), 0, 'No final footer before review');
+      await review(page);
+      await page.locator('.ad-preview-media img').waitFor();
+      await page.waitForFunction(() => document.querySelector('.ad-preview-media img')?.naturalWidth > 0);
+      await bounds(page, width);
+      assert.notEqual(await page.locator('[data-ad-builder]').getAttribute('data-ad-dirty'), 'true', 'Review navigation does not change data');
+      await page.screenshot({ path: path.join(screenshots, `${theme}-${width}.png`), fullPage: true });
+      await page.getByRole('button', { name: 'Edit Audience & budget', exact: true }).click();
+      await page.getByLabel('Total budget *', { exact: true }).fill('35');
+      await page.getByLabel('Total budget *', { exact: true }).blur();
+      await page.waitForFunction(() => document.querySelector('[data-ad-builder]').dataset.adDirty === 'true');
+      assert.equal(await page.locator('.ad-preview-card').count(), 0);
+      await page.close({ runBeforeUnload: false });
+      console.log(`PASS ${theme} ${width}x${height}: review, bounds and editing`);
+    }
+  }
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.on('pageerror', error => errors.push(error.message));
+  await start(page, 'kind=empty');
+  await page.getByRole('button', { name: 'Continue', exact: true }).filter({ visible: true }).click();
+  await page.locator('.ad-error-summary').waitFor();
+  await page.getByLabel('Campaign title *').fill('Resumable campaign');
+  await page.getByRole('button', { name: 'Save Draft', exact: true }).click();
+  await page.getByText('Draft saved. You can return to this campaign later.', { exact: true }).waitFor();
+  await page.reload();
+  assert.equal(await page.getByLabel('Campaign title *').inputValue(), 'Resumable campaign');
+  await next(page);
+  await page.locator('#ad-file-creative').setInputFiles(path.join(scratch, 'public/portrait.png'));
+  await page.getByText('portrait.png', { exact: true }).waitFor();
+  await next(page);
+  await page.getByLabel('Ad caption *', { exact: true }).fill('A caption for a new advertisement.');
+  await next(page);
+  await page.getByLabel('Total budget *', { exact: true }).fill('20');
+  await next(page);
+  await next(page);
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm & Publish', exact: true }).click();
+  await page.waitForURL('**/business/ads');
+  await page.getByText('Campaign submitted for review. Delivery starts after approval and available funding.', { exact: true }).waitFor();
+  console.log('PASS validation, draft reload, upload, review, confirmation and publish');
+  await page.close();
+  for (const kind of ['square', 'landscape', ...(env.AD_TEST_FFMPEG ? ['video'] : [])]) {
+    const p = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    p.on('pageerror', error => errors.push(error.message));
+    await start(p, `kind=${kind}`); await review(p); await bounds(p, 1440);
+    if (kind === 'video') {
+      await p.locator('.ad-preview-media video').evaluate(async video => { await video.play(); });
+      await p.waitForFunction(() => document.querySelector('.ad-preview-media video')?.currentTime > 0);
+      await p.getByLabel('Preview placement').selectOption('sidebar');
+    }
+    await p.screenshot({ path: path.join(screenshots, `${kind}.png`), fullPage: true });
+    await p.close();
+  }
+  if (env.AD_TEST_FFMPEG && env.AD_TEST_FFPROBE) {
+    const video = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    video.on('pageerror', error => errors.push(error.message));
+    await start(video, 'kind=square');
+    await next(video);
+    await video.getByRole('button', { name: 'Video', exact: true }).click();
+    await video.locator('#ad-file-creative').setInputFiles(path.join(scratch, 'public/vertical.mp4'));
+    await video.getByText('vertical.mp4', { exact: true }).waitFor();
+    for (let i = 0; i < 4; i++) await next(video);
+    await bounds(video, 390);
+    await video.getByRole('button', { name: 'Save Draft', exact: true }).click();
+    await video.getByText('Draft saved. You can return to this campaign later.', { exact: true }).waitFor();
+    await video.reload();
+    await review(video);
+    await bounds(video, 390);
+    const dimensions = await video.locator('.ad-preview-media video').evaluate(element => [element.videoWidth, element.videoHeight]);
+    assert.deepEqual(dimensions, [180, 320]);
+    await video.close();
+    console.log('PASS video upload, original proportions and persisted draft playback');
+  }
+  assert.deepEqual(errors, [], 'No browser JavaScript errors');
+  console.log(`Screenshots: ${screenshots}`);
+} catch (error) {
+  await writeFile(path.join(scratch, 'server.log'), serverLog);
+  for (const page of (browser?.contexts() || []).flatMap(context => context.pages())) {
+    await page.screenshot({ path: path.join(scratch, 'failure.png'), fullPage: true }).catch(() => {});
+    await writeFile(path.join(scratch, 'failure.html'), await page.content()).catch(() => {});
+  }
+  console.error(`Browser artifacts: ${scratch}`);
+  throw error;
+} finally { await browser?.close(); server.kill('SIGTERM'); }

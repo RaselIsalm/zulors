@@ -815,7 +815,9 @@ class VideoSafetyAdsTest extends TestCase
             ->set('formData.target_url', '')
             ->set('formData.total_budget', 10)
             ->set('formData.price_per_view', 0.05)
-            ->call('submitForm')
+            ->call('nextStep')->call('nextStep')->call('nextStep')->call('nextStep')->call('nextStep')
+            ->call('requestConfirmation')->call('confirmSave')
+            ->assertHasNoErrors()
             ->assertRedirect(route('business.ads.index'));
 
         $this->assertSame('NO_BUTTON', $ad->refresh()->cta_type);
@@ -868,7 +870,7 @@ class VideoSafetyAdsTest extends TestCase
             ->set('formData.target_url', '')
             ->set('formData.total_budget', 10)
             ->set('formData.price_per_view', 0.05)
-            ->call('submitForm')
+            ->call('requestConfirmation')
             ->assertHasErrors(['formData.target_url']);
     }
 
@@ -918,7 +920,9 @@ class VideoSafetyAdsTest extends TestCase
             ->set('formData.price_per_view', 0.05)
             ->set('formData.target_topics', '#Tech, AI, laravel, tech')
             ->set('formData.target_url', 'https://example.com/ad')
-            ->call('submitForm')
+            ->call('nextStep')->call('nextStep')->call('nextStep')->call('nextStep')->call('nextStep')
+            ->call('requestConfirmation')->call('confirmSave')
+            ->assertHasNoErrors()
             ->assertRedirect(route('business.ads.index'));
 
         $ad->refresh();
@@ -963,7 +967,7 @@ class VideoSafetyAdsTest extends TestCase
             ->set('formData.total_budget', 10)
             ->set('formData.price_per_view', 0.05)
             ->set('formData.target_url', 'createhttp://127.0.0.1:8765')
-            ->call('submitForm')
+            ->call('requestConfirmation')
             ->assertHasErrors(['formData.target_url']);
 
         $this->assertNull($ad->refresh()->target_url);
@@ -990,7 +994,9 @@ class VideoSafetyAdsTest extends TestCase
             ->set('formData.target_url', 'https://example.com/offer')
             ->set('formData.total_budget', 10)
             ->set('formData.price_per_view', 0.05)
-            ->call('submitForm')
+            ->call('nextStep')->call('nextStep')->call('nextStep')->call('nextStep')->call('nextStep')
+            ->call('requestConfirmation')->call('confirmSave')
+            ->assertHasNoErrors()
             ->assertRedirect(route('business.ads.index'));
 
         $ad->refresh();
@@ -1030,7 +1036,9 @@ class VideoSafetyAdsTest extends TestCase
         }
 
         $component
-            ->call('submitForm')
+            ->call('nextStep')->call('nextStep')->call('nextStep')->call('nextStep')->call('nextStep')
+            ->call('requestConfirmation')->call('confirmSave')
+            ->assertHasNoErrors()
             ->assertRedirect(route('business.ads.index'));
 
         $ad->refresh();
@@ -1068,7 +1076,9 @@ class VideoSafetyAdsTest extends TestCase
             ->set('formData.total_budget', 10)
             ->set('formData.price_per_view', 0.05)
             ->set('formData.target_topics', '#sale')
-            ->call('submitForm')
+            ->call('nextStep')->call('nextStep')->call('nextStep')->call('nextStep')->call('nextStep')
+            ->call('requestConfirmation')->call('confirmSave')
+            ->assertHasNoErrors()
             ->assertRedirect(route('business.ads.index'));
 
         $ad->refresh();
@@ -1279,8 +1289,8 @@ class VideoSafetyAdsTest extends TestCase
             ->call('setSourceType', 'post')
             ->call('chooseBoostPost', $post->id)
             ->assertSet('formData.source_post_id', $post->id)
-            ->assertSee('See all previews')
-            ->assertSee('Full-screen Reels')
+            ->assertDontSee('See all previews')
+            ->assertDontSee('Full-screen Reels')
             ->assertSet('formData.cta_type', 'NO_BUTTON')
             ->assertSet('formData.cta_text', 'No Button')
             ->assertSet('formData.target_url', null)
@@ -1314,7 +1324,7 @@ class VideoSafetyAdsTest extends TestCase
             ->set('formData.target_url', $foreignPost->url)
             ->set('formData.total_budget', 10)
             ->set('formData.price_per_view', 0.05)
-            ->call('submitForm')
+            ->call('requestConfirmation')
             ->assertHasErrors(['formData.source_post_id']);
     }
 
@@ -1351,7 +1361,7 @@ class VideoSafetyAdsTest extends TestCase
             ->set('formData.target_url', $otherPost->url)
             ->set('formData.total_budget', 10)
             ->set('formData.price_per_view', 0.05)
-            ->call('submitForm')
+            ->call('requestConfirmation')
             ->assertHasErrors(['formData.source_post_id']);
     }
 

@@ -1,0 +1,59 @@
+<?php
+
+namespace App\Services\Ad;
+
+use App\Actions\Media\DeleteMediaAction;
+use App\Enums\Ad\AdStatus;
+use App\Events\Media\MediaDeletedEvent;
+use App\Models\Ad;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Throwable;
+
+class AdBuilderPersistence
+{
+    public function version(Ad $ad): string
+    {
+        // Delivery counters can change while editing; only compare editable state.
+        $attributes = collect($ad->getRawOriginal())->except([
+            'updated_at', 'views_count', 'clicks_count', 'spent_budget', 'last_show_at', 'last_charge_at', 'funding_metadata',
+        ])->sortKeys()->all();
+        return hash('sha256', json_encode([$attributes, $ad->media()->orderBy('id')->pluck('id')->all()]));
+    }
+
+    public function save(Ad $ad, array $values, string $version, array $assets, bool $removeMain, bool $removeReels): Ad
+    {
+        $obsolete = [];
+        $saved = DB::transaction(function () use ($ad, $values, $version, $assets, $removeMain, $removeReels, &$obsolete) {
+            $current = Ad::query()->where('user_id', me()->id)->lockForUpdate()->findOrFail($ad->id);
+            if (! hash_equals($version, $this->version($current))) {
+                throw ValidationException::withMessages(['save' => __('business/ads.builder.conflict')]);
+            }
+            if ($current->status !== AdStatus::DRAFT && array_key_exists('total_budget', $values)
+                && (float) $values['total_budget'] !== (float) $current->total_budget) {
+                throw ValidationException::withMessages(['formData.total_budget' => __('business/ads.form.budget_edit')]);
+            }
+            $main = $current->media()->where('id', '!=', $current->reels_media_id ?: 0)->get();
+            if ($removeMain || isset($assets['main'])) $obsolete = $main->all();
+            if ($removeReels || isset($assets['reels'])) {
+                if ($current->reelsMedia) $obsolete[] = $current->reelsMedia;
+                $values['reels_media_id'] = null;
+            }
+            if (isset($assets['main'])) $current->media()->create($assets['main']);
+            if (isset($assets['reels'])) $values['reels_media_id'] = $current->media()->create($assets['reels'])->id;
+            // Detach old rows transactionally; delete their files only after commit.
+            foreach ($obsolete as $media) $media->deleteQuietly();
+            $current->update($values);
+            return $current->fresh();
+        });
+        foreach ($obsolete as $media) {
+            try {
+                (new DeleteMediaAction($media))->execute();
+                MediaDeletedEvent::dispatch($media);
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+        return $saved;
+    }
+}

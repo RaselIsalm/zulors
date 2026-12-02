@@ -7,34 +7,35 @@ use App\Models\Ad;
 use App\Models\Post;
 use App\Rules\X\XRule;
 use Livewire\Component;
+use Livewire\Attributes\Locked;
+use App\Services\Ad\AdCreativeUpload;
+use App\Services\Ad\AdBuilderPersistence;
+use App\Services\Ad\AdDestinationResolver;
 use App\Enums\Ad\AdStatus;
 use App\Enums\Ad\AdApproval;
 use App\Enums\Post\PostStatus;
 use App\Enums\Post\PostType;
-use App\Constants\Filesystem;
 use Livewire\WithFileUploads;
 use App\Enums\Media\MediaType;
 use App\Enums\Media\MediaStatus;
-use App\Actions\Media\DeleteMediaAction;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use App\Services\Timeline\TopicExtractionService;
 use App\Services\Ad\AdUrlNormalizer;
-use App\Services\Filesystem\Upload\ImageUploadService;
-use App\Services\Filesystem\Upload\VideoUploadService;
-use App\Services\Filesystem\RoundRobin\RoundRobinService;
-use App\Services\Filesystem\Upload\VideoThumbnailService;
 
 class Upsert extends Component
 {
     use WithFileUploads;
 
+    #[Locked]
     public Ad $adData;
+    #[Locked]
     public string $upsertType;
     public $formData = [];
     public $creative = null;
     public $reelsCreative = null;
+    #[Locked]
     public $adMedia = null;
     public string $boostPostSearch = '';
     public bool $boostPostPickerOpen = false;
@@ -44,8 +45,30 @@ class Upsert extends Component
     public int $boostPostPickerPerPage = 12;
     public array $targetTopicChips = [];
 
+    #[Locked] public int $currentStep = 1;
+    #[Locked] public int $completedStep = 0;
+    #[Locked] public string $reviewFingerprint = '';
+    #[Locked] public string $savedVersion = '';
+    #[Locked] public bool $removeMain = false;
+    #[Locked] public bool $removeReels = false;
+    #[Locked] public bool $confirming = false;
+    public string $savedMessage = '';
+
+    public function hydrate(): void
+    {
+        $this->authorizeOwner();
+    }
+
+    private function authorizeOwner(): void
+    {
+        abort_unless(auth()->check() && (int) $this->adData->user_id === (int) me()->id, 403);
+    }
+
     public function mount()
     {
+        $this->authorizeOwner();
+        $this->adData = $this->adData->fresh();
+        $this->savedVersion = app(AdBuilderPersistence::class)->version($this->adData);
         $this->refreshAdMedia();
         $sourceType = $this->adData->source_type ?: 'creative';
         $ctaType = $this->adData->cta_type ?: ($sourceType === 'post'
@@ -57,11 +80,11 @@ class Upsert extends Component
             'source_type' => $sourceType,
             'source_post_id' => $this->adData->source_post_id,
             'objective' => $this->adData->objective ?: 'traffic',
-            'placement_flags' => $this->adData->placement_flags ?: ['feed'],
+            'placement_flags' => $this->adData->placement_flags ?? ['feed'],
             'cta_type' => $ctaType,
             'destination_type' => $this->adData->destination_type ?: 'external_url',
-            'start_at' => optional($this->adData->start_at)->format('Y-m-d\\TH:i'),
-            'end_at' => optional($this->adData->end_at)->format('Y-m-d\\TH:i'),
+            'start_at' => $this->adData->start_at?->setTimezone(config('app.timezone', 'UTC'))->format('Y-m-d\\TH:i'),
+            'end_at' => $this->adData->end_at?->setTimezone(config('app.timezone', 'UTC'))->format('Y-m-d\\TH:i'),
             'frequency_cap' => $this->adData->frequency_cap,
             'target_category' => $this->adData->target_category,
             'media_type' => $this->adData->type ?: MediaType::IMAGE->value,
@@ -79,27 +102,208 @@ class Upsert extends Component
             'target_url' => $ctaType === 'NO_BUTTON' ? null : $this->adData->target_url,
         ];
 
+        foreach (['title', 'headline', 'content', 'primary_text', 'cta_text'] as $field) {
+            $this->formData[$field] = html_entity_decode((string) $this->formData[$field], ENT_QUOTES, 'UTF-8');
+        }
+        if ($this->adData->status === AdStatus::DRAFT && ! $this->adData->total_budget) $this->formData['total_budget'] = null;
         $this->targetTopicChips = $this->normalizeTopicList($this->adData->target_topics ?: []);
     }
 
-    public function updatedCreative()
+    public function updatedCreative(): void
     {
-        if($this->creative) {
-            $this->uploadCreative();
+        $this->invalidateReview(2);
+        $this->validateUpload('creative');
+    }
+
+    public function updatedReelsCreative(): void
+    {
+        $this->invalidateReview(2);
+        $this->validateUpload('reelsCreative');
+    }
+
+    private function validateUpload(string $property): void
+    {
+        if (! $this->{$property}) return;
+        $reels = $property === 'reelsCreative';
+        $video = $reels || ($this->formData['media_type'] ?? '') === 'video';
+        $config = config('ads.ad.validation.' . ($video ? 'video' : 'creative'));
+        try {
+            if ($reels && ! in_array('reels', $this->formData['placement_flags'] ?? [], true)) {
+                throw ValidationException::withMessages([$property => __('business/ads.builder.enable_reels')]);
+            }
+            if (! $reels && ($this->formData['source_type'] ?? '') === 'post') {
+                throw ValidationException::withMessages([$property => __('business/ads.form.creative_post_mode')]);
+            }
+            $this->validate([$property => ['required', $video ? 'file' : 'image', 'mimes:' . $config['mimes'], 'mimetypes:' . $config['mimetypes'], 'max:' . $config['max']]]);
+            if ($video) app(AdCreativeUpload::class)->inspectVideo($this->{$property}, $reels);
+            $this->resetValidation($property);
+        } catch (ValidationException $e) {
+            $this->{$property} = null;
+            throw $e;
+        } catch (Throwable $e) {
+            report($e);
+            $this->{$property} = null;
+            throw ValidationException::withMessages([$property => __('business/ads.builder.invalid_media')]);
         }
     }
 
-    public function updatedReelsCreative()
+    private function invalidateReview(int $step = 1): void
     {
-        if($this->reelsCreative) {
-            if(! in_array('reels', $this->formData['placement_flags'] ?? [], true)) {
-                $this->addError('reelsCreative', 'Enable the Reels placement before adding a Reels video.');
-                $this->reelsCreative = null;
+        $this->reviewFingerprint = '';
+        $this->confirming = false;
+        $this->savedMessage = '';
+        $this->completedStep = min($this->completedStep, $step - 1);
+        if ($this->currentStep === 6) $this->currentStep = $step;
+    }
 
+    private function stepFields(): array
+    {
+        return [
+            1 => ['source_type', 'objective', 'placement_flags', 'title'],
+            2 => ['source_post_id', 'media_type'],
+            3 => ['content', 'headline', 'primary_text', 'cta_type', 'cta_text', 'destination_type', 'target_url', 'cta_message'],
+            4 => ['total_budget', 'price_per_view', 'target_category', 'target_topics'],
+            5 => ['start_at', 'end_at', 'frequency_cap'],
+        ];
+    }
+
+    public function updatedFormData($value, $key): void
+    {
+        if ($key === 'cta_type') {
+            $labels = __('business/ads.builder.ctas');
+            $this->formData['cta_text'] = $labels[$value] ?? '';
+            if ($value === 'NO_BUTTON') $this->formData['target_url'] = null;
+        }
+        if (str_starts_with((string) $key, 'placement_flags') && ! in_array('reels', $this->formData['placement_flags'] ?? [], true)) $this->reelsCreative = null;
+        foreach ($this->stepFields() as $step => $fields) {
+            if (in_array(explode('.', (string) $key)[0], $fields, true)) {
+                $this->invalidateReview($step);
                 return;
             }
+        }
+    }
 
-            $this->uploadVideoCreative('reelsCreative', true);
+    public function editStep(int $step): void
+    {
+        if ($step >= 1 && $step <= min(5, $this->completedStep + 1)) {
+            $this->currentStep = $step;
+            $this->confirming = false;
+            $this->dispatch('ad-step-focus');
+        }
+    }
+
+    public function nextStep(): void
+    {
+        if ($this->currentStep >= 6) { $this->requestConfirmation(); return; }
+        $this->validateBuilder($this->currentStep);
+        $this->completedStep = max($this->completedStep, $this->currentStep);
+        if ($this->currentStep === 5) {
+            $this->validateBuilder();
+            $this->reviewFingerprint = $this->fingerprint();
+        }
+        $this->currentStep = min(6, $this->currentStep + 1);
+        $this->dispatch('ad-step-focus');
+    }
+
+    public function requestConfirmation(): void
+    {
+        $this->validateBuilder();
+        if ($this->currentStep !== 6 || ! hash_equals($this->reviewFingerprint, $this->fingerprint())) {
+            $this->addError('save', __('business/ads.builder.review_again'));
+            return;
+        }
+        $this->confirming = true;
+        $this->dispatch('ad-confirmation-focus');
+    }
+
+    public function cancelConfirmation(): void
+    {
+        $this->confirming = false;
+        $this->dispatch('ad-confirmation-cancelled');
+    }
+
+    public function confirmSave()
+    {
+        if ($this->currentStep !== 6 || ! $this->confirming || ! hash_equals($this->reviewFingerprint, $this->fingerprint())) {
+            $this->addError('save', __('business/ads.builder.review_again'));
+            return;
+        }
+        return $this->persistForm(false);
+    }
+
+    private function fingerprint(): string
+    {
+        return hash('sha256', json_encode([$this->formData, $this->targetTopicChips,
+            $this->creative?->getFilename(), $this->reelsCreative?->getFilename(), $this->removeMain, $this->removeReels]));
+    }
+
+    private function validateBuilder(?int $step = null, bool $draft = false): void
+    {
+        $this->resetValidation();
+        try {
+            if (($step === null || $step === 3) && filled($this->formData['target_url'] ?? null)
+                && ($this->formData['cta_type'] ?? '') !== 'NO_BUTTON') {
+                try { $this->formData['target_url'] = app(AdUrlNormalizer::class)->normalize($this->formData['target_url']); }
+                catch (\InvalidArgumentException $e) { throw ValidationException::withMessages(['formData.target_url' => $e->getMessage()]); }
+            }
+            $rules = $this->getRules($draft);
+            if ($step !== null) {
+                $fields = $this->stepFields()[$step] ?? [];
+                $rules = array_filter($rules, fn($key) => in_array((str_starts_with($key, 'targetTopicChips') ? 'target_topics' : (explode('.', $key)[1] ?? '')), $fields, true), ARRAY_FILTER_USE_KEY);
+            }
+            $this->validate($rules, attributes: collect($this->formData)->mapWithKeys(fn($value, $key) => ['formData.' . $key => str_replace('_', ' ', $key)])->all());
+            if ($step === null || $step === 5) {
+                foreach (['start_at', 'end_at'] as $field) {
+                    $date = $this->scheduleDate($field);
+                    if ($date && $date->setTimezone(config('app.timezone', 'UTC'))->format('Y-m-d\\TH:i') !== $this->formData[$field]) {
+                        throw ValidationException::withMessages(['formData.' . $field => __('business/ads.builder.invalid_schedule_time')]);
+                    }
+                }
+            }
+            if ($step === null || $step === 2) {
+                $this->validateUpload('creative');
+                $this->validateUpload('reelsCreative');
+                if (($this->formData['source_type'] ?? '') === 'post') {
+                    $post = $this->selectedSourcePost();
+                    if ((! $draft || filled($this->formData['source_post_id'] ?? null)) && ! $post) {
+                        throw ValidationException::withMessages(['formData.source_post_id' => __('business/ads.form.source_post_required')]);
+                    }
+                    if (! $draft && $post && ! $post->type->isTextified()
+                        && ! $post->media->first()?->status->isProcessed()) {
+                        throw ValidationException::withMessages(['formData.source_post_id' => __('business/ads.builder.invalid_media')]);
+                    }
+                } elseif (! $draft && ! $this->creative) {
+                    $media = $this->removeMain ? null : $this->freshAdMedia()->first();
+                    if (! $media?->status->isProcessed() || $media->type->value !== $this->formData['media_type']) {
+                        throw ValidationException::withMessages(['creative' => __('business/ads.form.creative_required')]);
+                    }
+                }
+            }
+            if (($step === null || $step === 4) && $this->upsertType === 'edit'
+                && (float) $this->formData['total_budget'] !== (float) $this->adData->total_budget) {
+                throw ValidationException::withMessages(['formData.total_budget' => __('business/ads.form.budget_edit')]);
+            }
+            if (! $draft && in_array('reels', $this->formData['placement_flags'] ?? [], true) && ($step === null || $step === 2)) {
+                $source = $this->selectedSourcePost();
+                if (($this->formData['source_type'] ?? '') === 'post' && $source && $this->postAdType($source) !== 'video'
+                    && ! $this->reelsCreative && ($this->removeReels || ! $this->adData->reels_media_id)) {
+                    throw ValidationException::withMessages(['reelsCreative' => __('business/ads.builder.reels_required')]);
+                }
+            }
+        } catch (ValidationException $e) {
+            foreach (array_keys($e->errors()) as $key) {
+                foreach ($this->stepFields() as $number => $fields) {
+                    if (in_array((str_starts_with($key, 'targetTopicChips') ? 'target_topics' : (explode('.', $key)[1] ?? '')), $fields, true) || ($number === 2 && in_array($key, ['creative', 'reelsCreative']))) {
+                        $this->currentStep = $number;
+                        $this->completedStep = min($this->completedStep, $number - 1);
+                        break 2;
+                    }
+                }
+            }
+            $this->reviewFingerprint = '';
+            $this->confirming = false;
+            $this->dispatch('ad-validation-focus');
+            throw $e;
         }
     }
 
@@ -110,18 +314,17 @@ class Upsert extends Component
             : ['posts' => collect(), 'hasMore' => false];
 
         return view('livewire.business.ads.upsert', [
-            'boostablePosts' => $this->boostablePosts(
-                $this->boostPostSearch,
-                filled($this->boostPostSearch) ? 8 : 3
-            ),
+            'boostablePosts' => ($this->formData['source_type'] ?? '') === 'post'
+                ? $this->boostablePosts($this->boostPostSearch, filled($this->boostPostSearch) ? 8 : 3)
+                : collect(),
             'boostPickerPosts' => $boostPicker['posts'],
             'boostPickerHasMore' => $boostPicker['hasMore'],
             'selectedSourcePost' => $this->selectedSourcePost(),
-            'previewData' => $this->previewData(),
+            'previewData' => $this->currentStep === 6 && $this->reviewFingerprint ? $this->previewData() : [],
         ]);
     }
 
-    public function getRules()
+    public function getRules(bool $draft = false)
     {
         $noButton = __('business/ads.form.cta_presets.no_button');
         $rules = [
@@ -131,8 +334,8 @@ class Upsert extends Component
             'formData.placement_flags.*' => [Rule::in(['feed', 'reels', 'sidebar'])],
             'formData.cta_type' => ['required', Rule::in(['NO_BUTTON', 'ORDER_NOW', 'BOOK_NOW', 'GET_OFFER', 'SIGN_UP', 'SEND_MESSAGE', 'LEARN_MORE', 'VISIT_WEBSITE', 'CALL_NOW', 'WHATSAPP_MESSAGE'])],
             'formData.destination_type' => ['required', Rule::in(['external_url', 'internal_post', 'profile', 'message', 'product', 'offer', 'booking', 'phone', 'whatsapp'])],
-            'formData.start_at' => ['nullable', 'date'],
-            'formData.end_at' => ['nullable', 'date', 'after_or_equal:formData.start_at'],
+            'formData.start_at' => ['nullable', 'date_format:Y-m-d\\TH:i'],
+            'formData.end_at' => array_filter(['nullable', 'date_format:Y-m-d\\TH:i', filled($this->formData['start_at'] ?? null) ? 'after_or_equal:formData.start_at' : null]),
             'formData.frequency_cap' => ['nullable', 'integer', 'min:1', 'max:100'],
             'formData.target_category' => ['nullable', 'string', 'max:120'],
             'formData.headline' => ['nullable', 'string', 'max:180'],
@@ -155,10 +358,9 @@ class Upsert extends Component
                 XRule::join('min', config('ads.price_per_view_limits.min')),
                 XRule::join('max', config('ads.price_per_view_limits.max'))
             ],
-            'formData.target_topics' => [
-                'nullable',
-                'string',
-            ],
+            'formData.target_topics' => ['nullable', 'string', 'max:' . config('ads.targeting.topics_max_length', 320)],
+            'targetTopicChips' => ['array'],
+            'targetTopicChips.*' => ['string', 'max:320'],
         ];
 
         $destinationType = $this->formData['destination_type'] ?? 'external_url';
@@ -194,11 +396,34 @@ class Upsert extends Component
             ];
         }
 
+        if ($draft) {
+            foreach ($rules as $key => &$constraints) {
+                $constraints = array_map(fn($rule) => $rule === 'required' ? 'nullable' : $rule, $constraints);
+                if ($key === 'formData.placement_flags') $constraints = array_diff($constraints, ['min:1']);
+            }
+            unset($constraints);
+        }
         return $rules;
     }
 
-    public function submitForm()
+    public function saveDraft()
     {
+        abort_unless($this->adData->fresh()->status === AdStatus::DRAFT, 403);
+        return $this->persistForm(true);
+    }
+
+    private function scheduleDate(string $field): ?Carbon
+    {
+        $value = $this->formData[$field] ?? null;
+        return filled($value)
+            ? Carbon::createFromFormat('!Y-m-d\\TH:i', $value, config('app.timezone', 'UTC'))->setTimezone(date_default_timezone_get())
+            : null;
+    }
+
+    private function persistForm(bool $draft)
+    {
+        $this->authorizeOwner();
+        $this->validateBuilder(draft: $draft);
         $noButton = __('business/ads.form.cta_presets.no_button');
         $isNoButton = ($this->formData['cta_type'] ?? '') === 'NO_BUTTON'
             || ($this->formData['cta_text'] ?? '') === $noButton;
@@ -210,84 +435,42 @@ class Upsert extends Component
             || ($destinationType === 'internal_post' && $hasSourcePost)
             || in_array($destinationType, ['phone', 'whatsapp'], true) && $hasAdvertiserPhone;
 
-        if(! $isNoButton && ! $derivedDestination) {
-            try {
-                $this->formData['target_url'] = app(AdUrlNormalizer::class)
-                    ->normalize($this->formData['target_url'] ?? '');
-            }
-            catch (\InvalidArgumentException $exception) {
-                $this->addError('formData.target_url', $exception->getMessage());
-
-                return false;
-            }
-        }
-
-        $this->validate(rules: $this->getRules(), attributes: [
-            'formData.title' => __('business/ads.form.title'),
-            'formData.content' => __('business/ads.form.content'),
-            'formData.cta_text' => __('business/ads.form.cta'),
-            'formData.total_budget' => __('business/ads.form.budget'),
-            'formData.price_per_view' => __('business/ads.form.price_per_view'),
-            'formData.target_topics' => __('business/ads.form.target_topics'),
-            'formData.target_url' => __('business/ads.form.target_url'),
-            'formData.source_post_id' => __('business/ads.form.source_post'),
-            'formData.media_type' => __('business/ads.form.media_type'),
-        ]);
-
         $sourceType = $this->formData['source_type'] ?? 'creative';
-        $sourcePost = null;
-
-        if($sourceType === 'post') {
-            $sourcePost = $this->validBoostPost((int) ($this->formData['source_post_id'] ?? 0));
-
-            if(empty($sourcePost)) {
-                $this->addError('formData.source_post_id', __('business/ads.form.source_post_required'));
-
-                return false;
-            }
-
-            $this->formData['source_post_id'] = $sourcePost->id;
-            $this->formData['target_url'] = $this->formData['target_url'] ?? null;
-        }
-        else if($this->freshAdMedia()->isEmpty()) {
-            $this->addError('creative', __('business/ads.form.creative_required'));
-
-            return false;
-        }
+        $sourcePost = $sourceType === 'post' ? $this->selectedSourcePost() : null;
 
         $updateData = [
             'source_type' => $sourceType,
             'source_post_id' => $sourcePost?->id,
             'objective' => $this->formData['objective'],
-            'placement_flags' => array_values(array_unique($this->formData['placement_flags'])),
+            'placement_flags' => array_values(array_unique($this->formData['placement_flags'] ?? [])),
             'cta_type' => ($this->formData['cta_type'] ?? '') === 'NO_BUTTON' || ($this->formData['cta_text'] ?? '') === $noButton
                 ? 'NO_BUTTON'
                 : $this->formData['cta_type'],
             'destination_type' => $this->formData['destination_type'],
-            'start_at' => $this->formData['start_at'] ?: null,
-            'end_at' => $this->formData['end_at'] ?: null,
+            'start_at' => $this->scheduleDate('start_at'),
+            'end_at' => $this->scheduleDate('end_at'),
             'frequency_cap' => $this->formData['frequency_cap'] ?: null,
             'target_category' => filled($this->formData['target_category'] ?? null) ? trim($this->formData['target_category']) : null,
             'title' => e($sourceType === 'post' ? $this->postPreviewTitle($sourcePost) : $this->formData['title']),
             'headline' => filled($this->formData['headline'] ?? null)
                 ? e($this->formData['headline'])
-                : e($sourceType === 'post' ? $this->postPreviewTitle($sourcePost) : $this->formData['title']),
+                : null,
             'primary_text' => filled($this->formData['primary_text'] ?? null)
                 ? e($this->formData['primary_text'])
-                : e($sourceType === 'post' ? $sourcePost->content : $this->formData['content']),
-            'content' => e($sourceType === 'post' ? $sourcePost->content : $this->formData['content']),
+                : null,
+            'content' => e($sourceType === 'post' ? $sourcePost?->content : $this->formData['content']),
             'cta_text' => e($isNoButton ? $noButton : $this->formData['cta_text']),
             'cta_message' => $isNoButton ? null : (trim((string) ($this->formData['cta_message'] ?? '')) ?: null),
-            'price_per_view' => $this->formData['price_per_view'],
+            'price_per_view' => $this->formData['price_per_view'] ?: config('ads.price_per_view'),
             'target_topics' => $this->normalizeTargetTopics(),
-            'target_url' => $isNoButton || $derivedDestination ? null : app(AdUrlNormalizer::class)->normalize($this->formData['target_url']),
+            'target_url' => $isNoButton || $derivedDestination || blank($this->formData['target_url'] ?? null) ? null : app(AdUrlNormalizer::class)->normalize($this->formData['target_url']),
             'type' => $sourceType === 'post' ? $this->postAdType($sourcePost) : $this->formData['media_type'],
         ];
 
         if($this->upsertType == 'create') {
             $updateData['approval'] = AdApproval::PENDING;
-            $updateData['status'] = AdStatus::PUBLISHED;
-            $updateData['total_budget'] = $this->formData['total_budget'];
+            $updateData['status'] = $draft ? AdStatus::DRAFT : AdStatus::PUBLISHED;
+            $updateData['total_budget'] = $this->formData['total_budget'] ?: 0;
             $updateData['funding_metadata'] = null;
             $updateData['pause_reason'] = null;
         }
@@ -298,208 +481,38 @@ class Upsert extends Component
                 $updateData['approval'] = AdApproval::PENDING;
             }
 
-            if((float) $this->formData['total_budget'] != (float) $this->adData->total_budget) {
-                $this->addError('formData.total_budget', __('business/ads.form.budget_edit'));
+        }
 
-                return false;
+        $assets = [];
+        $uploads = app(AdCreativeUpload::class);
+        try {
+            if ($sourceType === 'creative' && $this->creative) {
+                $assets['main'] = $uploads->prepare($this->creative, $this->formData['media_type']);
             }
+            if (in_array('reels', $updateData['placement_flags'], true) && $this->reelsCreative) {
+                $assets['reels'] = $uploads->prepare($this->reelsCreative, 'video', true);
+            }
+            $this->adData = app(AdBuilderPersistence::class)->save($this->adData, $updateData, $this->savedVersion, $assets,
+                $this->removeMain || $sourceType === 'post', $this->removeReels || ! in_array('reels', $updateData['placement_flags'], true));
+        } catch (Throwable $e) {
+            foreach ($assets as $asset) $uploads->discard($asset);
+            if ($e instanceof ValidationException) throw $e;
+            report($e);
+            $this->addError('save', __('business/ads.builder.save_error'));
+            return false;
         }
-
-        if($sourceType === 'post') {
-            $this->deleteAdMedia();
+        $this->savedVersion = app(AdBuilderPersistence::class)->version($this->adData);
+        $this->creative = $this->reelsCreative = null;
+        $this->removeMain = $this->removeReels = false;
+        $this->refreshAdMedia();
+        $this->savedMessage = __('business/ads.builder.' . ($draft ? 'draft_saved' : ($this->upsertType === 'create' ? 'submitted' : 'changes_saved')));
+        $this->dispatch('ad-builder-saved');
+        if ($draft) {
+            if ($this->currentStep === 6) $this->reviewFingerprint = $this->fingerprint();
+            return;
         }
-
-        $this->adData->update($updateData);
-
-        if(! in_array('reels', $updateData['placement_flags'], true) && $this->adData->reels_media_id) {
-            $this->deleteReelsCreative((int) $this->adData->reels_media_id);
-        }
-
+        session()->flash('flashMessage', ['type' => 'success', 'content' => $this->savedMessage]);
         return redirect()->route('business.ads.index');
-    }
-
-    private function uploadCreative()
-    {
-        if(($this->formData['source_type'] ?? 'creative') === 'post') {
-            $this->addError('creative', __('business/ads.form.creative_post_mode'));
-
-            return false;
-        }
-
-        if($this->adMedia->count()) {
-            $this->addError('creative', __('business/ads.form.creative_max'));
-
-            return false;
-        }
-
-        try {
-            if(($this->formData['media_type'] ?? MediaType::IMAGE->value) === MediaType::VIDEO->value) {
-                return $this->uploadVideoCreative();
-            }
-
-            $this->validate(rules: [
-                'creative' => [
-                    'required',
-                    'image',
-                    XRule::join('mimes', config('ads.ad.validation.creative.mimes')),
-                    XRule::join('mimetypes', config('ads.ad.validation.creative.mimetypes')),
-                    XRule::join('max', config('ads.ad.validation.creative.max'))
-                ]
-            ], attributes: [
-                'creative' => __('business/ads.form.creative')
-            ]);
-
-            $imageUploadService = app(ImageUploadService::class);
-            $roundRobinService = app(RoundRobinService::class);
-
-            $imageData = $imageUploadService
-                ->load($this->creative->getRealPath())
-                ->setStorageDisk($roundRobinService->getNextDisk())
-                ->setNamespace(Filesystem::mediaNamespace('ads/creatives'))
-                ->crop(config('ads.ad.image_width'), config('ads.ad.image_height'))
-                ->compress()
-                ->upload();
-
-            if($imageData) {
-                $this->adData->media()->create([
-                    'source_path' => $imageData['image_path'],
-                    'disk' => $imageData['disk'],
-                    'type' => MediaType::IMAGE,
-                    'status' => MediaStatus::PROCESSED,
-                    'extension' => $this->creative->getClientOriginalExtension(),
-                    'mime' => $this->creative->getClientMimeType(),
-                    'size' => $imageData['image_size'],
-                    'metadata' => []
-                ]);
-
-                $this->refreshAdMedia();
-                $this->creative = null;
-            }
-        }
-
-        catch (ValidationException $e) {
-            $this->addError('creative', collect($e->errors())->flatten()->first() ?: $e->getMessage());
-        }
-    }
-
-    private function uploadVideoCreative(string $property = 'creative', bool $forReels = false)
-    {
-        $errorField = $property;
-        $this->validate(rules: [
-            $property => [
-                'required',
-                'file',
-                XRule::join('mimes', config('ads.ad.validation.video.mimes')),
-                XRule::join('mimetypes', config('ads.ad.validation.video.mimetypes')),
-                XRule::join('max', config('ads.ad.validation.video.max'))
-            ]
-        ], attributes: [
-            $property => $forReels ? 'Reels video' : __('business/ads.form.creative')
-        ]);
-
-        $videoUploadService = app(VideoUploadService::class);
-        $videoThumbnailService = app(VideoThumbnailService::class);
-        $imageUploadService = app(ImageUploadService::class);
-        $roundRobinService = app(RoundRobinService::class);
-        $videoStorageDisk = $roundRobinService->getNextDisk();
-        $videoData = null;
-        $videoThumbnailPath = null;
-
-        try {
-            $videoData = $videoUploadService
-                ->setStorageDisk($videoStorageDisk)
-                ->tempSaveLocally($this->{$property});
-
-            $maxDuration = (int) config('ads.ad.validation.video.max_duration_seconds', 30);
-
-            if($forReels) {
-                $aspectRatio = (float) ($videoData['aspect_ratio'] ?? 0);
-
-                if(empty($videoData['is_portrait']) || $aspectRatio < 0.48 || $aspectRatio > 0.68) {
-                    Storage::disk('local')->delete($videoData['video_path']);
-
-                    throw ValidationException::withMessages([
-                        $errorField => 'Use a vertical video close to 9:16 for Reels.'
-                    ]);
-                }
-            }
-
-            if((int) $videoData['seconds'] > $maxDuration) {
-                Storage::disk('local')->delete($videoData['video_path']);
-
-                throw ValidationException::withMessages([
-                    $errorField => __('business/ads.form.video_duration_limit', ['seconds' => $maxDuration])
-                ]);
-            }
-
-            $videoThumbnailPath = $videoThumbnailService->generateThumbnail($videoData['video_path']);
-
-            $imageData = $imageUploadService
-                ->load($videoThumbnailPath)
-                ->setNamespace(Filesystem::mediaNamespace('ads/video_thumbnails'))
-                ->setStorageDisk($videoStorageDisk)
-                ->compress()
-                ->upload();
-
-            $extension = $this->{$property}->getClientOriginalExtension() ?: 'mp4';
-            $videoOutputData = $videoUploadService
-                ->setStorageDisk($videoStorageDisk)
-                ->setNamespace(Filesystem::mediaNamespace('ads/videos'))
-                ->setDefaultExtension($extension)
-                ->upload(storage_local_path($videoData['video_path']));
-
-            if($videoThumbnailPath && file_exists($videoThumbnailPath)) {
-                unlink($videoThumbnailPath);
-            }
-
-            $media = $this->adData->media()->create([
-                'source_path' => $videoOutputData['video_path'],
-                'type' => MediaType::VIDEO,
-                'status' => MediaStatus::PROCESSED,
-                'disk' => $videoOutputData['disk'],
-                'extension' => $extension,
-                'mime' => $this->{$property}->getClientMimeType(),
-                'size' => $videoOutputData['video_size'],
-                'thumbnail_path' => $imageData['image_path'],
-                'thumbnail_size' => $imageData['image_size'],
-                'thumbnail_disk' => $imageData['disk'],
-                'metadata' => [
-                    'duration' => $videoData['duration'],
-                    'duration_seconds' => $videoData['seconds'],
-                    'dimensions' => $videoData['dimensions'],
-                    'aspect_ratio' => $videoData['aspect_ratio'],
-                    'is_portrait' => $videoData['is_portrait'],
-                ]
-            ]);
-
-            if($forReels) {
-                $this->adData->reels_media_id = $media->id;
-                $this->adData->unsetRelation('reelsMedia');
-                $this->adData->save();
-            }
-            else {
-                $this->refreshAdMedia();
-            }
-            $this->{$property} = null;
-
-            return true;
-        }
-        catch (ValidationException $e) {
-            throw $e;
-        }
-        catch (Throwable $th) {
-            if($videoData && ! empty($videoData['video_path'])) {
-                Storage::disk('local')->delete($videoData['video_path']);
-            }
-
-            if($videoThumbnailPath && file_exists($videoThumbnailPath)) {
-                unlink($videoThumbnailPath);
-            }
-
-            $this->addError($errorField, $th->getMessage());
-
-            return false;
-        }
     }
 
     public function updatedFormDataSourceType($value)
@@ -514,12 +527,15 @@ class Upsert extends Component
 
     public function setSourceType(string $value): void
     {
+        if ($value === ($this->formData['source_type'] ?? null)) return;
+        $this->invalidateReview(1);
         if(! in_array($value, ['creative', 'post'], true)) {
             return;
         }
 
         $previousValue = $this->formData['source_type'] ?? 'creative';
         $this->formData['source_type'] = $value;
+        $this->creative = null;
 
         if($value === 'post') {
             $this->updatedFormDataSourceType($value);
@@ -545,6 +561,7 @@ class Upsert extends Component
 
     public function chooseBoostPost(int $postId): void
     {
+        $this->invalidateReview(2);
         $post = $this->validBoostPost($postId);
 
         if(! $post) {
@@ -597,6 +614,7 @@ class Upsert extends Component
 
     public function clearBoostPostSelection(): void
     {
+        $this->invalidateReview(2);
         $this->formData['source_post_id'] = null;
         $this->formData['cta_type'] = 'NO_BUTTON';
         $this->formData['cta_text'] = __('business/ads.form.cta_presets.no_button');
@@ -614,13 +632,9 @@ class Upsert extends Component
             return;
         }
 
+        if ($value === ($this->formData['media_type'] ?? null)) return;
         $this->formData['media_type'] = $value;
         $this->updatedFormDataMediaType($value);
-    }
-
-    public function setCtaText(string $value): void
-    {
-        $this->formData['cta_text'] = $value;
     }
 
     public function updatedFormDataSourcePostId($value)
@@ -638,15 +652,15 @@ class Upsert extends Component
 
     public function updatedFormDataMediaType($value)
     {
-        $currentMedia = $this->adMedia->first();
-
-        if($currentMedia && $currentMedia->type->value !== $value) {
-            $this->deleteAdMedia();
-        }
+        $this->invalidateReview(2);
+        $this->creative = null;
+        $current = $this->adMedia->first();
+        $this->removeMain = $current && $current->type->value !== $value;
     }
 
     public function addTargetTopic(string $value): void
     {
+        $this->invalidateReview(4);
         $values = preg_split('/[,\r\n]+/u', $value, -1, PREG_SPLIT_NO_EMPTY);
 
         foreach($values as $topic) {
@@ -662,18 +676,13 @@ class Upsert extends Component
 
     public function removeTargetTopic(string $topic): void
     {
+        $this->invalidateReview(4);
         $normalizedTopic = app(TopicExtractionService::class)->normalizeTopic($topic);
 
         $this->targetTopicChips = array_values(array_filter(
             $this->targetTopicChips,
             fn(string $item) => $item !== $normalizedTopic
         ));
-        $this->syncTargetTopicsField();
-    }
-
-    public function removeLastTargetTopic(): void
-    {
-        array_pop($this->targetTopicChips);
         $this->syncTargetTopicsField();
     }
 
@@ -713,42 +722,18 @@ class Upsert extends Component
             ->all();
     }
 
-    public function deleteAdCreative(int $mediaId)
+    public function deleteAdCreative(int $mediaId = 0): void
     {
-        $adMediaItem = $this->adMedia->find($mediaId);
-
-        if($adMediaItem) {
-            try {
-                (new DeleteMediaAction($adMediaItem))->execute();
-
-                $this->refreshAdMedia();
-            }
-
-            catch (Throwable $th) {
-                $this->addError('creative', $th->getMessage());
-            }
-        }
+        $this->invalidateReview(2);
+        $this->creative = null;
+        $this->removeMain = true;
     }
 
-    public function deleteReelsCreative(int $mediaId): void
+    public function deleteReelsCreative(int $mediaId = 0): void
     {
-        if((int) $this->adData->reels_media_id !== $mediaId) {
-            return;
-        }
-
-        try {
-            $media = $this->adData->reelsMedia;
-            $this->adData->reels_media_id = null;
-            $this->adData->unsetRelation('reelsMedia');
-            $this->adData->save();
-
-            if($media) {
-                (new DeleteMediaAction($media))->execute();
-            }
-        }
-        catch (Throwable $th) {
-            $this->addError('reelsCreative', $th->getMessage());
-        }
+        $this->invalidateReview(2);
+        $this->reelsCreative = null;
+        $this->removeReels = true;
     }
 
     private function boostablePosts(?string $search = null, int $limit = 3, ?string $sort = null)
@@ -811,16 +796,6 @@ class Upsert extends Component
         ];
     }
 
-    private function boostablePostOptions(): array
-    {
-        return $this->boostablePosts()
-            ->map(fn(Post $post) => [
-                'key' => $post->id,
-                'value' => $this->postOptionLabel($post),
-            ])
-            ->all();
-    }
-
     private function validBoostPost(?int $postId): ?Post
     {
         $postId = (int) ($postId ?? 0);
@@ -853,11 +828,6 @@ class Upsert extends Component
         ];
     }
 
-    private function postOptionLabel(Post $post): string
-    {
-        return trim($post->type->label() . ' - ' . str($this->postPreviewTitle($post))->limit(72));
-    }
-
     private function postPreviewTitle(?Post $post): string
     {
         if(empty($post)) {
@@ -876,59 +846,31 @@ class Upsert extends Component
 
     private function previewData(): array
     {
-        $noButton = __('business/ads.form.cta_presets.no_button');
-        $ctaText = $this->formData['cta_text'] ?: __('business/ads.preview.cta_placeholder');
-        $isNoButton = ($this->formData['cta_type'] ?? '') === 'NO_BUTTON' || $ctaText === $noButton;
-
-        if(($this->formData['source_type'] ?? 'creative') === 'post') {
-            $post = $this->selectedSourcePost();
-            $media = $post?->media?->first();
-
-            return [
-                'source_type' => 'post',
-                'title' => $this->postPreviewTitle($post) ?: __('business/ads.preview.title_placeholder'),
-                'headline' => $this->formData['headline'] ?: ($this->postPreviewTitle($post) ?: __('business/ads.preview.title_placeholder')),
-                'primary_text' => $this->formData['primary_text'] ?: ($post?->content ?: __('business/ads.preview.content_placeholder')),
-                'content' => $post?->content ?: __('business/ads.preview.content_placeholder'),
-                'cta_type' => $this->formData['cta_type'] ?? 'NO_BUTTON',
-                'cta_text' => $ctaText,
-                'target_url' => $isNoButton ? '' : ($this->formData['target_url'] ?: ''),
-                'media_type' => $media?->type->value ?: ($post?->type->value ?: 'text'),
-                'media_url' => $media?->source_url,
-                'thumbnail_url' => $media?->thumbnail_url,
-                'reels_media_type' => $this->adData->reelsMedia?->type->value ?: ($media?->type->value ?: 'video'),
-                'reels_media_url' => $this->adData->reelsMedia?->source_url ?: $media?->source_url,
-                'reels_thumbnail_url' => $this->adData->reelsMedia?->thumbnail_url ?: $media?->thumbnail_url,
-            ];
-        }
-
-        $media = $this->adMedia->first();
-
+        $post = ($this->formData['source_type'] ?? '') === 'post' ? $this->selectedSourcePost() : null;
+        $media = $post ? $post->media->first() : ($this->removeMain ? null : $this->adMedia->first());
+        $temporary = ! $post && $this->creative ? $this->creative : null;
+        $title = $post ? $this->postPreviewTitle($post) : ($this->formData['title'] ?? '');
+        $content = $post ? $post->content : ($this->formData['content'] ?? '');
+        $reels = $this->removeReels ? null : $this->adData->reelsMedia;
+        $previewAd = clone $this->adData;
+        $previewAd->fill(collect($this->formData)->only(['cta_type', 'destination_type', 'target_url', 'cta_message'])->all());
+        $previewAd->setRelation('sourcePost', $post);
+        $destination = app(AdDestinationResolver::class)->resolve($previewAd);
         return [
-            'source_type' => 'creative',
-            'title' => $this->formData['title'] ?: __('business/ads.preview.title_placeholder'),
-            'headline' => $this->formData['headline'] ?: ($this->formData['title'] ?: __('business/ads.preview.title_placeholder')),
-            'primary_text' => $this->formData['primary_text'] ?: ($this->formData['content'] ?: __('business/ads.preview.content_placeholder')),
-            'content' => $this->formData['content'] ?: __('business/ads.preview.content_placeholder'),
-            'cta_type' => $this->formData['cta_type'] ?? 'SEND_MESSAGE',
-            'cta_text' => $ctaText,
-            'target_url' => $isNoButton ? '' : ($this->formData['target_url'] ?: __('business/ads.preview.url_placeholder')),
-            'media_type' => $media?->type->value ?: ($this->formData['media_type'] ?? MediaType::IMAGE->value),
-            'media_url' => $media?->source_url,
-            'thumbnail_url' => $media?->thumbnail_url,
-            'reels_media_type' => $this->adData->reelsMedia?->type->value ?: ($media?->type->value ?: 'video'),
-            'reels_media_url' => $this->adData->reelsMedia?->source_url ?: $media?->source_url,
-            'reels_thumbnail_url' => $this->adData->reelsMedia?->thumbnail_url ?: $media?->thumbnail_url,
+            'title' => $title,
+            'headline' => $this->formData['headline'] ?: $title,
+            'primary_text' => $this->formData['primary_text'] ?: html_entity_decode((string) $content, ENT_QUOTES, 'UTF-8'),
+            'cta_type' => $this->formData['cta_type'],
+            'cta_text' => $this->formData['cta_text'],
+            'target_url' => $destination,
+            'cta_enabled' => $this->formData['cta_type'] !== 'NO_BUTTON' && filled($destination),
+            'media_type' => $temporary ? $this->formData['media_type'] : ($media?->type->value ?: 'text'),
+            'media_url' => $temporary ? $temporary->temporaryUrl() : $media?->source_url,
+            'thumbnail_url' => $temporary ? null : $media?->thumbnail_url,
+            'reels_media_type' => $this->reelsCreative ? 'video' : ($reels?->type->value ?: ($media?->type->value ?: 'text')),
+            'reels_media_url' => $this->reelsCreative ? $this->reelsCreative->temporaryUrl() : ($reels?->source_url ?: ($temporary ? $temporary->temporaryUrl() : $media?->source_url)),
+            'reels_thumbnail_url' => $this->reelsCreative ? null : ($reels?->thumbnail_url ?: $media?->thumbnail_url),
         ];
-    }
-
-    private function deleteAdMedia(): void
-    {
-        $this->freshAdMedia()->each(function ($mediaItem) {
-            (new DeleteMediaAction($mediaItem))->execute();
-        });
-
-        $this->refreshAdMedia();
     }
 
     private function freshAdMedia()
