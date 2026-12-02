@@ -1,7 +1,10 @@
 @props(['data', 'placements', 'advertiser'])
 <div class="ad-preview" x-data="{ placement: @js(in_array('feed', $placements) ? 'feed' : $placements[0]), expanded: false }" x-effect="placement; $nextTick(() => $el.querySelectorAll('video').forEach(video => video.pause()))">
-    <label class="ad-field-label" for="ad-preview-placement">{{ __('business/ads.builder.placement_preview') }}</label>
+    <label class="ad-field-label" for="ad-preview-placement"><x-ads.icon name="dash-02" />{{ __('business/ads.builder.placement_preview') }}</label>
+    <div class="ad-select-wrap">
     <select id="ad-preview-placement" x-model="placement">@foreach($placements as $placement)<option value="{{ $placement }}">{{ __('business/ads.form.' . $placement) }}</option>@endforeach</select>
+        <x-ads.icon name="chevron-down" type="solid" class="ad-select-chevron" />
+    </div>
     <article class="ad-preview-card" aria-label="{{ __('business/ads.preview.title') }}">
         <header class="ad-preview-profile"><img src="{{ $advertiser->avatar_url }}" alt="" width="40" height="40"><div><strong>{{ $advertiser->name }}</strong><small>{{ __('api/labels.ad') }} · <span x-text="placement"></span></small></div></header>
         <div class="ad-preview-caption"><p x-bind:class="expanded ? '' : 'ad-caption-clamp'">{{ $data['primary_text'] }}</p>

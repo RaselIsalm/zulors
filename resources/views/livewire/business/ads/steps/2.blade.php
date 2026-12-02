@@ -1,14 +1,14 @@
 @if($formData['source_type'] === 'post')
 @include('livewire.business.ads.steps.post-picker')
 @else
-<fieldset><legend class="ad-field-label">{{ __('business/ads.form.media_type') }}</legend><div class="ad-options">
-@foreach(['image' => 'image-05', 'video' => 'video-recorder'] as $type => $icon)
-<button type="button" wire:click="setMediaType('{{ $type }}')" class="ad-choice {{ $formData['media_type'] === $type ? 'is-selected' : '' }}" aria-pressed="{{ $formData['media_type'] === $type ? 'true' : 'false' }}"><span class="ad-icon" aria-hidden="true"><x-ui-icon :name="$icon" type="line" /></span>{{ __('labels.' . $type) }}</button>
+<fieldset><legend class="ad-field-label"><x-ads.icon name="camera-01" />{{ __('business/ads.form.media_type') }}</legend><div class="ad-options">
+@foreach(['image' => 'image-01', 'video' => 'video-lib'] as $type => $icon)
+<button type="button" x-on:click="$wire.$set('formData.media_type', @js($type))" x-bind:aria-pressed="String($wire.formData.media_type === @js($type))" class="ad-choice" aria-pressed="{{ $formData['media_type'] === $type ? 'true' : 'false' }}"><x-ads.icon :name="$icon" class="ad-choice-icon" /><span class="ad-choice-text">{{ __('labels.' . $type) }}</span><x-ads.icon name="check-circle" type="line" class="ad-choice-check" /></button>
 @endforeach</div></fieldset>
 <x-ads.upload field="creative" :video="$formData['media_type'] === 'video'" :temporary="$creative" :media="$removeMain ? null : $adMedia->first()" />
 @endif
 @if(in_array('reels', $formData['placement_flags'] ?? [], true))
-<div class="ad-subsection"><h3>{{ __('business/ads.builder.reels_video') }}</h3><p>{{ __('business/ads.builder.reels_help') }}</p>
+<div class="ad-subsection"><h3 class="ad-field-label"><x-ads.icon name="video-lib" />{{ __('business/ads.builder.reels_video') }}</h3><p>{{ __('business/ads.builder.reels_help') }}</p>
 <x-ads.upload field="reelsCreative" :video="true" :temporary="$reelsCreative" :media="$removeReels ? null : $adData->reelsMedia" />
 </div>
 @endif

@@ -2,15 +2,16 @@
 
 return [
     'builder' => [
-        'intro' => 'Set up your campaign, then review exactly what you are submitting.',
+        'intro' => 'Create a campaign, choose who sees it, and preview your ad before publishing.',
+        'review_details' => 'Campaign details',
         'step_of' => 'Step :step of :total', 'progress' => 'Campaign setup progress',
         'steps' => [
-            1 => ['title' => 'Campaign information', 'help' => 'Required · Choose a source, objective and placements.', 'icon' => 'announcement-03'],
-            2 => ['title' => 'Creative', 'help' => 'Required · Add your media or choose a published post.', 'icon' => 'image-05'],
-            3 => ['title' => 'Content & CTA', 'help' => 'Write your message and choose an optional action.', 'icon' => 'file-02'],
+            1 => ['title' => 'Campaign information', 'help' => 'Required · Choose a source, objective and placements.', 'icon' => 'chart-01'],
+            2 => ['title' => 'Creative', 'help' => 'Required · Add your media or choose a published post.', 'icon' => 'image-01'],
+            3 => ['title' => 'Content & CTA', 'help' => 'Write your message and choose an optional action.', 'icon' => 'doc-01'],
             4 => ['title' => 'Audience & budget', 'help' => 'Set your budget and bid. Audience targeting is optional.', 'icon' => 'users-01'],
             5 => ['title' => 'Schedule & settings', 'help' => 'Optional · Choose a delivery window and frequency cap.', 'icon' => 'calendar-01'],
-            6 => ['title' => 'Review & preview', 'help' => 'Check the campaign before submitting.', 'icon' => 'eye'],
+            6 => ['title' => 'Review & preview', 'help' => 'Check the campaign before submitting.', 'icon' => 'preview-01'],
         ],
         'ctas' => ['NO_BUTTON' => 'No button', 'LEARN_MORE' => 'Learn more', 'VISIT_WEBSITE' => 'Visit website', 'SIGN_UP' => 'Sign up', 'SEND_MESSAGE' => 'Send message', 'CALL_NOW' => 'Call now', 'ORDER_NOW' => 'Order now', 'BOOK_NOW' => 'Book now', 'GET_OFFER' => 'Get offer', 'WHATSAPP_MESSAGE' => 'WhatsApp message'],
         'campaign_title' => 'Campaign title *', 'campaign_title_help' => 'Used as the default ad headline. You can add a placement headline in Content & CTA.',
@@ -27,6 +28,7 @@ return [
         'after_approval' => 'After approval', 'no_end' => 'No fixed end',
         'save_draft' => 'Save Draft', 'publish' => 'Publish', 'save_changes' => 'Save Changes', 'back' => 'Back', 'continue' => 'Continue',
         'review' => 'Review & Preview', 'edit' => 'Edit', 'edit_section' => 'Edit :section', 'complete' => 'Completed',
+        'action_retry' => 'The request could not be completed. Check your connection and try again.',
         'draft_saved' => 'Draft saved. You can return to this campaign later.', 'changes_saved' => 'Campaign changes saved.',
         'submitted' => 'Campaign submitted for review. Delivery starts after approval and available funding.',
         'save_error' => 'We could not save the campaign. Your form is still here. Please try again.',

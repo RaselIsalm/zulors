@@ -295,3 +295,352 @@
 
 .ad-section-body button:not([type=submit]), .ad-section-body select { min-height: 44px; }
 .ad-success .ad-icon { margin-inline-end: 6px; }
+
+/* Campaign editor presentation and immediate control states. */
+.business-ad-page {
+    max-width: 1120px;
+}
+
+.business-ad-builder {
+    --ad-tint: color-mix(in srgb, var(--color-brand-900) 9%, var(--color-bg-pr));
+    --ad-edge: color-mix(in srgb, var(--color-brand-900) 42%, var(--color-bord-pr));
+    color-scheme: light;
+}
+
+[data-theme="dark"] .business-ad-builder {
+    color-scheme: dark;
+    --ad-tint: color-mix(in srgb, var(--color-brand-900) 17%, var(--color-bg-pr));
+}
+
+.ad-builder-intro {
+    flex: 1 1 225px;
+    min-width: 0;
+}
+
+.ad-builder-heading {
+    align-items: flex-start;
+    margin-bottom: 14px;
+}
+
+.ad-builder-heading > .ad-button {
+    flex-shrink: 0;
+}
+
+.ad-progress {
+    gap: 6px;
+    margin: 0 0 18px;
+    padding: 6px;
+    border: 1px solid var(--color-bord-pr);
+    border-radius: 16px;
+    background: var(--color-bg-pr);
+}
+
+.ad-progress li {
+    min-width: 0;
+}
+
+.ad-progress button {
+    position: relative;
+    justify-content: flex-start;
+    min-height: 56px;
+    height: 100%;
+    padding: 8px;
+    border: 1px solid transparent;
+    border-radius: 11px;
+    line-height: 1.3;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.business-ad-builder .ad-progress button:disabled {
+    opacity: 1;
+    color: var(--color-lab-sc);
+}
+
+.business-ad-builder .ad-progress .ad-progress-icon {
+    width: 28px;
+    height: 28px;
+    flex-basis: 28px;
+    padding: 4px;
+    border-radius: 8px;
+    background: var(--color-fill-qt);
+}
+
+.ad-progress [aria-current="step"] {
+    border-color: var(--ad-edge);
+    background: var(--ad-tint);
+    color: var(--color-lab-pr2) !important;
+}
+
+.ad-progress [aria-current="step"] .ad-progress-icon {
+    color: var(--color-brand-900);
+    background: transparent;
+}
+
+.business-ad-builder .ad-progress .ad-progress-done {
+    position: absolute;
+    inset-block-start: 4px;
+    inset-inline-end: 4px;
+    width: 12px;
+    height: 12px;
+    color: var(--color-brand-900);
+}
+
+.ad-progress-label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.ad-section,
+.ad-review-panel {
+    border-radius: 18px;
+    box-shadow: 0 6px 18px rgb(15 24 40 / 4%);
+}
+
+.ad-section.is-current {
+    border-color: var(--ad-edge);
+}
+
+.ad-section.is-current .ad-section-heading {
+    border-radius: 17px 17px 0 0;
+    background: linear-gradient(110deg, var(--ad-tint), var(--color-bg-pr) 78%);
+}
+
+.ad-review-panel .ad-section-heading {
+    padding: 0;
+}
+
+.ad-review-details {
+    font-size: 16px;
+    font-weight: 700;
+}
+
+.business-ad-builder .ad-section-icon {
+    width: 42px;
+    height: 42px;
+    flex-basis: 42px;
+    padding: 9px;
+    background: var(--ad-tint);
+    color: var(--color-brand-900);
+    border-radius: 12px;
+}
+
+.ad-section-body {
+    padding-top: 16px;
+}
+
+.ad-section-body > * + * {
+    margin-top: clamp(14px, 2vw, 20px);
+}
+
+.ad-section-body,
+.ad-review-panel {
+    animation: ad-step-enter 160ms ease-out;
+}
+
+@keyframes ad-step-enter {
+    from { opacity: .72; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+.business-ad-builder :is(h2, input, select, textarea, .ad-error-summary) {
+    scroll-margin-block-start: calc(96px + var(--business-safe-top, 0px));
+}
+
+.business-ad-builder .ad-field-label {
+    margin-bottom: 7px;
+}
+
+.ad-field-label .ad-icon {
+    color: var(--color-brand-900);
+}
+
+.ad-field-grid {
+    align-items: start;
+}
+
+.ad-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ad-placement-options {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.business-ad-builder .ad-choice {
+    min-width: 0;
+    min-height: 52px;
+    gap: 9px;
+    padding: 10px;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.business-ad-builder .ad-choice-icon {
+    width: 32px;
+    height: 32px;
+    flex-basis: 32px;
+    padding: 6px;
+    border-radius: 9px;
+    background: var(--color-fill-qt);
+    color: var(--color-lab-sc);
+}
+
+.ad-choice-text {
+    flex: 1;
+    min-width: 0;
+}
+
+.business-ad-builder .ad-choice-check {
+    visibility: hidden;
+    color: var(--color-brand-900);
+}
+
+.business-ad-builder .ad-choice[aria-pressed="true"],
+.business-ad-builder .ad-choice:has(input:checked) {
+    border-color: var(--ad-edge);
+    background: var(--ad-tint);
+}
+
+.ad-choice[aria-pressed="true"] .ad-choice-check {
+    visibility: visible;
+}
+
+.ad-choice[aria-pressed="true"] .ad-choice-icon,
+.ad-choice:has(input:checked) .ad-choice-icon {
+    color: var(--color-brand-900);
+    background: var(--color-bg-pr);
+}
+
+.ad-placement-options input {
+    flex-shrink: 0;
+    margin-inline-start: auto;
+}
+
+.ad-conditional-fields {
+    display: grid;
+    gap: 16px;
+    padding: clamp(12px, 2vw, 20px);
+    border: 1px solid var(--color-bord-pr);
+    border-radius: 12px;
+}
+
+.ad-select-wrap {
+    position: relative;
+}
+
+.business-ad-builder .ad-select-wrap select {
+    appearance: none;
+    padding-inline-end: 38px;
+    cursor: pointer;
+}
+
+.business-ad-builder .ad-select-chevron {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-end: 12px;
+    width: 16px;
+    height: 16px;
+    transform: translateY(-50%);
+    color: var(--color-lab-sc);
+    pointer-events: none;
+}
+
+.ad-inline-note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.ad-inline-note > .ad-icon {
+    color: var(--color-brand-900);
+}
+
+.business-ad-builder .ad-button {
+    transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+@media (hover: hover) {
+    .business-ad-builder :is(.ad-button:not(.ad-primary), .ad-choice, .ad-progress button):hover:not(:disabled) {
+        border-color: var(--ad-edge);
+        background: var(--ad-tint);
+    }
+
+    .business-ad-builder .ad-primary:hover:not(:disabled) {
+        background: color-mix(in srgb, var(--ad-primary-bg) 90%, black);
+    }
+}
+
+.business-ad-builder :is(.ad-button, .ad-choice, .ad-progress button):active:not(:disabled) {
+    transform: translateY(1px);
+}
+
+.business-ad-builder .ad-button[aria-busy="true"] {
+    opacity: .85;
+    cursor: progress;
+}
+
+.ad-button[aria-busy="true"] > .ad-icon {
+    width: 17px;
+    height: 17px;
+    flex-basis: 17px;
+    border: 2px solid currentColor;
+    border-inline-end-color: transparent;
+    border-radius: 50%;
+    animation: ad-action-spin 650ms linear infinite;
+}
+
+.ad-button[aria-busy="true"] > .ad-icon > svg {
+    visibility: hidden;
+}
+
+@keyframes ad-action-spin {
+    to { transform: rotate(360deg); }
+}
+
+@container (max-width: 760px) {
+    .ad-progress {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@container (max-width: 540px) {
+    .ad-options,
+    .ad-field-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .ad-placement-options {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .ad-placement-options .ad-choice {
+        flex-direction: column;
+        justify-content: center;
+        gap: 4px;
+        padding: 8px 3px;
+        text-align: center;
+        font-size: 12px;
+    }
+
+    .ad-placement-options input {
+        margin-inline-start: 0;
+    }
+
+    .business-ad-builder .ad-step-actions .ad-primary {
+        flex: 1;
+    }
+
+    .ad-chips > span {
+        max-width: 100%;
+    }
+}
+
+@container (max-width: 365px) {
+    .ad-progress button {
+        flex-direction: column;
+        justify-content: center;
+        text-align: center;
+        gap: 3px;
+    }
+}

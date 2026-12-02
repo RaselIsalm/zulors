@@ -78,6 +78,46 @@ async function bounds(page, width) {
 try {
   browser = await chromium.launch({ headless: true, executablePath: process.env.AD_TEST_CHROMIUM || undefined });
   await ready();
+  const responsiveness = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  responsiveness.on('pageerror', error => errors.push(error.message));
+  await start(responsiveness, 'kind=portrait');
+  let requests = 0;
+  let heldRequest;
+  let releaseRequest;
+  await responsiveness.route('**/livewire-*/update', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    requests++;
+    if (heldRequest) {
+      const pause = heldRequest;
+      heldRequest = null;
+      await pause;
+    }
+    await route.continue();
+  });
+  const choice = responsiveness.getByRole('button', { name: /Boost existing post/ });
+  await choice.click();
+  assert.equal(await choice.getAttribute('aria-pressed'), 'true');
+  assert.equal(await responsiveness.getByLabel('Campaign title *', { exact: true }).isVisible(), false);
+  await responsiveness.getByRole('button', { name: /Create new ad/ }).click();
+  await responsiveness.getByLabel('Objective', { exact: true }).selectOption('message');
+  assert.equal(requests, 0, 'Source and objective change immediately without a Livewire request');
+  const captureNextRequest = () => { heldRequest = new Promise(resolve => { releaseRequest = resolve; }); };
+  captureNextRequest();
+  const continueButton = responsiveness.getByRole('button', { name: 'Continue', exact: true }).filter({ visible: true });
+  await continueButton.click();
+  assert.equal(await continueButton.getAttribute('aria-busy'), 'true', 'Shows checking immediately');
+  assert.equal(await responsiveness.locator('[data-ad-step="2"]').isVisible(), false, 'Forward waits for server validation');
+  releaseRequest();
+  await responsiveness.locator('[data-ad-step="2"] .ad-section-body').waitFor();
+  await responsiveness.waitForFunction(() => document.querySelector('[data-ad-builder]').dataset.adPending === '');
+  captureNextRequest();
+  await responsiveness.getByRole('button', { name: 'Back', exact: true }).filter({ visible: true }).click();
+  await responsiveness.locator('[data-ad-step="1"] .ad-section-body').waitFor({ timeout: 1000 });
+  assert.equal(await responsiveness.locator('[data-ad-builder]').getAttribute('data-ad-pending'), 'editStep');
+  releaseRequest();
+  await responsiveness.waitForFunction(() => document.querySelector('[data-ad-builder]').dataset.adPending === '');
+  await responsiveness.close();
+  console.log('PASS immediate control changes and Back with a held Livewire request');
   const sizes = [[320,740], [375,812], [390,844], [412,915], [768,1024], [1024,768], [1366,768], [1440,900], [1920,1080]];
   for (const theme of ['light', 'dark']) {
     for (const [width, height] of (process.env.AD_TEST_QUICK ? [] : sizes)) {
@@ -96,7 +136,7 @@ try {
       await page.getByLabel('Total budget *', { exact: true }).fill('35');
       await page.getByLabel('Total budget *', { exact: true }).blur();
       await page.waitForFunction(() => document.querySelector('[data-ad-builder]').dataset.adDirty === 'true');
-      assert.equal(await page.locator('.ad-preview-card').count(), 0);
+      assert.equal(await page.locator('.ad-preview-card').isVisible(), false);
       await page.close({ runBeforeUnload: false });
       console.log(`PASS ${theme} ${width}x${height}: review, bounds and editing`);
     }

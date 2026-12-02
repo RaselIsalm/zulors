@@ -3,6 +3,7 @@
     'hasLabel' => true,
     'labelText' => '',
     'labelTextBrackets' => '',
+    'labelIcon' => null,
     'isReadonly' => false,
     'inputType' => 'text',
     'isPassword' => false,
@@ -21,7 +22,10 @@
 @endphp
 <div class="block">
     @if ($hasLabel)
-        <x-form.label :for="$inputId">
+        <x-form.label :for="$inputId" :class="$labelIcon ? 'ad-field-label' : ''">
+            @if($labelIcon)
+                <x-ads.icon :name="$labelIcon" />
+            @endif
             {{ $labelText }}
             @if (!empty($labelTextBrackets))
                 <span class="text-lab-sc">({{ $labelTextBrackets }})</span>

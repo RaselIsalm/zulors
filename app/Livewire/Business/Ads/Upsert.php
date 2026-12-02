@@ -515,39 +515,33 @@ class Upsert extends Component
         return redirect()->route('business.ads.index');
     }
 
-    public function updatedFormDataSourceType($value)
+    public function updatedFormDataSourceType($value): void
     {
-        if($value === 'post') {
+        $this->creative = null;
+        $this->boostPostPickerOpen = false;
+        $this->boostPostPickerPage = 1;
+
+        if ($value === 'post') {
             $this->formData['source_post_id'] ??= null;
             $this->resetBoostPostCtaState();
-            $this->boostPostPickerOpen = false;
-            $this->boostPostPickerPage = 1;
-        }
-    }
-
-    public function setSourceType(string $value): void
-    {
-        if ($value === ($this->formData['source_type'] ?? null)) return;
-        $this->invalidateReview(1);
-        if(! in_array($value, ['creative', 'post'], true)) {
-            return;
-        }
-
-        $previousValue = $this->formData['source_type'] ?? 'creative';
-        $this->formData['source_type'] = $value;
-        $this->creative = null;
-
-        if($value === 'post') {
-            $this->updatedFormDataSourceType($value);
-        }
-        elseif($previousValue === 'post') {
+        } elseif ($value === 'creative') {
             $this->formData['cta_type'] = 'SEND_MESSAGE';
             $this->formData['cta_text'] = __('business/ads.form.cta_presets.send_message');
             $this->formData['target_url'] = null;
             $this->formData['cta_message'] = null;
             $this->formData['destination_type'] = 'external_url';
-            $this->boostPostPickerOpen = false;
         }
+    }
+
+    public function setSourceType(string $value): void
+    {
+        if (! in_array($value, ['creative', 'post'], true) || $value === ($this->formData['source_type'] ?? null)) {
+            return;
+        }
+
+        $this->formData['source_type'] = $value;
+        $this->invalidateReview(1);
+        $this->updatedFormDataSourceType($value);
     }
 
     private function resetBoostPostCtaState(): void
