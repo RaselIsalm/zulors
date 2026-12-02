@@ -5,9 +5,13 @@
 @foreach(['image' => 'image-01', 'video' => 'video-lib'] as $type => $icon)
 <button type="button" x-on:click="$wire.$set('formData.media_type', @js($type))" x-bind:aria-pressed="String($wire.formData.media_type === @js($type))" class="ad-choice" aria-pressed="{{ $formData['media_type'] === $type ? 'true' : 'false' }}"><x-ads.icon :name="$icon" class="ad-choice-icon" /><span class="ad-choice-text">{{ __('labels.' . $type) }}</span><x-ads.icon name="check-circle" type="line" class="ad-choice-check" /></button>
 @endforeach</div></fieldset>
-<x-ads.upload field="creative" :video="$formData['media_type'] === 'video'" :temporary="$creative" :media="$removeMain ? null : $adMedia->first()" />
+@if($upsertType === 'create' && app(\App\Services\Media\Publication\PublicationService::class)->enabled(me()))
+    @include('livewire.business.ads.steps.creative-transfer')
+@else
+    <x-ads.upload field="creative" :video="$formData['media_type'] === 'video'" :temporary="$creative" :media="$removeMain ? null : $adMedia->first()" />
 @endif
-@if(in_array('reels', $formData['placement_flags'] ?? [], true))
+@endif
+@if(in_array('reels', $formData['placement_flags'] ?? [], true) && ($upsertType !== 'create' || $formData['source_type'] === 'post'))
 <div class="ad-subsection"><h3 class="ad-field-label"><x-ads.icon name="video-lib" />{{ __('business/ads.builder.reels_video') }}</h3><p>{{ __('business/ads.builder.reels_help') }}</p>
 <x-ads.upload field="reelsCreative" :video="true" :temporary="$reelsCreative" :media="$removeReels ? null : $adData->reelsMedia" />
 </div>

@@ -21,6 +21,7 @@ class Ad extends Model
         'funding_metadata' => 'array',
         'start_at' => 'datetime',
         'end_at' => 'datetime',
+        'creative_submitted_at' => 'datetime',
         'frequency_cap' => 'integer',
         'created_at' => ModelTimestampCast::class,
         'last_show_at' => ModelTimestampCast::class,

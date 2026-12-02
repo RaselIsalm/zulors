@@ -2,6 +2,18 @@
 
 return [
     'builder' => [
+        'direct_video_help' => 'Choose one video up to :seconds seconds and :size. The same video is used for all selected placements.',
+        'direct_image_help' => 'Choose a JPEG, PNG or WebP image up to :size.',
+        'creative_preview' => 'Selected creative preview',
+        'creative_size_limit' => 'The file is larger than the permitted upload size.',
+        'processing_creative' => 'Upload complete. Processing your creative…',
+        'creative_ready' => 'Creative ready',
+        'creative_review_pending' => 'Your creative is still being prepared. You can submit the campaign now.',
+        'resume_creative' => 'Select the same file to resume its upload.',
+        'preparing_video' => 'Campaign received. Your creative is being prepared and will go to review when it is ready.',
+        'creative_pending_failed' => 'Your campaign is saved. Return to Creative to retry or replace the file.',
+        'view_campaigns' => 'View campaigns',
+        'single_reels_video' => 'Choose Video for Reels, or remove Reels from your placements.',
         'intro' => 'Create a campaign, choose who sees it, and preview your ad before publishing.',
         'review_details' => 'Campaign details',
         'step_of' => 'Step :step of :total', 'progress' => 'Campaign setup progress',

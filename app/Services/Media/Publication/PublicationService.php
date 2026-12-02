@@ -3,6 +3,7 @@
 namespace App\Services\Media\Publication;
 
 use App\Jobs\Media\CleanupPublication;
+use App\Jobs\Media\ProcessAdCreative;
 use App\Models\Chat;
 use App\Models\Comment;
 use App\Models\MediaPublication;
@@ -73,7 +74,7 @@ class PublicationService
                     return $existing->load('items');
                 }
                 abort_unless($this->enabled($user), 503, 'Background publishing is unavailable.');
-                abort_unless(in_array($payload['kind'], config('media.publications.kinds'), true), 503, 'This publication type is not enabled.');
+                abort_unless($payload['kind'] === 'ad_creative' || in_array($payload['kind'], config('media.publications.kinds'), true), 503, 'This publication type is not enabled.');
                 $this->assertMayPublish($user, $payload);
                 if($payload['kind'] === 'story') {
                     abort_if(($user->story?->activeFramesCount() ?? 0) >= (int) config('story.max_frames_per_story', 10), 422, 'Story frame limit reached.');
@@ -144,10 +145,13 @@ class PublicationService
                 }
             }
             if(! $upload) {
-                $upload = $this->r2->createVideoUpload([
+                $file = [
                     'mime' => $item->mime, 'size' => $item->size,
                     'extension' => pathinfo($item->name, PATHINFO_EXTENSION) ?: ($item->type === 'video' ? 'mp4' : 'jpg'),
-                ]);
+                ];
+                $upload = $publication->kind === 'ad_creative'
+                    ? $this->r2->createScopedObjectUpload($file, 'ad_creative')
+                    : $this->r2->createVideoUpload($file);
                 $upload['content_type'] = $item->mime;
                 $upload['created_at'] = now()->toIso8601String();
                 $item->generation++;
@@ -171,18 +175,25 @@ class PublicationService
             abort_unless($item->generation === $generation && $generation > 0, 409, 'Upload generation has changed. Resume the current upload.');
             abort_if($publication->status === 'cancelled', 409, 'Publication was cancelled.');
             if(in_array($item->status, ['uploaded', 'processing', 'processed'], true)) {
+                if ($publication->kind === 'ad_creative') return $publication->load('items');
                 return app(PublicationFinalizer::class)->finalize($publication->id) ?? $publication->load('items');
             }
             $this->assertOpen($publication);
             $upload = $item->upload;
             abort_unless($upload, 422, 'No upload session exists.');
-            if(($upload['upload_type'] ?? '') === 'multipart') {
+            if(($upload['upload_type'] ?? '') === 'multipart'
+                && ($publication->kind !== 'ad_creative' || ! Storage::disk($upload['disk'])->exists($upload['path']))) {
                 $this->r2->completeMultipartUpload($upload['path'], $upload['upload_id'], $parts, $upload['disk'], count($upload['parts']));
             }
             $disk = Storage::disk($upload['disk']);
             abort_unless($disk->exists($upload['path']) && (int) $disk->size($upload['path']) === $item->size, 422, 'Uploaded bytes do not match the selected file.');
             $item->update(['status' => 'uploaded', 'progress' => 100, 'dispatched_at' => now(), 'queued_at' => now()]);
             $publication->update(['status' => 'processing', 'error' => null]);
+            if ($publication->kind === 'ad_creative') {
+                ProcessAdCreative::dispatch($publication->id, $generation)->afterCommit();
+
+                return $publication->load('items');
+            }
             Log::info('media_publication.upload_verified', [
                 'publication_id' => $publication->id,
                 'item_id' => $item->id,

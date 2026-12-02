@@ -978,18 +978,20 @@ class VideoSafetyAdsTest extends TestCase
         $advertiser = $this->createUser('structured-campaign-owner');
         $this->createWallet($advertiser, 50);
         $ad = $advertiser->advertising()->create(['status' => AdStatus::DRAFT]);
-        $this->createAdMedia($ad);
+        $this->createAdMedia($ad)->update(['type' => MediaType::VIDEO, 'mime' => 'video/mp4',
+            'source_path' => "ads/creatives/{$ad->id}.mp4", 'extension' => 'mp4']);
 
         Livewire::actingAs($advertiser)
             ->test(AdUpsert::class, ['adData' => $ad, 'upsertType' => 'create'])
             ->set('formData.title', 'Structured campaign title')
+            ->set('formData.media_type', 'video')
             ->set('formData.content', 'A practical offer for users who want a structured campaign destination.')
             ->set('formData.cta_text', 'Learn More')
             ->set('formData.cta_type', 'LEARN_MORE')
             ->set('formData.destination_type', 'external_url')
             ->set('formData.objective', 'offer')
             ->set('formData.placement_flags', ['feed', 'reels'])
-            ->assertSee('Reels video (optional)')
+            ->assertDontSee('Reels video (optional)')
             ->set('formData.frequency_cap', 2)
             ->set('formData.target_url', 'https://example.com/offer')
             ->set('formData.total_budget', 10)
@@ -1643,6 +1645,10 @@ class VideoSafetyAdsTest extends TestCase
             ->assertJsonPath('data.counts.saves', 1);
 
         $this->actingAs($viewer)
+            ->postJson("/api/ads/engage/{$ad->id}", ['type' => 'share'])
+            ->assertOk()->assertJsonPath('data.active', true);
+
+        $this->actingAs($viewer)
             ->getJson("/api/ads/engagements/{$ad->id}")
             ->assertOk()
             ->assertJsonPath('data.viewer.liked', true)
@@ -1658,6 +1664,7 @@ class VideoSafetyAdsTest extends TestCase
         $this->assertSame(1, $ad->events()->where('event_type', 'like')->count());
         $this->assertSame(1, $ad->events()->where('event_type', 'comment')->count());
         $this->assertSame(1, $ad->events()->where('event_type', 'save')->count());
+        $this->assertSame(1, $ad->events()->where('event_type', 'share')->count());
     }
 
     public function test_ad_resource_preserves_legacy_cta_and_click_placement(): void

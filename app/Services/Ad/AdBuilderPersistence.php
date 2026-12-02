@@ -16,15 +16,15 @@ class AdBuilderPersistence
     {
         // Delivery counters can change while editing; only compare editable state.
         $attributes = collect($ad->getRawOriginal())->except([
-            'updated_at', 'views_count', 'clicks_count', 'spent_budget', 'last_show_at', 'last_charge_at', 'funding_metadata',
+            'updated_at', 'views_count', 'clicks_count', 'spent_budget', 'last_show_at', 'last_charge_at', 'funding_metadata', 'creative_upload_id',
         ])->sortKeys()->all();
         return hash('sha256', json_encode([$attributes, $ad->media()->orderBy('id')->pluck('id')->all()]));
     }
 
-    public function save(Ad $ad, array $values, string $version, array $assets, bool $removeMain, bool $removeReels): Ad
+    public function save(Ad $ad, array $values, string $version, array $assets, bool $removeMain, bool $removeReels, ?string $uploadId = null): Ad
     {
         $obsolete = [];
-        $saved = DB::transaction(function () use ($ad, $values, $version, $assets, $removeMain, $removeReels, &$obsolete) {
+        $saved = DB::transaction(function () use ($ad, $values, $version, $assets, $removeMain, $removeReels, $uploadId, &$obsolete) {
             $current = Ad::query()->where('user_id', me()->id)->lockForUpdate()->findOrFail($ad->id);
             if (! hash_equals($version, $this->version($current))) {
                 throw ValidationException::withMessages(['save' => __('business/ads.builder.conflict')]);
@@ -32,6 +32,28 @@ class AdBuilderPersistence
             if ($current->status !== AdStatus::DRAFT && array_key_exists('total_budget', $values)
                 && (float) $values['total_budget'] !== (float) $current->total_budget) {
                 throw ValidationException::withMessages(['formData.total_budget' => __('business/ads.form.budget_edit')]);
+            }
+            if ($uploadId) {
+                $transfer = app(AdCreativeTransfer::class);
+                $upload = $transfer->current($current);
+                if ($current->status !== AdStatus::DRAFT || $upload?->id !== $uploadId
+                    || $upload->items->first()?->type !== $values['type'] || $upload->status === 'cancelled') {
+                    throw ValidationException::withMessages(['creative' => __('business/ads.builder.upload_error')]);
+                }
+                if ($values['status'] === AdStatus::PUBLISHED) {
+                    if ($upload->status === 'failed') {
+                        throw ValidationException::withMessages(['creative' => __('business/ads.builder.upload_error')]);
+                    }
+                    $values['status'] = AdStatus::DRAFT;
+                    $values['creative_submitted_at'] = now();
+                    $current->update($values);
+                    if ($upload->status === 'ready') $transfer->submitReady($current, $upload);
+
+                    return $current->fresh();
+                }
+                $values['creative_submitted_at'] = null;
+            } elseif ($current->creative_upload_id && ($values['status'] ?? null) === AdStatus::PUBLISHED) {
+                app(AdCreativeTransfer::class)->cancel($current);
             }
             $main = $current->media()->where('id', '!=', $current->reels_media_id ?: 0)->get();
             if ($removeMain || isset($assets['main'])) $obsolete = $main->all();

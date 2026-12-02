@@ -73,6 +73,13 @@ Route::post('/jobs/{jobId}/delete', [App\Http\Controllers\Business\Job\JobContro
 Route::post('/ads/{adId}/delete', [App\Http\Controllers\Business\Ads\AdsController::class, 'destroy'])
     ->name('business.ads.destroy')->where('adId', '\d+');
 
+Route::prefix('/ads/{adId}/creative-upload')->whereNumber('adId')->middleware('throttle:120,1')->group(function () {
+    Route::get('/', [\App\Http\Controllers\Business\Ads\AdCreativeUploadController::class, 'status'])->name('business.ads.creative.status');
+    foreach (['start', 'resume', 'complete', 'retry', 'remove'] as $action) {
+        Route::post('/'.$action, [\App\Http\Controllers\Business\Ads\AdCreativeUploadController::class, $action]);
+    }
+});
+
 Route::post('/ads/{adId}/pause', [App\Http\Controllers\Business\Ads\AdsController::class, 'pause'])->name('business.ads.pause')
     ->where('adId', '\d+');
 

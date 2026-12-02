@@ -5,12 +5,18 @@ namespace Tests\Feature;
 use App\Enums\Ad\{AdApproval, AdStatus};
 use App\Enums\Media\{MediaStatus, MediaType};
 use App\Livewire\Business\Ads\Upsert;
-use App\Models\{Ad, User};
+use App\Models\{Ad, MediaPublication, User};
+use App\Jobs\Media\ProcessAdCreative;
+use App\Services\Ad\AdCreativeTransfer;
+use App\Services\Media\Cloudflare\R2DirectUploadService;
+use App\Services\Media\Publication\MediaEncodingProfile;
 use App\Services\Ad\AdCreativeUpload;
 use App\Services\Filesystem\RoundRobin\RoundRobinService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\AdBuilderFixtures;
 use Tests\TestCase;
@@ -179,5 +185,110 @@ class AdBuilderWorkflowTest extends TestCase
         $first->call('confirmSave')->assertHasNoErrors();
         $second->call('confirmSave')->assertHasErrors('save');
         $this->assertEquals(20, $this->ad->fresh()->total_budget);
+    }
+
+    public function test_create_uses_one_video_for_reels_and_accepts_submission_during_transfer(): void
+    {
+        $upload = $this->upload('video', 'uploading');
+        $builder = $this->builder()->assertDontSee('Reels video (optional)')
+            ->set('formData.title', 'One creative for every placement')
+            ->set('formData.content', 'An offer with a video.')
+            ->set('formData.cta_type', 'NO_BUTTON')->set('formData.total_budget', 20)
+            ->set('formData.media_type', 'video')->set('formData.placement_flags', ['feed', 'reels', 'sidebar']);
+        $this->review($builder)->call('confirmSave')->assertHasNoErrors();
+        $ad = $this->ad->fresh();
+        $this->assertSame(AdStatus::DRAFT, $ad->status);
+        $this->assertNotNull($ad->creative_submitted_at);
+        $this->assertSame($upload->id, $ad->creative_upload_id);
+        $this->assertFalse($ad->media()->exists());
+    }
+
+    public function test_ready_image_finishes_pending_submission_and_transfers_media_once(): void
+    {
+        Queue::fake();
+        config(['media.cloudflare.r2.final_disk' => 'public']);
+        $upload = $this->upload('image', 'processing');
+        $file = UploadedFile::fake()->image('source.jpg', 600, 400);
+        Storage::disk('local')->put('temporary-ad.jpg', file_get_contents($file->getRealPath()));
+        $upload->items()->first()->update([
+            'upload' => ['disk' => 'local', 'path' => 'temporary-ad.jpg'],
+            'size' => Storage::disk('local')->size('temporary-ad.jpg'),
+        ]);
+        $this->ad->update(['type' => 'image', 'source_type' => 'creative', 'approval' => AdApproval::PENDING,
+            'creative_submitted_at' => now(), 'placement_flags' => ['feed', 'sidebar']]);
+        $job = new ProcessAdCreative($upload->id, 1);
+        $job->handle(app(AdCreativeTransfer::class), app(R2DirectUploadService::class));
+        $job->handle(app(AdCreativeTransfer::class), app(R2DirectUploadService::class));
+        $ad = $this->ad->fresh();
+        $this->assertSame(AdStatus::PUBLISHED, $ad->status);
+        $this->assertSame(AdApproval::PENDING, $ad->approval);
+        $this->assertSame('published', $upload->fresh()->status);
+        $this->assertNull($ad->creative_upload_id);
+        Storage::disk('public')->assertExists($ad->media()->sole()->source_path);
+    }
+
+    public function test_creative_session_admits_one_gib_and_enforces_owner_and_duration(): void
+    {
+        config(['media.publications.enabled' => true]);
+        $this->mock(R2DirectUploadService::class)->shouldReceive('isConfigured')->andReturnTrue();
+        $this->actingAs($this->owner);
+        $url = route('business.ads.creative.status', $this->ad->id).'/start';
+        $data = ['client_uid' => (string) Str::uuid(), 'type' => 'video', 'name' => 'creative.mp4',
+            'mime' => 'video/mp4', 'size' => 1073741824, 'duration_seconds' => 30];
+        $this->postJson($url, $data)->assertOk()->assertJsonPath('size', 1073741824);
+        $this->postJson($url, $data + ['replaces' => null])->assertOk();
+        $this->postJson($url, array_replace($data, ['duration_seconds' => 30.1]))
+            ->assertUnprocessable()->assertJsonValidationErrors('duration_seconds');
+        $this->actingAs(AdBuilderFixtures::createUser('direct-upload-intruder'))
+            ->postJson($url, $data)->assertNotFound();
+    }
+
+    public function test_video_probe_uses_actual_duration_and_produces_playable_creative(): void
+    {
+        $ffmpeg = getenv('AD_TEST_FFMPEG');
+        $ffprobe = getenv('AD_TEST_FFPROBE');
+        if (! $ffmpeg || ! $ffprobe) $this->markTestSkipped('Video fixture requires FFmpeg and FFprobe.');
+        Queue::fake();
+        config(['ffmpeg.ffmpeg_path' => $ffmpeg, 'ffmpeg.ffprobe_path' => $ffprobe,
+            'media.cloudflare.r2.final_disk' => 'public']);
+        foreach ([29.9, 30, 30.1] as $seconds) {
+            $upload = $this->upload('video', 'processing');
+            $path = 'source-'.Str::uuid().'.mp4';
+            (new \Symfony\Component\Process\Process([$ffmpeg, '-hide_banner', '-loglevel', 'error',
+                '-f', 'lavfi', '-i', 'color=size=160x90:rate=10', '-t', (string) $seconds, '-c:v', 'libx264',
+                Storage::disk('local')->path($path)]))->mustRun();
+            $upload->items()->first()->update([
+                'upload' => ['disk' => 'local', 'path' => $path],
+                'size' => Storage::disk('local')->size($path),
+                'metadata' => ['duration_seconds' => 5],
+            ]);
+            (new ProcessAdCreative($upload->id, 1))->handle(app(AdCreativeTransfer::class), app(R2DirectUploadService::class));
+            if ($seconds > 30) {
+                $this->assertSame('duration_limit', $upload->fresh()->error);
+            } else {
+                $this->assertSame('ready', $upload->fresh()->status);
+                $asset = $upload->items()->first()->output;
+                $this->assertEquals($seconds, data_get($asset, 'metadata.duration_seconds'));
+                Storage::disk('public')->assertExists([$asset['source_path'], $asset['thumbnail_path']]);
+            }
+        }
+    }
+
+    private function upload(string $type, string $state): MediaPublication
+    {
+        $upload = MediaPublication::create([
+            'id' => (string) Str::uuid(), 'client_uid' => (string) Str::uuid(), 'user_id' => $this->owner->id,
+            'request_hash' => str_repeat('0', 64), 'kind' => 'ad_creative', 'has_video' => $type === 'video',
+            'status' => $state, 'payload' => ['ad_id' => $this->ad->id], 'profile' => MediaEncodingProfile::defaults(),
+            'expires_at' => now()->addHour(),
+        ]);
+        $upload->items()->create(['id' => (string) Str::uuid(), 'client_uid' => (string) Str::uuid(), 'position' => 0,
+            'type' => $type, 'name' => $type === 'video' ? 'clip.mp4' : 'source.jpg',
+            'mime' => $type === 'video' ? 'video/mp4' : 'image/jpeg', 'size' => 512, 'metadata' => [],
+            'status' => $state === 'processing' ? 'uploaded' : 'pending', 'generation' => 1]);
+        $this->ad->update(['creative_upload_id' => $upload->id]);
+        $this->ad->refresh();
+
+        return $upload;
     }
 }

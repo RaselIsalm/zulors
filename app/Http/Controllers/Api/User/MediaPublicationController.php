@@ -26,6 +26,7 @@ class MediaPublicationController extends Controller
     public function index(Request $request)
     {
         return response()->json(['data' => MediaPublication::where('user_id', $request->user()->id)
+            ->where('kind', '!=', 'ad_creative')
             ->with('items')->latest()->limit(50)->get()->map(fn($p) => $this->present($p))]);
     }
 
@@ -229,7 +230,7 @@ class MediaPublicationController extends Controller
 
     private function owned(Request $request, string $id): MediaPublication
     {
-        return MediaPublication::where('user_id', $request->user()->id)->whereKey($id)->with('items')->firstOrFail();
+        return MediaPublication::where('user_id', $request->user()->id)->where('kind', '!=', 'ad_creative')->whereKey($id)->with('items')->firstOrFail();
     }
 
     private function present(MediaPublication $publication): array

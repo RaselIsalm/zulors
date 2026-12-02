@@ -6,6 +6,7 @@ use App\Jobs\Media\CleanupPublication;
 use App\Jobs\Media\DeliverPublicationEvent;
 use App\Jobs\Media\FinalizePublication;
 use App\Jobs\Media\ProcessPublicationItem;
+use App\Jobs\Media\ProcessAdCreative;
 use App\Models\MediaPublication;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -45,7 +46,7 @@ class ReconcileMediaPublications extends Command
                 }
                 if($publication->status === 'failed') return;
                 $this->recoverLostItemDispatches($publication);
-                if($publication->items->every(fn($item) => $item->status === 'processed')) {
+                if($publication->kind !== 'ad_creative' && $publication->items->every(fn($item) => $item->status === 'processed')) {
                     FinalizePublication::dispatch($publication->id)->afterCommit();
                 }
                 // Rotate bounded scans without resetting the immutable item queue age.
@@ -67,11 +68,16 @@ class ReconcileMediaPublications extends Command
     private function recoverLostItemDispatches(MediaPublication $publication): void
     {
         foreach($publication->items as $item) {
-            $staleAfter = $item->status === 'processing' ? (int) config('media.publications.timeout') + 120 : 300;
+            $staleAfter = $publication->kind === 'ad_creative' ? 1920
+                : ($item->status === 'processing' ? (int) config('media.publications.timeout') + 120 : 300);
             if(in_array($item->status, ['uploaded', 'processing'], true)
                 && (! $item->dispatched_at || $item->dispatched_at->lt(now()->subSeconds($staleAfter)))) {
                 $item->update(['dispatched_at' => now()]);
-                ProcessPublicationItem::dispatch($item->id, $item->generation)->afterCommit();
+                if ($publication->kind === 'ad_creative') {
+                    ProcessAdCreative::dispatch($publication->id, $item->generation)->afterCommit();
+                } else {
+                    ProcessPublicationItem::dispatch($item->id, $item->generation)->afterCommit();
+                }
             }
         }
     }

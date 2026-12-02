@@ -1,0 +1,50 @@
+<div class="ad-upload" x-data="adCreativeTransfer" wire:key="ad-direct-creative"
+    data-upload-endpoint="{{ route('business.ads.creative.status', $adData->id) }}"
+    data-max-video="{{ config('media.uploads.video.max_bytes') }}"
+    data-max-image="{{ \App\Services\Ad\AdCreativeTransfer::imageLimit() }}"
+    data-max-duration="{{ config('ads.ad.validation.video.max_duration_seconds', 30) }}">
+    <label for="ad-file-creative" class="ad-field-label">
+        <x-ads.icon name="upload-01" />
+        <span x-text="selectedType === 'video' ? @js(__('business/ads.form.upload_video')) : @js(__('business/ads.form.upload_image'))"></span>
+    </label>
+    <p id="ad-file-creative-help" class="ad-help">
+        <span x-show="selectedType === 'video'">{{ __('business/ads.builder.direct_video_help', [
+            'seconds' => config('ads.ad.validation.video.max_duration_seconds', 30),
+            'size' => file_size_format(config('media.uploads.video.max_bytes')),
+        ]) }}</span>
+        <span x-show="selectedType === 'image'">{{ __('business/ads.builder.direct_image_help', [
+            'size' => file_size_format(\App\Services\Ad\AdCreativeTransfer::imageLimit()),
+        ]) }}</span>
+    </p>
+    <input id="ad-file-creative" x-ref="file" type="file" x-on:change="choose($el)"
+        x-bind:disabled="phase === 'starting' || upload.published"
+        x-bind:accept="selectedType === 'video' ? 'video/*,.mp4,.webm,.mov,.avi,.mpeg,.mkv' : 'image/jpeg,image/png,image/webp'"
+        aria-describedby="ad-file-creative-help">
+    <div class="ad-upload-local-preview" x-cloak x-show="preview && (hasSelection || phase)">
+        <template x-if="preview && selectedType === 'video'"><video x-bind:src="preview" controls playsinline preload="metadata"></video></template>
+        <template x-if="preview && selectedType === 'image'"><img x-bind:src="preview" alt="{{ __('business/ads.builder.creative_preview') }}"></template>
+    </div>
+    <div x-cloak x-show="hasSelection" class="ad-upload-summary">
+        <x-ads.icon name="doc-01" />
+        <span x-text="upload.name"></span>
+        <button type="button" class="ad-button" x-on:click="remove()" x-bind:disabled="upload.published"><x-ads.icon name="trash-04" type="line" />{{ __('business/ads.builder.remove') }}</button>
+    </div>
+    <div x-cloak x-show="phase === 'uploading'" role="status">
+        <p>{{ __('business/ads.builder.uploading') }} <span x-text="progress + '%'"></span></p>
+        <progress max="100" x-bind:value="progress" aria-label="{{ __('business/ads.builder.uploading') }}"></progress>
+    </div>
+    <p x-cloak x-show="phase === 'starting'" role="status">{{ __('business/ads.builder.checking_media') }}</p>
+    <p x-cloak x-show="hasSelection && upload.status === 'processing'" role="status">{{ __('business/ads.builder.processing_creative') }}</p>
+    <p x-cloak x-show="hasSelection && upload.status === 'ready'" class="ad-help" role="status">{{ __('business/ads.builder.creative_ready') }}</p>
+    <p x-cloak x-show="hasSelection && upload.status === 'uploading' && !phase && !error" class="ad-help">{{ __('business/ads.builder.resume_creative') }}</p>
+    <p x-cloak x-show="error === 'duration_limit' || (hasSelection && upload.error === 'duration_limit')" class="ad-error" role="alert">
+        {{ __('business/ads.form.video_duration_limit', ['seconds' => config('ads.ad.validation.video.max_duration_seconds', 30)]) }}
+    </p>
+    <p x-cloak x-show="error === 'size_limit'" class="ad-error" role="alert">{{ __('business/ads.builder.creative_size_limit') }}</p>
+    <p x-cloak x-show="hasSelection && upload.error === 'invalid_media'" class="ad-error" role="alert">{{ __('business/ads.builder.invalid_media') }}</p>
+    <div x-cloak x-show="error === 'connection' || (hasSelection && upload.error === 'processing_failed')">
+        <p class="ad-error" role="alert">{{ __('business/ads.builder.upload_error') }}</p>
+        <button type="button" class="ad-button" x-on:click="retry()" x-bind:disabled="Boolean(phase)">{{ __('business/ads.form.retry_posts') }}</button>
+    </div>
+    <x-ads.error field="creative" />
+</div>

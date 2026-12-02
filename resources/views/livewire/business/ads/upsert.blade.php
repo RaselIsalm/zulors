@@ -4,9 +4,12 @@
     pendingAction: '',
     actionFailed: false,
     pendingStep: null,
+    creativeTransfer: {},
     get visibleStep() { return this.pendingStep ?? this.$wire.currentStep; },
     async act(action, step = null) {
-        if (this.pendingAction) return;
+        if (this.pendingAction || (this.$wire.formData.source_type === 'creative' && this.creativeTransfer.phase === 'starting') || this.creativeTransfer.published) return;
+        if (this.creativeTransfer.submitted && !['failed', 'cancelled'].includes(this.creativeTransfer.status)
+            && (action === 'requestConfirmation' || action === 'confirmSave')) return;
         this.actionFailed = false;
         this.pendingAction = action;
         this.pendingStep = step;
@@ -25,7 +28,7 @@
         const values = Object.entries(this.$wire.formData).map(([key, value]) => [
             key, Array.isArray(value) ? [...value].sort() : String(value ?? ''),
         ]);
-        return JSON.stringify([values, this.$wire.creative, this.$wire.reelsCreative, this.$wire.removeMain, this.$wire.removeReels]);
+        return JSON.stringify([values, this.$wire.creative, this.$wire.reelsCreative, this.$wire.directCreativeId, this.$wire.removeMain, this.$wire.removeReels]);
     },
     get dirty() { return this.pendingEdit || this.baseline !== this.snapshot(); },
     markDirty() { this.pendingEdit = true; },
@@ -60,6 +63,7 @@
     x-on:input="if ($event.isTrusted && $event.target.name?.startsWith('formData.')) markDirty()"
     x-on:change="if ($event.isTrusted && ($event.target.type === 'file' || $event.target.name?.startsWith('formData.'))) markDirty()"
     x-on:ad-builder-saved.window="markSaved()"
+    x-on:ad-creative-state="creativeTransfer = $event.detail"
     x-on:ad-step-focus.window="focusStep()"
     x-on:ad-validation-focus.window="focusStep(true)"
     x-on:ad-confirmation-focus.window="$nextTick(() => $root.querySelector('.ad-confirmation')?.focus())"
@@ -86,7 +90,10 @@
         @endforeach
     </ol>
     <p class="ad-notice ad-error" role="alert" x-show="actionFailed" x-cloak>{{ __('business/ads.builder.action_retry') }}</p>
-    @if($savedMessage)<p class="ad-success" role="status">{{ $savedMessage }}</p>@endif
+    @if($savedMessage)<p class="ad-success" role="status" @if($adData->creative_submitted_at) x-show="!creativeTransfer.published && !creativeTransfer.submitted" @endif>{{ $savedMessage }}</p>@endif
+    <p x-cloak x-show="creativeTransfer.submitted && !creativeTransfer.published && creativeTransfer.status !== 'failed' && creativeTransfer.status !== 'cancelled'" class="ad-notice" role="status">{{ __('business/ads.builder.preparing_video') }}</p>
+    <p x-cloak x-show="creativeTransfer.submitted && ['failed', 'cancelled'].includes(creativeTransfer.status)" class="ad-error" role="alert">{{ __('business/ads.builder.creative_pending_failed') }}</p>
+    <p x-cloak x-show="creativeTransfer.published" class="ad-success" role="status">{{ __('business/ads.builder.submitted') }} <a class="ad-policy-link" href="{{ route('business.ads.index') }}">{{ __('business/ads.builder.view_campaigns') }}</a></p>
     <p class="ad-help ad-dirty-status" x-cloak x-show="dirty" x-text="dirty ? @js(__('business/ads.builder.unsaved')) : ''" aria-live="polite"></p>
     @if($errors->any())<div class="ad-error-summary" role="alert" tabindex="-1"><strong>{{ __('business/ads.builder.fix_errors') }}</strong><ul>@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
     <form x-on:submit.prevent="act('nextStep')" novalidate>
@@ -139,7 +146,10 @@
                         </div>
                     </div>
                     <x-ads.preview :data="$previewData" :placements="$formData['placement_flags']" :advertiser="$adData->user" />
-                    <p class="ad-success"><span class="ad-icon" aria-hidden="true"><x-ui-icon name="check-circle" type="line" /></span>{{ __('business/ads.builder.ready') }}</p>
+                    <p class="ad-success" x-show="!creativeTransfer.id || creativeTransfer.status === 'ready'"><span class="ad-icon" aria-hidden="true"><x-ui-icon name="check-circle" type="line" /></span>{{ __('business/ads.builder.ready') }}</p>
+                    <p class="ad-help" x-cloak x-show="creativeTransfer.id && ['uploading', 'processing'].includes(creativeTransfer.status)">
+                        {{ __('business/ads.builder.creative_review_pending') }}
+                    </p>
                 </section>
             @endif
         </div>
@@ -156,7 +166,7 @@
                     <div class="ad-footer-buttons">
                         <button type="button" class="ad-button" x-on:click="act('editStep', 5)"><x-ads.icon name="arrow-left" type="solid" />{{ __('business/ads.builder.back') }}</button>
                         @if($upsertType === 'create')<button type="button" class="ad-button" x-on:click="act('saveDraft')" x-bind:aria-busy="pendingAction === 'saveDraft'" x-bind:disabled="Boolean(pendingAction)"><span class="ad-icon" aria-hidden="true"><x-ui-icon name="save-01" type="line" /></span>{{ __('business/ads.builder.save_draft') }}</button>@endif
-                        <button type="button" class="ad-button ad-primary" x-on:click="act('requestConfirmation')" x-bind:disabled="Boolean(pendingAction)" x-bind:aria-busy="pendingAction === 'requestConfirmation'" data-ad-review-action><span class="ad-icon" aria-hidden="true"><x-ui-icon name="send-01" type="line" /></span>{{ __('business/ads.builder.' . ($upsertType === 'create' ? 'publish' : 'save_changes')) }}</button>
+                        <button type="button" class="ad-button ad-primary" x-on:click="act('requestConfirmation')" x-bind:disabled="Boolean(pendingAction) || creativeTransfer.published || (creativeTransfer.submitted && !['failed', 'cancelled'].includes(creativeTransfer.status))" x-bind:aria-busy="pendingAction === 'requestConfirmation'" data-ad-review-action><span class="ad-icon" aria-hidden="true"><x-ui-icon name="send-01" type="line" /></span>{{ __('business/ads.builder.' . ($upsertType === 'create' ? 'publish' : 'save_changes')) }}</button>
                     </div>
                 @endif
             </footer>

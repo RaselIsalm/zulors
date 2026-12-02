@@ -2,6 +2,7 @@ import '../alpinejs/confirm.modal.js';
 
 import '../alpinejs/components/code.js';
 import './ad-post-picker.js';
+import './ad-creative-transfer.js';
 
 import {
 	BusinessPageCache,
