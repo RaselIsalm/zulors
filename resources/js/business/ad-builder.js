@@ -215,7 +215,7 @@ window.addEventListener('alpine:init', () => {
             this.$wire.$set('targetTopicChips', [...this.selected, key], false);
             this.query = '';
             this.active = -1;
-            this.$el.querySelector('input').focus();
+            this.$refs.interestSearch?.focus();
         },
         remove(key) {
             this.$wire.$set('targetTopicChips', this.selected.filter(topic => topic !== key), false);

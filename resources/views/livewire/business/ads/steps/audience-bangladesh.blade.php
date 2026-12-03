@@ -18,7 +18,7 @@
             :options="['' => 'Broad audience'] + array_intersect_key(__('business/ads.form.target_categories'), array_flip(\App\Services\Ad\AdInterestCatalog::CATEGORY_KEYS))" />
         <div x-data="adInterestSearch(@js(app(\App\Services\Ad\AdInterestCatalog::class)->suggestions()), {{ \App\Services\Ad\AdInterestCatalog::MAX_SELECTED }}, @js(\App\Services\Ad\AdInterestCatalog::SIGNAL_ALIASES))">
             <label for="ad-interest-search" class="ad-field-label"><x-ads.icon name="tag-03" type="line" />{{ __('business/ads.form.detailed_targeting') }}</label>
-            <input id="ad-interest-search" class="ad-interest-search" type="search" x-model="query" maxlength="80" autocomplete="off"
+            <input id="ad-interest-search" x-ref="interestSearch" class="ad-interest-search" type="search" x-model="query" maxlength="80" autocomplete="off"
                 placeholder="Search interests / আগ্রহ খুঁজুন" aria-describedby="ad-interest-help" role="combobox" aria-controls="ad-interest-results"
                 x-bind:aria-expanded="showResults" x-bind:aria-activedescendant="showResults && active >= 0 ? 'ad-interest-option-' + active : null"
                 x-on:input="open = true; active = -1" x-on:focus="open = true" x-on:click.outside="open = false"
