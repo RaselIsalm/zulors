@@ -29,11 +29,11 @@
         <span x-text="upload.name"></span>
         <button type="button" class="ad-button" x-on:click="remove()" x-bind:disabled="Boolean(upload.published)"><x-ads.icon name="trash-04" type="line" />{{ __('business/ads.builder.remove') }}</button>
     </div>
-    <div x-cloak x-show="selectedAttempt && phase === 'uploading'" role="status">
+    <div x-cloak x-show="previewType === selectedType && phase === 'uploading'" role="status">
         <p>{{ __('business/ads.builder.uploading') }} <span x-text="progress + '%'"></span></p>
         <progress max="100" x-bind:value="progress" aria-label="{{ __('business/ads.builder.uploading') }}"></progress>
     </div>
-    <p x-cloak x-show="selectedAttempt && phase === 'starting'" role="status">{{ __('business/ads.builder.checking_media') }}</p>
+    <p x-cloak x-show="previewType === selectedType && phase === 'starting'" role="status">{{ __('business/ads.builder.checking_media') }}</p>
     <p x-cloak x-show="hasSelection && upload.status === 'processing'" role="status">{{ __('business/ads.builder.processing_creative') }}</p>
     <p x-cloak x-show="hasSelection && upload.status === 'ready'" class="ad-help" role="status">{{ __('business/ads.builder.creative_ready') }}</p>
     <p x-cloak x-show="hasSelection && upload.status === 'uploading' && !phase && !error" class="ad-help">{{ __('business/ads.builder.resume_creative') }}</p>
