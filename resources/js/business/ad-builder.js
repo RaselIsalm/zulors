@@ -72,7 +72,7 @@ window.addEventListener('alpine:init', () => {
         },
 
         async act(action, step = null) {
-            if (this.creativeTransfer.published) return;
+            if (this.creativeTransfer.published || this.$root.querySelector('[data-removing-media="true"]')) return;
             const navigating = action === 'editStep';
             const advancing = action === 'nextStep';
             const origin = this.visibleStep;
@@ -131,12 +131,18 @@ window.addEventListener('alpine:init', () => {
             }
         },
 
+        resizeCaption(field) {
+            if (CSS.supports('field-sizing', 'content') || !field.offsetWidth) return;
+            field.style.height = 'auto';
+            field.style.height = (field.scrollHeight + field.offsetHeight - field.clientHeight) + 'px';
+        },
+
         snapshot() {
             const values = Object.entries(this.$wire.formData).map(([key, value]) => [
                 key, Array.isArray(value) ? [...value].sort() : String(value ?? ''),
             ]);
             return JSON.stringify([values, this.$wire.creative,
-                this.$wire.directCreativeId, this.$wire.removeMain, this.$wire.removeReels]);
+                this.$wire.directCreativeId, Object.keys(this.$wire.removedImages || {}).sort(), this.$wire.removeMain, this.$wire.removeReels]);
         },
 
         get dirty() { return this.pendingEdit || this.baseline !== this.snapshot(); },

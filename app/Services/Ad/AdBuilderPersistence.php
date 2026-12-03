@@ -22,10 +22,10 @@ class AdBuilderPersistence
         return hash('sha256', json_encode([$attributes, $ad->media()->orderBy('id')->pluck('id')->all()]));
     }
 
-    public function save(Ad $ad, array $values, string $version, array $assets, bool $removeMain, bool $removeReels, ?string $uploadId = null, ?string $expectedUploadId = null): Ad
+    public function save(Ad $ad, array $values, string $version, array $assets, bool $removeMain, bool $removeReels, ?string $uploadId = null, ?string $expectedUploadId = null, bool $appendImages = false, array $removedImages = []): Ad
     {
         $obsolete = [];
-        $saved = DB::transaction(function () use ($ad, $values, $version, $assets, $removeMain, $removeReels, $uploadId, $expectedUploadId, &$obsolete) {
+        $saved = DB::transaction(function () use ($ad, $values, $version, $assets, $removeMain, $removeReels, $uploadId, $expectedUploadId, $appendImages, $removedImages, &$obsolete) {
             $current = Ad::query()->where('user_id', me()->id)->lockForUpdate()->findOrFail($ad->id);
             if (! hash_equals($version, $this->version($current))) {
                 throw ValidationException::withMessages(['save' => __('business/ads.builder.conflict')]);
@@ -68,7 +68,12 @@ class AdBuilderPersistence
                 app(AdCreativeTransfer::class)->cancel($current);
             }
             $main = $current->media()->where('id', '!=', $current->reels_media_id ?: 0)->get();
-            if ($removeMain || isset($assets['main'])) $obsolete = $main->all();
+            if ($removeMain || (!$appendImages && isset($assets['main']))) {
+                $obsolete = $main->all();
+            } elseif ($appendImages) {
+                $obsolete = $main->filter(fn ($item) => $item->type->value === 'image'
+                    && in_array('saved-' . $item->id, $removedImages, true))->all();
+            }
             if ($removeReels || isset($assets['reels'])) {
                 if ($current->reelsMedia) $obsolete[] = $current->reelsMedia;
                 $values['reels_media_id'] = null;

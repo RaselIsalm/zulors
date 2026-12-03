@@ -865,3 +865,29 @@ html:has(.ad-picker-dialog[open]) {
     position: absolute; inset: 0; height: 100%; object-fit: cover;
 }
 .ad-upload > div > .ad-photo-gallery, .ad-upload .ad-photo-gallery { margin-top: 12px; overflow: hidden; border-radius: 10px; }
+
+.business-ad-builder textarea[data-ad-caption] {
+    field-sizing: content;
+    min-height: calc(2lh + 22px);
+    max-height: calc(8lh + 22px);
+    resize: none;
+    overflow-y: auto;
+}
+
+.ad-photo-remove {
+    position: absolute;
+    z-index: 1;
+    inset-block-start: 4px;
+    inset-inline-end: 4px;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    color: white;
+    background: rgb(0 0 0 / .7);
+    border-radius: 50%;
+    cursor: pointer;
+}
+.ad-photo-remove .ad-icon { width: 18px; height: 18px; }
+.ad-photo-remove:disabled { opacity: .5; }
+.business-ad-builder .ad-photo-remove:focus-visible { outline: 2px solid white; outline-offset: -4px; }

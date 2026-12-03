@@ -2,6 +2,12 @@
 
 return [
     'builder' => [
+        'remove_image' => 'Remove :image',
+        'image_removed' => 'Image removed.',
+        'undo_image' => 'Undo',
+        'image_remove_failed' => 'The image could not be updated. Check the gallery and try again.',
+        'gallery_limit' => 'Choose up to :count images in total.',
+
         'upload_images' => 'Upload images',
         'gallery_help' => 'Choose up to :count images, up to :size MB per image. The images appear together like a regular post.',
         'crop_required' => 'Preview and approve the Reels crop in Creative before continuing.',
@@ -49,10 +55,10 @@ return [
             6 => ['title' => 'Review & preview', 'help' => 'Check the campaign before submitting.', 'icon' => 'eye'],
         ],
         'ctas' => ['NO_BUTTON' => 'No button', 'LEARN_MORE' => 'Learn more', 'VISIT_WEBSITE' => 'Visit website', 'SIGN_UP' => 'Sign up', 'SEND_MESSAGE' => 'Send message', 'CALL_NOW' => 'Call now', 'ORDER_NOW' => 'Order now', 'BOOK_NOW' => 'Book now', 'GET_OFFER' => 'Get offer', 'WHATSAPP_MESSAGE' => 'WhatsApp message'],
-        'campaign_title' => 'Campaign title *', 'campaign_title_help' => 'Used as the default ad headline. You can add a placement headline in Content & CTA.',
+        'campaign_title' => 'Campaign title *', 'campaign_title_help' => 'Shown as the ad headline.',
         'caption' => 'Ad caption *', 'headline_override' => 'Placement headline (optional)', 'headline_help' => 'Enter a different headline to show beside the ad button. Leave this empty to use your campaign title.',
         'caption_override' => 'Placement caption (optional)', 'caption_help' => 'Enter different text for supported ad placements. Leave this empty to use your ad caption or selected post text.',
-        'post_content_help' => 'The selected post supplies the original content. Optional placement text does not edit that post.',
+        'post_content_help' => 'Your ad uses the selected post’s caption.',
         'button_label' => 'Button name *',
         'button_name_help' => 'Filled in from your selected action. You can edit the name shown on your ad button. Choosing another action replaces this name.', 'derived_destination' => 'This destination uses your profile, selected post or account phone number.',
         'whatsapp_message' => 'Prefilled WhatsApp message (optional)', 'budget' => 'Total budget *', 'bid' => 'Bid per view *',

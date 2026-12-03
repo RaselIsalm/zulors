@@ -24,7 +24,7 @@
 @endif
 <div @if($directVideo) x-cloak x-show="$wire.formData.media_type !== 'video'" @endif>
     <x-ads.upload :image-only="$directVideo" :video="$formData['media_type'] === 'video'"
-        :temporary="$creative" :media="$removeMain ? null : $adMedia->first()" :images="$this->imagePreviewUrls()" />
+        :temporary="$creative" :media="$removeMain ? null : $adMedia->first()" :images="$this->creativeImageItems()" />
 </div>
 </div>
 

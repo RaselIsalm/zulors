@@ -124,14 +124,15 @@ class AdBuilderWorkflowTest extends TestCase
         Storage::disk('public')->assertExists('ads/original.jpg');
     }
 
-    public function test_upload_replacement_is_staged_and_preserves_portrait_dimensions(): void
+    public function test_adding_image_preserves_existing_image_and_portrait_dimensions(): void
     {
         $component = $this->validBuilder()->set('creative', UploadedFile::fake()->image('portrait.jpg', 600, 1000))->assertHasNoErrors();
         Storage::disk('public')->assertExists('ads/original.jpg');
         $this->assertSame(1, $this->ad->media()->count());
         $component->call('saveDraft')->assertHasNoErrors();
-        Storage::disk('public')->assertMissing('ads/original.jpg');
-        $media = $this->ad->fresh()->media->sole();
+        Storage::disk('public')->assertExists('ads/original.jpg');
+        $this->assertCount(2, $this->ad->fresh()->media);
+        $media = $this->ad->fresh()->media->last();
         $this->assertSame(['width' => 600, 'height' => 1000], $media->metadata['dimensions']);
         $this->assertSame('image/webp', $media->mime);
         $this->assertSame('webp', $media->extension);
@@ -241,7 +242,7 @@ class AdBuilderWorkflowTest extends TestCase
 
     public function test_image_gallery_survives_draft_reload_and_reaches_the_feed_payload(): void
     {
-        $builder = $this->validBuilder()->set('formData.placement_flags', ['feed', 'reels']);
+        $builder = $this->validBuilder()->call('deleteAdCreative')->set('formData.placement_flags', ['feed', 'reels']);
         $builder->set('creative', [
             UploadedFile::fake()->image('portrait.jpg', 240, 480),
             UploadedFile::fake()->image('landscape.jpg', 480, 240),
@@ -256,6 +257,39 @@ class AdBuilderWorkflowTest extends TestCase
         $request = \Illuminate\Http\Request::create('/api/ads', 'GET', ['placement' => 'feed']);
         $payload = (new \App\Http\Resources\Ad\AdResource($ad))->toArray($request);
         $this->assertSame($ad->media()->orderBy('id')->pluck('id')->all(), array_column($payload['media_images'], 'id'));
+    }
+
+    public function test_individual_images_can_be_restored_and_only_selected_saved_images_are_removed(): void
+    {
+        $builder = $this->validBuilder();
+        $original = $this->ad->media()->sole();
+        $builder->set('creative', [
+            UploadedFile::fake()->image('same.jpg', 240, 480),
+            UploadedFile::fake()->image('same.jpg', 480, 240),
+        ])->assertHasNoErrors();
+        [$saved, $first, $second] = $builder->instance()->creativeImageItems();
+
+        $builder->call('setCreativeImageRemoved', $first['key']);
+        $this->assertSame([$saved['key'], $second['key']], array_column($builder->instance()->creativeImageItems(), 'key'));
+        $builder->call('setCreativeImageRemoved', $first['key'], false);
+        $this->assertSame([$saved['key'], $first['key'], $second['key']], array_column($builder->instance()->creativeImageItems(), 'key'));
+
+        $builder->call('setCreativeImageRemoved', $saved['key'])->call('setCreativeImageRemoved', $first['key']);
+        Storage::disk('public')->assertExists($original->source_path);
+        $builder->call('saveDraft')->assertHasNoErrors();
+        $this->assertSame(['width' => 480, 'height' => 240], $this->ad->fresh()->media->sole()->metadata['dimensions']);
+        Storage::disk('public')->assertMissing($original->source_path);
+    }
+
+    public function test_caption_saves_without_erasing_existing_placement_copy(): void
+    {
+        $this->ad->update(['headline' => 'Existing headline', 'primary_text' => 'Existing placement copy']);
+        $this->validBuilder()->set('formData.content', 'A new caption.')
+            ->call('saveDraft')->assertHasNoErrors();
+
+        $this->assertSame('A new caption.', $this->ad->fresh()->content);
+        $this->assertSame('Existing headline', $this->ad->fresh()->headline);
+        $this->assertSame('Existing placement copy', $this->ad->fresh()->primary_text);
     }
 
     public function test_creative_rejects_mixed_uploads_and_multiple_videos(): void

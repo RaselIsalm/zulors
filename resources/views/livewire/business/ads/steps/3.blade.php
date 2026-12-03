@@ -1,15 +1,11 @@
 <div x-cloak x-show="$wire.formData.source_type === 'creative'">
-<x-form.text-input labelIcon="file-02" labelIconType="line" name="formData.content" wire:model="formData.content" labelText="{{ __('business/ads.builder.caption') }}" :asText="true" maxlength="2000">
+<x-form.text-input labelIcon="file-02" labelIconType="line" name="formData.content" wire:model="formData.content" labelText="{{ __('business/ads.builder.caption') }}" :asText="true" maxlength="2000" rows="2" data-ad-caption
+ x-effect="$wire.formData.content; visibleStep; $nextTick(() => resizeCaption($el))"
+ x-on:input="resizeCaption($el)">
  <x-slot:feedbackInfo>{{ __('business/ads.form.content_helper') }}</x-slot:feedbackInfo>
 </x-form.text-input>
 </div>
 <p class="ad-help" x-cloak x-show="$wire.formData.source_type === 'post'">{{ __('business/ads.builder.post_content_help') }}</p>
-<x-form.text-input labelIcon="edit-03" labelIconType="line" name="formData.headline" wire:model="formData.headline" labelText="{{ __('business/ads.builder.headline_override') }}" inputType="text" maxlength="180">
- <x-slot:feedbackInfo>{{ __('business/ads.builder.headline_help') }}</x-slot:feedbackInfo>
-</x-form.text-input>
-<x-form.text-input labelIcon="file-02" labelIconType="line" name="formData.primary_text" wire:model="formData.primary_text" labelText="{{ __('business/ads.builder.caption_override') }}" :asText="true" maxlength="5000">
- <x-slot:feedbackInfo>{{ __('business/ads.builder.caption_help') }}</x-slot:feedbackInfo>
-</x-form.text-input>
 <x-ads.picker field="cta_type" :value="$formData['cta_type']" :label="__('business/ads.form.cta')" icon="cursor-02"
     :options="__('business/ads.builder.ctas')" :live="true"
     :icons="['NO_BUTTON' => 'slash-octagon', 'LEARN_MORE' => 'book-open-01', 'VISIT_WEBSITE' => 'arrow-up-right',
