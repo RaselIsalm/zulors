@@ -4,6 +4,7 @@ window.addEventListener('alpine:init', () => {
         pendingEdit: false,
         baseline: null,
         pendingAction: '',
+        pendingOrigin: null,
         pendingStep: null,
         queuedStep: null,
         waitingForCreative: false,
@@ -15,6 +16,11 @@ window.addEventListener('alpine:init', () => {
         interceptors: [],
 
         get visibleStep() { return this.pendingStep ?? this.$wire.currentStep; },
+        stepIsBusy(step) {
+            return (this.pendingAction === 'nextStep' && this.pendingOrigin === step)
+                || (this.waitingForCreative && step === 2);
+        },
+
         get maxStep() { return Math.min(5, Math.max(this.visibleStep, this.$wire.completedStep + 1)); },
 
         init() {
@@ -107,6 +113,7 @@ window.addEventListener('alpine:init', () => {
                 step = origin + 1;
             }
 
+            this.pendingOrigin = origin;
             this.pendingAction = action;
             this.pendingStep = step;
             this.busyTimer = setTimeout(() => { this.slowAction = true; }, 150);
@@ -122,6 +129,7 @@ window.addEventListener('alpine:init', () => {
                 this.slowAction = false;
                 const queued = this.queuedStep;
                 this.pendingAction = '';
+                this.pendingOrigin = null;
                 this.pendingStep = this.queuedStep = null;
                 if (accepted && queued !== null && queued !== this.$wire.currentStep) {
                     this.act('editStep', queued);
@@ -138,7 +146,7 @@ window.addEventListener('alpine:init', () => {
         },
 
         snapshot() {
-            const values = Object.entries(this.$wire.formData).map(([key, value]) => [
+            const values = Object.entries(this.$wire.formData).filter(([key]) => key !== 'cta_name_action').map(([key, value]) => [
                 key, Array.isArray(value) ? [...value].sort() : String(value ?? ''),
             ]);
             return JSON.stringify([values, this.$wire.creative,

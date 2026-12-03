@@ -57,6 +57,11 @@ class Upsert extends Component
         $this->authorizeOwner();
     }
 
+    public function dehydrate(): void
+    {
+        unset($this->formData['cta_name_action']);
+    }
+
     private function authorizeOwner(): void
     {
         abort_unless(auth()->check() && (int) $this->adData->user_id === (int) me()->id, 403);
@@ -262,8 +267,11 @@ class Upsert extends Component
         if (in_array($key, ['source_type', 'source_post_id', 'media_type'], true)) $this->formData['media_presentation'] = null;
         if (in_array($key, ['media_presentation.reels.x', 'media_presentation.reels.y'], true)) $this->formData['media_presentation']['reels']['approved'] = false;
         if ($key === 'cta_type') {
-            $labels = __('business/ads.builder.ctas');
-            $this->formData['cta_text'] = $labels[$value] ?? '';
+            // The picker sends the name alongside the action so edits made before Continue are preserved.
+            if (($this->formData['cta_name_action'] ?? null) !== $value) {
+                $labels = __('business/ads.builder.ctas');
+                $this->formData['cta_text'] = $labels[$value] ?? '';
+            }
             if ($value === 'NO_BUTTON') $this->formData['target_url'] = null;
         }
         foreach ($this->stepFields() as $step => $fields) {

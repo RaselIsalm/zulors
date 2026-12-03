@@ -74,7 +74,7 @@
                             @include('livewire.business.ads.steps.' . $number)
                             <div class="ad-step-actions">
                                 @if($number > 1)<button type="button" class="ad-button" x-on:click="act('editStep', {{ $number - 1 }})"><x-ads.icon name="arrow-left" type="solid" />{{ __('business/ads.builder.back') }}</button>@endif
-                                <button type="submit" class="ad-button ad-primary" x-bind:disabled="Boolean(pendingAction || waitingForCreative)" x-bind:aria-busy="pendingAction === 'nextStep' || waitingForCreative" x-bind:data-show-progress="slowAction && pendingAction === 'nextStep'">{{ __('business/ads.builder.' . ($number === 5 ? 'review' : 'continue')) }}<span class="ad-icon" aria-hidden="true"><x-ui-icon name="chevron-right" type="line" /></span></button>
+                                <button type="submit" class="ad-button ad-primary" x-bind:disabled="Boolean(pendingAction) || stepIsBusy({{ $number }})" x-bind:aria-busy="stepIsBusy({{ $number }})" x-bind:data-show-progress="slowAction && stepIsBusy({{ $number }})">{{ __('business/ads.builder.' . ($number === 5 ? 'review' : 'continue')) }}<span class="ad-icon" aria-hidden="true"><x-ui-icon name="chevron-right" type="line" /></span></button>
                             </div>
                         </div>
                         @if($currentStep !== $number && $number <= $completedStep)

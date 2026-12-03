@@ -1,4 +1,4 @@
-@props(['field', 'value', 'label', 'icon', 'options', 'icons' => [], 'live' => false])
+@props(['field', 'value', 'label', 'icon', 'options', 'icons' => [], 'live' => false, 'fillsButtonName' => false])
 @php($id = 'ad-picker-' . $field)
 
 <div x-data="{
@@ -12,7 +12,14 @@
         this.$refs.dialog.querySelector('[aria-pressed=true]')?.focus();
     },
     choose(value) {
-        if (value !== this.value) this.$wire.$set('formData.' + this.field, value, @js($live));
+        if (value !== this.value) {
+            this.$wire.$set('formData.' + this.field, value, @js($live));
+            if (@js($fillsButtonName)) {
+                this.$wire.$set('formData.cta_text', this.labels[value], false);
+                this.$wire.$set('formData.cta_name_action', value, false);
+                if (value === 'NO_BUTTON') this.$wire.$set('formData.target_url', null, false);
+            }
+        }
         this.$refs.dialog.close();
     }
 }">

@@ -7,7 +7,7 @@
 </div>
 <p class="ad-help" x-cloak x-show="$wire.formData.source_type === 'post'">{{ __('business/ads.builder.post_content_help') }}</p>
 <x-ads.picker field="cta_type" :value="$formData['cta_type']" :label="__('business/ads.form.cta')" icon="cursor-02"
-    :options="__('business/ads.builder.ctas')" :live="true"
+    :options="__('business/ads.builder.ctas')" fills-button-name
     :icons="['NO_BUTTON' => 'slash-octagon', 'LEARN_MORE' => 'book-open-01', 'VISIT_WEBSITE' => 'arrow-up-right',
         'SIGN_UP' => 'user-02', 'SEND_MESSAGE' => 'message-chat-circle', 'ORDER_NOW' => 'shopping-bag-03',
         'BOOK_NOW' => 'calendar-01', 'GET_OFFER' => 'tag-03', 'WHATSAPP_MESSAGE' => 'message-chat-circle']" />

@@ -129,6 +129,32 @@ try {
   assert.equal(await responsiveness.locator('[data-ad-builder]').getAttribute('data-ad-pending'), 'editStep');
   releaseRequest();
   await responsiveness.waitForFunction(() => document.querySelector('[data-ad-builder]').dataset.adPending === '');
+  await next(responsiveness);
+  await next(responsiveness);
+  const ctaPicker = responsiveness.locator('#ad-picker-cta_type');
+  const buttonName = responsiveness.getByLabel('Button name *', { exact: true });
+  const beforePresets = requests;
+  for (const label of ['Visit website', 'Sign up']) {
+    await ctaPicker.click();
+    await responsiveness.getByRole('dialog', { name: 'Button action (Call to action)' }).getByRole('button', { name: label, exact: true }).click();
+    await expect(buttonName).toHaveValue(label);
+  }
+  assert.equal(requests, beforePresets, 'CTA preset and name change together without waiting for a request');
+  await buttonName.fill('Join our list');
+  await responsiveness.locator('#input-formData-target_url').fill('https://example.com/join');
+  captureNextRequest();
+  await responsiveness.locator('[data-ad-step="3"] button[type=submit]').click();
+  const nextContinue = responsiveness.locator('[data-ad-step="4"] button[type=submit]');
+  await expect(nextContinue).toBeVisible();
+  await expect(nextContinue).not.toHaveAttribute('aria-busy', 'true');
+  await expect(nextContinue).not.toHaveAttribute('data-show-progress', 'true');
+  await expect(responsiveness.locator('[data-ad-step="3"] button[type=submit]')).toHaveAttribute('data-show-progress', 'true');
+  await expect(nextContinue).not.toHaveAttribute('data-show-progress', 'true');
+  releaseRequest();
+  await expect(nextContinue).toBeEnabled();
+  await responsiveness.locator('[data-ad-step="4"]').getByRole('button', { name: 'Back' }).click();
+  await responsiveness.waitForFunction(() => document.querySelector('[data-ad-builder]').dataset.adPending === '');
+  await expect(buttonName).toHaveValue('Join our list');
   await responsiveness.close();
   console.log('PASS immediate control changes and Back with a held Livewire request');
 
