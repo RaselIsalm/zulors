@@ -2,10 +2,10 @@
     $postIcons = ['text' => 'file-02', 'image' => 'image-05', 'video' => 'film-02', 'gif' => 'play'];
 @endphp
 
-<div class="ad-post-picker" x-data="adPostPicker">
+<div class="ad-post-picker" x-data="adPostPicker" x-bind:data-ad-removing-post="removing">
     <div class="ad-post-slot" wire:key="ad-post-slot">
         @if($selectedBoostPost)
-            <div class="ad-post-card" data-ad-selected-post>
+            <div class="ad-post-card" data-ad-selected-post x-show="!removing">
                 <span class="ad-post-thumb">
                     <x-ads.icon :name="$postIcons[$selectedBoostPost['type']]" type="line" />
                     @if($selectedBoostPost['thumbnail'])
@@ -31,6 +31,7 @@
                     </button>
                 </div>
             </div>
+            <p x-show="removing" x-cloak class="ad-help" role="status">{{ __('business/ads.builder.removing_post') }}</p>
         @else
             <button type="button" class="ad-choice ad-post-trigger" data-ad-post-trigger aria-haspopup="dialog" aria-controls="ad-post-dialog"
                 x-on:click="openPicker()" x-bind:disabled="Boolean(pendingAction)"

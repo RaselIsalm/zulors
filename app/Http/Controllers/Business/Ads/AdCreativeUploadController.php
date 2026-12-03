@@ -50,6 +50,8 @@ final class AdCreativeUploadController extends Controller
             abort_unless($ad->status === AdStatus::DRAFT, 409);
             $replaces = $file['replaces'] ?? null;
             unset($file['replaces']);
+            $current = $this->transfer->current($ad);
+            abort_unless($ad->creative_upload_id === $replaces || $current?->client_uid === $file['client_uid'], 409);
             $upload = $this->publications->create($request->user(), [
                 'kind' => 'ad_creative', 'client_uid' => $file['client_uid'], 'ad_id' => $ad->id, 'items' => [$file],
             ]);
@@ -106,13 +108,17 @@ final class AdCreativeUploadController extends Controller
 
     public function remove(Request $request, int $adId)
     {
-        DB::transaction(function () use ($request, $adId) {
+        $id = $request->validate(['id' => ['required', 'uuid']])['id'];
+        $state = DB::transaction(function () use ($id, $adId) {
             $ad = $this->owned($adId, true);
-            $this->checkedUpload($request, $ad);
-            $this->transfer->cancel($ad);
+            abort_unless($ad->status === AdStatus::DRAFT, 409);
+            abort_unless($ad->creative_upload_id === $id || $ad->creative_upload_id === null, 409);
+            if ($ad->creative_upload_id === $id) $this->transfer->cancel($ad);
+
+            return $this->transfer->status($ad);
         });
 
-        return $this->status($adId);
+        return response()->json($state);
     }
 
     private function owned(int $adId, bool $lock = false): Ad

@@ -16,17 +16,17 @@
             'size' => file_size_format(\App\Services\Ad\AdCreativeTransfer::imageLimit()),
         ]) }}</span>
     </p>
-    <input id="ad-file-creative" x-ref="file" type="file" x-on:change="choose($el)"
-        x-bind:disabled="loadingSelection || phase === 'starting' || Boolean(upload.published)"
+    <input id="ad-file-creative" data-ad-direct-file x-ref="file" type="file" x-on:change="choose($el)"
+        x-bind:disabled="loadingSelection || Boolean(upload.published)"
         x-bind:accept="selectedType === 'video' ? 'video/*,.mp4,.webm,.mov,.avi,.mpeg,.mkv' : 'image/jpeg,image/png,image/webp'"
         aria-describedby="ad-file-creative-help">
-    <div class="ad-upload-local-preview" x-cloak x-show="preview && previewType === selectedType && (hasSelection || phase)">
+    <div class="ad-upload-local-preview" x-cloak x-show="preview && previewType === selectedType">
         <template x-if="preview && previewType === 'video'"><video x-bind:src="preview" controls playsinline preload="metadata"></video></template>
         <template x-if="preview && previewType === 'image'"><img x-bind:src="preview" alt="{{ __('business/ads.builder.creative_preview') }}"></template>
     </div>
-    <div x-cloak x-show="hasSelection" class="ad-upload-summary">
+    <div x-cloak x-show="hasSelection || (localSelection && previewType === selectedType)" class="ad-upload-summary">
         <x-ads.icon name="file-02" type="line" />
-        <span x-text="upload.name"></span>
+        <span x-text="previewType === selectedType && localName ? localName : upload.name"></span>
         <button type="button" class="ad-button" x-on:click="remove()" x-bind:disabled="Boolean(upload.published)"><x-ads.icon name="trash-04" type="line" />{{ __('business/ads.builder.remove') }}</button>
     </div>
     <div x-cloak x-show="previewType === selectedType && phase === 'uploading'" role="status">
@@ -34,6 +34,7 @@
         <progress max="100" x-bind:value="progress" aria-label="{{ __('business/ads.builder.uploading') }}"></progress>
     </div>
     <p x-cloak x-show="previewType === selectedType && phase === 'starting'" role="status">{{ __('business/ads.builder.checking_media') }}</p>
+    <p x-cloak x-show="selectedAttempt && phase === 'removing'" role="status">{{ __('business/ads.builder.removing_creative') }}</p>
     <p x-cloak x-show="hasSelection && upload.status === 'processing'" role="status">{{ __('business/ads.builder.processing_creative') }}</p>
     <p x-cloak x-show="hasSelection && upload.status === 'ready'" class="ad-help" role="status">{{ __('business/ads.builder.creative_ready') }}</p>
     <p x-cloak x-show="hasSelection && upload.status === 'uploading' && !phase && !error" class="ad-help">{{ __('business/ads.builder.resume_creative') }}</p>
@@ -42,9 +43,12 @@
     </p>
     <p x-cloak x-show="selectedAttempt && error === 'size_limit'" class="ad-error" role="alert">{{ __('business/ads.builder.creative_size_limit') }}</p>
     <p x-cloak x-show="selectedAttempt && error === 'file_type'" class="ad-error" role="alert">{{ __('business/ads.builder.creative_file_type') }}</p>
-    <p x-cloak x-show="hasSelection && upload.error === 'invalid_media'" class="ad-error" role="alert">{{ __('business/ads.builder.invalid_media') }}</p>
-    <div x-cloak x-show="(selectedAttempt && error === 'connection') || (hasSelection && upload.error === 'processing_failed')">
-        <p class="ad-error" role="alert">{{ __('business/ads.builder.upload_error') }}</p>
+    <p x-cloak x-show="(selectedAttempt && error === 'invalid_media') || (hasSelection && upload.error === 'invalid_media')" class="ad-error" role="alert">{{ __('business/ads.builder.invalid_media') }}</p>
+    <p x-cloak x-show="selectedAttempt && error === 'conflict'" class="ad-error" role="alert">{{ __('business/ads.builder.creative_changed') }}</p>
+    <p x-cloak x-show="selectedAttempt && error === 'remove_failed'" class="ad-error" role="alert">{{ __('business/ads.builder.creative_remove_failed') }}</p>
+    <div x-cloak x-show="error === 'status_failed' || (selectedAttempt && ['connection', 'start_failed'].includes(error)) || (hasSelection && upload.error === 'processing_failed')">
+        <p x-show="error === 'start_failed'" class="ad-error" role="alert">{{ __('business/ads.builder.creative_retry_selection') }}</p>
+        <p x-show="error !== 'start_failed'" class="ad-error" role="alert">{{ __('business/ads.builder.upload_error') }}</p>
         <button type="button" class="ad-button" x-on:click="retry()" x-bind:disabled="Boolean(phase)">{{ __('business/ads.form.retry_posts') }}</button>
     </div>
     <x-ads.error field="creative" />

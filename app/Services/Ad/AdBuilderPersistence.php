@@ -16,15 +16,16 @@ class AdBuilderPersistence
     {
         // Delivery counters can change while editing; only compare editable state.
         $attributes = collect($ad->getRawOriginal())->except([
-            'updated_at', 'views_count', 'clicks_count', 'spent_budget', 'last_show_at', 'last_charge_at', 'funding_metadata', 'creative_upload_id',
+            'updated_at', 'views_count', 'clicks_count', 'spent_budget', 'last_show_at', 'last_charge_at', 'funding_metadata',
+            'creative_upload_id', 'creative_submitted_at',
         ])->sortKeys()->all();
         return hash('sha256', json_encode([$attributes, $ad->media()->orderBy('id')->pluck('id')->all()]));
     }
 
-    public function save(Ad $ad, array $values, string $version, array $assets, bool $removeMain, bool $removeReels, ?string $uploadId = null): Ad
+    public function save(Ad $ad, array $values, string $version, array $assets, bool $removeMain, bool $removeReels, ?string $uploadId = null, ?string $expectedUploadId = null): Ad
     {
         $obsolete = [];
-        $saved = DB::transaction(function () use ($ad, $values, $version, $assets, $removeMain, $removeReels, $uploadId, &$obsolete) {
+        $saved = DB::transaction(function () use ($ad, $values, $version, $assets, $removeMain, $removeReels, $uploadId, $expectedUploadId, &$obsolete) {
             $current = Ad::query()->where('user_id', me()->id)->lockForUpdate()->findOrFail($ad->id);
             if (! hash_equals($version, $this->version($current))) {
                 throw ValidationException::withMessages(['save' => __('business/ads.builder.conflict')]);
@@ -32,6 +33,10 @@ class AdBuilderPersistence
             if ($current->status !== AdStatus::DRAFT && array_key_exists('total_budget', $values)
                 && (float) $values['total_budget'] !== (float) $current->total_budget) {
                 throw ValidationException::withMessages(['formData.total_budget' => __('business/ads.form.budget_edit')]);
+            }
+            if (($values['status'] ?? null) === AdStatus::PUBLISHED && $values['source_type'] === 'creative'
+                && $current->creative_upload_id !== $expectedUploadId) {
+                throw ValidationException::withMessages(['creative' => __('business/ads.builder.creative_changed')]);
             }
             if ($uploadId) {
                 $transfer = app(AdCreativeTransfer::class);

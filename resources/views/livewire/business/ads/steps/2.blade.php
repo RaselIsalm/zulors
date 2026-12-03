@@ -3,7 +3,7 @@
 @else
 <fieldset><legend class="ad-field-label"><x-ads.icon name="image-05" type="line" />{{ __('business/ads.form.media_type') }}</legend><div class="ad-options">
 @foreach(['image' => 'image-05', 'video' => 'film-02'] as $type => $icon)
-<button type="button" x-on:click="$wire.$set('formData.media_type', @js($type))" x-bind:aria-pressed="String($wire.formData.media_type === @js($type))" class="ad-choice" aria-pressed="{{ $formData['media_type'] === $type ? 'true' : 'false' }}"><x-ads.icon :name="$icon" type="line" class="ad-choice-icon" /><span class="ad-choice-text">{{ __('labels.' . $type) }}</span><x-ads.icon name="check-circle" type="line" class="ad-choice-check" /></button>
+<button type="button" x-on:click="$wire.$set('formData.media_type', @js($type), false); markDirty()" x-bind:aria-pressed="String($wire.formData.media_type === @js($type))" class="ad-choice" aria-pressed="{{ $formData['media_type'] === $type ? 'true' : 'false' }}"><x-ads.icon :name="$icon" type="line" class="ad-choice-icon" /><span class="ad-choice-text">{{ __('labels.' . $type) }}</span><x-ads.icon name="check-circle" type="line" class="ad-choice-check" /></button>
 @endforeach</div></fieldset>
 @if($upsertType === 'create')
     <div x-cloak x-show="$wire.formData.media_type === 'image'" class="ad-help" role="status">

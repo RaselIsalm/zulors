@@ -784,7 +784,7 @@ html:has(.ad-picker-dialog[open]) {
     cursor: progress;
 }
 
-.ad-button[aria-busy="true"] > .ad-icon {
+.ad-button[data-show-progress="true"] > .ad-icon {
     width: 17px;
     height: 17px;
     flex-basis: 17px;
@@ -794,7 +794,7 @@ html:has(.ad-picker-dialog[open]) {
     animation: ad-action-spin 650ms linear infinite;
 }
 
-.ad-button[aria-busy="true"] > .ad-icon > svg {
+.ad-button[data-show-progress="true"] > .ad-icon > svg {
     visibility: hidden;
 }
 

@@ -14,15 +14,16 @@ final class AdCreativeTransfer
         return min((int) config('media.publications.image_max_bytes'), 1024 * (int) config('post.validation.image.max'));
     }
 
-    public function current(Ad $ad): ?MediaPublication
+    public function current(Ad $ad, bool $lock = false): ?MediaPublication
     {
         return MediaPublication::whereKey($ad->creative_upload_id)->where('user_id', $ad->user_id)
-            ->where('kind', 'ad_creative')->with('items')->first();
+            ->where('kind', 'ad_creative')->when($lock, fn ($query) => $query->lockForUpdate())
+            ->with('items')->first();
     }
 
     public function cancel(Ad $ad): void
     {
-        $upload = $this->current($ad);
+        $upload = $this->current($ad, lock: true);
         if ($upload && ! $upload->terminal()) {
             $upload->update(['status' => 'cancelled']);
             CleanupPublication::dispatch($upload->id)->afterCommit();
@@ -62,7 +63,7 @@ final class AdCreativeTransfer
         $item = $upload?->items->first();
 
         return [
-            'id' => $upload?->id, 'item_id' => $item?->id, 'size' => $item?->size,
+            'id' => $upload?->id, 'client_uid' => $upload?->client_uid, 'item_id' => $item?->id, 'size' => $item?->size,
             'name' => $item?->name, 'type' => $item?->type, 'status' => $upload?->status,
             'file_identity' => data_get($item?->metadata, 'file_identity'),
             'error' => $upload?->error,

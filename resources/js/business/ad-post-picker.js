@@ -144,11 +144,11 @@ window.addEventListener('alpine:init', () => {
             this.removeError = false;
             try {
                 await this.$wire.clearBoostPostSelection();
-                this.focusTrigger(picker);
             } catch {
                 this.removeError = true;
             } finally {
                 this.removing = false;
+                this.focusTrigger(picker);
             }
         },
 

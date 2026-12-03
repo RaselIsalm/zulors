@@ -10,9 +10,15 @@ window.addEventListener('alpine:init', () => {
         let timer;
         let sequence = 0;
         let alive = true;
+        let server = {};
+        let mutation = Promise.resolve();
+        let conflict = false;
+        let selectionRequest;
 
         return {
             upload: {},
+            localName: '',
+            localSelection: false,
             loadingSelection: true,
             progress: 0,
             error: '',
@@ -32,9 +38,11 @@ window.addEventListener('alpine:init', () => {
                     this.apply(state);
                     this.poll();
                 } catch {
-                    // The server form still displays existing saved assets.
+                    this.attemptType = this.selectedType;
+                    this.error = 'status_failed';
                 } finally {
                     this.loadingSelection = false;
+                    if (alive) this.notify();
                 }
             },
 
@@ -49,7 +57,8 @@ window.addEventListener('alpine:init', () => {
                 let response;
                 try {
                     response = await fetch(action ? `${uploadEndpoint}/${action}` : uploadEndpoint, {
-                        method: data ? 'POST' : 'GET', credentials: 'same-origin', signal,
+                        method: data ? 'POST' : 'GET', credentials: 'same-origin',
+                        signal: signal ?? AbortSignal.timeout?.(15000),
                         cache: 'no-store',
                         headers: { Accept: 'application/json', 'Content-Type': 'application/json',
                             'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content ?? '' },
@@ -65,89 +74,168 @@ window.addEventListener('alpine:init', () => {
             },
 
             apply(state) {
+                server = state;
                 this.upload = state;
+                if (state.published || this.$wire.directCreativeId !== (state.id ?? null)) {
+                    this.$wire.$set('directCreativeId', state.id ?? null, false);
+                }
                 this.notify();
             },
 
             notify() {
-                this.$dispatch('ad-creative-state', { ...this.upload, phase: this.phase, progress: this.progress, error: this.error });
+                this.$dispatch('ad-creative-state', { ...this.upload, initialized: !this.loadingSelection,
+                    phase: this.phase, progress: this.progress, error: this.error });
+            },
+
+            queueMutation(task) {
+                const result = mutation.then(task);
+                mutation = result.catch(() => {});
+                return result;
+            },
+
+            clearPreview() {
+                if (previewUrl) URL.revokeObjectURL(previewUrl);
+                previewUrl = this.preview = '';
+                this.previewType = this.localName = '';
+                this.localSelection = false;
+            },
+
+            resetTransfer() {
+                controller?.abort();
+                clearTimeout(timer);
+                this.progress = 0;
+                return ++sequence;
             },
 
             poll() {
                 clearTimeout(timer);
-                if (!alive || this.upload.published || !['uploading', 'processing', 'ready'].includes(this.upload.status)) return;
+                if (!alive || this.phase || this.upload.published
+                    || !['uploading', 'processing', 'ready'].includes(this.upload.status)) return;
                 const revision = sequence;
+                const tracked = this.upload.id;
                 timer = setTimeout(async () => {
                     if (!alive || revision !== sequence) return;
                     try {
                         const before = this.upload.status;
                         const state = await this.api();
                         if (revision !== sequence || !alive) return;
+                        if (state.id !== tracked && !state.published) {
+                            this.clearPreview();
+                            file = selectionRequest = null;
+                            this.attemptType = this.selectedType;
+                            this.error = 'conflict';
+                        }
                         this.apply(state);
-                        if (state.status === 'ready' && before !== 'ready' && this.$wire.currentStep === 6 && !state.submitted) {
+                        if (state.status === 'ready' && before !== 'ready' && [2, 6].includes(this.$wire.currentStep) && !state.submitted) {
                             this.$wire.$refresh();
                         }
                     } catch { /* Retry status polling after a transient network error. */ }
                     this.poll();
-                }, 2500);
+                }, this.upload.status === 'ready' ? 15000 : 2500);
             },
 
             async choose(input) {
-                if (this.loadingSelection) return;
                 const selection = input.files?.[0];
                 input.value = '';
-                if (!selection) return;
+                if (!selection || this.loadingSelection || this.upload.published) return;
                 const type = this.selectedType;
-                this.error = '';
                 const mime = selection.type || this.mimeFor(selection.name);
-                this.attemptType = type;
                 if (!mime.startsWith(type + '/')) {
+                    this.attemptType = type;
                     this.error = 'file_type';
                     return;
                 }
                 if (selection.size > Number(type === 'video' ? maxVideo : maxImage)) {
+                    this.attemptType = type;
                     this.error = 'size_limit';
                     return;
                 }
+
+                conflict = false;
+                const revision = this.resetTransfer();
+                this.clearPreview();
                 file = selection;
-                controller?.abort();
-                clearTimeout(timer);
-                if (previewUrl) URL.revokeObjectURL(previewUrl);
                 previewUrl = URL.createObjectURL(selection);
                 this.preview = previewUrl;
-                this.previewType = type;
+                this.previewType = this.attemptType = type;
+                this.localName = selection.name;
+                this.localSelection = true;
                 this.phase = 'starting';
-                this.progress = 0;
-                const revision = ++sequence;
-                controller = new AbortController();
+                this.error = '';
+                selectionRequest = null;
                 this.notify();
+                const [duration, identity] = await Promise.all([
+                    type === 'video' ? this.duration(previewUrl) : null, this.fileIdentity(selection),
+                ]).catch(() => [null, null]);
+                if (!alive || sequence !== revision) return;
+                if (duration > Number(maxDuration)) {
+                    this.clearPreview();
+                    file = null;
+                    this.phase = '';
+                    this.error = 'duration_limit';
+                    this.notify();
+                    this.poll();
+                    return;
+                }
+                selectionRequest = { client_uid: crypto.randomUUID(), type, name: selection.name,
+                    mime, size: selection.size, duration_seconds: duration, file_identity: identity };
+                await this.begin(revision);
+            },
+
+            async begin(revision) {
+                let current;
                 try {
-                    const [duration, identity] = await Promise.all([
-                        type === 'video' ? this.duration(previewUrl) : null, this.fileIdentity(selection),
-                    ]);
-                    if (sequence !== revision) return;
-                    if (duration > Number(maxDuration)) {
-                        this.error = 'duration_limit';
-                        return;
-                    }
-                    const canResume = this.upload.status === 'uploading' && identity === this.upload.file_identity && this.upload.type === type;
-                    if (!canResume) {
-                        const state = await this.api('start', { client_uid: crypto.randomUUID(), type, name: selection.name,
-                            mime, size: selection.size, duration_seconds: duration, file_identity: identity,
-                            replaces: this.upload.id ?? null }, controller.signal);
-                        if (sequence !== revision || !alive) return;
-                        this.apply(state);
-                    }
-                    if (revision !== sequence || !alive) return;
-                    this.$wire.$set('directCreativeId', this.upload.id, false);
-                    await this.send(revision);
+                    current = await this.queueMutation(async () => {
+                        if (!alive || sequence !== revision) return null;
+                        if (conflict) throw new Error('conflict');
+                        const request = selectionRequest;
+                        if (request.file_identity && server.status === 'uploading'
+                            && server.file_identity === request.file_identity && server.type === request.type) return server;
+                        const expected = server.id ?? null;
+                        try {
+                            server = await this.api('start', { ...request, replaces: expected });
+                        } catch (error) {
+                            const latest = await this.api().catch(() => null);
+                            if (latest?.client_uid === request.client_uid) {
+                                server = latest;
+                            } else {
+                                if (latest) server = latest;
+                                if (error.status === 409 || (latest && (latest.id ?? null) !== expected)) {
+                                    conflict = true;
+                                    throw new Error('conflict');
+                                }
+                                throw error;
+                            }
+                        }
+                        return server;
+                    });
+
+                    if (!current || !alive || sequence !== revision) return;
+                    this.localSelection = false;
+                    controller = new AbortController();
+                    this.apply(current);
+                    if (current.status === 'uploading') await this.send(revision);
                 } catch (error) {
-                    if (revision === sequence && error.name !== 'AbortError') {
-                        this.error = 'connection';
-                        try { this.apply(await this.api()); } catch { /* Preserve the retry control while offline. */ }
+                    if (!alive || sequence !== revision || error.name === 'AbortError') return;
+                    this.attemptType = selectionRequest?.type ?? this.selectedType;
+                    if (error.message === 'conflict' || error.status === 409) {
+                        conflict = true;
+                        const latest = await this.api().catch(() => server);
+                        if (!alive || sequence !== revision) return;
+                        this.clearPreview();
+                        file = selectionRequest = null;
+                        this.error = 'conflict';
+                        this.apply(latest);
+                    } else if (!current && error.status === 422) {
+                        this.clearPreview();
+                        file = selectionRequest = null;
+                        this.error = 'invalid_media';
+                        this.apply(server);
+                    } else {
+                        this.error = current ? 'connection' : 'start_failed';
                     }
                 } finally {
-                    if (revision === sequence) {
+                    if (alive && sequence === revision) {
                         this.phase = '';
                         this.notify();
                         this.poll();
@@ -195,59 +283,113 @@ window.addEventListener('alpine:init', () => {
                 this.phase = 'uploading';
                 this.notify();
                 const { signal } = controller;
+                const id = this.upload.id;
                 for (let attempt = 0; attempt < 3; attempt++) {
                     try {
-                        const { upload, generation, completed_parts, status } = await this.api('resume', { id: this.upload.id }, signal);
-                        if (status === 'processed' || status === 'processing') break;
-                        const parts = upload ? await transferItem({ upload, completed_parts, file, signal,
-                            concurrency: upload.upload_concurrency, onProgress: progress => {
-                                if (revision === sequence) {
-                                    this.progress = progress;
-                                    this.notify();
-                                }
-                            } }) : [];
-                        const state = await this.api('complete', { id: this.upload.id, generation, parts }, signal);
-                        if (revision === sequence && alive) this.apply(state);
-                        break;
+                        const { upload, generation, completed_parts, status } = await this.api('resume', { id }, signal);
+                        let state;
+                        if (status === 'processed' || status === 'processing') {
+                            state = await this.api('', null, signal);
+                        } else {
+                            const parts = upload ? await transferItem({ upload, completed_parts, file, signal,
+                                concurrency: upload.upload_concurrency, onProgress: progress => {
+                                    if (revision === sequence) {
+                                        this.progress = progress;
+                                        this.notify();
+                                    }
+                                } }) : [];
+                            state = await this.api('complete', { id, generation, parts }, signal);
+                        }
+                        if (revision !== sequence || !alive) return;
+                        if (state.id !== id && !state.published) throw new Error('conflict');
+                        this.apply(state);
+                        return;
                     } catch (error) {
-                        if (signal.aborted || attempt === 2 || !retryable(error)) throw error;
+                        if (signal.aborted || error.message === 'conflict' || attempt === 2 || !retryable(error)) throw error;
                         await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
                     }
                 }
             },
 
             async retry() {
-                this.error = '';
-                if (this.upload.error === 'processing_failed') {
-                    try { this.apply(await this.api('retry', { id: this.upload.id })); }
-                    catch { this.error = 'connection'; }
-                    this.poll();
+                if (this.loadingSelection || this.phase) return;
+                if (this.error === 'status_failed') {
+                    this.loadingSelection = true;
+                    this.error = '';
+                    await this.init();
                     return;
                 }
-                if (file && this.upload.id && this.upload.status === 'uploading') {
-                    controller?.abort();
-                    controller = new AbortController();
-                    const revision = ++sequence;
-                    try { await this.send(revision); }
-                    catch (error) { if (revision === sequence && error.name !== 'AbortError') this.error = 'connection'; }
-                    finally { if (revision === sequence) { this.phase = ''; this.notify(); this.poll(); } }
-                } else {
-                    this.$refs.file.click();
+                this.error = '';
+                if (selectionRequest && file && this.previewType === this.selectedType && this.upload.error !== 'processing_failed') {
+                    conflict = false;
+                    this.phase = 'starting';
+                    this.notify();
+                    await this.begin(this.resetTransfer());
+                    return;
                 }
+                if (this.upload.error === 'processing_failed') {
+                    const revision = this.resetTransfer();
+                    this.phase = 'starting';
+                    this.notify();
+                    try {
+                        const state = await this.api('retry', { id: this.upload.id });
+                        if (alive && revision === sequence) this.apply(state);
+                    } catch {
+                        if (alive && revision === sequence) this.error = 'connection';
+                    } finally {
+                        if (alive && revision === sequence) {
+                            this.phase = '';
+                            this.notify();
+                            this.poll();
+                        }
+                    }
+                    return;
+                }
+                this.$refs.file.click();
             },
 
             async remove() {
-                controller?.abort();
-                const revision = ++sequence;
-                try {
-                    this.apply(await this.api('remove', { id: this.upload.id }));
-                    if (revision !== sequence) return;
-                    this.$wire.$set('directCreativeId', null, false);
-                    if (previewUrl) URL.revokeObjectURL(previewUrl);
-                    previewUrl = this.preview = '';
-                    this.error = this.phase = '';
-                } catch { this.error = 'connection'; }
+                if (this.upload.published || this.phase === 'removing') return;
+                conflict = false;
+                const revision = this.resetTransfer();
+                this.attemptType = this.selectedType;
+                this.phase = 'removing';
+                this.error = '';
+                file = selectionRequest = null;
+                this.clearPreview();
+                this.upload = {};
+                this.$wire.$set('directCreativeId', null, false);
                 this.notify();
+                this.$nextTick(() => this.$refs.file?.focus({ preventScroll: true }));
+                let failure = '';
+                try {
+                    await this.queueMutation(async () => {
+                        if (conflict) throw new Error('conflict');
+                        const expected = server.id;
+                        if (!expected) return;
+                        try {
+                            server = await this.api('remove', { id: expected });
+                        } catch (error) {
+                            const latest = await this.api().catch(() => null);
+                            if (latest) server = latest;
+                            if (latest && !latest.id && !latest.published) return;
+                            if (error.status === 409 || (latest && latest.id !== expected)) {
+                                conflict = true;
+                                throw new Error('conflict');
+                            }
+                            throw error;
+                        }
+                    });
+                } catch (error) {
+                    failure = error.message === 'conflict' ? 'conflict' : 'remove_failed';
+                } finally {
+                    if (alive && sequence === revision) {
+                        this.phase = '';
+                        this.error = failure;
+                        this.apply(server);
+                        this.poll();
+                    }
+                }
             },
         };
     });

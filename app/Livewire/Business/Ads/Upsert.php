@@ -521,7 +521,7 @@ class Upsert extends Component
             }
             $this->adData = app(AdBuilderPersistence::class)->save($this->adData, $updateData, $this->savedVersion, $assets,
                 $this->removeMain || $sourceType === 'post', $this->removeReels || ! in_array('reels', $updateData['placement_flags'], true),
-                $this->directCreative()?->id);
+                $this->directCreative()?->id, $this->directCreativeId);
         } catch (Throwable $e) {
             foreach ($assets as $asset) $uploads->discard($asset);
             if ($e instanceof ValidationException) throw $e;
@@ -712,6 +712,7 @@ class Upsert extends Component
         $this->invalidateReview(2);
         $this->creative = null;
         $this->removeMain = true;
+        $this->resetValidation('creative');
     }
 
     public function deleteReelsCreative(int $mediaId = 0): void
@@ -719,6 +720,7 @@ class Upsert extends Component
         $this->invalidateReview(2);
         $this->reelsCreative = null;
         $this->removeReels = true;
+        $this->resetValidation('reelsCreative');
     }
 
     #[Renderless]

@@ -47,7 +47,12 @@ async function start(page, options = '') {
 async function next(page) {
   const current = Number(await page.locator('.ad-eyebrow').innerText().then(t => t.match(/Step (\d+)/)[1]));
   await page.locator('.ad-section-body:visible button[type=submit]').click();
-  await page.waitForFunction(step => document.querySelector('.ad-eyebrow')?.textContent.includes(`Step ${step + 1}`), current);
+  await page.waitForFunction(step => document.querySelector('.ad-eyebrow')?.textContent.includes(`Step ${step + 1}`), current)
+    .catch(async error => {
+      console.error(`Failed to advance from step ${current}`, await page.locator('.ad-error-summary:visible').allTextContents());
+      throw error;
+    });
+  await expect(page.locator('[data-ad-builder]')).toHaveAttribute('data-ad-pending', '');
 
 }
 async function review(page) { for (let i = 0; i < 5; i++) await next(page); await page.locator('.ad-preview-card').waitFor(); }
@@ -84,7 +89,7 @@ try {
   let requests = 0;
   let heldRequest;
   let releaseRequest;
-  await responsiveness.route('**/livewire-*/update', async route => {
+  await responsiveness.route(/\/livewire(?:-[^/]+)?\/update(?:\?.*)?$/, async route => {
     if (route.request().method() !== 'POST') return route.continue();
     requests++;
     if (heldRequest) {
@@ -104,11 +109,18 @@ try {
   assert.equal(requests, 0, 'Source and objective change immediately without a Livewire request');
   const captureNextRequest = () => { heldRequest = new Promise(resolve => { releaseRequest = resolve; }); };
   captureNextRequest();
-  const continueButton = responsiveness.getByRole('button', { name: 'Continue', exact: true }).filter({ visible: true });
+  const continueButton = responsiveness.locator('[data-ad-step="1"] button[type=submit]');
   await continueButton.click();
   assert.equal(await continueButton.getAttribute('aria-busy'), 'true', 'Shows checking immediately');
-  assert.equal(await responsiveness.locator('[data-ad-step="2"]').isVisible(), false, 'Forward waits for server validation');
+  await responsiveness.locator('[data-ad-step="2"] .ad-section-body').waitFor({ timeout: 1000 });
+  assert.equal(await responsiveness.locator('[data-ad-builder]').getAttribute('data-ad-pending'), 'nextStep');
+  await responsiveness.getByRole('button', { name: 'Back', exact: true }).filter({ visible: true }).click();
+  await responsiveness.locator('[data-ad-step="1"] .ad-section-body').waitFor({ timeout: 1000 });
+  assert.equal(requests, 1, 'Back is queued while forward validation is pending');
   releaseRequest();
+  await responsiveness.waitForFunction(() => document.querySelector('[data-ad-builder]').dataset.adPending === '');
+  await responsiveness.locator('[data-ad-step="1"] .ad-section-body').waitFor();
+  await continueButton.click();
   await responsiveness.locator('[data-ad-step="2"] .ad-section-body').waitFor();
   await responsiveness.waitForFunction(() => document.querySelector('[data-ad-builder]').dataset.adPending === '');
   captureNextRequest();
@@ -135,7 +147,7 @@ try {
     const scrollHeight = await picker.locator('body').evaluate(body => body.scrollHeight);
     let releaseBrowse;
     const browsePaused = new Promise(resolve => { releaseBrowse = resolve; });
-    await picker.route('**/livewire-*/update', async route => {
+    await picker.route(/\/livewire(?:-[^/]+)?\/update(?:\?.*)?$/, async route => {
       if (route.request().postDataJSON().components.some(component => component.calls.some(call => call.method === 'browseBoostPosts'))) {
         await browsePaused;
       }
@@ -162,7 +174,7 @@ try {
       await expect(results.first()).toContainText('Picker post 100');
       const search = dialog.getByRole('searchbox', { name: 'Search posts' });
       if (width === 390) {
-        await picker.route('**/livewire-*/update', route => route.fulfill({
+        await picker.route(/\/livewire(?:-[^/]+)?\/update(?:\?.*)?$/, route => route.fulfill({
           status: 503, contentType: 'text/plain', body: 'Temporarily unavailable',
         }), { times: 1 });
         await search.fill('Picker post 99');
@@ -180,7 +192,7 @@ try {
       let releaseSelection;
       const selectionPaused = new Promise(resolve => { releaseSelection = resolve; });
       let rejectReplacement = false;
-      await picker.route('**/livewire-*/update', async route => {
+      await picker.route(/\/livewire(?:-[^/]+)?\/update(?:\?.*)?$/, async route => {
         const data = route.request().postDataJSON();
         const selection = data.components.flatMap(component => component.calls).find(call => call.method === 'chooseBoostPost');
         if (selection) {
