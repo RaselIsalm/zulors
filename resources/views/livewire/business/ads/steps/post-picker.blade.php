@@ -2,7 +2,8 @@
     $postIcons = ['text' => 'file-02', 'image' => 'image-05', 'video' => 'film-02', 'gif' => 'play'];
 @endphp
 
-<div class="ad-post-picker" x-data="adPostPicker" x-bind:data-ad-removing-post="removing">
+<div class="ad-post-picker" x-data="adPostPicker" x-bind:data-ad-removing-post="removing"
+    x-effect="syncPicker(Boolean(pendingAction), visibleStep, $wire.formData.source_type)">
     <div class="ad-post-slot" wire:key="ad-post-slot">
         @if($selectedBoostPost)
             <div class="ad-post-card" data-ad-selected-post x-show="!removing">
@@ -19,7 +20,7 @@
                 </div>
                 <div class="ad-post-actions">
                     <button type="button" class="ad-button" data-ad-post-trigger aria-haspopup="dialog" aria-controls="ad-post-dialog"
-                        x-on:click="openPicker()" x-bind:disabled="removing || Boolean(pendingAction)"
+                        x-on:click="openPicker(Boolean(pendingAction))" x-bind:disabled="removing"
                         @error('formData.source_post_id') aria-invalid="true" aria-describedby="ad-source-post-error" @enderror>
                         <x-ads.icon name="refresh-cw-04" type="line" />
                         {{ __('business/ads.form.replace_post') }}
@@ -34,7 +35,7 @@
             <p x-show="removing" x-cloak class="ad-help" role="status">{{ __('business/ads.builder.removing_post') }}</p>
         @else
             <button type="button" class="ad-choice ad-post-trigger" data-ad-post-trigger aria-haspopup="dialog" aria-controls="ad-post-dialog"
-                x-on:click="openPicker()" x-bind:disabled="Boolean(pendingAction)"
+                x-on:click="openPicker(Boolean(pendingAction))"
                 @error('formData.source_post_id') aria-invalid="true" aria-describedby="ad-source-post-error" @enderror>
                 <x-ads.icon name="file-02" type="line" class="ad-choice-icon" />
                 <span class="ad-choice-text"><strong>{{ __('business/ads.form.select_a_post') }}</strong>
@@ -66,11 +67,11 @@
             </div>
             <div class="ad-post-filters">
                 <div class="ad-post-search">
-                    <input type="search" maxlength="160" x-ref="search" x-bind:value="search" x-bind:disabled="pendingPost !== null"
+                    <input type="search" maxlength="160" x-ref="search" x-bind:value="search" x-bind:disabled="waitingForStep || pendingPost !== null"
                         x-on:input="updateSearch($event.target.value)" x-on:keydown.enter.prevent
                         aria-label="{{ __('business/ads.form.search_posts') }}" placeholder="{{ __('business/ads.form.search_posts_placeholder') }}">
                     <button type="button" class="ad-post-icon-button" aria-label="{{ __('business/ads.form.clear_search') }}"
-                        x-show="search" x-bind:disabled="pendingPost !== null"
+                        x-show="search" x-bind:disabled="waitingForStep || pendingPost !== null"
                         x-on:click="updateSearch('', 0); $refs.search.focus()">
                         <x-ads.icon name="x-close" type="line" />
                     </button>

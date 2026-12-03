@@ -488,9 +488,11 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
     padding-top: 16px;
 }
 
-.ad-section-body > * + * {
+:is(.ad-section-body, .ad-source-panel) > * + * {
     margin-top: clamp(14px, 2vw, 20px);
 }
+
+.ad-section-body > [data-ad-source-panel] { margin-top: 0; }
 
 .business-ad-builder :is(h2, input, select, textarea, .ad-error-summary) {
     scroll-margin-block-start: calc(96px + var(--business-safe-top, 0px));

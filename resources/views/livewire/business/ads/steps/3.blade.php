@@ -1,10 +1,9 @@
-@if($formData['source_type'] === 'creative')
+<div x-cloak x-show="$wire.formData.source_type === 'creative'">
 <x-form.text-input labelIcon="file-02" labelIconType="line" name="formData.content" wire:model="formData.content" labelText="{{ __('business/ads.builder.caption') }}" :asText="true" maxlength="2000">
  <x-slot:feedbackInfo>{{ __('business/ads.form.content_helper') }}</x-slot:feedbackInfo>
 </x-form.text-input>
-@else
-<p class="ad-help">{{ __('business/ads.builder.post_content_help') }}</p>
-@endif
+</div>
+<p class="ad-help" x-cloak x-show="$wire.formData.source_type === 'post'">{{ __('business/ads.builder.post_content_help') }}</p>
 <x-form.text-input labelIcon="edit-03" labelIconType="line" name="formData.headline" wire:model="formData.headline" labelText="{{ __('business/ads.builder.headline_override') }}" inputType="text" maxlength="180">
  <x-slot:feedbackInfo>{{ __('business/ads.builder.headline_help') }}</x-slot:feedbackInfo>
 </x-form.text-input>
@@ -25,13 +24,12 @@
     :icons="['internal_post' => 'file-02', 'profile' => 'user-02', 'message' => 'message-chat-circle',
         'product' => 'shopping-bag-03', 'offer' => 'tag-03', 'booking' => 'calendar-01', 'whatsapp' => 'message-chat-circle']" />
 @php
-    $hasPostDestination = $formData['source_type'] === 'post' && $selectedSourcePost;
     $hasPhone = filled($adData->user?->phone);
 @endphp
 <div x-data="{
     get derived() {
         const type = $wire.formData.destination_type;
-        return type === 'profile' || (type === 'internal_post' && @js((bool) $hasPostDestination))
+        return type === 'profile' || (type === 'internal_post' && $wire.formData.source_type === 'post' && $wire.formData.source_post_id)
             || (['phone', 'whatsapp'].includes(type) && @js($hasPhone));
     }
 }">

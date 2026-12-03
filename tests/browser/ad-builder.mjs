@@ -132,6 +132,58 @@ try {
   await responsiveness.close();
   console.log('PASS immediate control changes and Back with a held Livewire request');
 
+  for (const width of [390, 1440]) {
+    const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });
+    page.on('pageerror', error => errors.push(error.message));
+    await start(page, 'kind=portrait&picker=1');
+    const builder = page.locator('[data-ad-builder]');
+    const postPanel = page.locator('[data-ad-source-panel="post"]');
+    const creativePanel = page.locator('[data-ad-source-panel="creative"]');
+    const dialog = page.getByRole('dialog', { name: 'All active posts' });
+    const proceed = page.locator('[data-ad-step="1"] button[type=submit]');
+    let releaseStep;
+    let stepPaused;
+    let browseRequests = 0;
+    await page.route(/\/livewire(?:-[^/]+)?\/update(?:\?.*)?$/, async route => {
+      const calls = route.request().postDataJSON().components.flatMap(component => component.calls);
+      if (calls.some(call => call.method === 'browseBoostPosts')) browseRequests++;
+      if (calls.some(call => call.method === 'nextStep') && stepPaused) await stepPaused;
+      await route.continue();
+    });
+    const holdStep = () => { stepPaused = new Promise(resolve => { releaseStep = resolve; }); };
+    try {
+      await page.getByRole('button', { name: /^Boost existing post/ }).click();
+      holdStep();
+      await proceed.click();
+      await expect(postPanel.getByRole('button', { name: /^Select post/ })).toBeVisible({ timeout: 1000 });
+      await expect(creativePanel).toBeHidden();
+      await expect(builder).toHaveAttribute('data-ad-pending', 'nextStep');
+      await postPanel.getByRole('button', { name: /^Select post/ }).click();
+      await expect(dialog.getByText('Loading posts…')).toBeVisible({ timeout: 1000 });
+      assert.equal(browseRequests, 0, 'The dialog opens while the selected source is still being saved');
+      releaseStep();
+      await expect(dialog.getByRole('button', { name: /Picker post 1/ })).toBeVisible();
+      assert.equal(browseRequests, 1);
+      await page.keyboard.press('Escape');
+      await page.locator('[data-ad-step="2"]').getByRole('button', { name: 'Back' }).click();
+      await expect(builder).toHaveAttribute('data-ad-pending', '');
+
+      await page.getByRole('button', { name: /^Create new ad/ }).click();
+      holdStep();
+      await proceed.click();
+      await expect(creativePanel.locator('input[type=file]')).toBeVisible({ timeout: 1000 });
+      await expect(postPanel).toBeHidden();
+      await expect(builder).toHaveAttribute('data-ad-pending', 'nextStep');
+      releaseStep();
+      await expect(builder).toHaveAttribute('data-ad-pending', '');
+      await expect(creativePanel).toBeVisible();
+      console.log(`PASS both source panels and the early post picker at ${width}px with held validation`);
+    } finally {
+      releaseStep?.();
+      await page.close();
+    }
+  }
+
   for (const [width, height, theme, postCount] of [[320, 740, 'dark', 0], [390, 844, 'light', 100], [768, 1024, 'dark', 1], [1440, 900, 'light', 100]]) {
     const picker = await browser.newPage({ viewport: { width, height }, hasTouch: width < 768, reducedMotion: 'reduce' });
     picker.on('pageerror', error => errors.push(error.stack ?? error.message));

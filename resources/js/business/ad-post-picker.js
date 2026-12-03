@@ -6,6 +6,7 @@ window.addEventListener('alpine:init', () => {
         page: 0,
         hasMore: false,
         loading: false,
+        waitingForStep: false,
         browsingError: false,
         selectionError: '',
         pendingPost: null,
@@ -26,7 +27,8 @@ window.addEventListener('alpine:init', () => {
             );
         },
 
-        openPicker() {
+        openPicker(stepPending) {
+            this.waitingForStep = stepPending;
             this.$refs.dialog.showModal();
             if (window.visualViewport) {
                 const viewport = window.visualViewport;
@@ -39,14 +41,33 @@ window.addEventListener('alpine:init', () => {
                 viewport.addEventListener('resize', this.viewportListener);
                 viewport.addEventListener('scroll', this.viewportListener);
             }
-            const focus = matchMedia('(min-width: 768px) and (pointer: fine)').matches
+            const focus = !stepPending && matchMedia('(min-width: 768px) and (pointer: fine)').matches
                 ? this.$refs.search
                 : this.$refs.title;
             focus.focus();
             this.search = '';
             this.sort = 'recent';
             this.selectionError = '';
-            this.refreshPosts();
+            if (stepPending) {
+                this.posts = [];
+                this.loading = true;
+                this.browsingError = false;
+                this.hasMore = false;
+            } else {
+                this.refreshPosts();
+            }
+        },
+
+        syncPicker(stepPending, step, source) {
+            if (!this.$refs.dialog?.open) return;
+            if (step !== 2 || source !== 'post') {
+                this.$refs.dialog.close();
+                return;
+            }
+            if (this.waitingForStep && !stepPending) {
+                this.waitingForStep = false;
+                this.refreshPosts();
+            }
         },
 
         closePicker() {
@@ -57,6 +78,7 @@ window.addEventListener('alpine:init', () => {
         pickerClosed() {
             if (this.$refs.dialog.open) return;
             clearTimeout(this.debounce);
+            this.waitingForStep = false;
             this.request++;
             this.clearViewportListener();
             this.focusTrigger();

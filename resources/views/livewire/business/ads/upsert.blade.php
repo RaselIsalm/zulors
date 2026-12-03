@@ -102,8 +102,8 @@
                         </div>
                     </div>
                     <x-ads.preview :data="$previewData" :placements="$formData['placement_flags']" :advertiser="$adData->user" />
-                    <p class="ad-success" x-show="!creativeTransfer.id || creativeTransfer.status === 'ready'"><span class="ad-icon" aria-hidden="true"><x-ui-icon name="check-circle" type="line" /></span>{{ __('business/ads.builder.ready') }}</p>
-                    <p class="ad-help" x-cloak x-show="creativeTransfer.id && ['uploading', 'processing'].includes(creativeTransfer.status)">
+                    <p class="ad-success" x-show="$wire.formData.source_type === 'post' || !creativeTransfer.id || creativeTransfer.status === 'ready'"><span class="ad-icon" aria-hidden="true"><x-ui-icon name="check-circle" type="line" /></span>{{ __('business/ads.builder.ready') }}</p>
+                    <p class="ad-help" x-cloak x-show="$wire.formData.source_type === 'creative' && creativeTransfer.id && ['uploading', 'processing'].includes(creativeTransfer.status)">
                         {{ __('business/ads.builder.creative_review_pending') }}
                     </p>
                 </section>
