@@ -39,7 +39,7 @@
     <p x-cloak x-show="removeError" class="ad-error" role="alert">{{ __('business/ads.builder.creative_remove_failed') }}</p>
     <p x-cloak x-show="removing" class="ad-help" role="status">{{ __('business/ads.builder.removing_creative') }}</p>
     @if($temporary || $media || $images)
-        <div x-show="!removing">
+        <div wire:key="ad-upload-preview-{{ $images ? 'image' : 'video' }}" x-show="!removing">
             @if($images)
                 <div x-show="!videoMode"><x-ads.image-layout :images="$images" /></div>
             @elseif($video && ($firstFile || $media?->type->isVideo()))
