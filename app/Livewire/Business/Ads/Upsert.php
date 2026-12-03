@@ -898,7 +898,9 @@ class Upsert extends Component
 
     public function imagePreviewUrls(?Post $post = null): array
     {
-        if (!$post && $this->creative && $this->formData['media_type'] === 'image') {
+        if (!$post && ($this->formData['media_type'] ?? null) !== 'image') return [];
+
+        if (!$post && $this->creative) {
             return array_map(fn ($file) => $file->temporaryUrl(), $this->creativeFiles());
         }
 
