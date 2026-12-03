@@ -20,6 +20,7 @@
 
 <script setup>
 import { ref } from 'vue';
+import AdMessageCard from './AdMessageCard.vue';
 import { useI18n } from 'vue-i18n';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import { createChatClientUid } from '@/kernel/helpers/chat/client-uid.js';
