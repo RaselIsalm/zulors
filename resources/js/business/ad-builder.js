@@ -45,6 +45,14 @@ window.addEventListener('alpine:init', () => {
             if (this.visibleStep === 2 && !transfer.error) this.act('nextStep');
         },
 
+        get hasDerivedDestination() {
+            const form = this.$wire.formData;
+            const type = form.destination_type;
+            return ['profile', 'zulors_message'].includes(type)
+                || (type === 'internal_post' && form.source_type === 'post' && Boolean(form.source_post_id))
+                || (['phone', 'whatsapp'].includes(type) && hasPhone);
+        },
+
         missingField(step) {
             const form = this.$wire.formData;
             const missing = value => String(value ?? '').trim() === '';
@@ -65,10 +73,7 @@ window.addEventListener('alpine:init', () => {
                 if (creative && missing(form.content)) return 'content';
                 if (form.cta_type === 'NO_BUTTON') return '';
                 if (missing(form.cta_text)) return 'cta_text';
-                const type = form.destination_type;
-                const derived = type === 'profile' || (type === 'internal_post' && !creative && form.source_post_id)
-                    || (['phone', 'whatsapp'].includes(type) && hasPhone);
-                if (!derived && missing(form.target_url)) return 'target_url';
+                if (!this.hasDerivedDestination && missing(form.target_url)) return 'target_url';
             }
             if (step === 4) {
                 if (fixedBudget) return missing(form.daily_budget) ? 'daily_budget' : (missing(form.duration_days) ? 'duration_days' : '');

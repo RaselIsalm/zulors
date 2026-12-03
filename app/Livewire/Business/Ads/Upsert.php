@@ -90,7 +90,8 @@ class Upsert extends Component
             'objective' => $this->adData->objective ?: 'traffic',
             'placement_flags' => $this->adData->placement_flags ?? ['feed'],
             'cta_type' => $ctaType,
-            'destination_type' => $this->adData->destination_type ?: 'external_url',
+            'destination_type' => $this->adData->destination_type ?: ($ctaType === 'SEND_MESSAGE'
+                && config('ads.messenger_enabled') && blank($this->adData->target_url) ? 'zulors_message' : 'external_url'),
             'start_at' => $this->adData->start_at?->setTimezone($this->scheduleTimezone())->format('Y-m-d\\TH:i'),
             'end_at' => $this->adData->end_at?->setTimezone($this->scheduleTimezone())->format('Y-m-d\\TH:i'),
             'frequency_cap' => $this->adData->frequency_cap,
@@ -275,10 +276,17 @@ class Upsert extends Component
         if ($key === 'destination_type' && $value === 'zulors_message') {
             $this->formData['target_url'] = null;
             $this->formData['cta_type'] = 'SEND_MESSAGE';
+            if (($this->formData['cta_name_action'] ?? null) !== 'SEND_MESSAGE') {
+                $this->formData['cta_text'] = __('business/ads.builder.ctas.SEND_MESSAGE');
+            }
             $this->formData['cta_name_action'] = 'SEND_MESSAGE';
-            $this->formData['cta_text'] = __('business/ads.builder.ctas.SEND_MESSAGE');
         }
         if ($key === 'cta_type') {
+            if ($value === 'SEND_MESSAGE' && config('ads.messenger_enabled')
+                && ($this->formData['destination_type'] ?? null) === 'external_url'
+                && blank($this->formData['target_url'] ?? null)) {
+                $this->formData['destination_type'] = 'zulors_message';
+            }
             // The picker sends the name alongside the action so edits made before Continue are preserved.
             if (($this->formData['cta_name_action'] ?? null) !== $value) {
                 $labels = __('business/ads.builder.ctas');
@@ -713,7 +721,7 @@ class Upsert extends Component
             $this->formData['cta_text'] = __('business/ads.form.cta_presets.send_message');
             $this->formData['target_url'] = null;
             $this->formData['cta_message'] = null;
-            $this->formData['destination_type'] = 'external_url';
+            $this->formData['destination_type'] = config('ads.messenger_enabled') ? 'zulors_message' : 'external_url';
         }
     }
 

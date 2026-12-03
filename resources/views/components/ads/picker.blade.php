@@ -17,6 +17,14 @@
             if (@js($fillsButtonName)) {
                 this.$wire.$set('formData.cta_text', this.labels[value], false);
                 this.$wire.$set('formData.cta_name_action', value, false);
+                if (value === 'SEND_MESSAGE' && @js(config('ads.messenger_enabled'))
+                    && this.$wire.formData.destination_type !== 'message') {
+                    this.$wire.$set('formData.destination_type', 'zulors_message', false);
+                    this.$wire.$set('formData.target_url', null, false);
+                }
+                if (value !== 'SEND_MESSAGE' && this.$wire.formData.destination_type === 'zulors_message') {
+                    this.$wire.$set('formData.destination_type', 'external_url', false);
+                }
                 if (value === 'NO_BUTTON') this.$wire.$set('formData.target_url', null, false);
             }
         }

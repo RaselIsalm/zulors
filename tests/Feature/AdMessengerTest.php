@@ -72,8 +72,12 @@ class AdMessengerTest extends TestCase
     {
         $ad = $this->owner->advertising()->create(['status' => AdStatus::DRAFT]);
         Livewire::actingAs($this->owner)->test(Upsert::class, ['adData' => $ad, 'upsertType' => 'create'])
-            ->set('formData.destination_type', 'zulors_message')
+            ->assertSet('formData.destination_type', 'zulors_message')
             ->assertSet('formData.cta_type', 'SEND_MESSAGE')
+            ->set('formData.destination_type', 'external_url')
+            ->set('formData.cta_type', 'VISIT_WEBSITE')
+            ->set('formData.cta_type', 'SEND_MESSAGE')
+            ->assertSet('formData.destination_type', 'zulors_message')
             ->set('formData.message_greeting', ' Ask about opening hours. ')
             ->call('saveDraft')->assertHasNoErrors();
 
