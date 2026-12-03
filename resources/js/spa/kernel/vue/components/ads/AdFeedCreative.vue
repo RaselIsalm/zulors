@@ -1,7 +1,7 @@
 <template>
     <article class="border-b border-bord-tr bg-bg-pr text-lab-pr2">
-        <div class="flex items-center gap-3 px-4 pt-4">
-            <RouterLink v-if="advertiser.username" v-bind:to="{ name: 'profile_index', params: { id: advertiser.username } }" class="flex min-w-0 flex-1 items-center gap-3">
+        <div class="flex items-center gap-3 px-4 pt-4" :class="{ 'ad-preview-profile': preview }">
+            <RouterLink v-if="advertiser.username && !preview" v-bind:to="{ name: 'profile_index', params: { id: advertiser.username } }" class="flex min-w-0 flex-1 items-center gap-3">
                 <img class="size-10 shrink-0 rounded-full object-cover" v-bind:src="advertiser.avatar_url" v-bind:alt="advertiser.name">
                 <span class="min-w-0"><strong class="block truncate text-sm">{{ advertiser.name }}</strong><small class="text-lab-sc">Ad</small></span>
             </RouterLink>
@@ -9,22 +9,23 @@
                 <img class="size-10 shrink-0 rounded-full object-cover" v-bind:src="advertiser.avatar_url" v-bind:alt="advertiser.name">
                 <span class="min-w-0"><strong class="block truncate text-sm">{{ advertiser.name }}</strong><small class="text-lab-sc">Ad</small></span>
             </div>
-            <AdDisclosureMenu v-bind:adData="adData" placement="feed" v-on:hide="$emit('hide')"></AdDisclosureMenu>
+            <AdDisclosureMenu v-if="!preview" v-bind:adData="adData" placement="feed" v-on:hide="$emit('hide')"></AdDisclosureMenu>
         </div>
         <div v-if="caption" class="px-4 py-3 text-sm leading-6">
             <p v-bind:class="expanded ? 'whitespace-pre-line' : 'line-clamp-3 whitespace-pre-line'">{{ caption }}</p>
             <button v-if="caption.length > 150" type="button" class="font-semibold text-lab-sc" v-on:click="expanded = !expanded">{{ expanded ? 'See less' : 'See more' }}</button>
         </div>
-        <div v-if="adData.media_images?.length > 1" class="cursor-pointer overflow-hidden rounded-2xl" data-ad-gallery>
+        <div v-if="adData.media_images?.length > 1" class="cursor-pointer overflow-hidden rounded-2xl" :class="{ 'ad-photo-gallery': preview }" data-ad-gallery>
             <PostContentImageLayout :post-media="adData.media_images" is-selectable
-                @select="$emit('open-images', adData.media_images.map(image => image.source_url))" />
+                @select="index => $emit('open-images', adData.media_images.map(image => image.source_url), index)" />
         </div>
-        <div v-else-if="mediaUrl" class="relative w-full overflow-hidden" :style="frameStyle">
-            <video v-if="adData.media_type === 'video' && adData.video_url" ref="videoRef" class="relative size-full object-contain" v-bind:src="adData.video_url" v-bind:poster="poster" muted playsinline controls preload="metadata" @loadedmetadata="readDimensions($event.target)"></video>
-            <img v-else class="relative size-full object-contain" v-bind:src="mediaUrl" :srcset="adData.media_srcset || undefined" sizes="(max-width: 640px) 100vw, 640px" v-bind:alt="adData.headline || adData.title" @load="readDimensions($event.target)">
+        <div v-else-if="mediaUrl" class="relative w-full overflow-hidden" :class="{ 'ad-preview-media': preview }" :style="frameStyle">
+            <video v-if="adData.media_type === 'video' && adData.video_url" ref="videoRef" class="relative size-full object-contain" v-bind:src="adData.video_url" v-bind:poster="poster" muted playsinline controls preload="metadata" @loadedmetadata="readDimensions($event.target)" @error="mediaError = true"></video>
+            <img v-else class="relative size-full object-contain" v-bind:src="mediaUrl" :srcset="adData.media_srcset || undefined" sizes="(max-width: 640px) 100vw, 640px" v-bind:alt="adData.headline || adData.title" @load="readDimensions($event.target)" @error="mediaError = true">
+            <p v-if="preview && mediaError" class="ad-media-error" role="status">{{ mediaErrorLabel }}</p>
         </div>
-        <AdFeedAttachment v-bind:adData="adData"></AdFeedAttachment>
-        <div class="flex items-center gap-5 px-4 py-3 text-sm text-lab-sc">
+        <AdFeedAttachment v-bind:adData="adData" :preview="preview" @preview-message="$emit('preview-message')"></AdFeedAttachment>
+        <div v-if="!preview" class="flex items-center gap-5 px-4 py-3 text-sm text-lab-sc">
             <button type="button" v-on:click="engage('like')" v-bind:class="{ 'text-brand-900': viewer.liked }" class="inline-flex items-center gap-1.5"><SvgIcon name="heart-rounded" type="line" classes="size-5"></SvgIcon><span>{{ counts.likes || 0 }}</span></button>
             <button type="button" v-on:click="commentsOpen = true" class="inline-flex items-center gap-1.5"><SvgIcon name="message-circle-02" type="line" classes="size-5"></SvgIcon><span>{{ counts.comments || 0 }}</span></button>
             <button type="button" v-on:click="shareAd" class="inline-flex items-center gap-1.5"><SvgIcon name="share-06" type="line" classes="size-5"></SvgIcon><span>{{ counts.shares || 0 }}</span></button>
@@ -43,8 +44,8 @@ import AdDisclosureMenu from './AdDisclosureMenu.vue';
 import AdFeedAttachment from './AdFeedAttachment.vue';
 import AdCommentsDialog from './AdCommentsDialog.vue';
 
-const props = defineProps({ adData: { type: Object, required: true } });
-defineEmits(['hide', 'open-images']);
+const props = defineProps({ adData: { type: Object, required: true }, preview: Boolean, mediaErrorLabel: String });
+defineEmits(['hide', 'open-images', 'preview-message']);
 const advertiser = computed(() => props.adData.advertiser || {});
 const caption = computed(() => props.adData.primary_text || props.adData.content || '');
 const mediaUrl = computed(() => props.adData.media_url || props.adData.preview_image_url);
@@ -55,11 +56,15 @@ const expanded = ref(false);
 const commentsOpen = ref(false);
 const videoRef = ref(null);
 const dimensions = ref(null);
+const mediaError = ref(false);
 const readDimensions = (media) => { dimensions.value = { width: media.videoWidth || media.naturalWidth, height: media.videoHeight || media.naturalHeight }; };
 const frameStyle = computed(() => {
     const size = dimensions.value || props.adData.media_metadata?.display_dimensions || props.adData.media_metadata?.dimensions;
     const ratio = size?.width > 0 && size?.height > 0 ? size.width / size.height : Number(props.adData.media_metadata?.aspect_ratio);
-    return Number.isFinite(ratio) && ratio > 0 ? { aspectRatio: String(ratio) } : {};
+    if (!Number.isFinite(ratio) || ratio <= 0) return {};
+    return props.preview
+        ? { aspectRatio: String(ratio), '--ad-media-ratio': ratio }
+        : { aspectRatio: String(ratio) };
 });
 let observer;
 
@@ -84,7 +89,7 @@ const shareAd = async () => {
     } catch (_) {}
 };
 onMounted(() => {
-    if(!videoRef.value || !window.IntersectionObserver) return;
+    if(props.preview || !videoRef.value || !window.IntersectionObserver) return;
     observer = new IntersectionObserver((entries) => {
         if(!videoRef.value) return;
         if(entries.some((entry) => entry.intersectionRatio >= 0.5)) videoRef.value.play().catch(() => {});

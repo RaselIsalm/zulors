@@ -158,7 +158,7 @@ class AdBuilderWorkflowTest extends TestCase
 
     public function test_initial_form_has_no_preview_or_publish_action_and_cannot_skip_steps(): void
     {
-        $this->builder()->assertDontSeeHtml('class="ad-preview-card"')->assertDontSeeHtml('wire:click="requestConfirmation"')
+        $this->builder()->assertDontSeeHtml('x-data="adPlacementPreview(')->assertDontSeeHtml('wire:click="requestConfirmation"')
             ->call('editStep', 5)->assertSet('currentStep', 1)
             ->call('nextStep')->assertHasErrors('formData.title')->assertSet('currentStep', 1);
     }
@@ -176,7 +176,7 @@ class AdBuilderWorkflowTest extends TestCase
     {
         $component = $this->validBuilder();
         for ($step = 1; $step <= 5; $step++) $component->call('nextStep')->assertHasNoErrors()->assertSet('currentStep', $step + 1);
-        $component->assertSeeHtml('class="ad-preview-card"')->call('confirmSave')->assertHasErrors('save');
+        $component->assertSeeHtml('x-data="adPlacementPreview(')->call('confirmSave')->assertHasErrors('save');
         $component->call('requestConfirmation')->assertSet('confirming', true)->call('confirmSave')->assertHasNoErrors()->assertRedirect(route('business.ads.index'));
         $this->assertSame(AdStatus::PUBLISHED, $this->ad->fresh()->status);
         $this->assertSame(AdApproval::PENDING, $this->ad->fresh()->approval);

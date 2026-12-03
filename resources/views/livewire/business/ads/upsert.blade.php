@@ -56,8 +56,24 @@
     @if($errors->any())<div class="ad-error-summary" role="alert" tabindex="-1"><strong>{{ __('business/ads.builder.fix_errors') }}</strong><ul>@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
     <form x-on:submit.prevent="act('nextStep')" novalidate>
         <div class="ad-review-layout {{ $currentStep === 6 ? 'is-review' : '' }}">
+            @if($currentStep === 6 && $reviewFingerprint)
+                <section class="ad-review-panel" data-ad-step="6" x-show="visibleStep === 6" aria-label="{{ __('business/ads.builder.review') }}">
+                    <div class="ad-section-heading">
+                        <x-ads.icon name="eye" type="line" class="ad-section-icon" />
+                        <div>
+                            <h2 tabindex="-1">{{ __('business/ads.builder.review') }}</h2>
+                            <p>{{ __('business/ads.builder.review_help') }}</p>
+                        </div>
+                    </div>
+                    <x-ads.preview :data="$previewData" :placements="$formData['placement_flags']" :advertiser="$adData->user" :destination="$formData['destination_type']" />
+                    <p class="ad-success" x-show="$wire.formData.source_type === 'post' || !creativeTransfer.id || creativeTransfer.status === 'ready'"><span class="ad-icon" aria-hidden="true"><x-ui-icon name="check-circle" type="line" /></span>{{ __('business/ads.builder.ready') }}</p>
+                    <p class="ad-help" x-cloak x-show="$wire.formData.source_type === 'creative' && creativeTransfer.id && ['uploading', 'processing'].includes(creativeTransfer.status)">
+                        {{ __('business/ads.builder.creative_review_pending') }}
+                    </p>
+                </section>
+            @endif
             <div class="ad-sections">
-                @if($currentStep === 6)<h2 class="ad-review-details">{{ __('business/ads.builder.review_details') }}</h2>@endif
+                @if($currentStep === 6)<h2 class="ad-review-details" x-show="visibleStep === 6">{{ __('business/ads.builder.review_details') }}</h2>@endif
                 @foreach(__('business/ads.builder.steps') as $number => $step)
                     @if($number < 6)
                     <section class="ad-section" data-ad-step="{{ $number }}"
@@ -94,46 +110,14 @@
                     </section>
                     @endif
                 @endforeach
-            </div>
-            @if($currentStep === 6 && $reviewFingerprint)
-                <section class="ad-review-panel" data-ad-step="6" x-show="visibleStep === 6" aria-label="{{ __('business/ads.builder.review') }}">
-                    <div class="ad-section-heading">
-                        <x-ads.icon name="eye" type="line" class="ad-section-icon" />
-                        <div>
-                            <h2 tabindex="-1">{{ __('business/ads.builder.review') }}</h2>
-                            <p>{{ __('business/ads.builder.review_help') }}</p>
-                        </div>
-                    </div>
-                    @if($fixedBudget)
+                @if($currentStep === 6 && $reviewFingerprint && $fixedBudget)
+                    <div class="ad-review-summary" x-show="visibleStep === 6">
                         <div x-data="adSchedule">@include('livewire.business.ads.steps.schedule-summary')</div>
                         @include('livewire.business.ads.steps.budget-summary')
-                    @endif
-                    <x-ads.preview :data="$previewData" :placements="$formData['placement_flags']" :advertiser="$adData->user" />
-                    @if(data_get($previewData, 'native_message'))
-                        <section class="ad-panel space-y-3">
-                            <h3 class="font-semibold">{{ __('Messenger preview') }}</h3>
-                            @if(filled(data_get($previewData, 'message_greeting')))
-                                <p class="whitespace-pre-wrap break-words">{{ $previewData['message_greeting'] }}</p>
-                            @endif
-                            @php($chatThumbnail = data_get($previewData, 'thumbnail_url') ?: (data_get($previewData, 'media_type') === 'image' ? data_get($previewData, 'media_url') : null))
-                            <div class="flex items-start gap-3">
-                                @if($chatThumbnail)
-                                    <img src="{{ $chatThumbnail }}" alt="" class="size-16 shrink-0 rounded-lg object-cover">
-                                @endif
-                                <div class="min-w-0 break-words">
-                                    <strong>{{ $previewData['headline'] }}</strong>
-                                    <p>{{ \Illuminate\Support\Str::limit(strip_tags($previewData['primary_text']), 240) }}</p>
-                                    <span class="text-lab-sc">{{ $previewData['message_card_source'] === 'post' ? __('View post') : __('View ad') }}</span>
-                                </div>
-                            </div>
-                        </section>
-                    @endif
-                    <p class="ad-success" x-show="$wire.formData.source_type === 'post' || !creativeTransfer.id || creativeTransfer.status === 'ready'"><span class="ad-icon" aria-hidden="true"><x-ui-icon name="check-circle" type="line" /></span>{{ __('business/ads.builder.ready') }}</p>
-                    <p class="ad-help" x-cloak x-show="$wire.formData.source_type === 'creative' && creativeTransfer.id && ['uploading', 'processing'].includes(creativeTransfer.status)">
-                        {{ __('business/ads.builder.creative_review_pending') }}
-                    </p>
-                </section>
-            @endif
+                    </div>
+                @endif
+            </div>
+
         </div>
         @if($currentStep === 6 && $reviewFingerprint)
             <footer class="ad-action-footer" x-show="visibleStep === 6">

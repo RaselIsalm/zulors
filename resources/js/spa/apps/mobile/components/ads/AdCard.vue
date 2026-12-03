@@ -8,8 +8,10 @@
 			v-bind:rel="adData.click_url ? 'noopener' : undefined" :aria-busy="openingMessage || undefined" @click="openMessage($event, adData)"
 			class="w-full block"
 		>
-			<div class="overflow-hidden relative">
-				<img v-if="adData.media_type === 'video' && !hasVisualFrame && (adData.thumbnail_url || adData.preview_image_url)" v-bind:src="adData.thumbnail_url || adData.preview_image_url" alt="" aria-hidden="true" class="pointer-events-none absolute inset-0 z-10 size-full object-cover">
+            <AdSidebarCreative mobile :title="adData.headline || adData.title" :caption="adData.primary_text || adData.content" :ad-label="$t('labels.ad')">
+                <template #media>
+                    <div class="relative">
+                        <img v-if="adData.media_type === 'video' && !hasVisualFrame && (adData.thumbnail_url || adData.preview_image_url)" v-bind:src="adData.thumbnail_url || adData.preview_image_url" alt="" aria-hidden="true" class="pointer-events-none absolute inset-0 z-10 size-full object-cover">
 				<video
 					v-if="adData.media_type === 'video' && adData.video_url"
 					ref="videoRef"
@@ -24,26 +26,18 @@
 					v-on:playing="handleVideoReady"></video>
 				<PostContentImageLayout v-else-if="adData.media_images?.length > 1" :post-media="adData.media_images" />
 				<img v-else class="w-full" v-bind:src="adData.preview_image_url" alt="Ad Creative">
-				<span class="absolute top-3 bg-black/20 leading-none text-white left-3 backdrop-blur-xs px-2 py-1.5 rounded-full text-cap-s">
-					{{ $t('labels.ad') }} &middot; Sponsored
-				</span>
-			</div>
-			<div class="p-4">
-				<h4 class="font-semibold text-par-l text-lab-pr mb-1">
-					{{ adData.headline || adData.title }}
-				</h4>
-				<p class="text-lab-sc text-par-s mb-2">
-					{{ adData.primary_text || adData.content }}
-				</p>
-				<div v-if="adData.cta_enabled && adData.click_url" class="block">
-					<PrimaryPillButton v-bind:buttonText="adData.cta_text" v-bind:buttonFluid="true" buttonSize="md"></PrimaryPillButton>	
-				</div>
-			</div>
+                    </div>
+                </template>
+                <div v-if="adData.cta_enabled && adData.click_url" class="block">
+                    <PrimaryPillButton :button-text="adData.cta_text" :button-fluid="true" button-size="md" />
+                </div>
+            </AdSidebarCreative>
 		</component>
 	</template>
 </template>
 
 <script>
+    import AdSidebarCreative from '@/kernel/vue/components/ads/AdSidebarCreative.vue';
     import PostContentImageLayout from '@/kernel/vue/components/media/image/PostContentImageLayout.vue';
 	import { defineComponent, onMounted, onUnmounted, nextTick, reactive, ref } from 'vue';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -119,7 +113,7 @@
 				handleVideoReady: handleVideoReady
 			}
 		},
-		components: { PostContentImageLayout,
+		components: { AdSidebarCreative, PostContentImageLayout,
 			PrimaryPillButton: PrimaryPillButton
 		}
 	});

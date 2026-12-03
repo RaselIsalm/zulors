@@ -73,8 +73,8 @@ async function bounds(page, width) {
       broken: media?.tagName === 'IMG' ? !media.complete || !media.naturalWidth : false };
   });
   assert.ok(box.overflow <= 1, `No horizontal overflow at ${width}: ${JSON.stringify(box)}`);
-  assert.ok(box.width <= 360 && box.width <= width, `Compact card at ${width}`);
-  assert.ok(box.height <= (width < 768 ? box.viewport * .7 : 560) + 1, `Bounded height at ${width}`);
+  assert.ok(box.width <= 440 && box.width <= width, `Preview stays within its column at ${width}`);
+  await expect(page.locator('.ad-preview-card')).toHaveCSS('overflow-y', 'clip');
   assert.equal(box.mediaFit, 'contain');
   assert.equal(box.broken, false, 'Media loads');
   assert.equal(box.footerPosition, 'static');
@@ -327,6 +327,43 @@ try {
     console.log(`PASS post picker ${theme} at ${width}×${height} with ${postCount} posts`);
   }
 
+  if (env.AD_TEST_FFMPEG) {
+    const preview = await browser.newPage({ viewport: { width: 430, height: 932 } });
+    const adRequests = [];
+    preview.on('request', request => {
+      if (/\/(api\/ads|ads\/[^/]+\/message)(\/|$)/.test(new URL(request.url()).pathname)) adRequests.push(request.url());
+    });
+    preview.on('pageerror', error => errors.push(error.message));
+    await start(preview, 'kind=video&placement_preview=1');
+    await next(preview);
+    const approvedCrop = preview.locator('#reels-crop-y').locator('..').getByRole('checkbox');
+    await Promise.all([
+      preview.waitForResponse(response => response.ok() && response.request().postData()?.includes('setReelsCrop')),
+      approvedCrop.check(),
+    ]);
+    for (let step = 2; step < 6; step++) await next(preview);
+    await expect(preview.locator('.ad-sections .ad-review-summary aside.ad-budget-summary')).toBeVisible();
+    const placements = preview.getByRole('group', { name: 'Preview placement' });
+    const card = preview.locator('.ad-preview-card');
+    await card.getByRole('button', { name: 'Send Message' }).click();
+    const messenger = preview.getByRole('dialog', { name: 'Messenger preview' });
+    await expect(messenger).toContainText('Ask about the offer.');
+    await preview.keyboard.press('Escape');
+    await placements.getByRole('button', { name: 'Reels' }).click();
+    await expect(card).toHaveAttribute('data-placement', 'reels');
+    const reel = card.locator('.ad-preview-reel');
+    const rect = await reel.boundingBox();
+    assert.ok(Math.abs(rect.width / rect.height - 9 / 16) < .02);
+    await reel.locator('video').evaluate(video => video.play());
+    await preview.waitForFunction(() => document.querySelector('.ad-preview-reel video')?.currentTime > 0);
+    await placements.getByRole('button', { name: 'Sidebar' }).click();
+    await expect(card).toHaveAttribute('data-placement', 'sidebar');
+    await expect(card.locator('video')).toHaveCount(1);
+    assert.deepEqual(adRequests, [], 'Preview never sends ad or Messenger events');
+    await preview.close();
+    console.log('PASS mobile Reels, Sidebar, Messenger preview and no ad events');
+  }
+
   const sizes = [[320,740], [375,812], [390,844], [412,915], [768,1024], [1024,768], [1366,768], [1440,900], [1920,1080]];
   for (const theme of ['light', 'dark']) {
     for (const [width, height] of (process.env.AD_TEST_QUICK ? [] : sizes)) {
@@ -336,6 +373,18 @@ try {
       assert.equal(await page.locator('.ad-preview-card').count(), 0, 'No preview before setup');
       assert.equal(await page.locator('.ad-action-footer').count(), 0, 'No final footer before review');
       await review(page);
+      if (await page.locator('.ad-budget-summary').count()) {
+        await expect(page.locator('.ad-sections .ad-review-summary aside.ad-budget-summary')).toBeVisible();
+      }
+      await expect(page.locator('.ad-review-panel .ad-budget-summary')).toHaveCount(0);
+      await expect(page.locator('.ad-preview-card').getByText(/^(Like|Comment|Share|Save)$/)).toHaveCount(0);
+      const order = await page.evaluate(() => {
+        const preview = document.querySelector('.ad-review-panel').getBoundingClientRect();
+        const details = document.querySelector('.ad-sections').getBoundingClientRect();
+        return { previewTop: preview.top, previewLeft: preview.left, detailsTop: details.top, detailsRight: details.right };
+      });
+      if (width < 880) assert.ok(order.previewTop < order.detailsTop, 'Preview comes before Edit cards on narrow screens');
+      if (width === 1440) assert.ok(order.previewLeft >= order.detailsRight, 'Preview is beside Edit cards on desktop');
       await page.locator('.ad-preview-media img').waitFor();
       await page.waitForFunction(() => document.querySelector('.ad-preview-media img')?.naturalWidth > 0);
       await bounds(page, width);
@@ -396,9 +445,13 @@ try {
       const card = p.locator('.ad-preview-card');
       await p.getByRole('group', { name: 'Preview placement' }).getByRole('button', { name: 'Sidebar' }).click();
       await expect(card).toHaveAttribute('data-placement', 'sidebar');
-      assert.ok((await card.boundingBox()).width <= 264, 'Sidebar uses a narrower card');
-      const media = await card.locator('.ad-preview-media').boundingBox();
-      assert.ok(Math.abs(media.width / media.height - 16 / 9) < .02, 'Sidebar media uses a landscape frame');
+      assert.ok((await card.boundingBox()).width <= 300, 'Sidebar uses a narrower card');
+      const sidebarPhoto = card.locator('.ad-preview-media img');
+      await expect(sidebarPhoto).toBeVisible();
+      await sidebarPhoto.evaluate(image => image.decode());
+      assert.ok(await sidebarPhoto.evaluate(image => (
+        image.naturalWidth > 0 && Math.abs(image.clientWidth / image.clientHeight - image.naturalWidth / image.naturalHeight) < .02
+      )), 'Sidebar preserves the creative proportions');
     }
     if (kind === 'video') {
       await p.locator('.ad-preview-media video').evaluate(async video => { await video.play(); });
