@@ -227,6 +227,52 @@ window.addEventListener('alpine:init', () => {
         },
     }));
 
+    Alpine.data('adSchedule', () => ({
+        get form() { return this.$wire.formData; },
+        get clock() { return this.$el.closest('[data-ad-builder]').dataset.adScheduleNow; },
+        get today() { return this.clock.slice(0, 10); },
+        get mode() { return this.form.schedule_mode; },
+        get date() { return this.mode === 'automatic' ? this.today : (this.form.start_date || ''); },
+        get time() { return this.mode === 'automatic' ? this.clock.slice(11) : (this.form.start_time || ''); },
+        get days() {
+            const days = Number(this.form.duration_days);
+            return Number.isInteger(days) && days >= 1 && days <= 90 ? days : 0;
+        },
+        selectMode(mode) {
+            if (mode === 'scheduled' && !this.form.start_date && !this.form.start_time) {
+                const localClock = new Date(this.clock + ':00Z');
+                const interval = 15 * 60 * 1000;
+                const suggested = new Date((Math.floor(localClock.getTime() / interval) + 1) * interval).toISOString();
+                this.$wire.$set('formData.start_date', suggested.slice(0, 10), false);
+                this.$wire.$set('formData.start_time', suggested.slice(11, 16), false);
+            }
+            this.$wire.$set('formData.schedule_mode', mode, false);
+        },
+        format(localDate) {
+            return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Dhaka' }).format(localDate);
+        },
+        get startLabel() {
+            if (!this.date || !this.time) return '—';
+            const start = new Date(this.date + 'T' + this.time + ':00+06:00');
+            return Number.isNaN(start.getTime()) ? '—' : this.format(start);
+        },
+        get endLabel() {
+            const savedEnd = this.$el.closest('[data-ad-builder]').dataset.adScheduleEnd;
+            if (savedEnd) return this.format(new Date(savedEnd + ':00+06:00'));
+            if (!this.date || !this.days) return '—';
+            const end = new Date(this.date + 'T00:00:00+06:00');
+            if (Number.isNaN(end.getTime())) return '—';
+            end.setUTCDate(end.getUTCDate() + this.days);
+            return this.format(end);
+        },
+        get budgetLabel() {
+            const daily = Math.round(Number(this.form.daily_budget) * 100);
+            if (!this.days || !Number.isFinite(daily) || daily <= 0) return '—';
+            const format = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' });
+            return format.format(daily * this.days / 100) + ' (' + format.format(daily / 100) + ' × ' + this.days + ')';
+        },
+    }));
+
     Alpine.data('adBudgetSummary', (rate, balance, history, needsFunding, usd) => ({
         balance: Math.round(balance * 100), needsFunding, usd,
         get daily() { return Math.round(Math.max(0, Number(this.$wire.formData.daily_budget) || 0) * 100); },
@@ -246,15 +292,6 @@ window.addEventListener('alpine:init', () => {
         get placements() {
             const labels = { feed: 'Feed', reels: 'Reels', sidebar: 'Sidebar' };
             return (this.$wire.formData.placement_flags ?? []).map(placement => labels[placement]).filter(Boolean).join(', ') || '—';
-        },
-        get scheduleEnd() {
-            const start = this.$wire.formData.start_at;
-            if (!start || !this.days) return 'Delivery starts after approval and funding if you leave the start blank. The first Bangladesh calendar day counts toward your duration.';
-            const date = new Date(start.slice(0, 10) + 'T00:00:00Z');
-            if (Number.isNaN(date.getTime())) return '';
-            date.setUTCDate(date.getUTCDate() + this.days);
-            return 'Ends at 00:00 on ' + new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' }).format(date)
-                + ' Bangladesh time. The start date counts as day one.';
         },
         number(value) { return new Intl.NumberFormat().format(value); },
         money(cents) { return new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' }).format(cents / 100); },

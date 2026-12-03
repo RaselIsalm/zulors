@@ -40,12 +40,13 @@ class TargetedAdService
             ->when($prevAdId > 0, fn($q) => $q->whereKeyNot($prevAdId))
             ->whereColumn('spent_budget', '<', 'total_budget')->get();
         $inBangladesh = $this->bangladesh->isBangladesh($request);
+        $budgetTime = now();
         $fixedIds = $ads->where('billing_policy_version', BangladeshAdBudget::VERSION)->modelKeys();
         $dailySpend = $fixedIds && $inBangladesh && config('ads.bangladesh.delivery_enabled') ? DB::table('ad_daily_spend')
-            ->where('day', $this->bangladesh->today())->whereIn('ad_id', $fixedIds)
+            ->where('day', $this->bangladesh->today($budgetTime))->whereIn('ad_id', $fixedIds)
             ->pluck('spent_cents', 'ad_id') : [];
         $ads = $ads->filter(fn (Ad $ad) => $ad->billing_policy_version !== BangladeshAdBudget::VERSION
-            || ($inBangladesh && $this->bangladesh->canCharge($ad, (int) ($dailySpend[$ad->id] ?? 0))))
+            || ($inBangladesh && $this->bangladesh->canCharge($ad, (int) ($dailySpend[$ad->id] ?? 0), $budgetTime)))
             ->filter(fn(Ad $ad) => $this->eligible($ad, $placement) && $this->underFrequencyCap($ad, $viewerKey));
 
         if($ads->isEmpty()) return null;

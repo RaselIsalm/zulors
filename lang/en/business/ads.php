@@ -1,6 +1,37 @@
 <?php
 
 return [
+    'schedule' => [
+        'title' => 'Schedule & duration',
+        'intro' => 'Choose when your campaign starts and how many Bangladesh calendar days it can run.',
+        'timezone' => 'Bangladesh time (UTC+06:00)',
+        'automatic' => 'Start after approval',
+        'automatic_help' => 'Delivery can begin once your ad is approved and funded.',
+        'scheduled' => 'Schedule for later',
+        'scheduled_help' => 'Choose an earliest start. If approval or funding arrives late, the end time stays fixed.',
+        'mode' => 'When to start',
+        'start_date' => 'Start date',
+        'start_time' => 'Start time',
+        'duration' => 'Duration (days)',
+        'estimated_start' => 'Estimated start',
+        'estimated_end' => 'Estimated end',
+        'end' => 'Ends',
+        'first_day' => 'The start date counts as day one. Delivery ends at the start of the date shown.',
+        'max_total' => 'Maximum total budget',
+        'advanced' => 'Advanced settings',
+        'frequency' => 'Optional. Lowers the platform limits for qualified views per viewer over rolling 24-hour and 7-day windows.',
+        'future_start' => 'Choose a start time later than the current Bangladesh time.',
+        'in_review' => 'Awaiting approval',
+        'insufficient_funds' => 'Awaiting funds',
+        'scheduled_status' => 'Scheduled',
+        'running' => 'Running',
+        'ended' => 'Schedule ended',
+        'completed' => 'Completed',
+        'paused' => 'Paused',
+        'delivery_unavailable' => 'Delivery unavailable',
+        'rejected' => 'Rejected',
+    ],
+
     'builder' => [
         'remove_image' => 'Remove :image',
         'image_removed' => 'Image removed.',

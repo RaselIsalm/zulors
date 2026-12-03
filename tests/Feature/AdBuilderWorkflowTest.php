@@ -68,7 +68,7 @@ class AdBuilderWorkflowTest extends TestCase
         config(['ads.bangladesh.builder_enabled' => true]);
         $this->builder()->set('formData.daily_budget', '10.25')
             ->set('formData.duration_days', 3)
-            ->set('formData.start_at', '2026-12-05T10:00')
+            ->set('formData.schedule_mode', 'scheduled')->set('formData.start_date', '2026-12-05')->set('formData.start_time', '10:00')
             ->set('formData.price_per_view', 0.75)
             ->set('formData.total_budget', 1)
             ->set('targetTopicChips', ['business', 'social media'])
@@ -82,6 +82,27 @@ class AdBuilderWorkflowTest extends TestCase
         $this->assertSame(['business', 'social media'], $saved->target_topics);
         $this->builder()->set('targetTopicChips', [])->call('saveDraft')->assertHasNoErrors();
         $this->assertSame([], $this->ad->fresh()->target_topics);
+    }
+
+    public function test_dhaka_clock_is_a_preview_and_expired_schedule_requires_a_new_time(): void
+    {
+        config(['ads.bangladesh.builder_enabled' => true]);
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-31 18:01:00', 'UTC'));
+        $component = $this->validBuilder()->set('formData.daily_budget', 10);
+        $component->assertSeeHtml('data-ad-schedule-now="2027-01-01T00:01"')
+            ->assertSet('formData.schedule_mode', 'automatic')
+            ->call('saveDraft')->assertHasNoErrors();
+        $this->assertNull($this->ad->fresh()->start_at);
+        $this->assertNull($this->ad->fresh()->end_at);
+        for ($step = 1; $step <= 4; $step++) $component->call('nextStep')->assertHasNoErrors();
+        $component->set('formData.schedule_mode', 'scheduled')
+            ->set('formData.start_date', '2027-01-01')->set('formData.start_time', '00:00')
+            ->call('nextStep')->assertHasErrors('formData.start_time')->assertSet('currentStep', 5);
+        $component->set('formData.start_time', '00:15')->set('formData.duration_days', 4)
+            ->call('nextStep')->assertHasNoErrors()->assertSet('currentStep', 6)
+            ->call('requestConfirmation')->assertSet('confirming', true);
+        $this->travel(15)->minutes();
+        $component->call('confirmSave')->assertHasErrors('formData.start_time')->assertSet('currentStep', 5);
     }
 
     public function test_existing_budgeted_draft_opens_new_audience_and_preserves_budget_until_replaced(): void

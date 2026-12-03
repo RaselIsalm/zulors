@@ -1,4 +1,4 @@
-<div class="business-ad-builder" data-ad-builder x-data="adBuilder(@js(__('business/ads.builder.step_of', ['step' => '__STEP__', 'total' => 6])), @js([
+<div class="business-ad-builder" data-ad-builder data-ad-schedule-now="{{ $scheduleNow }}" data-ad-schedule-end="{{ $upsertType === 'edit' && $fixedBudget ? $formData['end_at'] : '' }}" x-data="adBuilder(@js(__('business/ads.builder.step_of', ['step' => '__STEP__', 'total' => 6])), @js([
     'title' => __('business/ads.builder.required_title'),
     'placement_flags' => __('business/ads.builder.required_placements'),
     'content' => __('business/ads.builder.required_caption'),
@@ -35,7 +35,7 @@
                     x-bind:aria-current="visibleStep === {{ $number }} ? 'step' : null"
                     @if($currentStep === $number) aria-current="step" @endif>
                     <x-ads.icon :name="$step['icon']" type="line" class="ad-progress-icon" />
-                    <span class="ad-progress-label">{{ $step['title'] }}</span>
+                    <span class="ad-progress-label">{{ $number === 5 && $fixedBudget ? __('business/ads.schedule.title') : $step['title'] }}</span>
                     @if($completedStep >= $number)
                         <x-ads.icon name="check-circle" type="line" class="ad-progress-done" />
                         <span class="sr-only">{{ __('business/ads.builder.complete') }}</span>
@@ -67,7 +67,7 @@
                         wire:key="ad-step-{{ $number }}">
                         <div class="ad-section-heading">
                             <x-ads.icon :name="$step['icon']" type="line" class="ad-section-icon" />
-                            <div><h2 tabindex="-1">{{ $step['title'] }}</h2><p>{{ $number === 4 && $fixedBudget ? 'Set your daily budget and choose an audience in Bangladesh.' : $step['help'] }}</p></div>
+                            <div><h2 tabindex="-1">{{ $number === 5 && $fixedBudget ? __('business/ads.schedule.title') : $step['title'] }}</h2><p>{{ $fixedBudget && $number === 5 ? __('business/ads.schedule.intro') : ($number === 4 && $fixedBudget ? 'Set your daily budget and choose an audience in Bangladesh.' : $step['help']) }}</p></div>
                             @if($currentStep !== $number && $number <= $completedStep + 1)
                             <button type="button" class="ad-button ad-edit" x-on:click="act('editStep', {{ $number }})" aria-label="{{ __('business/ads.builder.edit_section', ['section' => $step['title']]) }}"><span class="ad-icon" aria-hidden="true"><x-ui-icon name="edit-03" type="line" /></span>{{ __('business/ads.builder.edit') }}</button>
                             @endif
@@ -86,7 +86,7 @@
                                 @case(2) {{ $formData['source_type'] === 'post' ? ($selectedSourcePost?->title ?: str($selectedSourcePost?->content)->limit(100)) : __('labels.' . $formData['media_type']) }} @break
                                 @case(3) {{ $adData->headline ?: $formData['title'] }} · {{ $formData['cta_text'] }} @break
                                 @case(4) @if($fixedBudget) USD {{ $formData['daily_budget'] }} per day · {{ $formData['duration_days'] }} days @else {{ __('business/ads.form.budget') }}: {{ $formData['total_budget'] }} · {{ __('business/ads.form.price_per_view') }}: {{ $formData['price_per_view'] }} @endif @break
-                                @case(5) @if($fixedBudget) {{ $formData['start_at'] ?: 'Starts after approval and funding' }} · Asia/Dhaka @else {{ $formData['start_at'] ?: __('business/ads.builder.after_approval') }} → {{ $formData['end_at'] ?: __('business/ads.builder.no_end') }} ({{ config('app.timezone', 'UTC') }}) @endif @break
+                                @case(5) @if($fixedBudget) {{ $formData['schedule_mode'] === 'scheduled' ? $formData['start_date'] . ' ' . $formData['start_time'] : __('business/ads.schedule.automatic') }} · Asia/Dhaka @else {{ $formData['start_at'] ?: __('business/ads.builder.after_approval') }} → {{ $formData['end_at'] ?: __('business/ads.builder.no_end') }} ({{ config('app.timezone', 'UTC') }}) @endif @break
                             @endswitch
                         </p>
                         @endif
@@ -103,7 +103,10 @@
                             <p>{{ __('business/ads.builder.review_help') }}</p>
                         </div>
                     </div>
-                    @if($fixedBudget) @include('livewire.business.ads.steps.budget-summary') @endif
+                    @if($fixedBudget)
+                        <div x-data="adSchedule">@include('livewire.business.ads.steps.schedule-summary')</div>
+                        @include('livewire.business.ads.steps.budget-summary')
+                    @endif
                     <x-ads.preview :data="$previewData" :placements="$formData['placement_flags']" :advertiser="$adData->user" />
                     @if(data_get($previewData, 'native_message'))
                         <section class="ad-panel space-y-3">

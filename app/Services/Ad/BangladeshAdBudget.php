@@ -38,9 +38,9 @@ final class BangladeshAdBudget
         return strtoupper((string) $request->server('ZULORS_TRUSTED_COUNTRY')) === 'BD';
     }
 
-    public function today(): string
+    public function today(?Carbon $at = null): string
     {
-        return now(self::ZONE)->toDateString();
+        return ($at ?? now())->copy()->setTimezone(self::ZONE)->toDateString();
     }
 
     public function spentToday(Ad $ad): int
@@ -49,20 +49,21 @@ final class BangladeshAdBudget
             ->where('day', $this->today())->value('spent_cents');
     }
 
-    public function canCharge(Ad $ad, int $dailySpent): bool
+    public function canCharge(Ad $ad, int $dailySpent, ?Carbon $at = null): bool
     {
+        $at ??= now();
         $rate = self::cents($ad->price_per_view);
         $spent = self::cents($ad->spent_budget);
         $allocated = self::cents(data_get($ad->funding_metadata, 'total_amount'));
 
-        [$elapsed, $length] = $this->dailyWindow($ad);
+        [$elapsed, $length] = $this->dailyWindow($ad, $at);
         $hours = max(1, (int) ceil($length / 3600));
         $bucket = min($hours, 1 + (int) floor($elapsed / 3600));
         $pacedCap = max($rate, intdiv(self::cents($ad->daily_budget) * $bucket, $hours));
 
         return config('ads.bangladesh.delivery_enabled')
             && $ad->country_code === 'BD'
-            && $ad->start_at && $ad->end_at && $ad->start_at->lte(now()) && $ad->end_at->gt(now())
+            && $this->withinSchedule($ad, $at)
             && !data_get($ad->funding_metadata, 'settled_at')
             && $dailySpent + $rate <= $pacedCap
             && $rate > 0
@@ -73,9 +74,10 @@ final class BangladeshAdBudget
     // The caller holds the campaign row lock for the duration of the delivery transaction.
     public function charge(Ad $ad): bool
     {
-        $day = $this->today();
+        $at = now();
+        $day = $this->today($at);
         $daily = (int) DB::table('ad_daily_spend')->where(['ad_id' => $ad->id, 'day' => $day])->value('spent_cents');
-        if (!$this->canCharge($ad, $daily)) return false;
+        if (!$this->canCharge($ad, $daily, $at)) return false;
 
         $rate = self::cents($ad->price_per_view);
         $spent = self::cents($ad->spent_budget) + $rate;
@@ -83,20 +85,25 @@ final class BangladeshAdBudget
         $ad->update([
             'spent_budget' => $spent / 100,
             'views_count' => $ad->views_count + 1,
-            'last_show_at' => now(),
-            'last_charge_at' => now(),
+            'last_show_at' => $at,
+            'last_charge_at' => $at,
             'status' => $spent + $rate > self::cents($ad->total_budget) ? AdStatus::COMPLETED : $ad->status,
         ]);
         return true;
     }
 
-    private function dailyWindow(Ad $ad): array
+    private function withinSchedule(Ad $ad, Carbon $at): bool
     {
-        $local = now(self::ZONE);
+        return $ad->start_at && $ad->end_at && $ad->start_at->lte($at) && $ad->end_at->gt($at);
+    }
+
+    private function dailyWindow(Ad $ad, ?Carbon $at = null): array
+    {
+        $local = ($at ?? now())->copy()->setTimezone(self::ZONE);
         $start = $ad->start_at?->copy()->setTimezone(self::ZONE);
         $end = $ad->end_at?->copy()->setTimezone(self::ZONE);
         $from = $start && $start->gt($local->copy()->startOfDay()) ? $start : $local->copy()->startOfDay();
-        $until = $end && $end->lt($local->copy()->endOfDay()) ? $end : $local->copy()->endOfDay();
+        $until = $end && $end->lt($local->copy()->startOfDay()->addDay()) ? $end : $local->copy()->startOfDay()->addDay();
         return [max(0, $local->timestamp - $from->timestamp), max(1, $until->timestamp - $from->timestamp)];
     }
 
@@ -122,7 +129,8 @@ final class BangladeshAdBudget
             $start = $current->start_at;
             $end = $current->end_at;
 
-            if ($end && $end->lte(now())) {
+            $at = now();
+            if ($end && $end->lte($at)) {
                 $status = AdStatus::COMPLETED;
                 $pause = null;
                 app(AdRewardService::class)->refundUnusedAdBudget($current);
@@ -134,7 +142,7 @@ final class BangladeshAdBudget
                     $status = AdStatus::PUBLISHED;
                     $pause = null;
                     $funding = $allocation['metadata'];
-                    $start ??= now();
+                    $start ??= $at;
                     $end ??= $this->endAt($start, (int) $current->duration_days)->setTimezone(date_default_timezone_get());
                 }
             }
@@ -150,6 +158,24 @@ final class BangladeshAdBudget
         }, 3);
     }
 
+    public function scheduleStatus(Ad $ad): string
+    {
+        $at = now();
+
+        return match (true) {
+            $ad->end_at?->lte($at) === true => 'ended',
+            $ad->status === AdStatus::COMPLETED => 'completed',
+            $ad->approval->isRejected() => 'rejected',
+            !$ad->approval->isApproved() => 'in_review',
+            $ad->pause_reason === 'insufficient_funds' => 'insufficient_funds',
+            !config('ads.bangladesh.delivery_enabled') || $ad->pause_reason === 'unsupported_currency' => 'delivery_unavailable',
+            $ad->status->isPaused() => 'paused',
+            $ad->start_at?->gt($at) === true => 'scheduled_status',
+            $this->withinSchedule($ad, $at) => 'running',
+            default => 'delivery_unavailable',
+        };
+    }
+
     public function completeExpired(): void
     {
         Ad::query()->where('billing_policy_version', self::VERSION)->where('approval', AdApproval::APPROVED)
@@ -157,7 +183,8 @@ final class BangladeshAdBudget
             ->select('id')->eachById(function (Ad $ad) {
                 DB::transaction(function () use ($ad) {
                     $current = Ad::query()->lockForUpdate()->find($ad->id);
-                    if (!$current?->end_at || $current->end_at->gt(now()) || $current->status === AdStatus::COMPLETED) return;
+                    if (!$current?->end_at || $current->end_at->gt(now()) || !$current->approval->isApproved()
+                        || !in_array($current->status, [AdStatus::PUBLISHED, AdStatus::PAUSED], true)) return;
                     app(AdRewardService::class)->refundUnusedAdBudget($current);
                     $current->update(['status' => AdStatus::COMPLETED, 'pause_reason' => null]);
                 }, 3);

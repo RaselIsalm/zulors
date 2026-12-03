@@ -83,6 +83,7 @@ class Upsert extends Component
             : 'SEND_MESSAGE');
         $noButton = __('business/ads.form.cta_presets.no_button');
 
+        $savedStart = $this->adData->start_at?->copy()->setTimezone($this->scheduleTimezone());
         $this->formData = [
             'media_presentation' => $this->adData->media_presentation,
             'source_type' => $sourceType,
@@ -93,6 +94,9 @@ class Upsert extends Component
             'destination_type' => $this->adData->destination_type ?: ($ctaType === 'SEND_MESSAGE'
                 && config('ads.messenger_enabled') && blank($this->adData->target_url) ? 'zulors_message' : 'external_url'),
             'start_at' => $this->adData->start_at?->setTimezone($this->scheduleTimezone())->format('Y-m-d\\TH:i'),
+            'schedule_mode' => $savedStart ? 'scheduled' : 'automatic',
+            'start_date' => $savedStart?->format('Y-m-d'),
+            'start_time' => $savedStart?->format('H:i'),
             'end_at' => $this->adData->end_at?->setTimezone($this->scheduleTimezone())->format('Y-m-d\\TH:i'),
             'frequency_cap' => $this->adData->frequency_cap,
             'target_category' => $this->adData->target_category,
@@ -262,7 +266,7 @@ class Upsert extends Component
             2 => ['source_post_id', 'media_type', 'media_presentation'],
             3 => ['content', 'cta_type', 'cta_text', 'destination_type', 'target_url', 'cta_message', 'message_greeting'],
             4 => ['total_budget', 'price_per_view', 'daily_budget', 'duration_days', 'target_category', 'target_topics'],
-            5 => ['start_at', 'end_at', 'frequency_cap'],
+            5 => ['start_at', 'end_at', 'schedule_mode', 'start_date', 'start_time', 'duration_days', 'frequency_cap'],
         ];
     }
 
@@ -302,6 +306,10 @@ class Upsert extends Component
                 $this->formData['cta_text'] = $labels[$value] ?? '';
             }
             if ($value === 'NO_BUTTON') $this->formData['target_url'] = null;
+        }
+        if ($key === 'duration_days' && $this->currentStep === 5) {
+            $this->invalidateReview(5);
+            return;
         }
         foreach ($this->stepFields() as $step => $fields) {
             if (in_array(explode('.', (string) $key)[0], $fields, true)) {
@@ -382,12 +390,16 @@ class Upsert extends Component
             }
             $this->validate($rules, attributes: collect($this->formData)->mapWithKeys(fn($value, $key) => ['formData.' . $key => str_replace('_', ' ', $key)])->all());
             if ($step === null || $step === 5) {
-                foreach ($this->usesBangladeshBudget() ? ['start_at'] : ['start_at', 'end_at'] as $field) {
+                foreach ($this->usesBangladeshBudget() ? [] : ['start_at', 'end_at'] as $field) {
                     $date = $this->scheduleDate($field);
                     if ($date && $date->setTimezone($this->scheduleTimezone())->format('Y-m-d\\TH:i') !== $this->formData[$field]) {
                         throw ValidationException::withMessages(['formData.' . $field => __('business/ads.builder.invalid_schedule_time')]);
                     }
                 }
+            }
+            if (($step === null || $step === 5) && !$draft && $this->usesBangladeshBudget()
+                && $this->upsertType === 'create' && $this->plannedBangladeshStart()?->lte(now())) {
+                throw ValidationException::withMessages(['formData.start_time' => __('business/ads.schedule.future_start')]);
             }
             if ($step === null || $step === 2) {
                 $this->validateUpload('creative');
@@ -432,7 +444,9 @@ class Upsert extends Component
             }
         } catch (ValidationException $e) {
             foreach (array_keys($e->errors()) as $key) {
-                foreach ($this->stepFields() as $number => $fields) {
+                $steps = $this->stepFields();
+                if ($this->currentStep === 5) $steps = [5 => $steps[5]] + $steps;
+                foreach ($steps as $number => $fields) {
                     if (in_array((str_starts_with($key, 'targetTopicChips') ? 'target_topics' : (explode('.', $key)[1] ?? '')), $fields, true) || ($number === 2 && $key === 'creative')) {
                         $this->currentStep = $number;
                         $this->completedStep = min($this->completedStep, $number - 1);
@@ -456,6 +470,7 @@ class Upsert extends Component
         return view('livewire.business.ads.upsert', [
             'selectedSourcePost' => $selectedPost,
             'selectedBoostPost' => $selectedPost ? $this->boostPostSummary($selectedPost) : null,
+            'scheduleNow' => now(BangladeshAdBudget::ZONE)->format('Y-m-d\TH:i'),
             'fixedBudget' => $this->usesBangladeshBudget(),
             'budgetBalance' => $this->usesBangladeshBudget() ? app(AdRewardService::class)->getWalletSummary($this->adData->user)['balance'] : null,
             'dailyViewHistory' => $this->usesBangladeshBudget() && in_array($this->currentStep, [4, 6], true)
@@ -542,13 +557,17 @@ class Upsert extends Component
         }
 
         if ($this->usesBangladeshBudget()) {
-            unset($rules['formData.total_budget'], $rules['formData.price_per_view'], $rules['formData.end_at'], $rules['formData.target_topics']);
+            unset($rules['formData.total_budget'], $rules['formData.price_per_view'], $rules['formData.end_at'], $rules['formData.start_at'], $rules['formData.target_topics']);
             if ($this->upsertType === 'create') {
+                $rules['formData.schedule_mode'] = ['required', Rule::in(['automatic', 'scheduled'])];
+                if (($this->formData['schedule_mode'] ?? null) === 'scheduled') {
+                    $rules['formData.start_date'] = ['required_with:formData.schedule_mode', 'date_format:Y-m-d'];
+                    $rules['formData.start_time'] = ['required_with:formData.schedule_mode', 'date_format:H:i'];
+                }
                 $rules['formData.daily_budget'] = ['required', 'numeric', 'decimal:0,2',
                     'min:' . max(config('ads.bangladesh.min_daily'), $this->fixedRateCents() / 100), 'max:' . config('ads.bangladesh.max_daily')];
                 $rules['formData.duration_days'] = ['required', 'integer', 'between:1,' . config('ads.bangladesh.max_days')];
             }
-            if ($this->upsertType === 'edit') unset($rules['formData.start_at']);
             $rules['formData.target_category'] = ['nullable', Rule::in(AdInterestCatalog::CATEGORY_KEYS)];
             $rules['targetTopicChips'] = ['array', 'max:' . AdInterestCatalog::MAX_SELECTED];
             $rules['targetTopicChips.*'] = ['string', 'distinct', Rule::in(array_keys(AdInterestCatalog::TOPICS))];
@@ -596,6 +615,14 @@ class Upsert extends Component
             : null;
     }
 
+    private function plannedBangladeshStart(): ?Carbon
+    {
+        if (($this->formData['schedule_mode'] ?? null) !== 'scheduled') return null;
+
+        return Carbon::createFromFormat('!Y-m-d H:i', $this->formData['start_date'] . ' ' . $this->formData['start_time'],
+            BangladeshAdBudget::ZONE)->setTimezone(date_default_timezone_get());
+    }
+
     private function persistForm(bool $draft)
     {
         $this->authorizeOwner();
@@ -624,7 +651,7 @@ class Upsert extends Component
                 ? 'NO_BUTTON'
                 : $this->formData['cta_type'],
             'destination_type' => $this->formData['destination_type'],
-            'start_at' => $this->scheduleDate('start_at'),
+            'start_at' => $this->usesBangladeshBudget() ? null : $this->scheduleDate('start_at'),
             'end_at' => $this->usesBangladeshBudget() ? null : $this->scheduleDate('end_at'),
             'frequency_cap' => $this->formData['frequency_cap'] ?: null,
             'target_category' => filled($this->formData['target_category'] ?? null) ? trim($this->formData['target_category']) : null,
@@ -661,17 +688,17 @@ class Upsert extends Component
             $creating = $this->upsertType === 'create';
             $daily = $creating ? ($this->formData['daily_budget'] ?? null) : $this->adData->daily_budget;
             $days = $creating ? ($this->formData['duration_days'] ?? null) : $this->adData->duration_days;
-            $start = $creating ? $updateData['start_at'] : $this->adData->start_at;
+            $start = $creating ? $this->plannedBangladeshStart() : $this->adData->start_at;
             $updateData['start_at'] = $start;
-            $updateData['end_at'] = $start && $days ? app(BangladeshAdBudget::class)->endAt($start, (int) $days)
-                ->setTimezone(date_default_timezone_get()) : null;
+            $updateData['end_at'] = !$creating ? $this->adData->end_at
+                : ($start && $days ? app(BangladeshAdBudget::class)->endAt($start, (int) $days)->setTimezone(date_default_timezone_get()) : null);
             $updateData['price_per_view'] = $this->fixedRateCents() / 100;
             $updateData['country_code'] = 'BD';
             $updateData['billing_policy_version'] = BangladeshAdBudget::VERSION;
             if ($creating && $draft && (!$daily || !$days) && $this->adData->billing_policy_version !== BangladeshAdBudget::VERSION
                 && (float) $this->adData->total_budget > 0) {
                 // Keep the saved budget until the advertiser supplies its replacement.
-                unset($updateData['total_budget'], $updateData['price_per_view'], $updateData['end_at'],
+                unset($updateData['total_budget'], $updateData['price_per_view'],
                     $updateData['country_code'], $updateData['billing_policy_version']);
             } elseif ($creating) {
                 $updateData['daily_budget'] = $daily;

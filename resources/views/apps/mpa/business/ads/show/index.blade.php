@@ -6,7 +6,21 @@
         <x-sided-content>
             <x-slot:sideContent>
                 <x-entity.previews.ad :adData="$adData"></x-entity.previews.ad>
-                @if($adData->status->isPaused())
+                @if($adData->billing_policy_version === \App\Services\Ad\BangladeshAdBudget::VERSION)
+                    @php($scheduleStatus = app(\App\Services\Ad\BangladeshAdBudget::class)->scheduleStatus($adData))
+                    <div class="mt-4 rounded-2xl border border-bord-pr px-5 py-4">
+                        <p>{{ __('business/ads.schedule.' . $scheduleStatus) }} · {{ __('business/ads.schedule.timezone') }}</p>
+                        @if($adData->start_at)
+                            <p class="text-par-s">{{ __('business/ads.schedule.start_date') }} {{ $adData->start_at->copy()->setTimezone('Asia/Dhaka')->format('M j, Y, H:i') }}</p>
+                        @endif
+                        @if($adData->end_at)
+                            <p class="text-par-s">{{ __('business/ads.schedule.end') }} {{ $adData->end_at->copy()->setTimezone('Asia/Dhaka')->format('M j, Y, H:i') }}</p>
+                        @endif
+                        @if($adData->pause_reason === 'unsupported_currency')
+                            <p class="text-par-s">{{ __('business/ads.pause_reasons.unsupported_currency') }}</p>
+                        @endif
+                    </div>
+                @elseif($adData->status->isPaused())
                     <div class="mt-4">
                         <div class="bg-lime-50 border-lime-300 border rounded-2xl py-4 px-5">
                             <p class="text-lime-800 text-par-s font-normal">
