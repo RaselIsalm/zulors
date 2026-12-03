@@ -13,15 +13,17 @@
         </p>
     </div>
 @endif
-@if($upsertType === 'create' && app(\App\Services\Media\Publication\PublicationService::class)->enabled(me()))
-    @include('livewire.business.ads.steps.creative-transfer')
-@else
-    <x-ads.upload field="creative" :video="$formData['media_type'] === 'video'" :temporary="$creative" :media="$removeMain ? null : $adMedia->first()" />
+@php
+    $directVideo = $upsertType === 'create' && app(\App\Services\Media\Publication\PublicationService::class)->enabled(me());
+@endphp
+@if($directVideo)
+    <div x-cloak x-show="$wire.formData.media_type === 'video'">
+        @include('livewire.business.ads.steps.creative-transfer')
+    </div>
 @endif
-@endif
-@if(in_array('reels', $formData['placement_flags'] ?? [], true))
-<div class="ad-subsection"><h3 class="ad-field-label"><x-ads.icon name="film-02" type="line" />{{ __('business/ads.builder.reels_video') }}</h3><p>{{ __('business/ads.builder.reels_help') }}</p>
-<x-ads.upload field="reelsCreative" :video="true" :temporary="$reelsCreative" :media="$removeReels ? null : $adData->reelsMedia" />
+<div @if($directVideo) x-cloak x-show="$wire.formData.media_type !== 'video'" @endif>
+    <x-ads.upload :image-only="$directVideo" :video="$formData['media_type'] === 'video'"
+        :temporary="$creative" :media="$removeMain ? null : $adMedia->first()" :images="$this->imagePreviewUrls()" />
 </div>
 @endif
 

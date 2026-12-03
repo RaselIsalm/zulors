@@ -18,13 +18,16 @@
         <div x-show="placement !== 'reels'" class="ad-preview-caption"><p x-bind:class="expanded ? '' : 'ad-caption-clamp'">{{ $data['primary_text'] }}</p>
             @if(mb_strlen($data['primary_text']) > 120)<button type="button" x-on:click="expanded = !expanded" x-bind:aria-expanded="expanded" x-text="expanded ? @js(__('business/ads.builder.see_less')) : @js(__('business/ads.builder.see_more'))"></button>@endif
         </div>
+        @if(count($data['images'] ?? []) > 1)
+            <div x-show="placement !== 'reels'"><x-ads.image-layout :images="$data['images']" /></div>
+        @endif
         @foreach(['main', 'reels'] as $variant)
             @php
                 $url = $data[$variant === 'reels' ? 'reels_media_url' : 'media_url'];
                 $type = $data[$variant === 'reels' ? 'reels_media_type' : 'media_type'];
                 $poster = $data[$variant === 'reels' ? 'reels_thumbnail_url' : 'thumbnail_url'];
             @endphp
-            @if($url)
+            @if($url && ($variant === 'reels' || count($data['images'] ?? []) <= 1))
             <template x-if="{{ $variant === 'reels' ? 'placement === \'reels\'' : 'placement !== \'reels\'' }}">
                 <div class="ad-preview-media {{ $variant === 'reels' && data_get($data, 'media_presentation.reels.approved') ? 'ad-reels-crop' : '' }}" style="--ad-crop-x: {{ (float) data_get($data, 'media_presentation.reels.x', 50) }}%; --ad-crop-y: {{ (float) data_get($data, 'media_presentation.reels.y', 50) }}%" x-data="{ ready: false, error: false }">
                     <div class="ad-media-skeleton" x-show="!ready && !error" role="status">{{ __('business/ads.form.loading_preview') }}</div>

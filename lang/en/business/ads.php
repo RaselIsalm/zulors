@@ -2,9 +2,11 @@
 
 return [
     'builder' => [
+        'upload_images' => 'Upload images',
+        'gallery_help' => 'Choose up to :count images, up to :size MB per image. The images appear together like a regular post.',
         'crop_required' => 'Preview and approve the Reels crop in Creative before continuing.',
         'crop_title' => 'Reels framing',
-        'crop_help' => 'Adjust the visible area for Reels. Your Feed media stays unchanged. You can also upload a separate Reels video.',
+        'crop_help' => 'Adjust the visible area for Reels. The same video is used in Feed and Reels.',
         'crop_horizontal' => 'Horizontal position',
         'crop_vertical' => 'Vertical position',
         'crop_approve' => 'I have checked and approve this Reels crop',

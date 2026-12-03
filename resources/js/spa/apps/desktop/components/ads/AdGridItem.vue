@@ -23,7 +23,8 @@
 						preload="metadata"
 						v-on:loadeddata="handleVideoReady"
 						v-on:playing="handleVideoReady"></video>
-					<img v-else class="w-full" v-bind:src="adData.preview_image_url" alt="Ad Creative">
+					<PostContentImageLayout v-else-if="adData.media_images?.length > 1" :post-media="adData.media_images" />
+				<img v-else class="w-full" v-bind:src="adData.preview_image_url" alt="Ad Creative">
 					<span class="absolute top-3 left-3 bg-black/30 leading-none text-white backdrop-blur-xs px-2.5 py-1.5 rounded-full text-cap-s font-semibold">
 						{{ $t('labels.ad') }} · Sponsored
 					</span>
@@ -45,6 +46,7 @@
 </template>
 
 <script>
+    import PostContentImageLayout from '@/kernel/vue/components/media/image/PostContentImageLayout.vue';
 	import { defineComponent, onMounted, onUnmounted, onUpdated, reactive, computed, ref } from 'vue';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { revealAfterDecodedFrame } from '@/kernel/services/media/visual-frame.js';
@@ -135,7 +137,7 @@
 				handleVideoReady: handleVideoReady
 			}
 		},
-		components: {
+		components: { PostContentImageLayout,
 			PrimaryPillButton: PrimaryPillButton
 		}
 	});

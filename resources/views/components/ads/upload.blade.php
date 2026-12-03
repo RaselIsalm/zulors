@@ -1,7 +1,13 @@
-@props(['field', 'video' => false, 'temporary' => null, 'media' => null])
+@props(['video' => false, 'imageOnly' => false, 'temporary' => null, 'media' => null, 'images' => []])
+@php
+    $field = 'creative';
+    $inputId = $imageOnly ? 'ad-file-images' : 'ad-file-creative';
+    $files = is_array($temporary) ? $temporary : array_filter([$temporary]);
+    $firstFile = $files[0] ?? null;
+@endphp
 <div class="ad-upload" x-data="{
     uploading: false, progress: 0, failed: false, removing: false, removeError: false,
-    get videoMode() { return @js($field === 'creative') ? this.$wire.formData.media_type === 'video' : @js($video); },
+    get videoMode() { return !@js($imageOnly) && this.$wire.formData.media_type === 'video'; },
     async removeMedia() {
         if (this.removing) return;
         this.removing = true;
@@ -9,7 +15,7 @@
         if (this.uploading) this.$wire.$cancelUpload(@js($field));
         this.$refs.file.value = '';
         try {
-            await this.$wire.$call(@js($field === 'creative' ? 'deleteAdCreative' : 'deleteReelsCreative'));
+            await this.$wire.deleteAdCreative();
         } catch {
             this.removeError = true;
         } finally {
@@ -23,27 +29,33 @@
     x-on:livewire-upload-finish="uploading = false"
     x-on:livewire-upload-error="uploading = false; failed = true"
     x-on:livewire-upload-cancel="uploading = false">
-    <label for="ad-file-{{ $field }}" class="ad-field-label"><x-ads.icon name="upload-01" type="line" /><span x-text="videoMode ? @js(__('business/ads.form.upload_video')) : @js(__('business/ads.form.upload_image'))">{{ __('business/ads.form.' . ($video ? 'upload_video' : 'upload_image')) }}</span></label>
-    <p class="ad-help" id="ad-file-{{ $field }}-help"><span x-cloak x-show="videoMode">{{ __('business/ads.form.video_helper', ['seconds' => config('ads.ad.validation.video.max_duration_seconds'), 'size' => config('ads.ad.validation.video.max') / 1024]) }}</span>
-        <span x-cloak x-show="!videoMode">{{ __('business/ads.builder.image_help', ['size' => config('ads.ad.validation.creative.max') / 1024]) }}</span></p>
-    <input id="ad-file-{{ $field }}" type="file" x-ref="file" x-bind:disabled="removing" wire:model="{{ $field }}" @if($field === 'creative') x-bind:accept="$wire.formData.media_type === 'video' ? 'video/mp4,video/webm,video/quicktime' : 'image/jpeg,image/png,image/webp,image/gif'" @endif accept="{{ $video ? 'video/mp4,video/webm,video/quicktime' : 'image/jpeg,image/png,image/webp,image/gif' }}" aria-describedby="ad-file-{{ $field }}-help error-{{ $field }}" aria-invalid="{{ $errors->has($field) ? 'true' : 'false' }}">
+    <label for="{{ $inputId }}" class="ad-field-label"><x-ads.icon name="upload-01" type="line" /><span x-text="videoMode ? @js(__('business/ads.form.upload_video')) : @js(__('business/ads.builder.upload_images'))">{{ __('business/ads.form.' . ($video ? 'upload_video' : 'upload_image')) }}</span></label>
+    <p class="ad-help" id="{{ $inputId }}-help"><span x-cloak x-show="videoMode">{{ __('business/ads.form.video_helper', ['seconds' => config('ads.ad.validation.video.max_duration_seconds'), 'size' => config('ads.ad.validation.video.max') / 1024]) }}</span>
+        <span x-cloak x-show="!videoMode">{{ __('business/ads.builder.gallery_help', ['count' => config('post.max_images_count', 10), 'size' => config('ads.ad.validation.creative.max') / 1024]) }}</span></p>
+    <input id="{{ $inputId }}" x-bind:multiple="!videoMode" type="file" x-ref="file" x-bind:disabled="removing || uploading || (@js($imageOnly) && $wire.formData.media_type === 'video')" wire:model="{{ $field }}" x-bind:accept="videoMode ? 'video/mp4,video/webm,video/quicktime' : 'image/jpeg,image/png,image/webp,image/gif'" accept="{{ $video ? 'video/mp4,video/webm,video/quicktime' : 'image/jpeg,image/png,image/webp,image/gif' }}" aria-describedby="{{ $inputId }}-help error-{{ $field }}" aria-invalid="{{ $errors->has($field) ? 'true' : 'false' }}">
     <div x-cloak x-show="uploading" role="status"><p>{{ __('business/ads.builder.uploading') }} <span x-text="progress + '%'"></span></p><progress max="100" x-bind:value="progress" aria-label="{{ __('business/ads.builder.uploading') }}"></progress></div>
     <p x-cloak x-show="failed" class="ad-error" role="alert">{{ __('business/ads.builder.upload_error') }}</p>
     <p wire:loading wire:target="{{ $field }}" class="ad-help" role="status">{{ __('business/ads.builder.checking_media') }}</p>
     <p x-cloak x-show="removeError" class="ad-error" role="alert">{{ __('business/ads.builder.creative_remove_failed') }}</p>
     <p x-cloak x-show="removing" class="ad-help" role="status">{{ __('business/ads.builder.removing_creative') }}</p>
-    @if($temporary || $media)
+    @if($temporary || $media || $images)
         <div x-show="!removing">
-            <div class="ad-upload-local-preview">
-                @if($video)
-                    <video src="{{ $temporary ? $temporary->temporaryUrl() : $media->source_url }}" controls muted playsinline preload="metadata"></video>
-                @else
-                    <img src="{{ $temporary ? $temporary->temporaryUrl() : $media->source_url }}" alt="{{ __('business/ads.builder.creative_preview') }}">
-                @endif
-            </div>
-            <div class="ad-upload-summary">
+            @if($images)
+                <div x-show="!videoMode"><x-ads.image-layout :images="$images" /></div>
+            @elseif($video && ($firstFile || $media?->type->isVideo()))
+                <div class="ad-upload-local-preview" x-show="videoMode">
+                    <video src="{{ $firstFile ? $firstFile->temporaryUrl() : $media->source_url }}" controls muted playsinline preload="metadata"></video>
+                </div>
+            @endif
+            <div class="ad-upload-summary" x-show="@js((bool) $images) ? !videoMode : videoMode">
                 <x-ads.icon :name="$video ? 'film-02' : 'image-05'" type="line" />
-                <span>{{ $temporary ? $temporary->getClientOriginalName() : __('business/ads.builder.saved_creative') }}</span>
+                <div>
+                    @forelse($files as $file)
+                        <div>{{ $file->getClientOriginalName() }}</div>
+                    @empty
+                        <span>{{ __('business/ads.builder.saved_creative') }}</span>
+                    @endforelse
+                </div>
                 <button type="button" class="ad-button" x-on:click="removeMedia()"><x-ads.icon name="trash-04" type="line" />{{ __('business/ads.builder.remove') }}</button>
             </div>
         </div>

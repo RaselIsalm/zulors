@@ -283,14 +283,19 @@ try {
   await page.reload();
   assert.equal(await page.getByLabel('Campaign title *').inputValue(), 'Resumable campaign');
   await next(page);
-  await page.locator('#ad-file-creative').setInputFiles(path.join(scratch, 'public/portrait.png'));
+  await expect(page.getByText('Reels video (optional)', { exact: true })).toHaveCount(0);
+  const images = page.locator('#ad-file-creative, #ad-file-images').filter({ visible: true });
+  await expect(images).toHaveJSProperty('multiple', true);
+  await images.setInputFiles(['portrait.png', 'landscape.png'].map(file => path.join(scratch, 'public', file)));
   await page.getByText('portrait.png', { exact: true }).waitFor();
+  await expect(page.locator('.ad-upload .ad-photo-gallery img')).toHaveCount(2);
   await next(page);
   await page.getByLabel('Ad caption *', { exact: true }).fill('A caption for a new advertisement.');
   await next(page);
   await page.getByLabel('Total budget *', { exact: true }).fill('20');
   await next(page);
   await next(page);
+  await expect(page.locator('.ad-preview-card .ad-photo-gallery img')).toHaveCount(2);
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
   await page.getByRole('button', { name: 'Confirm & Publish', exact: true }).click();
   await page.waitForURL('**/business/ads');
@@ -315,6 +320,7 @@ try {
     await start(video, 'kind=square');
     await next(video);
     await video.getByRole('button', { name: 'Video', exact: true }).click();
+    await expect(video.locator('#ad-file-creative')).toHaveJSProperty('multiple', false);
     await video.locator('#ad-file-creative').setInputFiles(path.join(scratch, 'public/vertical.mp4'));
     await video.getByText('vertical.mp4', { exact: true }).waitFor();
     for (let i = 0; i < 4; i++) await next(video);

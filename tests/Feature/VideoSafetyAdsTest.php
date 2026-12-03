@@ -991,7 +991,7 @@ class VideoSafetyAdsTest extends TestCase
             ->set('formData.destination_type', 'external_url')
             ->set('formData.objective', 'offer')
             ->set('formData.placement_flags', ['feed', 'reels'])
-            ->assertSee('Reels video (optional)')
+            ->assertDontSee('Reels video (optional)')
             ->set('formData.frequency_cap', 2)
             ->set('formData.target_url', 'https://example.com/offer')
             ->set('formData.total_budget', 10)

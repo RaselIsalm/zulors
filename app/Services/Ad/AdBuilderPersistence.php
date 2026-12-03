@@ -34,7 +34,7 @@ class AdBuilderPersistence
                 && (float) $values['total_budget'] !== (float) $current->total_budget) {
                 throw ValidationException::withMessages(['formData.total_budget' => __('business/ads.form.budget_edit')]);
             }
-            if (($values['status'] ?? null) === AdStatus::PUBLISHED && $values['source_type'] === 'creative'
+            if ((($values['status'] ?? null) === AdStatus::PUBLISHED || isset($assets['main'])) && $values['source_type'] === 'creative'
                 && $current->creative_upload_id !== $expectedUploadId) {
                 throw ValidationException::withMessages(['creative' => __('business/ads.builder.creative_changed')]);
             }
@@ -64,7 +64,7 @@ class AdBuilderPersistence
                     return $current->fresh();
                 }
                 $values['creative_submitted_at'] = null;
-            } elseif ($current->creative_upload_id && ($values['status'] ?? null) === AdStatus::PUBLISHED) {
+            } elseif ($current->creative_upload_id && (($values['status'] ?? null) === AdStatus::PUBLISHED || isset($assets['main']))) {
                 app(AdCreativeTransfer::class)->cancel($current);
             }
             $main = $current->media()->where('id', '!=', $current->reels_media_id ?: 0)->get();
@@ -73,7 +73,7 @@ class AdBuilderPersistence
                 if ($current->reelsMedia) $obsolete[] = $current->reelsMedia;
                 $values['reels_media_id'] = null;
             }
-            if (isset($assets['main'])) $current->media()->create($assets['main']);
+            foreach ($assets['main'] ?? [] as $asset) $current->media()->create($asset);
             if (isset($assets['reels'])) $values['reels_media_id'] = $current->media()->create($assets['reels'])->id;
             // Detach old rows transactionally; delete their files only after commit.
             foreach ($obsolete as $media) $media->deleteQuietly();
