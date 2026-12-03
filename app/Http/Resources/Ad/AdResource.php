@@ -73,6 +73,7 @@ class AdResource extends JsonResource
                 'source_post' => $placementSourceType === 'post' && $this->sourcePost
                     ? TimelineResource::make($this->sourcePost)
                     : null,
+                'metadata' => \Illuminate\Support\Arr::only($placementMedia?->metadata ?? [], ['dimensions', 'display_dimensions', 'aspect_ratio', 'duration_seconds', 'is_portrait']),
                 'media_type' => $placementMedia?->type->value ?: $this->type,
                 'media_url' => $placementMedia?->source_url,
                 'video_url' => $placementMedia?->type->isVideo() ? $placementMedia->source_url : null,
@@ -82,8 +83,11 @@ class AdResource extends JsonResource
             'objective' => $this->objective,
             'placement_flags' => $this->placement_flags ?: ['sidebar'],
             'placement' => $placement,
+            'media_presentation' => $this->media_presentation,
             'cta_type' => $legacyCtaType,
             'destination_type' => $this->destination_type ?: 'external_url',
+            'media_srcset' => \App\Services\Ad\AdImageVariants::srcset($this->displayMedia()?->metadata ?? [], $this->display_media_url),
+            'media_metadata' => \Illuminate\Support\Arr::only($this->displayMedia()?->metadata ?? [], ['dimensions', 'display_dimensions', 'aspect_ratio', 'duration_seconds', 'is_portrait']),
             'media_type' => $this->display_media_type,
             'media_url' => $this->display_media_url,
             'video_url' => $this->display_media_type === 'video' ? $this->display_media_url : null,

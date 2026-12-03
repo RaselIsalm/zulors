@@ -47,6 +47,7 @@
 					v-bind:feedSessionId="feedSessionId"
 					v-bind:position="position"
 			v-bind:sponsoredAdId="sponsoredAdId"
+            v-bind:mediaPresentation="sponsoredAd?.media_presentation"
 					v-on:double-tap="handleDoubleTap"
 					v-on:interaction="handlePlaybackInteraction"
 			v-on:handoff-ready="clearPlaybackHandoff"
@@ -606,7 +607,7 @@
 					return `reel-stage--${stageOrientation.value}`;
 				}),
 				slideOrientationClass: computed(() => {
-					return `reel-desktop-slide--${stageOrientation.value}`;
+					return `reel-desktop-slide--${props.sponsoredAd?.media_presentation?.reels?.approved ? 'portrait' : stageOrientation.value}`;
 				}),
 				canPlayImmediately: canPlayImmediately,
 				isPlaybackBlocked: isPlaybackBlocked,

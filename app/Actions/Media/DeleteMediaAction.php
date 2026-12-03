@@ -33,7 +33,12 @@ class DeleteMediaAction
 					Storage::disk($this->mediaData->thumbnail_disk)->delete($this->mediaData->thumbnail_path);
 				}
 	
-				// Delete media main file
+				if (!$this->isAssetReferenced($this->mediaData->disk, $this->mediaData->source_path)) {
+                    foreach (data_get($this->mediaData->metadata, 'responsive_images', []) as $variant) {
+                        if (!empty($variant['path']) && !empty($variant['disk'])) Storage::disk($variant['disk'])->delete($variant['path']);
+                    }
+                }
+                // Delete media main file
 				if ($this->isAssetReferenced($this->mediaData->disk, $this->mediaData->source_path)) {
 					// Forwarded messages can share immutable provider assets when the
 					// storage driver cannot make an independent copy.

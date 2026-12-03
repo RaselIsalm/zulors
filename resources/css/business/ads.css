@@ -831,3 +831,16 @@ html:has(.ad-picker-dialog[open]) {
         gap: 3px;
     }
 }
+
+/* The preview frame follows the media, including when its height is limited. */
+.ad-upload-local-preview { width: fit-content; max-width: 100%; margin-inline: auto; background: transparent; }
+.ad-upload-local-preview :is(video, img) { width: auto; height: auto; max-width: 100%; max-height: 440px; }
+.ad-preview-media { background: transparent; min-height: 0; }
+.ad-preview-media :is(img, video) { width: 100%; height: auto; max-height: none; }
+.ad-preview-media.ad-reels-crop { aspect-ratio: 9 / 16; overflow: hidden; }
+.ad-preview-media.ad-reels-crop :is(img, video) { width: 100%; height: 100%; object-fit: cover; }
+
+.ad-preview-media.ad-reels-crop :is(img, video) { object-position: var(--ad-crop-x, 50%) var(--ad-crop-y, 50%); }
+
+.ad-preview-reel-overlay { position:absolute; inset:auto 0 0; padding:40px 16px 16px; color:white; background:linear-gradient(transparent, rgb(0 0 0 / .85)); pointer-events:none; display:grid; gap:10px; font-size:13px; }
+.ad-preview-reel-overlay .ad-preview-button { display:block; }

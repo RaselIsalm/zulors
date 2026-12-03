@@ -201,20 +201,54 @@ class AdBuilderWorkflowTest extends TestCase
         $this->assertSame(['feed'], $this->ad->fresh()->placement_flags);
     }
 
-    public function test_create_uses_one_video_for_reels_and_accepts_submission_during_transfer(): void
+    public function test_reels_submission_requires_approved_framing(): void
     {
         $upload = $this->upload('video', 'uploading');
-        $builder = $this->builder()->assertDontSee('Reels video (optional)')
+        $builder = $this->builder()
             ->set('formData.title', 'One creative for every placement')
             ->set('formData.content', 'An offer with a video.')
             ->set('formData.cta_type', 'NO_BUTTON')->set('formData.total_budget', 20)
             ->set('formData.media_type', 'video')->set('formData.placement_flags', ['feed', 'reels', 'sidebar']);
-        $this->review($builder)->call('confirmSave')->assertHasNoErrors();
-        $ad = $this->ad->fresh();
-        $this->assertSame(AdStatus::DRAFT, $ad->status);
-        $this->assertNotNull($ad->creative_submitted_at);
-        $this->assertSame($upload->id, $ad->creative_upload_id);
-        $this->assertFalse($ad->media()->exists());
+        for ($step = 1; $step <= 4; $step++) $builder->call('nextStep')->assertHasNoErrors();
+        $builder->call('nextStep')->assertHasErrors('formData.media_presentation');
+        $this->assertNull($this->ad->fresh()->creative_submitted_at);
+
+    }
+
+    public function test_backfill_preserves_the_original_image_and_is_idempotent(): void
+    {
+        $this->existingMedia();
+        $file = UploadedFile::fake()->image('portrait.jpg', 240, 480);
+        Storage::disk('public')->put('ads/original.jpg', file_get_contents($file->getRealPath()));
+        $hash = hash('sha256', Storage::disk('public')->get('ads/original.jpg'));
+        $media = $this->ad->media()->first();
+        $job = new \App\Jobs\Media\BackfillAdMediaDimensions($media->id);
+        $job->handle();
+        $job->handle();
+        $this->assertEquals(.5, $media->fresh()->metadata['aspect_ratio']);
+        $this->assertSame($hash, hash('sha256', Storage::disk('public')->get('ads/original.jpg')));
+    }
+
+    public function test_image_variants_preserve_portrait_ratio_without_upscaling(): void
+    {
+        $file = UploadedFile::fake()->image('portrait.jpg', 600, 1200);
+        $variants = app(\App\Services\Ad\AdImageVariants::class)->create($file->getRealPath(), 'public', 'ads/test', 600);
+        $this->assertCount(1, $variants);
+        $this->assertSame(480, $variants[0]['width']);
+        $this->assertSame(960, $variants[0]['height']);
+        Storage::disk('public')->assertExists($variants[0]['path']);
+    }
+
+    public function test_crop_is_saved_and_changes_invalidate_approval(): void
+    {
+        $builder = $this->validBuilder();
+        $builder->call('setReelsCrop', 20, 70, true)
+            ->assertSet('formData.media_presentation.reels.approved', true)
+            ->call('saveDraft')->assertHasNoErrors();
+        $this->assertEquals(20, data_get($this->ad->fresh()->media_presentation, 'reels.x'));
+        $this->builder()->assertSet('formData.media_presentation.reels.approved', true)
+            ->call('setReelsCrop', 40, 70)->assertSet('formData.media_presentation.reels.approved', false)
+            ->set('formData.media_type', 'video')->assertSet('formData.media_presentation', null);
     }
 
     public function test_ready_image_finishes_pending_submission_and_transfers_media_once(): void

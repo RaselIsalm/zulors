@@ -34,11 +34,18 @@
     <p x-cloak x-show="removing" class="ad-help" role="status">{{ __('business/ads.builder.removing_creative') }}</p>
     @if($temporary || $media)
         <div x-show="!removing && videoMode === @js($video)">
-        <div class="ad-upload-summary">
-            <x-ads.icon :name="$video ? 'film-02' : 'image-05'" type="line" />
-            <span>{{ $temporary ? $temporary->getClientOriginalName() : __('business/ads.builder.saved_creative') }}</span>
-            <button type="button" class="ad-button" x-on:click="removeMedia()"><x-ads.icon name="trash-04" type="line" />{{ __('business/ads.builder.remove') }}</button>
-        </div>
+            <div class="ad-upload-local-preview">
+                @if($video)
+                    <video src="{{ $temporary ? $temporary->temporaryUrl() : $media->source_url }}" controls muted playsinline preload="metadata"></video>
+                @else
+                    <img src="{{ $temporary ? $temporary->temporaryUrl() : $media->source_url }}" alt="{{ __('business/ads.builder.creative_preview') }}">
+                @endif
+            </div>
+            <div class="ad-upload-summary">
+                <x-ads.icon :name="$video ? 'film-02' : 'image-05'" type="line" />
+                <span>{{ $temporary ? $temporary->getClientOriginalName() : __('business/ads.builder.saved_creative') }}</span>
+                <button type="button" class="ad-button" x-on:click="removeMedia()"><x-ads.icon name="trash-04" type="line" />{{ __('business/ads.builder.remove') }}</button>
+            </div>
         </div>
     @endif
     <x-ads.error :field="$field" />

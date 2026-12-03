@@ -1,7 +1,7 @@
 <template>
-	<div class="absolute inset-0 bg-gradient-to-b from-slate-900 via-slate-950 to-slate-900">
+	<div style="container-type:size" class="absolute inset-0 bg-gradient-to-b from-slate-900 via-slate-950 to-slate-900">
 		<img
-			v-if="posterUrl"
+			v-if="posterUrl && !mediaPresentation?.reels?.approved"
 			v-bind:src="posterUrl"
 			alt=""
 			class="pointer-events-none absolute inset-0 size-full scale-110 object-cover opacity-35 blur-xl"
@@ -10,7 +10,7 @@
 		<template v-if="sourceUrl && canRenderVideo">
 			<video
 				ref="videoPlayerRef"
-				class="relative z-10 size-full object-contain bg-transparent"
+				class="relative z-10 size-full object-contain bg-transparent" :style="reelsCropStyle(mediaPresentation)"
 				v-bind:class="state.hasVisualFrame ? 'opacity-100' : 'opacity-0'"
 				webkit-playsinline
 				playsinline
@@ -33,7 +33,7 @@
 			></video>
 		</template>
 		<template v-else-if="posterUrl">
-			<img v-bind:src="posterUrl" alt="" class="relative z-10 size-full object-contain bg-transparent">
+			<img v-bind:src="posterUrl" alt="" class="relative z-10 size-full object-contain bg-transparent" :style="reelsCropStyle(mediaPresentation)">
 		</template>
 		<template v-else>
 			<div class="relative z-10 size-full bg-gradient-to-b from-slate-900 via-slate-950 to-slate-900" aria-hidden="true"></div>
@@ -45,7 +45,7 @@
 			alt=""
 			v-bind:fetchpriority="active ? 'high' : 'auto'"
 			decoding="async"
-			class="pointer-events-none absolute inset-0 z-20 size-full object-contain bg-transparent"
+			class="pointer-events-none absolute inset-0 z-20 size-full object-contain bg-transparent" :style="reelsCropStyle(mediaPresentation)"
 		>
 
 		<div v-if="state.manualPaused && active && ! blocked" class="pointer-events-none absolute inset-0 z-30 inline-flex-center">
@@ -90,6 +90,7 @@
 </template>
 
 <script>
+import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 	import { computed, defineComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 	import Hls from 'hls.js';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
@@ -118,7 +119,9 @@
 
 	export default defineComponent({
 		emits: ['double-tap', 'interaction', 'presentation-metadata', 'handoff-ready'],
-		props: {
+		methods: { reelsCropStyle },
+        props: {
+            mediaPresentation: { type: Object, default: null },
 			mediaItem: {
 				type: Object,
 				required: true

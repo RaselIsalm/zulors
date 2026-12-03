@@ -35,13 +35,12 @@ final class AdCreativeTransfer
     public function submitReady(Ad $ad, MediaPublication $upload): void
     {
         $asset = $upload->items->first()->output;
-        $obsolete = $ad->media()->get();
+        $obsolete = $ad->media()->where('id', '!=', $ad->reels_media_id ?: 0)->get();
         $ad->media()->create($asset);
         $ad->update([
             'status' => AdStatus::PUBLISHED,
             'creative_upload_id' => null,
             'creative_submitted_at' => null,
-            'reels_media_id' => null,
         ]);
         $upload->update(['status' => 'published', 'published_at' => now()]);
         foreach ($obsolete as $media) {

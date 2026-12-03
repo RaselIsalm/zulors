@@ -15,10 +15,9 @@
             <p v-bind:class="expanded ? 'whitespace-pre-line' : 'line-clamp-3 whitespace-pre-line'">{{ caption }}</p>
             <button v-if="caption.length > 150" type="button" class="font-semibold text-lab-sc" v-on:click="expanded = !expanded">{{ expanded ? 'See less' : 'See more' }}</button>
         </div>
-        <div v-if="mediaUrl" class="relative aspect-square w-full overflow-hidden bg-black">
-            <img v-if="poster" v-bind:src="poster" alt="" class="pointer-events-none absolute inset-0 size-full scale-110 object-cover opacity-45 blur-2xl">
-            <video v-if="adData.media_type === 'video' && adData.video_url" ref="videoRef" class="relative size-full object-contain" v-bind:src="adData.video_url" v-bind:poster="poster" muted playsinline controls preload="metadata"></video>
-            <img v-else class="relative size-full object-contain" v-bind:src="mediaUrl" v-bind:alt="adData.headline || adData.title">
+        <div v-if="mediaUrl" class="relative w-full overflow-hidden" :style="frameStyle">
+            <video v-if="adData.media_type === 'video' && adData.video_url" ref="videoRef" class="relative size-full object-contain" v-bind:src="adData.video_url" v-bind:poster="poster" muted playsinline controls preload="metadata" @loadedmetadata="readDimensions($event.target)"></video>
+            <img v-else class="relative size-full object-contain" v-bind:src="mediaUrl" :srcset="adData.media_srcset || undefined" sizes="(max-width: 640px) 100vw, 640px" v-bind:alt="adData.headline || adData.title" @load="readDimensions($event.target)">
         </div>
         <AdFeedAttachment v-bind:adData="adData"></AdFeedAttachment>
         <div class="flex items-center gap-5 px-4 py-3 text-sm text-lab-sc">
@@ -50,6 +49,13 @@ const viewer = ref({ ...props.adData.viewer_engagement });
 const expanded = ref(false);
 const commentsOpen = ref(false);
 const videoRef = ref(null);
+const dimensions = ref(null);
+const readDimensions = (media) => { dimensions.value = { width: media.videoWidth || media.naturalWidth, height: media.videoHeight || media.naturalHeight }; };
+const frameStyle = computed(() => {
+    const size = dimensions.value || props.adData.media_metadata?.display_dimensions || props.adData.media_metadata?.dimensions;
+    const ratio = size?.width > 0 && size?.height > 0 ? size.width / size.height : Number(props.adData.media_metadata?.aspect_ratio);
+    return Number.isFinite(ratio) && ratio > 0 ? { aspectRatio: String(ratio) } : {};
+});
 let observer;
 
 const updateCounts = (next) => { counts.value = { ...counts.value, ...next }; };

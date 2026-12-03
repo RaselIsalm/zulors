@@ -18,6 +18,7 @@ class Ad extends Model
         'approval' => AdApproval::class,
         'target_topics' => 'array',
         'placement_flags' => 'array',
+        'media_presentation' => 'array',
         'funding_metadata' => 'array',
         'start_at' => 'datetime',
         'end_at' => 'datetime',
