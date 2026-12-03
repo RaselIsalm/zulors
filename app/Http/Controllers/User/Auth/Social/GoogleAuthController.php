@@ -77,7 +77,8 @@ class GoogleAuthController extends Controller
 
         request()->session()->regenerate();
 
-        return redirect()->to($this->resolvePostAuthRedirectUrl($user));
+        $redirectUrl = $this->resolvePostAuthRedirectUrl($user);
+        return $user->requiresOnboarding() ? redirect()->to($redirectUrl) : redirect()->intended($redirectUrl);
     }
 
     private function fetchUserData()

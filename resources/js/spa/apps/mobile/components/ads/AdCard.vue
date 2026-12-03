@@ -4,8 +4,8 @@
 			v-if="adData"
 			v-bind:is="adData.click_url ? 'a' : 'div'"
 			v-bind:href="adData.click_url || undefined"
-			v-bind:target="adData.click_url ? '_blank' : undefined"
-			v-bind:rel="adData.click_url ? 'noopener' : undefined"
+			v-bind:target="adData.click_url && adData.destination_type !== 'zulors_message' ? '_blank' : undefined"
+			v-bind:rel="adData.click_url ? 'noopener' : undefined" :aria-busy="openingMessage || undefined" @click="openMessage($event, adData)"
 			class="w-full block"
 		>
 			<div class="overflow-hidden relative">
@@ -48,6 +48,7 @@
 	import { defineComponent, onMounted, onUnmounted, nextTick, reactive, ref } from 'vue';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { revealAfterDecodedFrame } from '@/kernel/services/media/visual-frame.js';
+	import { useAdMessageNavigation } from '@/kernel/services/ads/messenger.js';
 	import { useAdStore } from '@M/store/ad/ad.store.js';
 
 	import PrimaryPillButton from '@M/components/inter-ui/buttons/PrimaryPillButton.vue';
@@ -55,6 +56,7 @@
 	export default defineComponent({
 		setup: function() {
 			const adStore = useAdStore();
+			const { openMessage, openingMessage } = useAdMessageNavigation();
 			const state = reactive({
 				isLoading: true
 			});
@@ -109,6 +111,7 @@
 			});
 
 			return {
+                openMessage, openingMessage,
 				adData: adData,
 				state: state,
 				videoRef: videoRef,

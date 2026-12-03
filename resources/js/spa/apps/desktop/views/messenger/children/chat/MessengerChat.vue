@@ -67,6 +67,8 @@
                     <template v-if="! isGroup && chatData.chat_info?.meta?.relationship?.block?.blocking">
                         <ChatFormLock></ChatFormLock>
                     </template>
+                    <AdMessageComposer v-else-if="adMessageEntry" :key="adMessageEntry.adId" :entry="adMessageEntry"
+                        @dismiss="dismissAdMessage" @sent="receiveAdMessage" />
                     <template v-else>
                         <ChatForm v-on:typing="handleMessageTyping"></ChatForm>
                     </template>
@@ -87,6 +89,8 @@
 <script>
     import { defineComponent, ref, nextTick, onMounted, reactive, computed, onUnmounted, watch } from 'vue';
     import { colibriSounds } from '@/kernel/services/sounds/index.js';
+    import AdMessageComposer from '@/kernel/vue/components/ads/AdMessageComposer.vue';
+    import { getAdMessageEntry } from '@/kernel/services/ads/messenger.js';
     import { useRoute, useRouter } from 'vue-router';
     import { useChatStore } from '@D/store/chats/chat.store.js';
     import { useInboxStore } from '@D/store/chats/inbox.store.js';
@@ -126,6 +130,27 @@
             const callStore = useCallStore();
             const router = useRouter();
             const route = useRoute();
+            const dismissedAd = ref(null);
+            const adMessageEntry = computed(() => {
+                const adId = route.query.from_ad;
+                const chatId = route.params.chat_id;
+                return adId && dismissedAd.value !== `${chatId}:${adId}` ? getAdMessageEntry(authStore.userData?.id, chatId, adId) : null;
+            });
+            const dismissAdMessage = () => {
+                dismissedAd.value = `${route.params.chat_id}:${route.query.from_ad}`;
+                const query = { ...route.query };
+                delete query.from_ad;
+                router.replace({ name: route.name, params: route.params, query });
+            };
+            const receiveAdMessage = (message) => {
+                if (message.chat_uuid !== route.params.chat_id) return;
+                chatStore.upsertMessage(message);
+                dismissAdMessage();
+            };
+            watch(() => route.query.from_ad, (adId) => {
+                if (adId) dismissedAd.value = null;
+            });
+
             const chatContainerBlock = ref(null);
             const shouldStickToBottom = ref(true);
             let activeLoadToken = 0;
@@ -691,6 +716,7 @@
 
             return {
                 state: state,
+                adMessageEntry, dismissAdMessage, receiveAdMessage,
                 retryChat: () => loadChat(route.params.chat_id),
                 openStory: openStory,
                 chatData: chatData,
@@ -780,6 +806,7 @@
             }
         },
         components: {
+            AdMessageComposer,
             ChatHeader: ChatHeader,
             ChatOverview: ChatOverview,
             ChatMessage: ChatMessage,

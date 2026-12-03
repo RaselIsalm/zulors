@@ -80,7 +80,7 @@ class Username extends OnboardingBase
 
         event(new UserSignupCompletedEvent($user));
 
-        $this->redirect(route('user.desktop.index'));
+        return redirect()->intended(route('user.desktop.index'));
     }
 
     private function makeFollowList()

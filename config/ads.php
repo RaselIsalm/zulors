@@ -1,6 +1,7 @@
 <?php
 
 return [
+	'messenger_enabled' => env('ADS_MESSENGER_ENABLED', false),
 	'name' => env('ADS_NAME', 'ZulorsAds'),
 	'document_links' => [
 		'advertising_guide' => 'documents/advertising-guide.pdf',

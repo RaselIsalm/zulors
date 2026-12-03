@@ -1,6 +1,22 @@
 <?php
 
 return [
+    'ad_messenger' => [
+        'attribution' => 'From an ad',
+        'greeting' => 'Message from the advertiser',
+        'view_ad' => 'View ad',
+        'view_post' => 'View post',
+        'unavailable' => 'This ad or post is unavailable.',
+        'recipient_unavailable' => 'This advertiser is unavailable for direct messages.',
+        'opening' => 'Opening the advertiser’s chat…',
+        'loading_ad' => 'Loading ad…',
+        'retry' => 'Retry',
+        'try_again' => 'Something interrupted the request. Try again.',
+        'remove_card' => 'Remove ad card',
+        'question' => 'Write a question (optional)',
+        'sending' => 'Sending…',
+        'send' => 'Send',
+    ],
 	'inbox_state' => [
 		'title' => '{app_name} messenger',
 		'desc' => 'Enjoy chats, find interesting people, create groups and chat with friends in {app_name}!',

@@ -48,7 +48,19 @@ const Router = createRouter({
             },
             name: 'home_index'
 		},
+                {
+            path: '/ads/:ad_id(\\d+)/message',
+            component: () => import('@/kernel/vue/components/ads/AdMessageEntry.vue'),
+            name: 'ad_message_entry',
+            meta: { layout: Layouts.MAIN, auth: true },
+        },
         {
+            path: '/ads/:ad_id(\\d+)/details',
+            component: () => import('@/kernel/vue/components/ads/AdMessageEntry.vue'),
+            name: 'ad_message_details',
+            meta: { layout: Layouts.MAIN, auth: true },
+        },
+{
 			path: '/messenger',
 			component: function() {
                 return import('@M/views/messenger/MessengerIndex.vue');

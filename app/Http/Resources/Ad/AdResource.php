@@ -7,6 +7,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 use App\Http\Resources\User\User\UserPreviewResource;
 use App\Http\Resources\User\Timeline\TimelineResource;
 use App\Services\Ad\AdDestinationResolver;
+use App\Services\Ad\AdMessenger;
 use App\Services\Relations\FollowService;
 
 class AdResource extends JsonResource
@@ -21,7 +22,9 @@ class AdResource extends JsonResource
         $placement = in_array($request->query('placement'), ['feed', 'reels', 'sidebar'], true)
             ? $request->query('placement')
             : 'sidebar';
-        $ctaEnabled = $legacyCtaType !== 'NO_BUTTON' && filled($destination);
+        $nativeMessage = $this->destination_type === AdMessenger::DESTINATION;
+        $ctaEnabled = $legacyCtaType !== 'NO_BUTTON' && ($nativeMessage ? AdMessenger::enabled() : filled($destination));
+        $clickPath = $nativeMessage ? "/ads/{$this->id}/message" : "/api/ads/click/{$this->id}";
         $viewer = $request->user();
         $advertiser = $this->user;
         $follow = ['following' => false, 'requested' => false, 'can_follow' => false];
@@ -36,7 +39,7 @@ class AdResource extends JsonResource
         $ctaIcon = match ($this->destination_type) {
             'whatsapp' => 'whatsapp',
             'phone' => 'phone',
-            'message' => 'message-circle-02',
+            'message', AdMessenger::DESTINATION => 'message-circle-02',
             'profile', 'internal_post' => 'arrow-up-right',
             default => 'arrow-up-right',
         };
@@ -54,7 +57,7 @@ class AdResource extends JsonResource
             'content' => $this->primary_text ?: $this->display_content,
             // Deliberately never expose the advertiser's destination URL to clients.
             'target_url' => null,
-            'click_url' => $ctaEnabled ? url("/api/ads/click/{$this->id}?placement={$placement}" . ($this->delivery_id ? '&delivery_id=' . urlencode($this->delivery_id) : '')) : null,
+            'click_url' => $ctaEnabled ? url("{$clickPath}?placement={$placement}" . ($this->delivery_id ? '&delivery_id=' . urlencode($this->delivery_id) : '')) : null,
             'delivery_id' => $this->delivery_id,
             'selection_lane' => $this->selection_lane,
             'model_version' => $this->selection_model_version,

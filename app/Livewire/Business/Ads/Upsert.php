@@ -99,6 +99,7 @@ class Upsert extends Component
                 ? $noButton
                 : ($this->adData->cta_text ?: __('business/ads.form.cta_presets.send_message')),
             'cta_message' => $this->adData->cta_message,
+            'message_greeting' => $this->adData->message_greeting,
             'total_budget' => $this->adData->total_budget,
             'price_per_view' => $this->adData->price_per_view ?: config('ads.price_per_view'),
             'target_topics' => $this->adData->target_topics_text,
@@ -244,7 +245,7 @@ class Upsert extends Component
         return [
             1 => ['source_type', 'objective', 'placement_flags', 'title'],
             2 => ['source_post_id', 'media_type', 'media_presentation'],
-            3 => ['content', 'cta_type', 'cta_text', 'destination_type', 'target_url', 'cta_message'],
+            3 => ['content', 'cta_type', 'cta_text', 'destination_type', 'target_url', 'cta_message', 'message_greeting'],
             4 => ['total_budget', 'price_per_view', 'target_category', 'target_topics'],
             5 => ['start_at', 'end_at', 'frequency_cap'],
         ];
@@ -266,6 +267,12 @@ class Upsert extends Component
     {
         if (in_array($key, ['source_type', 'source_post_id', 'media_type'], true)) $this->formData['media_presentation'] = null;
         if (in_array($key, ['media_presentation.reels.x', 'media_presentation.reels.y'], true)) $this->formData['media_presentation']['reels']['approved'] = false;
+        if ($key === 'destination_type' && $value === 'zulors_message') {
+            $this->formData['target_url'] = null;
+            $this->formData['cta_type'] = 'SEND_MESSAGE';
+            $this->formData['cta_name_action'] = 'SEND_MESSAGE';
+            $this->formData['cta_text'] = __('business/ads.builder.ctas.SEND_MESSAGE');
+        }
         if ($key === 'cta_type') {
             // The picker sends the name alongside the action so edits made before Continue are preserved.
             if (($this->formData['cta_name_action'] ?? null) !== $value) {
@@ -341,7 +348,8 @@ class Upsert extends Component
         $this->resetValidation();
         try {
             if (($step === null || $step === 3) && filled($this->formData['target_url'] ?? null)
-                && ($this->formData['cta_type'] ?? '') !== 'NO_BUTTON') {
+                && ($this->formData['cta_type'] ?? '') !== 'NO_BUTTON'
+                && ($this->formData['destination_type'] ?? '') !== 'zulors_message') {
                 try { $this->formData['target_url'] = app(AdUrlNormalizer::class)->normalize($this->formData['target_url']); }
                 catch (\InvalidArgumentException $e) { throw ValidationException::withMessages(['formData.target_url' => $e->getMessage()]); }
             }
@@ -443,7 +451,7 @@ class Upsert extends Component
             'formData.placement_flags' => ['required', 'array', 'min:1'],
             'formData.placement_flags.*' => [Rule::in(['feed', 'reels', 'sidebar'])],
             'formData.cta_type' => ['required', Rule::in(['NO_BUTTON', 'ORDER_NOW', 'BOOK_NOW', 'GET_OFFER', 'SIGN_UP', 'SEND_MESSAGE', 'LEARN_MORE', 'VISIT_WEBSITE', 'CALL_NOW', 'WHATSAPP_MESSAGE'])],
-            'formData.destination_type' => ['required', Rule::in(['external_url', 'internal_post', 'profile', 'message', 'product', 'offer', 'booking', 'phone', 'whatsapp'])],
+            'formData.destination_type' => ['required', Rule::in(['external_url', 'internal_post', 'profile', 'message', ...((config('ads.messenger_enabled') || $this->adData->destination_type === 'zulors_message') ? ['zulors_message'] : []), 'product', 'offer', 'booking', 'phone', 'whatsapp'])],
             'formData.start_at' => ['nullable', 'date_format:Y-m-d\\TH:i'],
             'formData.end_at' => array_filter(['nullable', 'date_format:Y-m-d\\TH:i', filled($this->formData['start_at'] ?? null) ? 'after_or_equal:formData.start_at' : null]),
             'formData.frequency_cap' => ['nullable', 'integer', 'min:1', 'max:100'],
@@ -454,6 +462,7 @@ class Upsert extends Component
                 XRule::join('max', config('ads.ad.validation.cta_text.max'))
             ],
             'formData.cta_message' => ['nullable', 'string', 'max:500'],
+            'formData.message_greeting' => ['nullable', 'string', 'max:250'],
             'formData.total_budget' => [
                 'required',
                 'numeric',
@@ -475,7 +484,7 @@ class Upsert extends Component
         $hasAdvertiserPhone = filled($this->adData->user?->phone);
         $hasSourcePost = ($this->formData['source_type'] ?? 'creative') === 'post'
             && filled($this->formData['source_post_id'] ?? null);
-        $derivedDestination = $destinationType === 'profile'
+        $derivedDestination = in_array($destinationType, ['profile', 'zulors_message'], true)
             || ($destinationType === 'internal_post' && $hasSourcePost)
             || in_array($destinationType, ['phone', 'whatsapp'], true) && $hasAdvertiserPhone;
 
@@ -539,7 +548,7 @@ class Upsert extends Component
         $hasAdvertiserPhone = filled($this->adData->user?->phone);
         $hasSourcePost = ($this->formData['source_type'] ?? 'creative') === 'post'
             && filled($this->formData['source_post_id'] ?? null);
-        $derivedDestination = $destinationType === 'profile'
+        $derivedDestination = in_array($destinationType, ['profile', 'zulors_message'], true)
             || ($destinationType === 'internal_post' && $hasSourcePost)
             || in_array($destinationType, ['phone', 'whatsapp'], true) && $hasAdvertiserPhone;
 
@@ -563,6 +572,9 @@ class Upsert extends Component
             'title' => e($sourceType === 'post' ? $this->postPreviewTitle($sourcePost) : $this->formData['title']),
             'content' => e($sourceType === 'post' ? $sourcePost?->content : $this->formData['content']),
             'cta_text' => e($isNoButton ? $noButton : $this->formData['cta_text']),
+            'message_greeting' => ! $isNoButton && $destinationType === 'zulors_message'
+                ? (blank($greeting = trim((string) ($this->formData['message_greeting'] ?? ''))) ? null : $greeting)
+                : null,
             'cta_message' => $isNoButton ? null : (trim((string) ($this->formData['cta_message'] ?? '')) ?: null),
             'price_per_view' => $this->formData['price_per_view'] ?: config('ads.price_per_view'),
             'target_topics' => $this->normalizeTargetTopics(),
@@ -932,9 +944,10 @@ class Upsert extends Component
         $images = $this->imagePreviewUrls($post);
         $reels = $this->removeReels || $temporary || $upload ? null : $this->adData->reelsMedia;
         $previewAd = clone $this->adData;
-        $previewAd->fill(collect($this->formData)->only(['cta_type', 'destination_type', 'target_url', 'cta_message'])->all());
+        $previewAd->fill(collect($this->formData)->only(['cta_type', 'destination_type', 'target_url', 'cta_message', 'message_greeting'])->all());
         $previewAd->setRelation('sourcePost', $post);
         $destination = app(AdDestinationResolver::class)->resolve($previewAd);
+        $nativeMessage = $previewAd->destination_type === 'zulors_message' && $previewAd->cta_type !== 'NO_BUTTON';
         return [
             'images' => $images,
             'media_presentation' => $this->formData['media_presentation'] ?? null,
@@ -946,7 +959,10 @@ class Upsert extends Component
             'cta_type' => $this->formData['cta_type'],
             'cta_text' => $this->formData['cta_text'],
             'target_url' => $destination,
-            'cta_enabled' => $this->formData['cta_type'] !== 'NO_BUTTON' && filled($destination),
+            'cta_enabled' => $nativeMessage || ($this->formData['cta_type'] !== 'NO_BUTTON' && filled($destination)),
+            'native_message' => $nativeMessage,
+            'message_greeting' => $nativeMessage ? trim((string) ($this->formData['message_greeting'] ?? '')) : '',
+            'message_card_source' => $post ? 'post' : 'ad',
             'media_type' => $temporary ? $this->formData['media_type'] : ($media?->type->value ?: 'text'),
             'media_url' => $images[0] ?? ($temporary ? $temporary->temporaryUrl() : $media?->source_url),
             'thumbnail_url' => $temporary ? null : $media?->thumbnail_url,

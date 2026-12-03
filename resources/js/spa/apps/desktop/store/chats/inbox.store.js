@@ -459,6 +459,7 @@ const useInboxStore = defineStore('chats_inbox', {
             }
 
             let chatData = this.chatsHistory[chatIndex];
+            if (messageData.relations?.ad_context && Number(chatData.last_message_id) > Number(messageData.id)) return true;
             let senderId = messageData.user_id ?? messageData.user?.id ?? messageData.relations?.sender?.id;
             let isSender = senderId == currentUserId;
             let isActiveChat = activeChatId == messageData.chat_uuid;
@@ -478,6 +479,7 @@ const useInboxStore = defineStore('chats_inbox', {
 
             chatData.last_message_id = messageData.id;
             chatData.last_message = this.getMessagePreview(messageData, isSender);
+            chatData.last_ad_title = messageData.relations?.ad_context?.title || null;
             chatData.last_message_type = messageData.type || null;
             chatData.last_message_is_mine = isSender;
             chatData.is_deleted = messageData.meta?.is_deleted || false;
@@ -515,6 +517,7 @@ const useInboxStore = defineStore('chats_inbox', {
 
             chatData.last_message_id = messageId;
             chatData.last_message = '';
+            chatData.last_ad_title = null;
             chatData.last_message_type = null;
             chatData.is_deleted = true;
 
@@ -526,6 +529,11 @@ const useInboxStore = defineStore('chats_inbox', {
 
             if(messageData.content) {
                 previewText = messageData.content;
+            }
+            else if(messageData.relations?.ad_context?.title) {
+                const preview = document.createElement('span');
+                preview.textContent = messageData.relations.ad_context.title;
+                previewText = preview.innerHTML;
             }
             else if(messageData.type === 'image') {
                 previewText = __t('labels.image');

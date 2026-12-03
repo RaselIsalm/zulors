@@ -171,12 +171,17 @@ class AdsController extends Controller
             }
         }
 
+        $messenger = \Illuminate\Support\Facades\DB::table('ad_messenger_attributions')->where('ad_id', $adData->id)
+            ->selectRaw('COUNT(*) as opens, COUNT(first_message_id) as replies')->first();
+
         return view('business::ads.show.index', [
             'adData' => $adData,
             'adAnalytics' => [
                 'reach' => $impressions->unique('fingerprint')->count(),
                 'ctr' => $views > 0 ? round(($clicks / $views) * 100, 2) : 0,
                 'cta_clicks' => $clicks,
+                'chat_opens' => (int) $messenger->opens,
+                'first_ad_messages' => (int) $messenger->replies,
                 'placements' => $placementStats,
             ],
         ]);

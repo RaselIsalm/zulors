@@ -61,6 +61,12 @@ class MessageResource extends JsonResource
             ]
         ];
 
+        if ($this->ad_context && ! $this->is_deleted) {
+            $messageData['relations']['ad_context'] = ($this->ad_context['reference_only'] ?? false)
+                ? ['title' => $this->ad_context['title'], 'reference_only' => true]
+                : app(\App\Services\Ad\AdMessenger::class)->displayCard($this->ad_context, $request->user());
+        }
+
         if($this->media) {
             $messageData['relations']['media'] = MediaResource::make($this->media);
         }

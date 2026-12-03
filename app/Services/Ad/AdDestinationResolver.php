@@ -13,6 +13,7 @@ class AdDestinationResolver
         }
 
         return match($ad->destination_type) {
+            AdMessenger::DESTINATION => null,
             'message' => $ad->target_url,
             'phone' => filled($ad->user?->phone) ? 'tel:' . preg_replace('/[^0-9+]/', '', $ad->user->phone) : $ad->target_url,
             'whatsapp' => $this->whatsappUrl($ad),

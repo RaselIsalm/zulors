@@ -59,6 +59,21 @@ class AdController extends Controller
         return redirect()->away($destination);
     }
 
+    public function details(int $adId, Request $request, \App\Services\Ad\AdMessenger $messenger)
+    {
+        $ad = $messenger->availableAd($adId);
+        abort_unless($ad, 404);
+        $card = $messenger->displayCard($messenger->card($ad), $request->user(), $ad);
+        abort_unless($card['view_url'], 404);
+
+        return $this->responseSuccess(['data' => [
+            ...$card,
+            'advertiser' => $ad->user?->name,
+            'description' => html_entity_decode(strip_tags((string) ($ad->primary_text ?: $ad->display_content))),
+            'video_url' => $ad->display_media_type === 'video' ? $ad->display_media_url : null,
+        ]]);
+    }
+
     public function event(int $adId, Request $request, TargetedAdService $targetedAdService)
     {
         $adData = Ad::published()->approved()->findOrFail($adId);

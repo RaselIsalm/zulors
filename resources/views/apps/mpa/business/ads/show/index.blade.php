@@ -100,6 +100,16 @@
                         <x-slot:labelText>CTA clicks</x-slot:labelText>
                         <x-slot:labelValue>{{ $adAnalytics['cta_clicks'] }}</x-slot:labelValue>
                     </x-line-table.row>
+                    @if($adData->destination_type === 'zulors_message' || $adAnalytics['chat_opens'])
+                        <x-line-table.row>
+                            <x-slot:labelText>{{ __('Chat opened') }}</x-slot:labelText>
+                            <x-slot:labelValue>{{ $adAnalytics['chat_opens'] }}</x-slot:labelValue>
+                        </x-line-table.row>
+                        <x-line-table.row>
+                            <x-slot:labelText>{{ __('First ad message') }}</x-slot:labelText>
+                            <x-slot:labelValue>{{ $adAnalytics['first_ad_messages'] }}</x-slot:labelValue>
+                        </x-line-table.row>
+                    @endif
                     @foreach($adAnalytics['placements'] as $placement => $stats)
                         <x-line-table.row>
                             <x-slot:labelText>{{ ucfirst($placement) }} performance</x-slot:labelText>

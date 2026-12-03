@@ -43,6 +43,9 @@
 							</time>
 						</template>
 						</p>
+                    <p v-if="chatData.last_ad_title" class="truncate text-xs text-lab-sc">
+                        {{ $t('chat.ad_messenger.attribution') }} · {{ chatData.last_ad_title }}
+                    </p>
 					</div>
 					<BadgeCounter color="bg-green-600" v-if="!isSelectedChat && hasUnread"
 					v-bind:count="chatData.unread_messages_count.formatted"></BadgeCounter>

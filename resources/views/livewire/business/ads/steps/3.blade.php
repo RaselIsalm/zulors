@@ -15,9 +15,14 @@
 <x-form.text-input labelIcon="message-chat-circle" labelIconType="line" name="formData.cta_text" wire:model="formData.cta_text" labelText="{{ __('business/ads.builder.button_label') }}" inputType="text" maxlength="32">
  <x-slot:feedbackInfo>{{ __('business/ads.builder.button_name_help') }}</x-slot:feedbackInfo>
 </x-form.text-input>
+@php
+    $destinations = __('business/ads.form.destinations');
+    if (! config('ads.messenger_enabled') && $formData['destination_type'] !== 'zulors_message') unset($destinations['zulors_message']);
+    if ($adData->destination_type !== 'message') unset($destinations['message']);
+@endphp
 <x-ads.picker field="destination_type" :value="$formData['destination_type']"
-    :label="__('business/ads.form.destination_type')" icon="arrow-up-right" :options="__('business/ads.form.destinations')"
-    :icons="['internal_post' => 'file-02', 'profile' => 'user-02', 'message' => 'message-chat-circle',
+    :label="__('business/ads.form.destination_type')" icon="arrow-up-right" :options="$destinations" :live="true"
+    :icons="['internal_post' => 'file-02', 'profile' => 'user-02', 'message' => 'message-chat-circle', 'zulors_message' => 'message-chat-circle',
         'product' => 'shopping-bag-03', 'offer' => 'tag-03', 'booking' => 'calendar-01', 'whatsapp' => 'message-chat-circle']" />
 @php
     $hasPhone = filled($adData->user?->phone);
@@ -25,7 +30,7 @@
 <div x-data="{
     get derived() {
         const type = $wire.formData.destination_type;
-        return type === 'profile' || (type === 'internal_post' && $wire.formData.source_type === 'post' && $wire.formData.source_post_id)
+        return ['profile', 'zulors_message'].includes(type) || (type === 'internal_post' && $wire.formData.source_type === 'post' && $wire.formData.source_post_id)
             || (['phone', 'whatsapp'].includes(type) && @js($hasPhone));
     }
 }">
@@ -35,7 +40,13 @@
             <x-slot:feedbackInfo>{{ __('business/ads.form.target_url_helper') }}</x-slot:feedbackInfo>
         </x-form.text-input>
     </div>
-    <p x-cloak x-show="derived" class="ad-help">{{ __('business/ads.builder.derived_destination') }}</p>
+    <p x-cloak x-show="derived && $wire.formData.destination_type !== 'zulors_message'" class="ad-help">{{ __('business/ads.builder.derived_destination') }}</p>
+</div>
+<div x-cloak x-show="$wire.formData.destination_type === 'zulors_message'">
+    <x-form.text-input labelIcon="message-chat-circle" labelIconType="line" name="formData.message_greeting" wire:model="formData.message_greeting"
+        labelText="{{ __('Opening message (optional)') }}" :asText="true" maxlength="250">
+        <x-slot:feedbackInfo>{{ __('People see this message alongside your ad card when they open your Zulors chat.') }}</x-slot:feedbackInfo>
+    </x-form.text-input>
 </div>
 <div x-cloak x-show="$wire.formData.destination_type === 'whatsapp'">
     <x-form.text-input labelIcon="message-chat-circle" labelIconType="line" name="formData.cta_message" wire:model="formData.cta_message"
