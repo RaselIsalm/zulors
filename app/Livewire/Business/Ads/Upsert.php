@@ -36,7 +36,6 @@ class Upsert extends Component
     public string $upsertType;
     public $formData = [];
     public $creative = null;
-    public $reelsCreative = null;
     public ?string $directCreativeId = null;
     #[Locked]
     public $adMedia = null;
@@ -114,7 +113,7 @@ class Upsert extends Component
 
     private function directCreative()
     {
-        if ($this->upsertType !== 'create' || ($this->formData['source_type'] ?? '') !== 'creative'
+        if ($this->creative || $this->upsertType !== 'create' || ($this->formData['source_type'] ?? '') !== 'creative'
             || ! $this->directCreativeId) {
             return null;
         }
@@ -138,37 +137,38 @@ class Upsert extends Component
         $this->validateUpload('creative');
     }
 
-    public function updatedReelsCreative(): void
-    {
-        $this->formData['media_presentation'] = null;
-        $this->invalidateReview(2);
-        $this->validateUpload('reelsCreative');
-    }
-
     private function validateUpload(string $property): void
     {
-        if (! $this->{$property}) return;
-        $reels = $property === 'reelsCreative';
-        $video = $reels || ($this->formData['media_type'] ?? '') === 'video';
+        if (!$this->creative) return;
+
+        $video = ($this->formData['media_type'] ?? '') === 'video';
         $config = config('ads.ad.validation.' . ($video ? 'video' : 'creative'));
+        $fileRules = [$video ? 'file' : 'image', 'mimes:' . $config['mimes'],
+            'mimetypes:' . $config['mimetypes'], 'max:' . $config['max']];
+
         try {
-            if ($reels && ! in_array('reels', $this->formData['placement_flags'] ?? [], true)) {
-                throw ValidationException::withMessages([$property => __('business/ads.builder.enable_reels')]);
+            if (($this->formData['source_type'] ?? '') === 'post' || ($video && is_array($this->creative))) {
+                throw ValidationException::withMessages([$property => __('business/ads.builder.creative_file_type')]);
             }
-            if (! $reels && ($this->formData['source_type'] ?? '') === 'post') {
-                throw ValidationException::withMessages([$property => __('business/ads.form.creative_post_mode')]);
-            }
-            $this->validate([$property => ['required', $video ? 'file' : 'image', 'mimes:' . $config['mimes'], 'mimetypes:' . $config['mimetypes'], 'max:' . $config['max']]]);
-            if ($video) app(AdCreativeUpload::class)->inspectVideo($this->{$property}, $reels);
+            $rules = is_array($this->creative)
+                ? [$property => ['required', 'array', 'max:' . config('post.max_images_count', 10)], $property.'.*' => $fileRules]
+                : [$property => $fileRules];
+            $this->validate($rules);
+            if ($video) app(AdCreativeUpload::class)->inspectVideo($this->creative);
             $this->resetValidation($property);
-        } catch (ValidationException $e) {
-            $this->{$property} = null;
-            throw $e;
-        } catch (Throwable $e) {
-            report($e);
-            $this->{$property} = null;
+        } catch (ValidationException $error) {
+            $this->creative = null;
+            throw ValidationException::withMessages([$property => $error->validator->errors()->first() ?: $error->getMessage()]);
+        } catch (Throwable $error) {
+            report($error);
+            $this->creative = null;
             throw ValidationException::withMessages([$property => __('business/ads.builder.invalid_media')]);
         }
+    }
+
+    private function creativeFiles(): array
+    {
+        return is_array($this->creative) ? $this->creative : array_filter([$this->creative]);
     }
 
     private function invalidateReview(int $step = 1): void
@@ -212,7 +212,6 @@ class Upsert extends Component
             $this->formData['cta_text'] = $labels[$value] ?? '';
             if ($value === 'NO_BUTTON') $this->formData['target_url'] = null;
         }
-        if (str_starts_with((string) $key, 'placement_flags') && ! in_array('reels', $this->formData['placement_flags'] ?? [], true)) $this->reelsCreative = null;
         foreach ($this->stepFields() as $step => $fields) {
             if (in_array(explode('.', (string) $key)[0], $fields, true)) {
                 $this->invalidateReview($step);
@@ -272,7 +271,7 @@ class Upsert extends Component
     private function fingerprint(): string
     {
         return hash('sha256', json_encode([$this->formData, $this->targetTopicChips,
-            $this->creative?->getFilename(), $this->reelsCreative?->getFilename(), $this->directCreativeId, $this->removeMain, $this->removeReels]));
+            array_map(fn ($file) => $file->getFilename(), $this->creativeFiles()), $this->directCreativeId, $this->removeMain, $this->removeReels]));
     }
 
     private function validateBuilder(?int $step = null, bool $draft = false): void
@@ -300,7 +299,6 @@ class Upsert extends Component
             }
             if ($step === null || $step === 2) {
                 $this->validateUpload('creative');
-                $this->validateUpload('reelsCreative');
                 if (($this->formData['source_type'] ?? '') === 'post') {
                     $post = $this->selectedSourcePost();
                     if ((! $draft || filled($this->formData['source_post_id'] ?? null)) && ! $post) {
@@ -325,8 +323,10 @@ class Upsert extends Component
                 && (float) $this->formData['total_budget'] !== (float) $this->adData->total_budget) {
                 throw ValidationException::withMessages(['formData.total_budget' => __('business/ads.form.budget_edit')]);
             }
-            if (! $draft && ($step === null || $step === 2) && $this->upsertType === 'create'
-                && ($this->formData['source_type'] ?? '') === 'creative' && $this->formData['media_type'] === 'image'
+            if (! $draft && ($step === null || $step === 2) && !($this->adData->reels_media_id && !$this->creative && !$this->directCreative())
+                && (($this->formData['source_type'] ?? '') === 'post'
+                    ? $this->postAdType($this->selectedSourcePost()) !== 'video'
+                    : $this->formData['media_type'] === 'image')
                 && in_array('reels', $this->formData['placement_flags'] ?? [], true)) {
                 $placements = array_values(array_diff($this->formData['placement_flags'], ['reels']));
                 $this->formData['placement_flags'] = $placements ?: ['feed'];
@@ -337,18 +337,10 @@ class Upsert extends Component
                     || ($this->directCreative() && $this->directCreative()->status !== 'ready'))) {
                 throw ValidationException::withMessages(['formData.media_presentation' => __('business/ads.builder.crop_required')]);
             }
-            if (! $draft && ($step === null || $step === 2) && ($this->formData['source_type'] ?? '') === 'post'
-                && in_array('reels', $this->formData['placement_flags'] ?? [], true)) {
-                $source = $this->selectedSourcePost();
-                if ($source && $this->postAdType($source) !== 'video'
-                    && ! $this->reelsCreative && ($this->removeReels || ! $this->adData->reels_media_id)) {
-                    throw ValidationException::withMessages(['reelsCreative' => __('business/ads.builder.reels_required')]);
-                }
-            }
         } catch (ValidationException $e) {
             foreach (array_keys($e->errors()) as $key) {
                 foreach ($this->stepFields() as $number => $fields) {
-                    if (in_array((str_starts_with($key, 'targetTopicChips') ? 'target_topics' : (explode('.', $key)[1] ?? '')), $fields, true) || ($number === 2 && in_array($key, ['creative', 'reelsCreative']))) {
+                    if (in_array((str_starts_with($key, 'targetTopicChips') ? 'target_topics' : (explode('.', $key)[1] ?? '')), $fields, true) || ($number === 2 && $key === 'creative')) {
                         $this->currentStep = $number;
                         $this->completedStep = min($this->completedStep, $number - 1);
                         break 2;
@@ -543,24 +535,23 @@ class Upsert extends Component
         $assets = [];
         $uploads = app(AdCreativeUpload::class);
         try {
-            if ($sourceType === 'creative' && $this->creative) {
-                $assets['main'] = $uploads->prepare($this->creative, $this->formData['media_type']);
-            }
-            if (in_array('reels', $updateData['placement_flags'], true) && $this->reelsCreative) {
-                $assets['reels'] = $uploads->prepare($this->reelsCreative, 'video', true);
+            if ($sourceType === 'creative') {
+                foreach ($this->creativeFiles() as $file) {
+                    $assets['main'][] = $uploads->prepare($file, $this->formData['media_type']);
+                }
             }
             $this->adData = app(AdBuilderPersistence::class)->save($this->adData, $updateData, $this->savedVersion, $assets,
-                $this->removeMain || $sourceType === 'post', $this->removeReels || ! in_array('reels', $updateData['placement_flags'], true),
+                $this->removeMain || $sourceType === 'post', $this->removeReels || !empty($assets['main']) || (bool) $this->directCreative() || ! in_array('reels', $updateData['placement_flags'], true),
                 $this->directCreative()?->id, $this->directCreativeId);
         } catch (Throwable $e) {
-            foreach ($assets as $asset) $uploads->discard($asset);
+            foreach ($assets['main'] ?? [] as $asset) $uploads->discard($asset);
             if ($e instanceof ValidationException) throw $e;
             report($e);
             $this->addError('save', __('business/ads.builder.save_error'));
             return false;
         }
         $this->savedVersion = app(AdBuilderPersistence::class)->version($this->adData);
-        $this->creative = $this->reelsCreative = null;
+        $this->creative = null;
         $this->removeMain = $this->removeReels = false;
         $this->refreshAdMedia();
         if (! $draft && $this->adData->creative_submitted_at) {
@@ -748,15 +739,6 @@ class Upsert extends Component
         $this->resetValidation('creative');
     }
 
-    public function deleteReelsCreative(int $mediaId = 0): void
-    {
-        $this->formData['media_presentation'] = null;
-        $this->invalidateReview(2);
-        $this->reelsCreative = null;
-        $this->removeReels = true;
-        $this->resetValidation('reelsCreative');
-    }
-
     #[Renderless]
     public function browseBoostPosts(string $search = '', string $sort = 'recent', int $page = 1): array
     {
@@ -885,15 +867,16 @@ class Upsert extends Component
         $media = $post ? $post->media->first() : ($this->removeMain ? null : $this->adMedia->first());
         $upload = $this->directCreative();
         if ($upload?->status === 'ready') $media = new \App\Models\Media($upload->items->first()->output);
-        $temporary = ! $post && $this->creative ? $this->creative : null;
+        $temporary = !$post ? ($this->creativeFiles()[0] ?? null) : null;
         $title = $post ? $this->postPreviewTitle($post) : ($this->formData['title'] ?? '');
         $content = $post ? $post->content : ($this->formData['content'] ?? '');
-        $reels = $this->removeReels ? null : $this->adData->reelsMedia;
+        $reels = $this->removeReels || $temporary || $upload ? null : $this->adData->reelsMedia;
         $previewAd = clone $this->adData;
         $previewAd->fill(collect($this->formData)->only(['cta_type', 'destination_type', 'target_url', 'cta_message'])->all());
         $previewAd->setRelation('sourcePost', $post);
         $destination = app(AdDestinationResolver::class)->resolve($previewAd);
         return [
+            'images' => $this->imagePreviewUrls($post),
             'media_presentation' => $this->formData['media_presentation'] ?? null,
             'media_metadata' => $media?->metadata ?? [],
             'reels_metadata' => ($reels ?: $media)?->metadata ?? [],
@@ -907,17 +890,28 @@ class Upsert extends Component
             'media_type' => $temporary ? $this->formData['media_type'] : ($media?->type->value ?: 'text'),
             'media_url' => $temporary ? $temporary->temporaryUrl() : $media?->source_url,
             'thumbnail_url' => $temporary ? null : $media?->thumbnail_url,
-            'reels_media_type' => $this->reelsCreative ? 'video' : ($reels?->type->value ?: ($media?->type->value ?: 'text')),
-            'reels_media_url' => $this->reelsCreative ? $this->reelsCreative->temporaryUrl() : ($reels?->source_url ?: ($temporary ? $temporary->temporaryUrl() : $media?->source_url)),
-            'reels_thumbnail_url' => $this->reelsCreative ? null : ($reels?->thumbnail_url ?: $media?->thumbnail_url),
+            'reels_media_type' => ($reels?->type->value ?: ($media?->type->value ?: 'text')),
+            'reels_media_url' => ($reels?->source_url ?: ($temporary ? $temporary->temporaryUrl() : $media?->source_url)),
+            'reels_thumbnail_url' => ($reels?->thumbnail_url ?: $media?->thumbnail_url),
         ];
+    }
+
+    public function imagePreviewUrls(?Post $post = null): array
+    {
+        if (!$post && $this->creative && $this->formData['media_type'] === 'image') {
+            return array_map(fn ($file) => $file->temporaryUrl(), $this->creativeFiles());
+        }
+
+        $media = $post?->media ?? ($this->removeMain ? collect() : $this->adMedia);
+        return $media->filter(fn ($item) => $item->type === MediaType::IMAGE)
+            ->map(fn ($item) => $item->source_url)->filter()->values()->all();
     }
 
     private function freshAdMedia()
     {
         $this->adData->unsetRelation('media');
 
-        return $this->adData->media()->get()
+        return $this->adData->media()->orderBy('id')->get()
             ->reject(fn($mediaItem) => (int) $mediaItem->id === (int) $this->adData->reels_media_id)
             ->values();
     }

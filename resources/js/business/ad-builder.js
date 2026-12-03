@@ -135,7 +135,7 @@ window.addEventListener('alpine:init', () => {
             const values = Object.entries(this.$wire.formData).map(([key, value]) => [
                 key, Array.isArray(value) ? [...value].sort() : String(value ?? ''),
             ]);
-            return JSON.stringify([values, this.$wire.creative, this.$wire.reelsCreative,
+            return JSON.stringify([values, this.$wire.creative,
                 this.$wire.directCreativeId, this.$wire.removeMain, this.$wire.removeReels]);
         },
 

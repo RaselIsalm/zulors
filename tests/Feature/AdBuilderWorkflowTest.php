@@ -239,6 +239,37 @@ class AdBuilderWorkflowTest extends TestCase
         Storage::disk('public')->assertExists($variants[0]['path']);
     }
 
+    public function test_image_gallery_survives_draft_reload_and_reaches_the_feed_payload(): void
+    {
+        $builder = $this->validBuilder()->set('formData.placement_flags', ['feed', 'reels']);
+        $builder->set('creative', [
+            UploadedFile::fake()->image('portrait.jpg', 240, 480),
+            UploadedFile::fake()->image('landscape.jpg', 480, 240),
+        ])->assertHasNoErrors()->call('saveDraft')->assertHasNoErrors();
+
+        $this->review($this->builder())->assertSet('formData.placement_flags', ['feed'])
+            ->call('confirmSave')->assertHasNoErrors();
+
+        $ad = $this->ad->fresh();
+        $this->assertSame(AdStatus::PUBLISHED, $ad->status);
+        $this->assertCount(2, $ad->media);
+        $request = \Illuminate\Http\Request::create('/api/ads', 'GET', ['placement' => 'feed']);
+        $payload = (new \App\Http\Resources\Ad\AdResource($ad))->toArray($request);
+        $this->assertSame($ad->media()->orderBy('id')->pluck('id')->all(), array_column($payload['media_images'], 'id'));
+    }
+
+    public function test_creative_rejects_mixed_uploads_and_multiple_videos(): void
+    {
+        $this->validBuilder()->set('creative', [
+            UploadedFile::fake()->image('portrait.jpg'),
+            UploadedFile::fake()->create('video.mp4', 100, 'video/mp4'),
+        ])->assertHasErrors('creative')->assertSet('creative', null);
+        $this->builder()->set('formData.media_type', 'video')->set('creative', [
+            UploadedFile::fake()->create('first.mp4', 100, 'video/mp4'),
+            UploadedFile::fake()->create('second.mp4', 100, 'video/mp4'),
+        ])->assertHasErrors('creative')->assertSet('creative', null);
+    }
+
     public function test_crop_is_saved_and_changes_invalidate_approval(): void
     {
         $builder = $this->validBuilder();

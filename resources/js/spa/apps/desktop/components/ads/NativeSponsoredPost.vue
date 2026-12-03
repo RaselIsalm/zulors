@@ -13,7 +13,7 @@
                 <AdFeedAttachment v-bind:adData="adData"></AdFeedAttachment>
             </template>
         </TimelinePublication>
-        <AdFeedCreative v-else v-bind:adData="adData" v-on:hide="$emit('hide')"></AdFeedCreative>
+        <AdFeedCreative v-else v-bind:adData="adData" v-on:hide="$emit('hide')" @open-images="openImages"></AdFeedCreative>
     </div>
 </template>
 
@@ -22,6 +22,7 @@ import { defineComponent, onMounted, onUnmounted, ref } from 'vue';
 import TimelinePublication from '@D/components/timeline/feed/TimelinePublication.vue';
 import AdFeedAttachment from '@/kernel/vue/components/ads/AdFeedAttachment.vue';
 import AdFeedCreative from '@/kernel/vue/components/ads/AdFeedCreative.vue';
+import { useLightboxStore } from '@D/store/lightbox/lightbox.store.js';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 
 export default defineComponent({
@@ -36,6 +37,12 @@ export default defineComponent({
     },
     setup(props) {
         const adRoot = ref(null);
+        const lightbox = useLightboxStore();
+        const openImages = (images) => lightbox.add({
+            albumName: props.adData.advertiser?.name || props.adData.title,
+            date: null,
+            images,
+        });
         let observer = null;
         let timer = null;
         let sent = false;
@@ -60,10 +67,10 @@ export default defineComponent({
                 window.clearTimeout(timer);
                 if(visible) timer = window.setTimeout(sendViewable, props.adData.media_type === 'video' ? 2000 : 1000);
             }, { threshold: [0.5] });
-            observer.observe(adRoot.value);
+            observer.observe(adRoot.value.querySelector('[data-ad-gallery] img') || adRoot.value);
         });
         onUnmounted(() => { window.clearTimeout(timer); observer?.disconnect(); });
-        return { adRoot };
+        return { adRoot, openImages };
     }
 });
 </script>

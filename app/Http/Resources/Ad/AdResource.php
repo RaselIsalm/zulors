@@ -86,6 +86,11 @@ class AdResource extends JsonResource
             'media_presentation' => $this->media_presentation,
             'cta_type' => $legacyCtaType,
             'destination_type' => $this->destination_type ?: 'external_url',
+            'media_images' => $sourceType === 'creative' && $this->display_media_type === 'image'
+                ? $this->media->filter(fn ($media) => $media->type->value === 'image' && $media->status->isProcessed())
+                    ->sortBy('id')->map(fn ($media) => ['id' => $media->id, 'source_url' => $media->source_url, 'lqip_base64' => $media->lqip_base64])
+                    ->values()->all()
+                : [],
             'media_srcset' => \App\Services\Ad\AdImageVariants::srcset($this->displayMedia()?->metadata ?? [], $this->display_media_url),
             'media_metadata' => \Illuminate\Support\Arr::only($this->displayMedia()?->metadata ?? [], ['dimensions', 'display_dimensions', 'aspect_ratio', 'duration_seconds', 'is_portrait']),
             'media_type' => $this->display_media_type,

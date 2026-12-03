@@ -15,7 +15,11 @@
             <p v-bind:class="expanded ? 'whitespace-pre-line' : 'line-clamp-3 whitespace-pre-line'">{{ caption }}</p>
             <button v-if="caption.length > 150" type="button" class="font-semibold text-lab-sc" v-on:click="expanded = !expanded">{{ expanded ? 'See less' : 'See more' }}</button>
         </div>
-        <div v-if="mediaUrl" class="relative w-full overflow-hidden" :style="frameStyle">
+        <div v-if="adData.media_images?.length > 1" class="cursor-pointer overflow-hidden rounded-2xl" data-ad-gallery>
+            <PostContentImageLayout :post-media="adData.media_images" is-selectable
+                @select="$emit('open-images', adData.media_images.map(image => image.source_url))" />
+        </div>
+        <div v-else-if="mediaUrl" class="relative w-full overflow-hidden" :style="frameStyle">
             <video v-if="adData.media_type === 'video' && adData.video_url" ref="videoRef" class="relative size-full object-contain" v-bind:src="adData.video_url" v-bind:poster="poster" muted playsinline controls preload="metadata" @loadedmetadata="readDimensions($event.target)"></video>
             <img v-else class="relative size-full object-contain" v-bind:src="mediaUrl" :srcset="adData.media_srcset || undefined" sizes="(max-width: 640px) 100vw, 640px" v-bind:alt="adData.headline || adData.title" @load="readDimensions($event.target)">
         </div>
@@ -33,13 +37,14 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
+import PostContentImageLayout from '@/kernel/vue/components/media/image/PostContentImageLayout.vue';
 import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
 import AdDisclosureMenu from './AdDisclosureMenu.vue';
 import AdFeedAttachment from './AdFeedAttachment.vue';
 import AdCommentsDialog from './AdCommentsDialog.vue';
 
 const props = defineProps({ adData: { type: Object, required: true } });
-defineEmits(['hide']);
+defineEmits(['hide', 'open-images']);
 const advertiser = computed(() => props.adData.advertiser || {});
 const caption = computed(() => props.adData.primary_text || props.adData.content || '');
 const mediaUrl = computed(() => props.adData.media_url || props.adData.preview_image_url);

@@ -846,3 +846,22 @@ html:has(.ad-picker-dialog[open]) {
 
 .ad-preview-reel-overlay { position:absolute; inset:auto 0 0; padding:40px 16px 16px; color:white; background:linear-gradient(transparent, rgb(0 0 0 / .85)); pointer-events:none; display:grid; gap:10px; font-size:13px; }
 .ad-preview-reel-overlay .ad-preview-button { display:block; }
+
+.ad-photo-gallery, .ad-photo-group { display: grid; gap: 1px; }
+.ad-photo-group-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ad-photo-group-3, .ad-photo-group-4 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ad-photo-group-5 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.ad-photo-group-3 .ad-photo-tile:first-child { grid-column: span 2; grid-row: span 2; }
+.ad-photo-group-4 .ad-photo-tile:last-child { grid-column: span 3; }
+.ad-photo-group-5 .ad-photo-tile { grid-column: span 2; }
+.ad-photo-group-5 .ad-photo-tile:nth-child(n+4) { grid-column: span 3; }
+.ad-photo-tile { position: relative; overflow: hidden; min-width: 0; }
+.ad-photo-tile img { display: block; width: 100%; height: auto; }
+.ad-photo-group-2 .ad-photo-tile { height: 100%; max-height: 24rem; }
+.ad-photo-group-5 .ad-photo-tile:nth-child(n+4) { height: 100%; max-height: 15rem; }
+.ad-photo-group-2 img, .ad-photo-group-5 .ad-photo-tile:nth-child(n+4) img { height: 100%; object-fit: cover; }
+.ad-photo-group-3 .ad-photo-tile, .ad-photo-group-4 .ad-photo-tile, .ad-photo-group-5 .ad-photo-tile:nth-child(-n+3) { aspect-ratio: 1; }
+.ad-photo-group-3 img, .ad-photo-group-4 img, .ad-photo-group-5 .ad-photo-tile:nth-child(-n+3) img {
+    position: absolute; inset: 0; height: 100%; object-fit: cover;
+}
+.ad-upload > div > .ad-photo-gallery, .ad-upload .ad-photo-gallery { margin-top: 12px; overflow: hidden; border-radius: 10px; }
