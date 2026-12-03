@@ -48,6 +48,7 @@ class Upsert extends Component
     #[Locked] public int $currentStep = 1;
     #[Locked] public int $completedStep = 0;
     #[Locked] public string $scheduleClock = '';
+    #[Locked] public ?array $budgetBalance = null;
     #[Locked] public string $reviewFingerprint = '';
     #[Locked] public string $savedVersion = '';
     #[Locked] public array $removedImages = [];
@@ -326,9 +327,22 @@ class Upsert extends Component
         }
     }
 
-    public function nextStep(): void
+    public function nextStep(?int $from = null): ?int
     {
-        if ($this->currentStep >= 6) { $this->requestConfirmation(); return; }
+        if ($from === null && $this->currentStep >= 6) {
+            $this->requestConfirmation();
+            return null;
+        }
+        if ($from !== null) {
+            abort_unless($from >= 1 && $from <= 5, 422);
+            $this->currentStep = min($from, $this->completedStep + 1);
+            $this->confirming = false;
+            $this->reviewFingerprint = '';
+            if ($this->currentStep !== $from) {
+                $this->resetValidation();
+                return $this->currentStep;
+            }
+        }
         $this->validateBuilder($this->currentStep);
         $this->completedStep = max($this->completedStep, $this->currentStep);
         if ($this->currentStep === 5) {
@@ -336,7 +350,12 @@ class Upsert extends Component
             $this->reviewFingerprint = $this->fingerprint();
         }
         $this->currentStep = min(6, $this->currentStep + 1);
-        $this->dispatch('ad-step-focus');
+        return $this->currentStep;
+    }
+
+    public function updatedTargetTopicChips(): void
+    {
+        $this->invalidateReview(4);
     }
 
     public function requestConfirmation(): void
@@ -466,16 +485,25 @@ class Upsert extends Component
             : null;
 
         $this->scheduleClock = now(BangladeshAdBudget::ZONE)->format('Y-m-d\TH:i');
+        $fixedBudget = $this->usesBangladeshBudget();
+        $budgetReached = $this->currentStep >= 4 || $this->completedStep >= 3;
+        $hasReels = in_array('reels', $this->formData['placement_flags'] ?? [], true);
+        if ($fixedBudget && ($this->budgetBalance === null || in_array($this->currentStep, [4, 6], true))) {
+            $summary = app(AdRewardService::class)->getWalletSummary($this->adData->user);
+            $this->budgetBalance = $summary['balance'] + [
+                'usd' => ($this->adData->user->wallet?->currency ?? config('app.default_currency', 'USD')) === 'USD',
+            ];
+        }
 
         return view('livewire.business.ads.upsert', [
+            'stepFields' => $this->stepFields(),
             'selectedSourcePost' => $selectedPost,
             'selectedBoostPost' => $selectedPost ? $this->boostPostSummary($selectedPost) : null,
-            'fixedBudget' => $this->usesBangladeshBudget(),
-            'budgetBalance' => $this->usesBangladeshBudget() ? app(AdRewardService::class)->getWalletSummary($this->adData->user)['balance'] : null,
-            'dailyViewHistory' => $this->usesBangladeshBudget() && in_array($this->currentStep, [4, 6], true)
+            'fixedBudget' => $fixedBudget,
+            'dailyViewHistory' => $fixedBudget && $budgetReached
                 ? app(BangladeshAdBudget::class)->historicalRange($this->formData['objective'], $this->formData['placement_flags'] ?? []) : null,
             'fixedRateCents' => $this->fixedRateCents(),
-            'previewData' => ($this->currentStep === 6 || ($this->currentStep === 4 && $this->usesBangladeshBudget()) || ($this->currentStep === 2 && in_array('reels', $this->formData['placement_flags'] ?? [], true))) ? $this->previewData() : [],
+            'previewData' => ($this->currentStep === 6 || ($budgetReached && $fixedBudget) || $hasReels) ? $this->previewData($selectedPost) : [],
         ]);
     }
 
@@ -1045,9 +1073,8 @@ class Upsert extends Component
         return $media?->type->value ?: ($post?->type->value ?: MediaType::IMAGE->value);
     }
 
-    private function previewData(): array
+    private function previewData(?Post $post): array
     {
-        $post = ($this->formData['source_type'] ?? '') === 'post' ? $this->selectedSourcePost() : null;
         $media = $post ? $post->media->first() : $this->keptAdMedia($this->adMedia)->first();
         $upload = $this->directCreative();
         if ($upload?->status === 'ready') $media = new \App\Models\Media($upload->items->first()->output);

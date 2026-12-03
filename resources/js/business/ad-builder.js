@@ -1,12 +1,16 @@
 window.addEventListener('alpine:init', () => {
-    Alpine.data('adBuilder', (stepLabel, errors, hasPhone, fixedBudget) => ({
+    Alpine.data('adBuilder', (stepLabel, errors, hasPhone, fixedBudget, stepFields) => ({
         stepLabel,
         pendingEdit: false,
         baseline: null,
         pendingAction: '',
         pendingOrigin: null,
-        pendingStep: null,
-        queuedStep: null,
+        localStep: null,
+        navigationVersion: 0,
+        validation: null,
+        queuedValidation: null,
+        checkpoints: {},
+        showServerErrors: true,
         waitingForCreative: false,
         slowAction: false,
         busyTimer: null,
@@ -15,22 +19,95 @@ window.addEventListener('alpine:init', () => {
         creativeTransfer: {},
         interceptors: [],
 
-        get visibleStep() { return this.pendingStep ?? this.$wire.currentStep; },
+        get visibleStep() { return this.localStep ?? this.$wire.currentStep; },
         stepIsBusy(step) {
-            return (this.pendingAction === 'nextStep' && this.pendingOrigin === step)
+            return (this.pendingOrigin === step && this.validation?.version === this.navigationVersion
+                && this.validation?.revision === this.stepRevision(step))
+                || (this.queuedValidation?.origin === step && this.queuedValidation.version === this.navigationVersion)
                 || (this.waitingForCreative && step === 2);
         },
 
-        get maxStep() { return Math.min(5, Math.max(this.visibleStep, this.$wire.completedStep + 1)); },
+        get lastValidatedStep() {
+            let step = 0;
+            while (step < this.$wire.completedStep && this.checkpoints[step + 1] === this.revision(step + 1)) step++;
+            return step;
+        },
+
+        get maxStep() { return Math.min(5, Math.max(this.visibleStep, this.lastValidatedStep + 1)); },
 
         init() {
             this.baseline = this.snapshot();
-            this.interceptors = ['nextStep', 'editStep', 'saveDraft', 'requestConfirmation', 'cancelConfirmation', 'confirmSave']
+            this.recordCheckpoints(this.$wire.completedStep);
+            this.interceptors = ['nextStep', 'saveDraft', 'requestConfirmation', 'cancelConfirmation', 'confirmSave']
                 .map(action => this.$wire.$interceptRequest(action, ({ onError }) => {
                     onError(({ response, preventDefault }) => {
                         if (response.status !== 419) preventDefault();
                     });
                 }));
+            this.interceptors.push(this.$wire.$interceptMessage('nextStep', ({ onSend, onSuccess }) => {
+                const validation = this.validation;
+                if (!validation) return;
+                let submitted;
+                onSend(() => { submitted = this.editableValues(); });
+                onSuccess(({ onSync }) => {
+                    const latest = this.editableValues();
+                    const edits = Object.entries(latest).filter(([key, value]) => value !== submitted?.[key]);
+                    validation.edited = validation.edited || validation.revision !== this.stepRevision(validation.step);
+                    onSync(() => {
+                        validation.checkpoints = this.checkpointValues();
+                        // A server normalization (such as a destination URL) can overlap a newer edit.
+                        for (const [key, value] of edits) {
+                            if (key === 'targetTopicChips') this.$wire.targetTopicChips = JSON.parse(value);
+                            else this.$wire.formData[key] = JSON.parse(value);
+                        }
+                    });
+                });
+            }));
+        },
+
+        editableValues() {
+            const values = Object.entries(this.$wire.formData).map(([key, value]) => [key, JSON.stringify(value ?? null)]);
+            return Object.fromEntries([...values, ['targetTopicChips', JSON.stringify(this.$wire.targetTopicChips)]]);
+        },
+
+        revision(step) {
+            const fields = stepFields[step] ?? [];
+            const values = fields.map(key => this.$wire.formData[key] ?? null);
+            if (step === 2) values.push(this.$wire.directCreativeId, this.$wire.creative,
+                this.$wire.removeMain, this.$wire.removeReels, Object.keys(this.$wire.removedImages || {}),
+                this.creativeTransfer.id, this.creativeTransfer.error);
+            if (step === 4) values.push(this.$wire.targetTopicChips);
+            return JSON.stringify(values);
+        },
+
+        stepRevision(step) {
+            return JSON.stringify(Object.keys(stepFields).slice(0, step).map(number => this.revision(Number(number))));
+        },
+
+        checkpointValues() {
+            return Object.fromEntries(Object.keys(stepFields).map(step => [step, this.revision(Number(step))]));
+        },
+
+        recordCheckpoints(step, values = this.checkpointValues()) {
+            for (let number = 1; number <= step; number++) this.checkpoints[number] = values[number];
+        },
+
+        goTo(step, field = '') {
+            this.navigationVersion++;
+            this.queuedValidation = null;
+            this.localStep = step;
+            this.actionFailed = false;
+            this.showServerErrors = false;
+            this.clientError = '';
+            this.waitingForCreative = false;
+            this.focusStep(false, field);
+        },
+
+        onValidationError() {
+            if (this.pendingAction === 'nextStep') return;
+            this.localStep = this.$wire.currentStep;
+            this.showServerErrors = true;
+            this.focusStep(true);
         },
 
         destroy() {
@@ -84,65 +161,107 @@ window.addEventListener('alpine:init', () => {
         },
 
         async act(action, step = null) {
-            if (this.creativeTransfer.published || this.$root.querySelector('[data-removing-media="true"]')) return;
-            const navigating = action === 'editStep';
-            const advancing = action === 'nextStep';
-            const origin = this.visibleStep;
-            if (navigating && (step < 1 || step > this.maxStep)) return;
-            if (this.pendingAction) {
-                if (navigating && ['nextStep', 'editStep', 'saveDraft'].includes(this.pendingAction)) {
-                    this.queuedStep = step;
-                    this.pendingStep = step;
-                    this.focusStep();
+            if (this.creativeTransfer.published) return;
+            if (action === 'editStep') {
+                if (step >= 1 && step <= this.maxStep && !['confirmSave', 'requestConfirmation'].includes(this.pendingAction)) {
+                    this.goTo(step);
                 }
                 return;
             }
+            if (this.$root.querySelector('[data-removing-media="true"]')) return;
+            if (action === 'nextStep') {
+                if (this.visibleStep < 6) await this.advance(this.visibleStep);
+                return;
+            }
+            if (this.pendingAction || (action !== 'saveDraft' && this.visibleStep !== 6)) return;
             if (this.creativeTransfer.submitted && !['failed', 'cancelled'].includes(this.creativeTransfer.status)
                 && (action === 'requestConfirmation' || action === 'confirmSave')) return;
 
-            this.clientError = '';
             this.actionFailed = false;
-            this.waitingForCreative = false;
-            if (advancing && origin === 2 && this.$wire.formData.source_type === 'creative'
+            this.clientError = '';
+            this.beginAction(action);
+            try {
+                await this.$wire.$call(action);
+            } catch {
+                this.actionFailed = true;
+                this.focusStep(true);
+            } finally {
+                this.endAction();
+            }
+        },
+
+        async advance(origin) {
+            if (this.pendingAction && this.pendingAction !== 'nextStep') return;
+            if (origin === 2 && this.$wire.formData.source_type === 'creative'
                 && (['starting', 'removing'].includes(this.creativeTransfer.phase)
                     || (this.$root.querySelector('[data-ad-direct-file]') && !this.creativeTransfer.initialized))) {
                 this.waitingForCreative = true;
                 return;
             }
-            if (advancing && origin < 5) {
-                const missing = this.missingField(origin);
-                if (missing) {
-                    this.clientError = errors[missing];
-                    this.focusStep(true, missing);
-                    return;
+            this.actionFailed = false;
+            const missing = this.missingField(origin);
+            if (missing) {
+                this.clientError = errors[missing];
+                this.focusStep(true, missing);
+                return;
+            }
+            if (origin < 5 && origin <= this.lastValidatedStep) {
+                this.goTo(origin + 1);
+                return;
+            }
+            this.clientError = '';
+            this.showServerErrors = false;
+            const revision = this.stepRevision(origin);
+            if (this.validation) {
+                if (this.validation.step === origin && this.validation.revision === revision) {
+                    this.validation.version = this.navigationVersion;
+                    this.queuedValidation = null;
+                } else {
+                    this.queuedValidation = { origin, version: this.navigationVersion, revision };
                 }
-                step = origin + 1;
+                return;
             }
 
-            this.pendingOrigin = origin;
-            this.pendingAction = action;
-            this.pendingStep = step;
-            this.busyTimer = setTimeout(() => { this.slowAction = true; }, 150);
-            if (step !== null) this.focusStep();
-            let accepted = false;
+            this.localStep = origin;
+            this.validation = { step: origin, version: this.navigationVersion, revision };
+            this.beginAction('nextStep', origin);
             try {
-                await this.$wire.$call(action, ...(navigating ? [step] : []));
-                accepted = !advancing || this.$wire.currentStep === origin + 1;
-            } catch {
-                this.actionFailed = true;
-            } finally {
-                clearTimeout(this.busyTimer);
-                this.slowAction = false;
-                const queued = this.queuedStep;
-                this.pendingAction = '';
-                this.pendingOrigin = null;
-                this.pendingStep = this.queuedStep = null;
-                if (accepted && queued !== null && queued !== this.$wire.currentStep) {
-                    this.act('editStep', queued);
-                } else if (!accepted && this.actionFailed) {
+                const next = await this.$wire.$call('nextStep', origin);
+                const validation = this.validation;
+                const current = validation.version === this.navigationVersion && this.visibleStep === origin;
+                if (next === origin + 1 && !validation.edited) {
+                    this.recordCheckpoints(origin, validation.checkpoints);
+                    if (current) this.goTo(next);
+                } else if (current && !validation.edited && !this.queuedValidation) {
+                    this.localStep = this.$wire.currentStep;
+                    this.showServerErrors = true;
                     this.focusStep(true);
                 }
+            } catch {
+                if (this.validation.version === this.navigationVersion && !this.queuedValidation) {
+                    this.actionFailed = true;
+                    this.focusStep(true);
+                }
+            } finally {
+                const queued = this.queuedValidation;
+                this.validation = this.queuedValidation = null;
+                this.endAction();
+                if (queued?.version === this.navigationVersion && queued.origin === this.visibleStep
+                    && queued.revision === this.stepRevision(queued.origin)) this.advance(queued.origin);
             }
+        },
+
+        beginAction(action, origin = null) {
+            this.pendingAction = action;
+            this.pendingOrigin = origin;
+            this.busyTimer = setTimeout(() => { this.slowAction = true; }, 200);
+        },
+
+        endAction() {
+            clearTimeout(this.busyTimer);
+            this.slowAction = false;
+            this.pendingAction = '';
+            this.pendingOrigin = null;
         },
 
         resizeCaption(field) {
@@ -166,9 +285,8 @@ window.addEventListener('alpine:init', () => {
             this.$nextTick(() => { this.baseline = this.snapshot(); });
         },
 
-        async editDuration() {
-            await this.act('editStep', 4);
-            this.focusStep(false, 'duration_days');
+        editDuration() {
+            this.goTo(4, 'duration_days');
         },
 
         focusStep(errors = false, field = '') {
@@ -287,8 +405,19 @@ window.addEventListener('alpine:init', () => {
         },
     }));
 
-    Alpine.data('adBudgetSummary', (rate, balance, history, needsFunding, usd) => ({
-        balance: Math.round(balance * 100), needsFunding, usd,
+    Alpine.data('adBudgetSummary', (rate, needsFunding) => ({
+        needsFunding,
+        summary: {},
+        init() {
+            const read = () => { this.summary = { ...this.$el.dataset }; };
+            read();
+            this.observer = new MutationObserver(read);
+            this.observer.observe(this.$el, { attributes: true, attributeFilter: ['data-budget-balance', 'data-budget-usd', 'data-budget-history'] });
+        },
+        destroy() { this.observer.disconnect(); },
+        get balance() { return Math.round(Number(this.summary.budgetBalance) * 100); },
+        get usd() { return this.summary.budgetUsd === 'true'; },
+        get history() { return JSON.parse(this.summary.budgetHistory || 'null'); },
         get daily() { return Math.round(Math.max(0, Number(this.$wire.formData.daily_budget) || 0) * 100); },
         get days() {
             const days = Number(this.$wire.formData.duration_days);
@@ -297,11 +426,11 @@ window.addEventListener('alpine:init', () => {
         get total() { return this.daily * this.days; },
         get capacity() { return Math.floor(this.daily / rate); },
         get estimateAvailable() {
-            return Boolean(history && this.capacity && !this.$wire.formData.target_category && !this.$wire.targetTopicChips?.length);
+            return Boolean(this.history && this.capacity && !this.$wire.formData.target_category && !this.$wire.targetTopicChips?.length);
         },
         get estimate() {
             if (!this.estimateAvailable) return 'Limited history';
-            return history.map(value => this.number(Math.min(this.capacity, value))).join('–');
+            return this.history.map(value => this.number(Math.min(this.capacity, value))).join('–');
         },
         get placements() {
             const labels = { feed: 'Feed', reels: 'Reels', sidebar: 'Sidebar' };

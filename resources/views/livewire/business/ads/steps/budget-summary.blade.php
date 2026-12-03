@@ -1,8 +1,10 @@
-<aside class="ad-budget-summary" aria-label="Budget summary" x-data="adBudgetSummary(@js($fixedRateCents), @js($budgetBalance['raw']), @js($dailyViewHistory), @js($adData->status->value === 'draft' || !$adData->funding_metadata), @js(($adData->user?->wallet?->currency ?? config('app.default_currency', 'USD')) === 'USD'))">
+<aside class="ad-budget-summary" aria-label="Budget summary" x-data="adBudgetSummary(@js($fixedRateCents), @js($adData->status->value === 'draft' || !$adData->funding_metadata))"
+    data-budget-balance="{{ $budgetBalance['raw'] }}" data-budget-usd="{{ $budgetBalance['usd'] ? 'true' : 'false' }}"
+    data-budget-history="{{ json_encode($dailyViewHistory) }}">
     <h3>Budget summary</h3>
-    @if($currentStep === 4 && $previewData)
+    @if($previewData)
         @php($previewPhoto = $previewData['media_type'] === 'image' ? $previewData['media_url'] : $previewData['thumbnail_url'])
-        <div class="ad-budget-creative">
+        <div class="ad-budget-creative" x-show="visibleStep === 4">
             @if($previewPhoto)<img src="{{ $previewPhoto }}" alt="" width="48" height="48">@endif
             <div><p>{{ $previewData['headline'] }}</p><p class="ad-help">Placement preview available in Review</p></div>
         </div>

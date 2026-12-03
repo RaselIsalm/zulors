@@ -204,7 +204,7 @@ final class BangladeshAdBudget
         sort($placements);
         $day = $this->today();
 
-        return Cache::remember('bd-ad-range:' . $day . ':' . $objective . ':' . implode('-', $placements), 3600,
+        $range = Cache::remember('bd-ad-range:' . $day . ':' . $objective . ':' . implode('-', $placements), 3600,
             function () use ($objective, $placements, $day) {
                 $samples = DB::table('ad_daily_spend as spend')->join('ads', 'ads.id', '=', 'spend.ad_id')
                     ->where('ads.billing_policy_version', self::VERSION)->where('ads.country_code', 'BD')
@@ -218,14 +218,16 @@ final class BangladeshAdBudget
                         sort($flags);
                         return $flags === $placements && !json_decode($sample->target_topics ?? '[]', true);
                     });
-                if ($samples->pluck('day')->unique()->count() < 7) return null;
+                if ($samples->pluck('day')->unique()->count() < 7) return [];
 
                 $views = $samples->map(fn ($sample) => intdiv((int) $sample->spent_cents, max(1, self::cents($sample->price_per_view))))
                     ->sort()->values();
-                if ($views->sum() < 100) return null;
+                if ($views->sum() < 100) return [];
 
                 return [$views[(int) floor(($views->count() - 1) * 0.2)], $views[(int) ceil(($views->count() - 1) * 0.8)]];
             });
+
+        return $range ?: null;
     }
 
     public function endAt(Carbon $start, int $days): Carbon

@@ -122,7 +122,7 @@ return [
         'save_error' => 'We could not save the campaign. Your form is still here. Please try again.',
         'conflict' => 'This campaign changed in another session. Reload it before saving to avoid overwriting newer changes.',
         'review_again' => 'Review your latest changes before confirming.', 'fix_errors' => 'Please check these fields:',
-        'unsaved' => 'Unsaved changes', 'working' => 'Checking and saving your campaign…',
+        'unsaved' => 'Unsaved changes', 'checking_step' => 'Checking…', 'working' => 'Checking and saving your campaign…',
         'reels_video' => 'Reels video (optional)', 'reels_help' => 'Use a vertical 9:16 video. Without a separate video, Reels uses the eligible main creative or selected video post.',
         'reels_ratio' => 'Use a vertical video close to 9:16 for Reels.', 'reels_required' => 'This post needs a separate Reels video, or remove the Reels placement.',
         'enable_reels' => 'Enable the Reels placement before uploading a Reels video.',

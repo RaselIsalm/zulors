@@ -788,6 +788,15 @@ html:has(.ad-picker-dialog[open]) {
     cursor: progress;
 }
 
+.ad-continue-label {
+    display: grid;
+    place-items: center;
+}
+
+.ad-continue-label > span {
+    grid-area: 1 / 1;
+}
+
 .ad-button[data-show-progress="true"] > .ad-icon {
     width: 17px;
     height: 17px;

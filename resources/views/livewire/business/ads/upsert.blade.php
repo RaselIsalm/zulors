@@ -10,7 +10,7 @@
     'price_per_view' => __('business/ads.builder.required_bid'),
     'cta_text' => __('business/ads.builder.required_button_name'),
     'target_url' => __('business/ads.builder.required_destination'),
-]), @js(filled($adData->user?->phone)), @js($fixedBudget))"
+]), @js(filled($adData->user?->phone)), @js($fixedBudget), @js($stepFields))"
     x-bind:data-ad-pending="pendingAction"
     x-bind:data-ad-visible-step="visibleStep"
     x-bind:data-ad-dirty="dirty ? 'true' : 'false'"
@@ -19,13 +19,12 @@
     x-on:ad-edit-duration="editDuration()"
     x-on:ad-builder-saved.window="markSaved()"
     x-on:ad-creative-state="onTransfer($event.detail)"
-    x-on:ad-step-focus.window="if (pendingStep === null) focusStep()"
-    x-on:ad-validation-focus.window="pendingStep = null; queuedStep = null; focusStep(true)"
+    x-on:ad-validation-focus.window="onValidationError()"
     x-on:ad-confirmation-focus.window="$nextTick(() => $root.querySelector('.ad-confirmation')?.focus())"
     x-on:ad-confirmation-cancelled.window="$nextTick(() => $root.querySelector('[data-ad-review-action]')?.focus())">
     <div class="ad-builder-heading">
         <div class="ad-builder-intro"><p class="ad-eyebrow" x-text="stepLabel.replace('__STEP__', visibleStep)">{{ __('business/ads.builder.step_of', ['step' => $currentStep, 'total' => 6]) }}</p><p class="ad-help">{{ __('business/ads.builder.intro') }}</p></div>
-        @if($upsertType === 'create' && $currentStep < 6)<button type="button" class="ad-button" x-on:click="act('saveDraft')" x-bind:aria-busy="pendingAction === 'saveDraft'" x-bind:data-show-progress="slowAction && pendingAction === 'saveDraft'" x-bind:disabled="Boolean(pendingAction)"><span class="ad-icon" aria-hidden="true"><x-ui-icon name="save-01" type="line" /></span>{{ __('business/ads.builder.save_draft') }}</button>@endif
+        @if($upsertType === 'create')<button type="button" class="ad-button" x-cloak x-show="visibleStep < 6" x-on:click="act('saveDraft')" x-bind:aria-busy="pendingAction === 'saveDraft'" x-bind:data-show-progress="slowAction && pendingAction === 'saveDraft'" x-bind:disabled="Boolean(pendingAction)"><span class="ad-icon" aria-hidden="true"><x-ui-icon name="save-01" type="line" /></span>{{ __('business/ads.builder.save_draft') }}</button>@endif
     </div>
     <ol class="ad-progress" aria-label="{{ __('business/ads.builder.progress') }}">
         @foreach(__('business/ads.builder.steps') as $number => $step)
@@ -37,10 +36,10 @@
                     @if($currentStep === $number) aria-current="step" @endif>
                     <x-ads.icon :name="$step['icon']" type="line" class="ad-progress-icon" />
                     <span class="ad-progress-label">{{ $number === 5 && $fixedBudget ? __('business/ads.schedule.title') : $step['title'] }}</span>
-                    @if($completedStep >= $number)
+                    <span x-cloak x-show="lastValidatedStep >= {{ $number }}">
                         <x-ads.icon name="check-circle" type="line" class="ad-progress-done" />
                         <span class="sr-only">{{ __('business/ads.builder.complete') }}</span>
-                    @endif
+                    </span>
                 </button>
             </li>
         @endforeach
@@ -53,9 +52,9 @@
     <p class="ad-help ad-dirty-status" x-cloak x-show="dirty" x-text="dirty ? @js(__('business/ads.builder.unsaved')) : ''" aria-live="polite"></p>
     <div class="ad-error-summary" role="alert" tabindex="-1" x-show="clientError" x-cloak x-text="clientError"></div>
     <p class="ad-help" role="status" x-show="waitingForCreative" x-cloak>{{ __('business/ads.builder.checking_media') }}</p>
-    @if($errors->any())<div class="ad-error-summary" role="alert" tabindex="-1"><strong>{{ __('business/ads.builder.fix_errors') }}</strong><ul>@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
+    @if($errors->any())<div class="ad-error-summary" role="alert" tabindex="-1" x-show="showServerErrors"><strong>{{ __('business/ads.builder.fix_errors') }}</strong><ul>@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
     <form x-on:submit.prevent="act('nextStep')" novalidate>
-        <div class="ad-review-layout {{ $currentStep === 6 ? 'is-review' : '' }}">
+        <div class="ad-review-layout {{ $currentStep === 6 ? 'is-review' : '' }}" x-bind:class="{ 'is-review': visibleStep === 6 }">
             @if($currentStep === 6 && $reviewFingerprint)
                 <section class="ad-review-panel" data-ad-step="6" x-show="visibleStep === 6" aria-label="{{ __('business/ads.builder.review') }}">
                     <div class="ad-section-heading">
@@ -85,19 +84,26 @@
                         <div class="ad-section-heading">
                             <x-ads.icon :name="$step['icon']" type="line" class="ad-section-icon" />
                             <div><h2 tabindex="-1">{{ $number === 5 && $fixedBudget ? __('business/ads.schedule.title') : $step['title'] }}</h2><p>{{ $fixedBudget && $number === 5 ? __('business/ads.schedule.intro') : ($number === 4 && $fixedBudget ? 'Set your daily budget and choose an audience in Bangladesh.' : $step['help']) }}</p></div>
-                            @if($currentStep !== $number && $number <= $completedStep + 1)
-                            <button type="button" class="ad-button ad-edit" x-on:click="act('editStep', {{ $number }})" aria-label="{{ __('business/ads.builder.edit_section', ['section' => $step['title']]) }}"><span class="ad-icon" aria-hidden="true"><x-ui-icon name="edit-03" type="line" /></span>{{ __('business/ads.builder.edit') }}</button>
-                            @endif
+                            <button type="button" class="ad-button ad-edit" x-cloak x-show="visibleStep === 6" x-on:click="act('editStep', {{ $number }})" aria-label="{{ __('business/ads.builder.edit_section', ['section' => $step['title']]) }}"><span class="ad-icon" aria-hidden="true"><x-ui-icon name="edit-03" type="line" /></span>{{ __('business/ads.builder.edit') }}</button>
                         </div>
                         <div x-show="visibleStep === {{ $number }}" @if($currentStep !== $number) style="display:none" @endif class="ad-section-body">
                             @include('livewire.business.ads.steps.' . $number)
                             <div class="ad-step-actions">
                                 @if($number > 1)<button type="button" class="ad-button" x-on:click="act('editStep', {{ $number - 1 }})"><x-ads.icon name="arrow-left" type="solid" />{{ __('business/ads.builder.back') }}</button>@endif
-                                <button type="submit" class="ad-button ad-primary" x-bind:disabled="Boolean(pendingAction) || stepIsBusy({{ $number }})" x-bind:aria-busy="stepIsBusy({{ $number }})" x-bind:data-show-progress="slowAction && stepIsBusy({{ $number }})">{{ __('business/ads.builder.' . ($number === 5 ? 'review' : 'continue')) }}<span class="ad-icon" aria-hidden="true"><x-ui-icon name="chevron-right" type="line" /></span></button>
+                                <button type="submit" class="ad-button ad-primary" wire:key="ad-continue-{{ $number }}"
+                                    x-bind:disabled="stepIsBusy({{ $number }}) || Boolean(pendingAction && pendingAction !== 'nextStep')"
+                                    x-bind:aria-busy="stepIsBusy({{ $number }})"
+                                    x-bind:data-show-progress="slowAction && stepIsBusy({{ $number }})">
+                                    <span class="ad-continue-label">
+                                        <span x-bind:class="{ 'invisible': slowAction && stepIsBusy({{ $number }}) }">{{ __('business/ads.builder.' . ($number === 5 ? 'review' : 'continue')) }}</span>
+                                        <span x-cloak x-bind:class="{ 'invisible': !(slowAction && stepIsBusy({{ $number }})) }">{{ __('business/ads.builder.checking_step') }}</span>
+                                    </span>
+                                    <span class="ad-icon" aria-hidden="true"><x-ui-icon name="chevron-right" type="line" /></span>
+                                </button>
                             </div>
                         </div>
-                        @if($currentStep !== $number && $number <= $completedStep)
-                        <p class="ad-step-summary">
+                        @if($currentStep === 6)
+                        <p class="ad-step-summary" x-show="visibleStep === 6">
                             @switch($number)
                                 @case(1) {{ $formData['title'] ?: __('business/ads.form.boost_post') }} · {{ __('business/ads.form.objectives.' . $formData['objective']) }} @break
                                 @case(2) {{ $formData['source_type'] === 'post' ? ($selectedSourcePost?->title ?: str($selectedSourcePost?->content)->limit(100)) : __('labels.' . $formData['media_type']) }} @break
@@ -146,5 +152,5 @@
             </footer>
         @endif
     </form>
-    <p x-show="slowAction && pendingAction !== 'editStep'" x-cloak class="sr-only" role="status">{{ __('business/ads.builder.working') }}</p>
+    <p x-show="slowAction && (pendingAction !== 'nextStep' || stepIsBusy(visibleStep))" x-cloak class="sr-only" role="status">{{ __('business/ads.builder.working') }}</p>
 </div>
