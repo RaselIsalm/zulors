@@ -17,6 +17,7 @@
 			v-bind:feedSessionId="feedSessionId"
 			v-bind:position="position"
 			v-bind:sponsoredAdId="sponsoredAdId"
+            v-bind:mediaPresentation="sponsoredAd?.media_presentation"
 			v-on:double-tap="handleDoubleTap"
 			v-on:interaction="handlePlaybackInteraction"
 			v-on:handoff-ready="clearPlaybackHandoff"

@@ -44,6 +44,13 @@ class AdBuilderPersistence
                     if ($upload->status === 'failed') {
                         throw ValidationException::withMessages(['creative' => __('business/ads.builder.upload_error')]);
                     }
+                    if ($removeReels || isset($assets['reels'])) {
+                        if ($current->reelsMedia) {
+                            $obsolete[] = $current->reelsMedia;
+                            $current->reelsMedia->deleteQuietly();
+                        }
+                        $values['reels_media_id'] = isset($assets['reels']) ? $current->media()->create($assets['reels'])->id : null;
+                    }
                     $values['status'] = AdStatus::DRAFT;
                     $values['creative_submitted_at'] = now();
                     $current->update($values);

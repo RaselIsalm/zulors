@@ -2,6 +2,13 @@
 
 return [
     'builder' => [
+        'crop_required' => 'Preview and approve the Reels crop in Creative before continuing.',
+        'crop_title' => 'Reels framing',
+        'crop_help' => 'Adjust the visible area for Reels. Your Feed media stays unchanged. You can also upload a separate Reels video.',
+        'crop_horizontal' => 'Horizontal position',
+        'crop_vertical' => 'Vertical position',
+        'crop_approve' => 'I have checked and approve this Reels crop',
+
         'direct_video_help' => 'Choose one video up to :seconds seconds and :size. The same video is used for all selected placements.',
         'direct_image_help' => 'Choose a JPEG, PNG or WebP image up to :size.',
         'creative_preview' => 'Selected creative preview',

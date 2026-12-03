@@ -84,7 +84,7 @@ window.addEventListener('alpine:init', () => {
                         const state = await this.api();
                         if (revision !== sequence || !alive) return;
                         this.apply(state);
-                        if (state.status === 'ready' && before !== 'ready' && this.$wire.currentStep === 6 && !state.submitted) {
+                        if (state.status === 'ready' && before !== 'ready' && [2, 6].includes(this.$wire.currentStep) && !state.submitted) {
                             this.$wire.$refresh();
                         }
                     } catch { /* Retry status polling after a transient network error. */ }

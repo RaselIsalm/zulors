@@ -12,13 +12,13 @@
             v-on:hide-ad="$emit('hide')"
         ></ReelItem>
     </div>
-    <section ref="reelRoot" v-else class="relative flex h-[100dvh] min-h-[100dvh] snap-start snap-always items-center justify-center gap-5 overflow-hidden bg-black px-16 text-white">
-        <div class="relative aspect-[9/16] w-[min(520px,56.25dvh,calc(100vw-150px))] max-h-[calc(100dvh-40px)] overflow-hidden rounded-lg border border-white/15 bg-black shadow-2xl">
-            <img v-if="thumbnailUrl" v-bind:src="thumbnailUrl" alt="" class="pointer-events-none absolute inset-0 size-full scale-110 object-cover opacity-40 blur-2xl">
+    <section style="container-type:size" ref="reelRoot" v-else class="relative flex h-[100dvh] min-h-[100dvh] snap-start snap-always items-center justify-center gap-5 overflow-hidden bg-black px-16 text-white">
+        <div style="container-type:size" class="relative aspect-[9/16] w-[min(520px,56.25dvh,calc(100vw-150px))] max-h-[calc(100dvh-40px)] overflow-hidden rounded-lg border border-white/15 bg-black shadow-2xl">
+            <img v-if="thumbnailUrl && !adData.media_presentation?.reels?.approved" v-bind:src="thumbnailUrl" alt="" class="pointer-events-none absolute inset-0 size-full scale-110 object-cover opacity-40 blur-2xl">
             <video
                 ref="videoRef"
                 v-if="mediaType === 'video' && videoUrl"
-                class="relative size-full object-contain"
+                class="relative size-full object-contain" :style="cropStyle"
                 v-on:click.stop="togglePlayback"
                 v-bind:src="videoUrl"
                 v-bind:poster="thumbnailUrl || adData.preview_image_url"
@@ -30,7 +30,7 @@
                 v-on:waiting="handleBuffering"
                 v-on:timeupdate="handleTimeUpdate"
                 v-on:ended="handleEnded"></video>
-            <img v-else class="relative size-full object-contain" v-bind:src="mediaUrl || adData.preview_image_url" v-bind:alt="adData.title">
+            <img v-else class="relative size-full object-contain" :style="cropStyle" v-bind:src="mediaUrl || adData.preview_image_url" v-bind:alt="adData.title">
             <AdReelOverlay v-bind:adData="adData" v-on:hide="$emit('hide')"></AdReelOverlay>
             <div v-if="isBuffering" class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center" aria-label="Video buffering"><span class="size-9 animate-spin rounded-full border-2 border-white/30 border-t-white"></span></div>
             <button v-if="playbackPaused" type="button" class="absolute inset-0 z-20 flex items-center justify-center bg-black/10" aria-label="Play video" v-on:click.stop="togglePlayback"><span class="flex size-14 items-center justify-center rounded-full bg-black/55 text-white"><SvgIcon name="play" type="solid" classes="ml-1 size-7"></SvgIcon></span></button>
@@ -47,6 +47,7 @@
 </template>
 
 <script>
+import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 import { computed, defineComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -65,6 +66,7 @@ export default defineComponent({
         active: { type: Boolean, default: false }
     },
     setup(props) {
+        const cropStyle = computed(() => reelsCropStyle(props.adData.media_presentation));
         const videoRef = ref(null);
         const reelRoot = ref(null);
         let watchTimer = null;
@@ -248,7 +250,7 @@ export default defineComponent({
             deactivateReel();
         });
 
-        return { videoRef, reelRoot, active: computed(() => props.active), isPostCreative, mediaType, videoUrl, mediaUrl, thumbnailUrl, handlePlaying, handlePause, handleBuffering, handleTimeUpdate, handleEnded, recordSocialEvent, engagementState, commentsOpen, isMuted, toggleMute, playbackPaused, isBuffering, togglePlayback, updateCounts };
+        return { cropStyle, videoRef, reelRoot, active: computed(() => props.active), isPostCreative, mediaType, videoUrl, mediaUrl, thumbnailUrl, handlePlaying, handlePause, handleBuffering, handleTimeUpdate, handleEnded, recordSocialEvent, engagementState, commentsOpen, isMuted, toggleMute, playbackPaused, isBuffering, togglePlayback, updateCounts };
     }
 });
 </script>

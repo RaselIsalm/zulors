@@ -12,6 +12,13 @@
     <p x-cloak x-show="failed" class="ad-error" role="alert">{{ __('business/ads.builder.upload_error') }}</p>
     <p wire:loading wire:target="{{ $field }}" class="ad-help" role="status">{{ __('business/ads.builder.checking_media') }}</p>
     @if($temporary || $media)
+        <div class="ad-upload-local-preview">
+            @if($video)
+                <video src="{{ $temporary ? $temporary->temporaryUrl() : $media->source_url }}" controls muted playsinline preload="metadata"></video>
+            @else
+                <img src="{{ $temporary ? $temporary->temporaryUrl() : $media->source_url }}" alt="{{ __('business/ads.builder.creative_preview') }}">
+            @endif
+        </div>
         <div class="ad-upload-summary">
             <x-ads.icon :name="$video ? 'film-02' : 'image-05'" type="line" />
             <span>{{ $temporary ? $temporary->getClientOriginalName() : __('business/ads.builder.saved_creative') }}</span>

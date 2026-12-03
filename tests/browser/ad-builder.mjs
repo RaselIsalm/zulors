@@ -84,7 +84,7 @@ try {
   let requests = 0;
   let heldRequest;
   let releaseRequest;
-  await responsiveness.route('**/livewire-*/update', async route => {
+  await responsiveness.route(/\/livewire(?:-[^/]+)?\/update(?:\?.*)?$/, async route => {
     if (route.request().method() !== 'POST') return route.continue();
     requests++;
     if (heldRequest) {
@@ -135,7 +135,7 @@ try {
     const scrollHeight = await picker.locator('body').evaluate(body => body.scrollHeight);
     let releaseBrowse;
     const browsePaused = new Promise(resolve => { releaseBrowse = resolve; });
-    await picker.route('**/livewire-*/update', async route => {
+    await picker.route(/\/livewire(?:-[^/]+)?\/update(?:\?.*)?$/, async route => {
       if (route.request().postDataJSON().components.some(component => component.calls.some(call => call.method === 'browseBoostPosts'))) {
         await browsePaused;
       }
@@ -162,7 +162,7 @@ try {
       await expect(results.first()).toContainText('Picker post 100');
       const search = dialog.getByRole('searchbox', { name: 'Search posts' });
       if (width === 390) {
-        await picker.route('**/livewire-*/update', route => route.fulfill({
+        await picker.route(/\/livewire(?:-[^/]+)?\/update(?:\?.*)?$/, route => route.fulfill({
           status: 503, contentType: 'text/plain', body: 'Temporarily unavailable',
         }), { times: 1 });
         await search.fill('Picker post 99');
@@ -180,7 +180,7 @@ try {
       let releaseSelection;
       const selectionPaused = new Promise(resolve => { releaseSelection = resolve; });
       let rejectReplacement = false;
-      await picker.route('**/livewire-*/update', async route => {
+      await picker.route(/\/livewire(?:-[^/]+)?\/update(?:\?.*)?$/, async route => {
         const data = route.request().postDataJSON();
         const selection = data.components.flatMap(component => component.calls).find(call => call.method === 'chooseBoostPost');
         if (selection) {

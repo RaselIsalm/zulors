@@ -19,8 +19,24 @@
     <x-ads.upload field="creative" :video="$formData['media_type'] === 'video'" :temporary="$creative" :media="$removeMain ? null : $adMedia->first()" />
 @endif
 @endif
-@if(in_array('reels', $formData['placement_flags'] ?? [], true) && ($upsertType !== 'create' || $formData['source_type'] === 'post'))
+@if(in_array('reels', $formData['placement_flags'] ?? [], true))
 <div class="ad-subsection"><h3 class="ad-field-label"><x-ads.icon name="film-02" type="line" />{{ __('business/ads.builder.reels_video') }}</h3><p>{{ __('business/ads.builder.reels_help') }}</p>
 <x-ads.upload field="reelsCreative" :video="true" :temporary="$reelsCreative" :media="$removeReels ? null : $adData->reelsMedia" />
+</div>
+@endif
+
+@if(in_array('reels', $formData['placement_flags'] ?? [], true) && !empty($previewData['reels_media_url']) && $previewData['reels_media_type'] === 'video')
+<div class="ad-subsection" x-data="{ x: @js(data_get($formData, 'media_presentation.reels.x', 50)), y: @js(data_get($formData, 'media_presentation.reels.y', 50)) }">
+    <h3 class="ad-field-label">{{ __('business/ads.builder.crop_title') }}</h3>
+    <p class="ad-help">{{ __('business/ads.builder.crop_help') }}</p>
+    <div class="ad-preview ad-preview-media ad-reels-crop" style="max-width:280px">
+        <video src="{{ $previewData['reels_media_url'] }}" controls muted playsinline preload="metadata" :style="{ objectPosition: x + '% ' + y + '%' }"></video>
+    </div>
+    <label class="ad-field-label" for="reels-crop-x">{{ __('business/ads.builder.crop_horizontal') }}</label>
+    <input id="reels-crop-x" type="range" min="0" max="100" x-model="x" @change="$wire.setReelsCrop(Number(x), Number(y))">
+    <label class="ad-field-label" for="reels-crop-y">{{ __('business/ads.builder.crop_vertical') }}</label>
+    <input id="reels-crop-y" type="range" min="0" max="100" x-model="y" @change="$wire.setReelsCrop(Number(x), Number(y))">
+    <label class="ad-field-label"><input type="checkbox" @change="$wire.setReelsCrop(Number(x), Number(y), $event.target.checked)" :checked="Boolean($wire.formData.media_presentation?.reels?.approved)"> {{ __('business/ads.builder.crop_approve') }}</label>
+    <x-ads.error field="formData.media_presentation" />
 </div>
 @endif
