@@ -1,4 +1,4 @@
-<div class="business-ad-builder" data-ad-builder data-ad-schedule-now="{{ $scheduleNow }}" data-ad-schedule-end="{{ $upsertType === 'edit' && $fixedBudget ? $formData['end_at'] : '' }}" x-data="adBuilder(@js(__('business/ads.builder.step_of', ['step' => '__STEP__', 'total' => 6])), @js([
+<div class="business-ad-builder" data-ad-builder data-ad-schedule-now="{{ $scheduleClock }}" data-ad-schedule-end="{{ $upsertType === 'edit' && $fixedBudget ? $formData['end_at'] : '' }}" x-data="adBuilder(@js(__('business/ads.builder.step_of', ['step' => '__STEP__', 'total' => 6])), @js([
     'title' => __('business/ads.builder.required_title'),
     'placement_flags' => __('business/ads.builder.required_placements'),
     'content' => __('business/ads.builder.required_caption'),

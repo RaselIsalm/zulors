@@ -229,7 +229,7 @@ window.addEventListener('alpine:init', () => {
 
     Alpine.data('adSchedule', () => ({
         get form() { return this.$wire.formData; },
-        get clock() { return this.$el.closest('[data-ad-builder]').dataset.adScheduleNow; },
+        get clock() { return this.$wire.scheduleClock; },
         get today() { return this.clock.slice(0, 10); },
         get mode() { return this.form.schedule_mode; },
         get date() { return this.mode === 'automatic' ? this.today : (this.form.start_date || ''); },

@@ -47,6 +47,7 @@ class Upsert extends Component
 
     #[Locked] public int $currentStep = 1;
     #[Locked] public int $completedStep = 0;
+    #[Locked] public string $scheduleClock = '';
     #[Locked] public string $reviewFingerprint = '';
     #[Locked] public string $savedVersion = '';
     #[Locked] public array $removedImages = [];
@@ -467,10 +468,11 @@ class Upsert extends Component
             ? $this->selectedSourcePost()
             : null;
 
+        $this->scheduleClock = now(BangladeshAdBudget::ZONE)->format('Y-m-d\TH:i');
+
         return view('livewire.business.ads.upsert', [
             'selectedSourcePost' => $selectedPost,
             'selectedBoostPost' => $selectedPost ? $this->boostPostSummary($selectedPost) : null,
-            'scheduleNow' => now(BangladeshAdBudget::ZONE)->format('Y-m-d\TH:i'),
             'fixedBudget' => $this->usesBangladeshBudget(),
             'budgetBalance' => $this->usesBangladeshBudget() ? app(AdRewardService::class)->getWalletSummary($this->adData->user)['balance'] : null,
             'dailyViewHistory' => $this->usesBangladeshBudget() && in_array($this->currentStep, [4, 6], true)
