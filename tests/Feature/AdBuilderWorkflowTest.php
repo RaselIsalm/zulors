@@ -84,6 +84,34 @@ class AdBuilderWorkflowTest extends TestCase
         $this->assertSame([], $this->ad->fresh()->target_topics);
     }
 
+    public function test_existing_budgeted_draft_opens_new_audience_and_preserves_budget_until_replaced(): void
+    {
+        config(['ads.bangladesh.builder_enabled' => true]);
+        $this->ad->update(['total_budget' => 55, 'price_per_view' => 0.05,
+            'target_category' => 'health', 'target_topics' => ['ব্যবসা', 'old unsupported interest']]);
+
+        $this->builder()->assertSee('Daily budget (USD)')->assertDontSeeHtml('name="formData.price_per_view"')
+            ->assertSet('targetTopicChips', ['business'])->assertSet('formData.target_category', null)
+            ->call('saveDraft')->assertHasNoErrors();
+
+        $this->assertSame(55.0, (float) $this->ad->fresh()->total_budget);
+        $this->assertNull($this->ad->fresh()->billing_policy_version);
+
+        $this->builder()->set('formData.daily_budget', '10')->set('formData.duration_days', 3)
+            ->call('saveDraft')->assertHasNoErrors();
+        $this->assertSame(30.0, (float) $this->ad->fresh()->total_budget);
+        $this->assertSame('BD', $this->ad->fresh()->country_code);
+    }
+
+    public function test_published_legacy_campaign_keeps_its_budget_controls(): void
+    {
+        config(['ads.bangladesh.builder_enabled' => true]);
+        $this->ad->update(['status' => AdStatus::PUBLISHED, 'total_budget' => 55, 'price_per_view' => 0.05]);
+
+        $this->builder('edit')->assertSeeHtml('name="formData.total_budget"')
+            ->assertSeeHtml('name="formData.price_per_view"')->assertDontSee('Daily budget (USD)');
+    }
+
     public function test_bangladesh_draft_rejects_invalid_budget_and_interest(): void
     {
         config(['ads.bangladesh.builder_enabled' => true]);

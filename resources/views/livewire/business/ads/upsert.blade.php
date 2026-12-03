@@ -67,7 +67,7 @@
                         wire:key="ad-step-{{ $number }}">
                         <div class="ad-section-heading">
                             <x-ads.icon :name="$step['icon']" type="line" class="ad-section-icon" />
-                            <div><h2 tabindex="-1">{{ $step['title'] }}</h2><p>{{ $step['help'] }}</p></div>
+                            <div><h2 tabindex="-1">{{ $step['title'] }}</h2><p>{{ $number === 4 && $fixedBudget ? 'Set your daily budget and choose an audience in Bangladesh.' : $step['help'] }}</p></div>
                             @if($currentStep !== $number && $number <= $completedStep + 1)
                             <button type="button" class="ad-button ad-edit" x-on:click="act('editStep', {{ $number }})" aria-label="{{ __('business/ads.builder.edit_section', ['section' => $step['title']]) }}"><span class="ad-icon" aria-hidden="true"><x-ui-icon name="edit-03" type="line" /></span>{{ __('business/ads.builder.edit') }}</button>
                             @endif

@@ -117,6 +117,15 @@ class Upsert extends Component
         }
         if ($this->adData->status === AdStatus::DRAFT && ! $this->adData->total_budget) $this->formData['total_budget'] = null;
         $this->targetTopicChips = $this->normalizeTopicList($this->adData->target_topics ?: []);
+        if ($this->usesBangladeshBudget() && $this->adData->billing_policy_version !== BangladeshAdBudget::VERSION) {
+            $this->targetTopicChips = array_slice(array_values(array_unique(array_intersect(
+                array_map(AdInterestCatalog::canonical(...), $this->targetTopicChips),
+                array_keys(AdInterestCatalog::TOPICS),
+            ))), 0, AdInterestCatalog::MAX_SELECTED);
+            if (!in_array($this->formData['target_category'], AdInterestCatalog::CATEGORY_KEYS, true)) {
+                $this->formData['target_category'] = null;
+            }
+        }
         if ($this->adData->creative_submitted_at) {
             $this->currentStep = 2;
             $this->completedStep = 1;
@@ -564,7 +573,7 @@ class Upsert extends Component
     private function usesBangladeshBudget(): bool
     {
         return $this->adData->billing_policy_version === BangladeshAdBudget::VERSION
-            || (config('ads.bangladesh.builder_enabled') && $this->adData->status === AdStatus::DRAFT && !$this->adData->total_budget);
+            || (config('ads.bangladesh.builder_enabled') && $this->adData->status === AdStatus::DRAFT);
     }
 
     private function fixedRateCents(): int
@@ -659,7 +668,12 @@ class Upsert extends Component
             $updateData['price_per_view'] = $this->fixedRateCents() / 100;
             $updateData['country_code'] = 'BD';
             $updateData['billing_policy_version'] = BangladeshAdBudget::VERSION;
-            if ($creating) {
+            if ($creating && $draft && (!$daily || !$days) && $this->adData->billing_policy_version !== BangladeshAdBudget::VERSION
+                && (float) $this->adData->total_budget > 0) {
+                // Keep the saved budget until the advertiser supplies its replacement.
+                unset($updateData['total_budget'], $updateData['price_per_view'], $updateData['end_at'],
+                    $updateData['country_code'], $updateData['billing_policy_version']);
+            } elseif ($creating) {
                 $updateData['daily_budget'] = $daily;
                 $updateData['duration_days'] = $days;
                 $updateData['total_budget'] = BangladeshAdBudget::cents($daily) * (int) $days / 100;

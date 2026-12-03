@@ -1,5 +1,8 @@
 <div class="ad-budget-layout">
     <div class="ad-budget-controls">
+        @if($adData->billing_policy_version === null && (float) $adData->total_budget > 0)
+            <p class="ad-help">This draft had a total budget of USD {{ number_format($adData->total_budget, 2) }}. Set a daily budget and duration to update it.</p>
+        @endif
         <div class="ad-field-grid">
             <x-form.text-input labelIcon="wallet-03" labelIconType="line" name="formData.daily_budget" wire:model="formData.daily_budget" labelText="Daily budget (USD)" inputType="number" :isReadonly="$upsertType === 'edit'" step="0.01" min="{{ config('ads.bangladesh.min_daily') }}" max="{{ config('ads.bangladesh.max_daily') }}" />
             <x-form.text-input labelIcon="calendar-01" labelIconType="line" name="formData.duration_days" wire:model="formData.duration_days" labelText="Duration (days)" inputType="number" :isReadonly="$upsertType === 'edit'" min="1" max="{{ config('ads.bangladesh.max_days') }}" />
