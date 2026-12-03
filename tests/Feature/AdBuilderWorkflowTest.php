@@ -187,6 +187,20 @@ class AdBuilderWorkflowTest extends TestCase
         $this->assertEquals(20, $this->ad->fresh()->total_budget);
     }
 
+    public function test_new_image_creatives_keep_compatible_placements_and_fall_back_to_feed(): void
+    {
+        $builder = $this->validBuilder();
+        $builder->set('formData.placement_flags', ['feed', 'reels', 'sidebar'])
+            ->call('nextStep')->call('nextStep')->assertHasNoErrors()
+            ->assertSet('currentStep', 3)
+            ->assertSet('formData.placement_flags', ['feed', 'sidebar'])
+            ->call('editStep', 1)
+            ->set('formData.placement_flags', ['reels']);
+        $this->review($builder)->assertSet('formData.placement_flags', ['feed'])
+            ->call('confirmSave')->assertHasNoErrors()->assertRedirect();
+        $this->assertSame(['feed'], $this->ad->fresh()->placement_flags);
+    }
+
     public function test_create_uses_one_video_for_reels_and_accepts_submission_during_transfer(): void
     {
         $upload = $this->upload('video', 'uploading');

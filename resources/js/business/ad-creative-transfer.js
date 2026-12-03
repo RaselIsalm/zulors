@@ -16,11 +16,14 @@ window.addEventListener('alpine:init', () => {
             loadingSelection: true,
             progress: 0,
             error: '',
+            attemptType: '',
             preview: '',
+            previewType: '',
             phase: '',
 
             get selectedType() { return this.$wire.formData.media_type; },
             get hasSelection() { return this.upload.id && this.upload.type === this.selectedType; },
+            get selectedAttempt() { return this.attemptType === this.selectedType; },
 
             async init() {
                 try {
@@ -96,6 +99,12 @@ window.addEventListener('alpine:init', () => {
                 if (!selection) return;
                 const type = this.selectedType;
                 this.error = '';
+                const mime = selection.type || this.mimeFor(selection.name);
+                this.attemptType = type;
+                if (!mime.startsWith(type + '/')) {
+                    this.error = 'file_type';
+                    return;
+                }
                 if (selection.size > Number(type === 'video' ? maxVideo : maxImage)) {
                     this.error = 'size_limit';
                     return;
@@ -106,6 +115,7 @@ window.addEventListener('alpine:init', () => {
                 if (previewUrl) URL.revokeObjectURL(previewUrl);
                 previewUrl = URL.createObjectURL(selection);
                 this.preview = previewUrl;
+                this.previewType = type;
                 this.phase = 'starting';
                 this.progress = 0;
                 const revision = ++sequence;
@@ -120,7 +130,6 @@ window.addEventListener('alpine:init', () => {
                         this.error = 'duration_limit';
                         return;
                     }
-                    const mime = selection.type || this.mimeFor(selection.name);
                     const canResume = this.upload.status === 'uploading' && identity === this.upload.file_identity && this.upload.type === type;
                     if (!canResume) {
                         const state = await this.api('start', { client_uid: crypto.randomUUID(), type, name: selection.name,

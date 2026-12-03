@@ -307,13 +307,16 @@ class Upsert extends Component
                 && (float) $this->formData['total_budget'] !== (float) $this->adData->total_budget) {
                 throw ValidationException::withMessages(['formData.total_budget' => __('business/ads.form.budget_edit')]);
             }
-            if (! $draft && in_array('reels', $this->formData['placement_flags'] ?? [], true) && ($step === null || $step === 2)) {
+            if (! $draft && ($step === null || $step === 2) && $this->upsertType === 'create'
+                && ($this->formData['source_type'] ?? '') === 'creative' && $this->formData['media_type'] === 'image'
+                && in_array('reels', $this->formData['placement_flags'] ?? [], true)) {
+                $placements = array_values(array_diff($this->formData['placement_flags'], ['reels']));
+                $this->formData['placement_flags'] = $placements ?: ['feed'];
+            }
+            if (! $draft && ($step === null || $step === 2) && ($this->formData['source_type'] ?? '') === 'post'
+                && in_array('reels', $this->formData['placement_flags'] ?? [], true)) {
                 $source = $this->selectedSourcePost();
-                if ($this->upsertType === 'create' && ($this->formData['source_type'] ?? '') === 'creative'
-                    && $this->formData['media_type'] !== 'video' && ! $this->adData->reels_media_id) {
-                    throw ValidationException::withMessages(['creative' => __('business/ads.builder.single_reels_video')]);
-                }
-                if (($this->formData['source_type'] ?? '') === 'post' && $source && $this->postAdType($source) !== 'video'
+                if ($source && $this->postAdType($source) !== 'video'
                     && ! $this->reelsCreative && ($this->removeReels || ! $this->adData->reels_media_id)) {
                     throw ValidationException::withMessages(['reelsCreative' => __('business/ads.builder.reels_required')]);
                 }
@@ -635,6 +638,7 @@ class Upsert extends Component
     {
         $this->invalidateReview(2);
         $this->creative = null;
+        $this->resetValidation('creative');
         $current = $this->adMedia->first();
         $this->removeMain = $current && $current->type->value !== $value;
     }
