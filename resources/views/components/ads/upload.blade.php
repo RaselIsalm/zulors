@@ -33,7 +33,7 @@
     <p x-cloak x-show="removeError" class="ad-error" role="alert">{{ __('business/ads.builder.creative_remove_failed') }}</p>
     <p x-cloak x-show="removing" class="ad-help" role="status">{{ __('business/ads.builder.removing_creative') }}</p>
     @if($temporary || $media)
-        <div x-show="!removing && videoMode === @js($video)">
+        <div x-show="!removing">
             <div class="ad-upload-local-preview">
                 @if($video)
                     <video src="{{ $temporary ? $temporary->temporaryUrl() : $media->source_url }}" controls muted playsinline preload="metadata"></video>
