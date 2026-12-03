@@ -49,7 +49,7 @@
             </template>
             @endif
         @endforeach
-        @if($data['cta_enabled'])<div x-show="placement !== 'reels'" class="ad-preview-cta"><div><strong>{{ $data['headline'] }}</strong>@if($data['target_url'])<small>{{ $data['target_url'] }}</small>@endif</div><span class="ad-preview-button@if(data_get($data, 'native_message')) order-first @endif">{{ $data['cta_text'] }}</span></div>@endif
+        @if($data['cta_enabled'])<div x-show="placement !== 'reels'" class="ad-preview-cta"><div><strong>{{ $data['headline'] }}</strong>@if($data['target_url'])<small>{{ $data['target_url'] }}</small>@endif</div><span class="ad-preview-button{{ data_get($data, 'native_message') ? ' order-first' : '' }}">{{ $data['cta_text'] }}</span></div>@endif
         <div x-show="placement !== 'reels'" class="ad-preview-engagement" aria-label="{{ __('business/ads.builder.preview_only') }}">
             @foreach(['thumbs-up' => 'like', 'message-chat-circle' => 'comment', 'share-01' => 'share', 'bookmark' => 'save'] as $icon => $label)<span><span class="ad-icon" aria-hidden="true"><x-ui-icon :name="$icon" type="line" /></span>{{ __('business/ads.builder.' . $label) }}</span>@endforeach
         </div>
