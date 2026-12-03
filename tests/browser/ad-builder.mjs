@@ -73,7 +73,7 @@ async function bounds(page, width) {
       broken: media?.tagName === 'IMG' ? !media.complete || !media.naturalWidth : false };
   });
   assert.ok(box.overflow <= 1, `No horizontal overflow at ${width}: ${JSON.stringify(box)}`);
-  assert.ok(box.width <= 440 && box.width <= width, `Compact card at ${width}`);
+  assert.ok(box.width <= 360 && box.width <= width, `Compact card at ${width}`);
   assert.ok(box.height <= (width < 768 ? box.viewport * .7 : 560) + 1, `Bounded height at ${width}`);
   assert.equal(box.mediaFit, 'contain');
   assert.equal(box.broken, false, 'Media loads');
@@ -366,7 +366,15 @@ try {
   await expect(images).toHaveJSProperty('multiple', true);
   await images.setInputFiles(['portrait.png', 'landscape.png'].map(file => path.join(scratch, 'public', file)));
   await page.getByText('portrait.png', { exact: true }).waitFor();
-  await expect(page.locator('.ad-upload .ad-photo-gallery img')).toHaveCount(2);
+  const uploadImages = page.locator('.ad-upload .ad-photo-gallery img');
+  await expect(uploadImages).toHaveCount(2);
+  const frames = await uploadImages.evaluateAll(images => images.map(image => {
+    const { width, height } = image.getBoundingClientRect();
+    return { width, height, fit: getComputedStyle(image).objectFit };
+  }));
+  assert.deepEqual(frames[0], frames[1], 'Portrait and landscape images have the same editing frame');
+  assert.ok(frames[0].width > 0 && frames[0].width <= 120 && frames[0].height === frames[0].width);
+  assert.equal(frames[0].fit, 'contain');
   await next(page);
   await page.getByLabel('Ad caption *', { exact: true }).fill('A caption for a new advertisement.');
   await next(page);
@@ -384,6 +392,14 @@ try {
     const p = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     p.on('pageerror', error => errors.push(error.message));
     await start(p, `kind=${kind}`); await review(p); await bounds(p, 1440);
+    if (kind !== 'video') {
+      const card = p.locator('.ad-preview-card');
+      await p.getByRole('group', { name: 'Preview placement' }).getByRole('button', { name: 'Sidebar' }).click();
+      await expect(card).toHaveAttribute('data-placement', 'sidebar');
+      assert.ok((await card.boundingBox()).width <= 264, 'Sidebar uses a narrower card');
+      const media = await card.locator('.ad-preview-media').boundingBox();
+      assert.ok(Math.abs(media.width / media.height - 16 / 9) < .02, 'Sidebar media uses a landscape frame');
+    }
     if (kind === 'video') {
       await p.locator('.ad-preview-media video').evaluate(async video => { await video.play(); });
       await p.waitForFunction(() => document.querySelector('.ad-preview-media video')?.currentTime > 0);

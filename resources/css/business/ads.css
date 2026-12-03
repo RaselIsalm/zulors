@@ -253,10 +253,10 @@
 .ad-error-summary, .ad-notice, .ad-success { border: 1px solid var(--color-bord-pr); border-radius: 10px; padding: 12px 16px; margin-block: 12px; font-size: 14px; line-height: 1.5; background: var(--color-bg-pr); }
 .ad-error-summary ul { list-style: disc; padding-left: 20px; }
 .ad-review-panel { min-width: 0; padding: 20px; border: 1px solid var(--color-bord-pr); border-radius: 16px; background: var(--color-bg-pr); }
-.ad-preview { max-width: 440px; margin: 16px auto 0; }
+.ad-preview { max-width: 360px; min-width: 0; margin: 16px auto 0; }
 .ad-preview-placements { display: flex; flex-wrap: wrap; gap: 6px; }
 .business-ad-builder .ad-preview-placement[aria-pressed=true] { border-color: var(--ad-selection-border); background: var(--color-fill-qt); }
-.ad-preview-card { margin-top: 12px; max-height: 560px; overflow-y: auto; border: 1px solid var(--color-bord-pr); border-radius: 14px; background: var(--color-bg-pr); overflow-wrap: anywhere; }
+.ad-preview-card { width: 100%; margin: 12px auto 0; max-height: 560px; overflow-y: auto; border: 1px solid var(--color-bord-pr); border-radius: 14px; background: var(--color-bg-pr); overflow-wrap: anywhere; }
 .ad-preview-profile { display: flex; gap: 10px; align-items: center; padding: 14px; }
 .ad-preview-profile img { width: 40px; height: 40px; object-fit: cover; border-radius: 50%; }
 .ad-preview-profile strong { display: block; font-size: 14px; }
@@ -834,15 +834,34 @@ html:has(.ad-picker-dialog[open]) {
     }
 }
 
-/* The preview frame follows the media, including when its height is limited. */
-.ad-upload-local-preview { width: fit-content; max-width: 100%; margin-inline: auto; background: transparent; }
-.ad-upload-local-preview :is(video, img) { width: auto; height: auto; max-width: 100%; max-height: 440px; }
-.ad-preview-media { background: transparent; min-height: 0; }
-.ad-preview-media :is(img, video) { width: 100%; height: auto; max-height: none; }
-.ad-preview-media.ad-reels-crop { aspect-ratio: 9 / 16; overflow: hidden; }
-.ad-preview-media.ad-reels-crop :is(img, video) { width: 100%; height: 100%; object-fit: cover; }
-
-.ad-preview-media.ad-reels-crop :is(img, video) { object-position: var(--ad-crop-x, 50%) var(--ad-crop-y, 50%); }
+.ad-upload-local-preview {
+    width: min(100%, 320px);
+    aspect-ratio: 4 / 3;
+    margin-inline: auto;
+}
+.ad-upload-local-preview > :is(video, img) { width: 100%; height: 100%; max-height: none; }
+.ad-preview-media { min-height: 0; overflow: hidden; }
+.ad-preview-card .ad-preview-media { aspect-ratio: 4 / 3; }
+.ad-preview-card[data-placement=sidebar] { max-width: 264px; }
+.ad-preview-card[data-placement=sidebar] .ad-preview-media { aspect-ratio: 16 / 9; }
+.ad-preview-card[data-placement=reels] { max-width: min(232px, 32svh); }
+.ad-preview-card[data-placement=reels] .ad-preview-media, .ad-preview-media.ad-reels-crop { aspect-ratio: 9 / 16; }
+.ad-preview-card .ad-preview-media > :is(img, video), .ad-preview-media.ad-reels-crop > :is(img, video) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-height: none;
+}
+.ad-preview-media.ad-reels-crop > :is(img, video) {
+    object-fit: cover;
+    object-position: var(--ad-crop-x, 50%) var(--ad-crop-y, 50%);
+}
+.ad-preview-sidebar-copy { display: grid; gap: 4px; padding: 12px 14px; font-size: 14px; }
+.ad-preview-sidebar-copy small, .ad-preview-sidebar-copy p { color: var(--color-lab-sc); }
+.ad-preview-card .ad-photo-group-2 .ad-photo-tile { height: auto; aspect-ratio: 1; }
+.ad-preview-card .ad-photo-group-4 .ad-photo-tile:last-child { aspect-ratio: 3 / 1; }
+.ad-preview-card .ad-photo-group-5 .ad-photo-tile:nth-child(n+4) { height: auto; aspect-ratio: 4 / 3; }
 
 .ad-preview-reel-overlay { position:absolute; inset:auto 0 0; padding:40px 16px 16px; color:white; background:linear-gradient(transparent, rgb(0 0 0 / .85)); pointer-events:none; display:grid; gap:10px; font-size:13px; }
 .ad-preview-reel-overlay .ad-preview-button { display:block; }
@@ -864,7 +883,27 @@ html:has(.ad-picker-dialog[open]) {
 .ad-photo-group-3 img, .ad-photo-group-4 img, .ad-photo-group-5 .ad-photo-tile:nth-child(-n+3) img {
     position: absolute; inset: 0; height: 100%; object-fit: cover;
 }
-.ad-upload > div > .ad-photo-gallery, .ad-upload .ad-photo-gallery { margin-top: 12px; overflow: hidden; border-radius: 10px; }
+/* Editing uses equal thumbnails. The placement preview keeps the post gallery layout. */
+.ad-upload .ad-photo-gallery-editor {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 96px), 120px));
+    gap: 8px;
+    margin-top: 12px;
+}
+.ad-photo-gallery-editor .ad-photo-group { display: contents; }
+.ad-photo-gallery-editor .ad-photo-group .ad-photo-tile {
+    grid-area: auto;
+    height: auto;
+    aspect-ratio: 1;
+    border-radius: 10px;
+    background: var(--color-fill-qt);
+}
+.ad-photo-gallery-editor .ad-photo-group .ad-photo-tile img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
 
 .business-ad-builder textarea[data-ad-caption] {
     field-sizing: content;

@@ -1,5 +1,5 @@
 @props(['images', 'removable' => false])
-<div class="ad-photo-gallery">
+<div class="ad-photo-gallery{{ $removable ? ' ad-photo-gallery-editor' : '' }}">
     @foreach(array_chunk($images, 5) as $group)
         <div class="ad-photo-group ad-photo-group-{{ count($group) }}">
             @foreach($group as $image)
