@@ -1,5 +1,6 @@
 @props(['video' => false, 'imageOnly' => false, 'temporary' => null, 'media' => null, 'images' => []])
 @php
+    $images = $video && !$imageOnly ? [] : $images;
     $field = 'creative';
     $inputId = $imageOnly ? 'ad-file-images' : 'ad-file-creative';
     $files = is_array($temporary) ? $temporary : array_filter([$temporary]);
