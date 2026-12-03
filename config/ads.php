@@ -67,6 +67,8 @@ return [
 	'default_approval' => env('ADS_DEFAULT_APPROVAL', true),
     'bangladesh' => [
         'builder_enabled' => env('ADS_BD_BUILDER_ENABLED', false),
+        'renewal_controls_enabled' => env('ADS_BD_RENEWAL_CONTROLS_ENABLED', false),
+        'renewal_enabled' => env('ADS_BD_RENEWAL_ENABLED', false),
         'delivery_enabled' => env('ADS_BD_DELIVERY_ENABLED', false),
         'trusted_country_proxies' => array_values(array_filter(array_map('trim', explode(',', env('ADS_BD_TRUSTED_COUNTRY_PROXIES', ''))))),
         'rate' => env('ADS_BD_FIXED_RATE', '0.01'),

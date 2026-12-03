@@ -23,6 +23,9 @@ return [
 		'job_rejected' => 'Your job listing was rejected.',
 		'story_expired' => 'Your story has expired.',
 	],
+    'campaign' => [
+        'renewal_funds_low' => 'Add ad funds before your campaign “:title” renews.',
+    ],
     'post' => [
 		'post_reacted' => 'reacted to your post',
 		'comment_reacted' => 'reacted to your comment',

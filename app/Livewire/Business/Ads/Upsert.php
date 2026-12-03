@@ -110,6 +110,7 @@ class Upsert extends Component
             'cta_message' => $this->adData->cta_message,
             'message_greeting' => $this->adData->message_greeting,
             'daily_budget' => $this->adData->daily_budget,
+            'renew_once' => (bool) $this->adData->renew_once,
             'duration_days' => $this->adData->duration_days ?? 7,
             'total_budget' => $this->adData->total_budget,
             'price_per_view' => $this->adData->price_per_view ?: config('ads.price_per_view'),
@@ -267,7 +268,7 @@ class Upsert extends Component
             2 => ['source_post_id', 'media_type', 'media_presentation'],
             3 => ['content', 'cta_type', 'cta_text', 'destination_type', 'target_url', 'cta_message', 'message_greeting'],
             4 => ['total_budget', 'price_per_view', 'daily_budget', 'duration_days', 'target_category', 'target_topics'],
-            5 => ['start_at', 'end_at', 'schedule_mode', 'start_date', 'start_time', 'duration_days', 'frequency_cap'],
+            5 => ['start_at', 'end_at', 'schedule_mode', 'start_date', 'start_time', 'renew_once', 'frequency_cap'],
         ];
     }
 
@@ -307,10 +308,6 @@ class Upsert extends Component
                 $this->formData['cta_text'] = $labels[$value] ?? '';
             }
             if ($value === 'NO_BUTTON') $this->formData['target_url'] = null;
-        }
-        if ($key === 'duration_days' && $this->currentStep === 5) {
-            $this->invalidateReview(5);
-            return;
         }
         foreach ($this->stepFields() as $step => $fields) {
             if (in_array(explode('.', (string) $key)[0], $fields, true)) {
@@ -561,6 +558,7 @@ class Upsert extends Component
         if ($this->usesBangladeshBudget()) {
             unset($rules['formData.total_budget'], $rules['formData.price_per_view'], $rules['formData.end_at'], $rules['formData.start_at'], $rules['formData.target_topics']);
             if ($this->upsertType === 'create') {
+                $rules['formData.renew_once'] = ['sometimes', 'boolean'];
                 $rules['formData.schedule_mode'] = ['required', Rule::in(['automatic', 'scheduled'])];
                 if (($this->formData['schedule_mode'] ?? null) === 'scheduled') {
                     $rules['formData.start_date'] = ['required_with:formData.schedule_mode', 'date_format:Y-m-d'];
@@ -697,6 +695,9 @@ class Upsert extends Component
             $updateData['price_per_view'] = $this->fixedRateCents() / 100;
             $updateData['country_code'] = 'BD';
             $updateData['billing_policy_version'] = BangladeshAdBudget::VERSION;
+            if ($creating && config('ads.bangladesh.renewal_controls_enabled')) {
+                $updateData['renew_once'] = (bool) ($this->formData['renew_once'] ?? false);
+            }
             if ($creating && $draft && (!$daily || !$days) && $this->adData->billing_policy_version !== BangladeshAdBudget::VERSION
                 && (float) $this->adData->total_budget > 0) {
                 // Keep the saved budget until the advertiser supplies its replacement.

@@ -957,3 +957,8 @@ html:has(.ad-picker-dialog[open]) {
 .ad-schedule input[type="date"], .ad-schedule input[type="time"], .ad-schedule input[type="number"] { width: 100%; min-width: 0; min-height: 44px; padding: 8px 12px; border: 1px solid var(--color-bord-pr); border-radius: 10px; }
 .ad-schedule-advanced > summary { cursor: pointer; padding-block: 10px; }
 .ad-review-panel .ad-schedule-summary { margin-block: 12px; }
+
+.ad-schedule-duration { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.ad-renew-option { display: flex; align-items: start; gap: 12px; padding: 10px 12px; border: 1px solid var(--color-bord-pr); border-radius: 10px; cursor: pointer; }
+.ad-renew-option input { flex: none; margin-block-start: 4px; }
+.ad-renew-option small { display: block; }

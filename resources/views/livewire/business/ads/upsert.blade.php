@@ -16,6 +16,7 @@
     x-bind:data-ad-dirty="dirty ? 'true' : 'false'"
     x-on:input="if ($event.isTrusted && $event.target.name?.startsWith('formData.')) markDirty()"
     x-on:change="if ($event.isTrusted && ($event.target.type === 'file' || $event.target.name?.startsWith('formData.'))) markDirty()"
+    x-on:ad-edit-duration="editDuration()"
     x-on:ad-builder-saved.window="markSaved()"
     x-on:ad-creative-state="onTransfer($event.detail)"
     x-on:ad-step-focus.window="if (pendingStep === null) focusStep()"

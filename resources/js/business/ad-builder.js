@@ -166,6 +166,11 @@ window.addEventListener('alpine:init', () => {
             this.$nextTick(() => { this.baseline = this.snapshot(); });
         },
 
+        async editDuration() {
+            await this.act('editStep', 4);
+            this.focusStep(false, 'duration_days');
+        },
+
         focusStep(errors = false, field = '') {
             this.$nextTick(() => requestAnimationFrame(() => {
                 const section = this.$root.querySelector(`[data-ad-step="${this.visibleStep}"]`);
@@ -174,9 +179,9 @@ window.addEventListener('alpine:init', () => {
                 );
                 const summary = [...this.$root.querySelectorAll('.ad-error-summary, .ad-notice.ad-error')]
                     .find(element => element.getClientRects().length);
-                const target = errors
-                    ? fieldTarget || section?.querySelector('[aria-invalid=true]') || summary || section?.querySelector('h2')
-                    : section?.querySelector('h2');
+                const target = fieldTarget || (errors
+                    ? section?.querySelector('[aria-invalid=true]') || summary || section?.querySelector('h2')
+                    : section?.querySelector('h2'));
                 if (!target) return;
                 target.focus({ preventScroll: true });
                 const box = target.getBoundingClientRect();
@@ -256,14 +261,23 @@ window.addEventListener('alpine:init', () => {
             const start = new Date(this.date + 'T' + this.time + ':00+06:00');
             return Number.isNaN(start.getTime()) ? '—' : this.format(start);
         },
+        get daysLabel() { return this.days ? this.days + (this.days === 1 ? ' day' : ' days') : '—'; },
+        calendarEnd(days) {
+            if (!this.date || !days) return '—';
+            const end = new Date(this.date + 'T00:00:00+06:00');
+            if (Number.isNaN(end.getTime())) return '—';
+            end.setUTCDate(end.getUTCDate() + days);
+            return this.format(end);
+        },
         get endLabel() {
             const savedEnd = this.$el.closest('[data-ad-builder]').dataset.adScheduleEnd;
             if (savedEnd) return this.format(new Date(savedEnd + ':00+06:00'));
-            if (!this.date || !this.days) return '—';
-            const end = new Date(this.date + 'T00:00:00+06:00');
-            if (Number.isNaN(end.getTime())) return '—';
-            end.setUTCDate(end.getUTCDate() + this.days);
-            return this.format(end);
+            return this.calendarEnd(this.days);
+        },
+        get renewalEndLabel() { return this.calendarEnd(2 * this.days); },
+        get combinedBudgetLabel() {
+            const total = 2 * Math.round(Number(this.form.daily_budget) * 100) * this.days;
+            return total > 0 ? new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' }).format(total / 100) : '—';
         },
         get budgetLabel() {
             const daily = Math.round(Number(this.form.daily_budget) * 100);

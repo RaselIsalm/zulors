@@ -55,6 +55,9 @@ final class BangladeshAdBudget
         $rate = self::cents($ad->price_per_view);
         $spent = self::cents($ad->spent_budget);
         $allocated = self::cents(data_get($ad->funding_metadata, 'total_amount'));
+        if ($ad->renewal_at?->lte($at)) {
+            $allocated += self::cents(data_get($ad->funding_metadata, 'renewal.total_amount'));
+        }
 
         [$elapsed, $length] = $this->dailyWindow($ad, $at);
         $hours = max(1, (int) ceil($length / 3600));
@@ -87,7 +90,8 @@ final class BangladeshAdBudget
             'views_count' => $ad->views_count + 1,
             'last_show_at' => $at,
             'last_charge_at' => $at,
-            'status' => $spent + $rate > self::cents($ad->total_budget) ? AdStatus::COMPLETED : $ad->status,
+            'status' => !$ad->renew_once && $spent + $rate > self::cents($ad->total_budget)
+                ? AdStatus::COMPLETED : $ad->status,
         ]);
         return true;
     }
@@ -132,6 +136,7 @@ final class BangladeshAdBudget
             $at = now();
             if ($end && $end->lte($at)) {
                 $status = AdStatus::COMPLETED;
+                if ($current->renew_once && !$current->renewal_outcome) $current->renewal_outcome = 'missed';
                 $pause = null;
                 app(AdRewardService::class)->refundUnusedAdBudget($current);
                 $funding = $current->funding_metadata;
@@ -186,7 +191,10 @@ final class BangladeshAdBudget
                     if (!$current?->end_at || $current->end_at->gt(now()) || !$current->approval->isApproved()
                         || !in_array($current->status, [AdStatus::PUBLISHED, AdStatus::PAUSED], true)) return;
                     app(AdRewardService::class)->refundUnusedAdBudget($current);
-                    $current->update(['status' => AdStatus::COMPLETED, 'pause_reason' => null]);
+                    $current->update([
+                        'status' => AdStatus::COMPLETED, 'pause_reason' => null,
+                        'renewal_outcome' => $current->renewal_outcome ?? ($current->renew_once ? 'missed' : null),
+                    ]);
                 }, 3);
             });
     }

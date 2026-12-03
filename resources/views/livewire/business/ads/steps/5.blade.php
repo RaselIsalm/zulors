@@ -33,12 +33,18 @@
             </div>
         </div>
     </div>
-    <div>
-        <label for="ad-schedule-duration" class="ad-field-label">{{ __('business/ads.schedule.duration') }}</label>
-        <input id="ad-schedule-duration" type="number" min="1" max="{{ config('ads.bangladesh.max_days') }}"
-            wire:model="formData.duration_days" @readonly($upsertType === 'edit')>
-        <x-ads.error field="formData.duration_days" />
+    <div class="ad-schedule-duration">
+        <p><span x-text="daysLabel"></span></p>
+        @if($upsertType === 'create')
+            <button type="button" class="ad-button" x-on:click="$dispatch('ad-edit-duration')">{{ __('business/ads.schedule.edit_duration') }}</button>
+        @endif
     </div>
+    @if($upsertType === 'create' && config('ads.bangladesh.renewal_controls_enabled'))
+        <label class="ad-renew-option">
+            <input type="checkbox" name="formData.renew_once" wire:model="formData.renew_once">
+            <span>{{ __('business/ads.schedule.renew_once') }}<small>{{ __('business/ads.schedule.renew_help') }}</small></span>
+        </label>
+    @endif
     @include('livewire.business.ads.steps.schedule-summary')
     <details class="ad-schedule-advanced" @if($errors->has('formData.frequency_cap')) open @endif>
         <summary>{{ __('business/ads.schedule.advanced') }}</summary>

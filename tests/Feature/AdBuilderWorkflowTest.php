@@ -105,6 +105,19 @@ class AdBuilderWorkflowTest extends TestCase
         $component->call('confirmSave')->assertHasErrors('formData.start_time')->assertSet('currentStep', 5);
     }
 
+    public function test_duration_has_one_input_and_renewal_is_opt_in_and_persists(): void
+    {
+        config(['ads.bangladesh.builder_enabled' => true, 'ads.bangladesh.renewal_controls_enabled' => true]);
+        $component = $this->validBuilder()->set('formData.daily_budget', 10)->set('formData.duration_days', 4)
+            ->assertSet('formData.renew_once', false);
+        $this->assertSame(1, substr_count($component->html(), 'wire:model="formData.duration_days"'));
+        $component->set('formData.renew_once', true)->call('saveDraft')->assertHasNoErrors();
+        $this->assertTrue($this->ad->fresh()->renew_once);
+        $this->assertSame(4, (int) $this->ad->fresh()->duration_days);
+        $this->assertEquals(40, $this->ad->fresh()->total_budget);
+        $this->builder()->assertSet('formData.renew_once', true)->assertSet('formData.duration_days', 4);
+    }
+
     public function test_existing_budgeted_draft_opens_new_audience_and_preserves_budget_until_replaced(): void
     {
         config(['ads.bangladesh.builder_enabled' => true]);

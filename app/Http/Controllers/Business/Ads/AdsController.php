@@ -22,6 +22,7 @@ use App\Actions\Ad\DeleteAdAction;
 use App\Http\Controllers\Controller;
 use App\Services\Ad\AdRewardService;
 use App\Services\Ad\BangladeshAdBudget;
+use App\Services\Ad\BangladeshAdRenewal;
 use App\Models\Ad;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -207,6 +208,16 @@ class AdsController extends Controller
                 'pause_reason' => null,
             ]);
         }
+
+        return redirect()->route('business.ads.show', $adId);
+    }
+
+    public function disableRenewal(int $adId, BangladeshAdRenewal $renewal)
+    {
+        $ad = me()->advertising()->excludeDraft()->findOrFail($adId);
+        abort_unless($ad->billing_policy_version === BangladeshAdBudget::VERSION, 404);
+
+        $renewal->disable($ad);
 
         return redirect()->route('business.ads.show', $adId);
     }

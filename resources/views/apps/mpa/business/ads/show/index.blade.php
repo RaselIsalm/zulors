@@ -16,6 +16,26 @@
                         @if($adData->end_at)
                             <p class="text-par-s">{{ __('business/ads.schedule.end') }} {{ $adData->end_at->copy()->setTimezone('Asia/Dhaka')->format('M j, Y, H:i') }}</p>
                         @endif
+                        @if($adData->renew_once || $adData->renewal_outcome)
+                            @php($renewalStatus = $adData->renewal_outcome ?? 'pending')
+                            <p class="mt-2 text-par-s">{{ __('business/ads.schedule.renewal_' . $renewalStatus) }}</p>
+                            @if(in_array($renewalStatus, ['pending', 'reserved'], true))
+                                @php($renewalStart = $adData->renewal_at ?? $adData->end_at)
+                                <p class="text-par-s">{{ __('business/ads.schedule.renew_budget') }} USD {{ number_format(\App\Services\Ad\BangladeshAdRenewal::periodCents($adData) / 100, 2) }}</p>
+                                @if($renewalStart)
+                                    <p class="text-par-s">{{ __('business/ads.schedule.renew_start') }} {{ $renewalStart->copy()->setTimezone('Asia/Dhaka')->format('M j, Y, H:i') }}</p>
+                                @endif
+                            @endif
+                            @if($renewalStatus === 'pending' && !$adData->end_at?->isPast())
+                                @if($adData->renewal_warned_at && $renewalStart?->isFuture())
+                                    <p class="text-par-s">{{ __('business/ads.schedule.renewal_balance_warning') }}</p>
+                                @endif
+                                <form class="mt-2" method="post" action="{{ route('business.ads.disable-renewal', $adData->id) }}">
+                                    @csrf
+                                    <button class="underline text-par-s" type="submit">{{ __('business/ads.schedule.stop_renewal') }}</button>
+                                </form>
+                            @endif
+                        @endif
                         @if($adData->pause_reason === 'unsupported_currency')
                             <p class="text-par-s">{{ __('business/ads.pause_reasons.unsupported_currency') }}</p>
                         @endif

@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Models\Wallet;
 use App\Enums\Post\PostStatus;
 use App\Support\Num;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class AdRewardService
@@ -384,9 +385,9 @@ class AdRewardService
         return $processed;
     }
 
-    public function allocateAdBudget(User $user, Ad $ad, float $amount, float $pricePerView): array
+    public function allocateAdBudget(User $user, Ad $ad, float $amount, float $pricePerView, int $cycle = 1, ?Carbon $before = null): array
     {
-        return DB::transaction(function () use ($user, $ad, $amount, $pricePerView) {
+        return DB::transaction(function () use ($user, $ad, $amount, $pricePerView, $cycle, $before) {
             $amount = round($amount, 2);
             $user = User::whereKey($user->id)->firstOrFail();
             $wallet = Wallet::where('user_id', $user->id)->lockForUpdate()->firstOrFail();
@@ -396,6 +397,8 @@ class AdRewardService
             $rewardAccounts = $this->isEligible($user)
                 ? AdRewardAccount::where('user_id', $user->id)->where('status', 'active')->whereNotNull('claimed_at')->orderBy('id')->lockForUpdate()->get()
                 : collect();
+            if ($before?->lte(now())) return ['success' => false, 'reason' => 'window_closed'];
+
             $rewardAvailable = round((float) $rewardAccounts->sum('available_amount'), 2);
             $cashAvailable = round((float) $wallet->balance->getAmount(), 2);
             $totalAvailable = round($rewardAvailable + $cashAvailable, 2);
@@ -426,7 +429,7 @@ class AdRewardService
                         'amount' => $accountReward,
                         'transaction_type' => 'spend',
                         'direction' => 'outgoing',
-                        'metadata' => ['source' => ['name' => config('ads.name')], 'reason' => 'ad_budget_allocation', 'price_per_view' => (float) $pricePerView],
+                        'metadata' => ['source' => ['name' => config('ads.name')], 'reason' => 'ad_budget_allocation', 'ad_cycle' => $cycle, 'price_per_view' => (float) $pricePerView],
                     ]);
                     $remainingReward = round($remainingReward - $accountReward, 2);
                 }
@@ -447,6 +450,7 @@ class AdRewardService
                         'ad_id' => $ad->id,
                         'source' => ['name' => config('ads.name')],
                         'reason' => 'ad_budget_allocation',
+                        'ad_cycle' => $cycle,
                         'funding_source' => 'cash_balance',
                         'price_per_view' => (float) $pricePerView,
                     ],
@@ -530,7 +534,9 @@ class AdRewardService
                 $ad->funding_metadata = $metadata;
                 return ['reward' => 0, 'cash' => 0, 'total' => 0];
             }
-            $refund = $this->refundRemainingAllocation($current);
+            $refund = isset($metadata['renewal'])
+                ? $this->refundRenewedAllocation($current, $metadata)
+                : $this->refundRemainingAllocation($current);
             $metadata['settled_at'] = now()->toIso8601String();
             $metadata['refunded_amount'] = $refund['total'];
             $current->update(['funding_metadata' => $metadata]);
@@ -582,32 +588,8 @@ class AdRewardService
                 }
             }
 
-            if($cashRefund > 0) {
-                $user = $ad->user()->with('wallet')->first();
+            $this->refundCash($ad, BangladeshAdBudget::cents($cashRefund));
 
-                if($user?->wallet) {
-                    $wallet = Wallet::whereKey($user->wallet->id)->lockForUpdate()->first();
-                    $wallet->update([
-                        'balance' => round(((float) $wallet->balance->getAmount() + $cashRefund), 2),
-                    ]);
-
-                    $wallet->transactions()->create([
-                        'amount' => $cashRefund,
-                        'transaction_type' => TransactionType::REFUND,
-                        'status' => TransactionStatus::COMPLETED,
-                        'direction' => TransactionDirection::INCOMING,
-                        'currency' => $wallet->currency,
-                        'metadata' => [
-                            'ad_id' => $ad->id,
-                            'source' => ['name' => config('ads.name')],
-                            'reason' => 'unused_ad_budget',
-                            'funding_source' => 'cash_balance',
-                            'total_budget' => (float) $ad->total_budget,
-                            'spent_budget' => (float) $ad->spent_budget,
-                        ]
-                    ]);
-                }
-            }
         });
 
         return [
@@ -615,6 +597,69 @@ class AdRewardService
             'cash' => $cashRefund,
             'total' => round($rewardRefund + $cashRefund, 2),
         ];
+    }
+
+    private function refundRenewedAllocation(Ad $ad, array $metadata): array
+    {
+        $boundary = $ad->renewal_at->copy()->setTimezone(BangladeshAdBudget::ZONE)->toDateString();
+        $firstSpent = (int) DB::table('ad_daily_spend')->where('ad_id', $ad->id)
+            ->where('day', '<', $boundary)->sum('spent_cents');
+        $spends = AdRewardTransaction::where('ad_id', $ad->id)->where('transaction_type', 'spend')
+            ->where('direction', 'outgoing')->orderBy('id')->get()->groupBy(fn ($entry) => (int) data_get($entry->metadata, 'ad_cycle', 1));
+
+        // Keep the campaign → wallet → reward account lock order used by allocation.
+        $wallet = Wallet::where('user_id', $ad->user_id)->lockForUpdate()->first();
+        $user = $ad->user;
+        $rewardRefund = 0;
+        $cashRefund = 0;
+        foreach ([1 => [$metadata, $firstSpent], 2 => [$metadata['renewal'], max(0, BangladeshAdBudget::cents($ad->spent_budget) - $firstSpent)]] as $cycle => [$allocation, $spent]) {
+            foreach ($spends->get($cycle, []) as $entry) {
+                $allocated = BangladeshAdBudget::cents($entry->amount);
+                $unused = max(0, $allocated - $spent);
+                $spent = max(0, $spent - $allocated);
+                if (!$unused) continue;
+
+                $account = $entry->account()->lockForUpdate()->first();
+                if (!$account || $account->period_month !== $this->currentPeriod() || !$this->isEligible($user) || $account->status !== 'active') continue;
+
+                $account->update([
+                    'available_amount' => (BangladeshAdBudget::cents($account->available_amount) + $unused) / 100,
+                    'used_amount' => max(0, BangladeshAdBudget::cents($account->used_amount) - $unused) / 100,
+                ]);
+                $this->recordRewardTransaction($account, [
+                    'user_id' => $account->user_id, 'ad_id' => $ad->id, 'period_month' => $account->period_month,
+                    'amount' => $unused / 100, 'transaction_type' => 'refund', 'direction' => 'incoming',
+                    'metadata' => ['source' => ['name' => config('ads.name')], 'reason' => 'unused_ad_budget', 'ad_cycle' => $cycle],
+                ]);
+                $rewardRefund += $unused;
+            }
+            $unusedCash = max(0, BangladeshAdBudget::cents($allocation['cash_amount'] ?? 0) - $spent);
+            $cashRefund += $this->refundCash($ad, $unusedCash, $cycle, $wallet);
+        }
+
+        return ['reward' => $rewardRefund / 100, 'cash' => $cashRefund / 100, 'total' => ($rewardRefund + $cashRefund) / 100];
+    }
+
+    private function refundCash(Ad $ad, int $amount, int $cycle = 1, ?Wallet $wallet = null): int
+    {
+        if ($amount <= 0) return 0;
+        $wallet ??= Wallet::where('user_id', $ad->user_id)->lockForUpdate()->first();
+        if (!$wallet) return 0;
+
+        $wallet->update(['balance' => (BangladeshAdBudget::cents($wallet->balance->getAmount()) + $amount) / 100]);
+        $wallet->transactions()->create([
+            'amount' => $amount / 100,
+            'transaction_type' => TransactionType::REFUND,
+            'status' => TransactionStatus::COMPLETED,
+            'direction' => TransactionDirection::INCOMING,
+            'currency' => $wallet->currency,
+            'metadata' => [
+                'ad_id' => $ad->id, 'source' => ['name' => config('ads.name')], 'reason' => 'unused_ad_budget',
+                'funding_source' => 'cash_balance', 'ad_cycle' => $cycle,
+                'total_budget' => (float) $ad->total_budget, 'spent_budget' => (float) $ad->spent_budget,
+            ],
+        ]);
+        return $amount;
     }
 
     public function pauseRewardOnlyAdsWithoutCash(User $user): void
@@ -628,6 +673,9 @@ class AdRewardService
         $user->advertising()
             ->published()
             ->whereColumn('spent_budget', '<', 'total_budget')
+            ->where(function ($query) {
+                $query->whereNull('funding_metadata->renewal->cash_amount')->orWhere('funding_metadata->renewal->cash_amount', 0);
+            })
             ->where(function($query) {
                 $query->whereNull('funding_metadata')
                     ->orWhere('funding_metadata->cash_amount', 0);
