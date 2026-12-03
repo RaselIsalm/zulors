@@ -14,7 +14,7 @@ use Illuminate\Support\Str;
 
 class AdDeliveryService
 {
-    public function __construct(private TargetedAdService $targetedAds)
+    public function __construct(private TargetedAdService $targetedAds, private BangladeshAdBudget $bangladesh)
     {
     }
 
@@ -37,10 +37,8 @@ class AdDeliveryService
     {
         $ratio = (float) $request->input('visible_ratio', 0);
         $seconds = (float) $request->input('visible_seconds', 0);
-        $isVideo = (bool) $request->boolean('is_video');
-        abort_unless($ratio >= 0.5 && $seconds >= ($isVideo ? 2 : 1), 422, 'The ad has not met the viewability threshold.');
 
-        return DB::transaction(function() use ($delivery, $request) {
+        return DB::transaction(function() use ($delivery, $request, $ratio, $seconds) {
             $delivery = AdDelivery::query()->whereKey($delivery->id)->lockForUpdate()->firstOrFail();
             $viewerKey = $this->targetedAds->fingerprint($request, $request->user());
             abort_unless(hash_equals($delivery->viewer_key, $viewerKey), 404);
@@ -56,11 +54,24 @@ class AdDeliveryService
             ])->firstOrFail();
 
             abort_unless($this->isEligibleNow($ad, $delivery->placement), 404);
+            $fixed = $ad->billing_policy_version === BangladeshAdBudget::VERSION;
+            $media = $delivery->placement === 'reels' && $ad->reelsMedia ? $ad->reelsMedia : $ad->displayMedia();
+            $isVideo = $fixed ? ($media ? $media->type->isVideo() : $ad->type === 'video') : $request->boolean('is_video');
+            $threshold = $isVideo ? 2 : 1;
+            $eligibleView = $ratio >= 0.5 && $ratio <= 1 && $seconds >= $threshold;
+            if ($fixed) {
+                abort_unless($this->bangladesh->isBangladesh($request), 404);
+                $elapsed = $delivery->served_at->diffInMilliseconds(now(), false);
+                $eligibleView = $eligibleView && $elapsed >= $threshold * 1000
+                    && $elapsed <= 30 * 60 * 1000 && $seconds * 1000 <= $elapsed + 250;
+            }
+            abort_unless($eligibleView, 422, 'The ad has not met the viewability threshold.');
+            if ($fixed) abort_unless($this->bangladesh->charge($ad), 409);
             $delivery->viewable_at = now();
             $delivery->save();
 
             $this->targetedAds->recordImpression($ad, $request);
-            $charged = (new AdShowAction($ad))->execute();
+            $charged = $fixed || (new AdShowAction($ad))->execute();
             AdEvent::query()->firstOrCreate([
                 'delivery_id' => $delivery->delivery_id,
                 'event_type' => 'impression',
@@ -134,7 +145,7 @@ class AdDeliveryService
         if($ad->status !== AdStatus::PUBLISHED || $ad->approval !== AdApproval::APPROVED) {
             return false;
         }
-        if($ad->start_at?->isFuture() || $ad->end_at?->isPast()) {
+        if($ad->start_at?->isFuture() || $ad->end_at?->lte(now())) {
             return false;
         }
         if((float) $ad->spent_budget >= (float) $ad->total_budget) {

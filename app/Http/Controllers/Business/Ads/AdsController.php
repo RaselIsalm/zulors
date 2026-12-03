@@ -21,6 +21,7 @@ use Illuminate\Http\Request;
 use App\Actions\Ad\DeleteAdAction;
 use App\Http\Controllers\Controller;
 use App\Services\Ad\AdRewardService;
+use App\Services\Ad\BangladeshAdBudget;
 use App\Models\Ad;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -215,6 +216,10 @@ class AdsController extends Controller
         $adData = me()->advertising()->findOrFail($adId);
 
         if($adData->status->isPaused() && $adData->approval->isApproved()) {
+            if ($adData->billing_policy_version === BangladeshAdBudget::VERSION) {
+                app(BangladeshAdBudget::class)->activate($adData, approve: false);
+                return redirect()->route('business.ads.show', $adId);
+            }
             $funding = app(AdRewardService::class)->fundAdForDelivery($adData);
 
             if(empty($funding['success'])) {

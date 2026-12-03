@@ -199,3 +199,6 @@ Artisan::command('ads:prune-delivery-data', function () {
 
     $this->info("Scrubbed {$scrubbedEvents} old event identities and removed {$deletedDeliveries} delivery records.");
 });
+
+Schedule::call(fn () => app(\App\Services\Ad\BangladeshAdBudget::class)->completeExpired())
+    ->name('complete-expired-bangladesh-ads')->everyFiveMinutes()->withoutOverlapping();

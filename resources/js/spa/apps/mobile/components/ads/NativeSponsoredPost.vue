@@ -18,12 +18,12 @@
 </template>
 
 <script>
-import { defineComponent, onMounted, onUnmounted, ref } from 'vue';
+import { defineComponent, ref } from 'vue';
 import TimelinePublication from '@M/components/timeline/feed/TimelinePublication.vue';
 import AdFeedAttachment from '@/kernel/vue/components/ads/AdFeedAttachment.vue';
 import AdFeedCreative from '@/kernel/vue/components/ads/AdFeedCreative.vue';
 import { useLightboxStore } from '@M/store/lightbox/lightbox.store.js';
-import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
+import { useAdViewability } from '@/kernel/services/media/ad-viewability.js';
 
 export default defineComponent({
     emits: ['hide'],
@@ -43,33 +43,7 @@ export default defineComponent({
             date: null,
             images,
         });
-        let observer = null;
-        let timer = null;
-        let sent = false;
-        let visibleNow = false;
-        const sendViewable = () => {
-            if(sent || !props.adData.delivery_id) return;
-            const video = adRoot.value?.querySelector('video');
-            if(video && video.paused) {
-                video.addEventListener('playing', () => {
-                    if(visibleNow) timer = window.setTimeout(sendViewable, 2000);
-                }, { once: true });
-                return;
-            }
-            sent = true;
-            colibriAPI().ads().params({ placement: 'feed' }).with({ visible_ratio: 0.5, visible_seconds: video ? 2 : 1, is_video: Boolean(video) }).sendTo(`deliveries/${props.adData.delivery_id}/viewable`).catch(() => { sent = false; });
-        };
-        onMounted(() => {
-            if(!adRoot.value || !window.IntersectionObserver) return;
-            observer = new IntersectionObserver(entries => {
-                const visible = entries.some(entry => entry.isIntersecting && entry.intersectionRatio >= 0.5);
-                visibleNow = visible;
-                window.clearTimeout(timer);
-                if(visible) timer = window.setTimeout(sendViewable, props.adData.media_type === 'video' ? 2000 : 1000);
-            }, { threshold: [0.5] });
-            observer.observe(adRoot.value.querySelector('[data-ad-gallery] img') || adRoot.value);
-        });
-        onUnmounted(() => { window.clearTimeout(timer); observer?.disconnect(); });
+        useAdViewability(adRoot, () => props.adData, 'feed');
         return { adRoot, openImages };
     }
 });

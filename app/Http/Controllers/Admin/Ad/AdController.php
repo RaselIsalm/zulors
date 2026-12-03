@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use App\Actions\Ad\DeleteAdAction;
 use App\Http\Controllers\Controller;
 use App\Services\Ad\AdRewardService;
+use App\Services\Ad\BangladeshAdBudget;
 
 class AdController extends Controller
 {
@@ -60,6 +61,10 @@ class AdController extends Controller
     public function approve(int $adId)
     {
         $adData = Ad::findOrFail($adId);
+        if ($adData->billing_policy_version === BangladeshAdBudget::VERSION) {
+            app(BangladeshAdBudget::class)->activate($adData, approve: true);
+            return back()->with('flashMessage', (new Flash(content: __('admin/flash.ad.approve_success')))->get());
+        }
         $funding = app(AdRewardService::class)->fundAdForDelivery($adData);
 
         if(empty($funding['success'])) {

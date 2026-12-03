@@ -4,11 +4,13 @@
     'content' => __('business/ads.builder.required_caption'),
     'creative' => __('business/ads.form.creative_required'),
     'source_post_id' => __('business/ads.form.source_post_required'),
+    'daily_budget' => 'Enter a daily budget.',
+    'duration_days' => 'Enter the number of days.',
     'total_budget' => __('business/ads.builder.required_budget'),
     'price_per_view' => __('business/ads.builder.required_bid'),
     'cta_text' => __('business/ads.builder.required_button_name'),
     'target_url' => __('business/ads.builder.required_destination'),
-]), @js(filled($adData->user?->phone)))"
+]), @js(filled($adData->user?->phone)), @js($fixedBudget))"
     x-bind:data-ad-pending="pendingAction"
     x-bind:data-ad-visible-step="visibleStep"
     x-bind:data-ad-dirty="dirty ? 'true' : 'false'"
@@ -83,8 +85,8 @@
                                 @case(1) {{ $formData['title'] ?: __('business/ads.form.boost_post') }} · {{ __('business/ads.form.objectives.' . $formData['objective']) }} @break
                                 @case(2) {{ $formData['source_type'] === 'post' ? ($selectedSourcePost?->title ?: str($selectedSourcePost?->content)->limit(100)) : __('labels.' . $formData['media_type']) }} @break
                                 @case(3) {{ $adData->headline ?: $formData['title'] }} · {{ $formData['cta_text'] }} @break
-                                @case(4) {{ __('business/ads.form.budget') }}: {{ $formData['total_budget'] }} · {{ __('business/ads.form.price_per_view') }}: {{ $formData['price_per_view'] }} @break
-                                @case(5) {{ $formData['start_at'] ?: __('business/ads.builder.after_approval') }} → {{ $formData['end_at'] ?: __('business/ads.builder.no_end') }} ({{ config('app.timezone', 'UTC') }}) @break
+                                @case(4) @if($fixedBudget) USD {{ $formData['daily_budget'] }} per day · {{ $formData['duration_days'] }} days @else {{ __('business/ads.form.budget') }}: {{ $formData['total_budget'] }} · {{ __('business/ads.form.price_per_view') }}: {{ $formData['price_per_view'] }} @endif @break
+                                @case(5) @if($fixedBudget) {{ $formData['start_at'] ?: 'Starts after approval and funding' }} · Asia/Dhaka @else {{ $formData['start_at'] ?: __('business/ads.builder.after_approval') }} → {{ $formData['end_at'] ?: __('business/ads.builder.no_end') }} ({{ config('app.timezone', 'UTC') }}) @endif @break
                             @endswitch
                         </p>
                         @endif
@@ -101,6 +103,7 @@
                             <p>{{ __('business/ads.builder.review_help') }}</p>
                         </div>
                     </div>
+                    @if($fixedBudget) @include('livewire.business.ads.steps.budget-summary') @endif
                     <x-ads.preview :data="$previewData" :placements="$formData['placement_flags']" :advertiser="$adData->user" />
                     @if(data_get($previewData, 'native_message'))
                         <section class="ad-panel space-y-3">

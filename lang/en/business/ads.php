@@ -118,6 +118,8 @@ return [
 	'clicks' => 'Clicks',
 	'target_topics' => 'Target topics',
 	'pause_reasons' => [
+        'delivery_unavailable' => 'Delivery is not enabled for this campaign yet',
+        'unsupported_currency' => 'A USD ad wallet is required for delivery',
 		'reward_unavailable' => 'Reward credit is unavailable and no cash balance is available.',
 		'insufficient_funds' => 'Campaign paused because available ad balance is not enough.',
 	],

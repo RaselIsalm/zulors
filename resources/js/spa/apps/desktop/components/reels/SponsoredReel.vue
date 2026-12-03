@@ -47,6 +47,7 @@
 </template>
 
 <script>
+import { useAdViewability } from '@/kernel/services/media/ad-viewability.js';
 import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 import { computed, defineComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
@@ -101,17 +102,7 @@ export default defineComponent({
         const mediaUrl = computed(() => placementCreative.value.media_url || props.adData.media_url);
         const thumbnailUrl = computed(() => placementCreative.value.thumbnail_url || props.adData.thumbnail_url);
 
-        const markViewable = () => {
-            if(!props.active || !props.adData.delivery_id) return;
-            const video = reelRoot.value?.querySelector('video');
-            if(video && video.paused) {
-                video.addEventListener('playing', () => window.setTimeout(markViewable, 2000), { once: true });
-                return;
-            }
-            colibriAPI().ads().params({ placement: 'reels' }).with({
-                visible_ratio: 0.5, visible_seconds: video ? 2 : 1, is_video: Boolean(video)
-            }).sendTo(`deliveries/${props.adData.delivery_id}/viewable`).catch(() => {});
-        };
+        useAdViewability(reelRoot, () => props.adData, 'reels', () => props.active);
 
         const activateReel = () => {
             playbackPaused.value = false;
@@ -124,7 +115,6 @@ export default defineComponent({
                 colibriEventBus.emit('media:pause-all', videoRef.value);
                 videoRef.value.play().catch(() => {});
             }
-            window.setTimeout(markViewable, 1000);
             lastWatchTick = Date.now();
             if(! isPostCreative.value && ! watchTimer) {
                 watchTimer = window.setInterval(() => {

@@ -9,7 +9,7 @@
 			class="w-full block"
 		>
 			<div class="border border-bord-pr rounded-2xl overflow-hidden shadow-xs transition-shadow hover:shadow-md">
-				<div class="overflow-hidden relative">
+				<div ref="mediaRoot" class="overflow-hidden relative">
 					<img v-if="adData.media_type === 'video' && !hasVisualFrame && (adData.thumbnail_url || adData.preview_image_url)" v-bind:src="adData.thumbnail_url || adData.preview_image_url" alt="" aria-hidden="true" class="pointer-events-none absolute inset-0 z-10 size-full object-cover">
 					<video
 						v-if="adData.media_type === 'video' && adData.video_url"
@@ -46,6 +46,7 @@
 </template>
 
 <script>
+    import { useAdViewability } from '@/kernel/services/media/ad-viewability.js';
     import PostContentImageLayout from '@/kernel/vue/components/media/image/PostContentImageLayout.vue';
 	import { defineComponent, onMounted, onUnmounted, onUpdated, reactive, computed, ref } from 'vue';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -109,6 +110,9 @@
 				return adStore.ad;
 			});
 
+			const mediaRoot = ref(null);
+			useAdViewability(mediaRoot, () => adData.value, 'sidebar', () => Boolean(adData.value?.qualified_view_billing));
+
 			const fetchAd = async function() {
 				await adStore.fetchAd('sidebar');
 			}
@@ -136,6 +140,7 @@
 				adData: adData,
 				state: state,
 				videoRef: videoRef,
+				mediaRoot,
 				hasVisualFrame: hasVisualFrame,
 				handleVideoReady: handleVideoReady
 			}

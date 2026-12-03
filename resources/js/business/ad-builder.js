@@ -1,5 +1,5 @@
 window.addEventListener('alpine:init', () => {
-    Alpine.data('adBuilder', (stepLabel, errors, hasPhone) => ({
+    Alpine.data('adBuilder', (stepLabel, errors, hasPhone, fixedBudget) => ({
         stepLabel,
         pendingEdit: false,
         baseline: null,
@@ -71,6 +71,7 @@ window.addEventListener('alpine:init', () => {
                 if (!derived && missing(form.target_url)) return 'target_url';
             }
             if (step === 4) {
+                if (fixedBudget) return missing(form.daily_budget) ? 'daily_budget' : (missing(form.duration_days) ? 'duration_days' : '');
                 if (missing(form.total_budget)) return 'total_budget';
                 if (missing(form.price_per_view)) return 'price_per_view';
             }
@@ -182,5 +183,75 @@ window.addEventListener('alpine:init', () => {
                 }
             }));
         },
+    }));
+});
+
+window.addEventListener('alpine:init', () => {
+    Alpine.data('adInterestSearch', (catalog, limit, aliases) => ({
+        catalog, limit,
+        query: '',
+        open: false,
+        active: -1,
+        get selected() { return this.$wire.targetTopicChips ?? []; },
+        get showResults() { return this.open && this.query.trim() !== '' && this.selected.length < this.limit; },
+        get results() {
+            const query = this.query.trim().normalize('NFC').toLowerCase();
+            const exact = Object.hasOwn(aliases, query) ? aliases[query] : query;
+            const rank = ([key, labels]) => key === exact || labels[1].normalize('NFC') === query
+                ? 2 : (labels[0].toLowerCase().startsWith(query) ? 1 : 0);
+            return Object.entries(this.catalog)
+                .filter(([key, labels]) => !this.selected.includes(key)
+                    && (key === exact || labels.join(' ').normalize('NFC').toLowerCase().includes(query)))
+                .sort((left, right) => rank(right) - rank(left))
+                .slice(0, 6);
+        },
+        move(direction) {
+            this.open = true;
+            const count = this.results.length;
+            if (this.showResults && count) this.active = (Math.max(this.active, direction === 1 ? -1 : 0) + direction + count) % count;
+        },
+        choose(key) {
+            if (!key || this.selected.includes(key) || this.selected.length >= this.limit) return;
+            this.$wire.$set('targetTopicChips', [...this.selected, key], false);
+            this.query = '';
+            this.active = -1;
+            this.$el.querySelector('input').focus();
+        },
+        remove(key) {
+            this.$wire.$set('targetTopicChips', this.selected.filter(topic => topic !== key), false);
+        },
+    }));
+
+    Alpine.data('adBudgetSummary', (rate, balance, history, needsFunding, usd) => ({
+        balance: Math.round(balance * 100), needsFunding, usd,
+        get daily() { return Math.round(Math.max(0, Number(this.$wire.formData.daily_budget) || 0) * 100); },
+        get days() {
+            const days = Number(this.$wire.formData.duration_days);
+            return Number.isInteger(days) && days > 0 ? days : 0;
+        },
+        get total() { return this.daily * this.days; },
+        get capacity() { return Math.floor(this.daily / rate); },
+        get estimateAvailable() {
+            return Boolean(history && this.capacity && !this.$wire.formData.target_category && !this.$wire.targetTopicChips?.length);
+        },
+        get estimate() {
+            if (!this.estimateAvailable) return 'Limited history';
+            return history.map(value => this.number(Math.min(this.capacity, value))).join('–');
+        },
+        get placements() {
+            const labels = { feed: 'Feed', reels: 'Reels', sidebar: 'Sidebar' };
+            return (this.$wire.formData.placement_flags ?? []).map(placement => labels[placement]).filter(Boolean).join(', ') || '—';
+        },
+        get scheduleEnd() {
+            const start = this.$wire.formData.start_at;
+            if (!start || !this.days) return 'Delivery starts after approval and funding if you leave the start blank. The first Bangladesh calendar day counts toward your duration.';
+            const date = new Date(start.slice(0, 10) + 'T00:00:00Z');
+            if (Number.isNaN(date.getTime())) return '';
+            date.setUTCDate(date.getUTCDate() + this.days);
+            return 'Ends at 00:00 on ' + new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' }).format(date)
+                + ' Bangladesh time. The start date counts as day one.';
+        },
+        number(value) { return new Intl.NumberFormat().format(value); },
+        money(cents) { return new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' }).format(cents / 100); },
     }));
 });

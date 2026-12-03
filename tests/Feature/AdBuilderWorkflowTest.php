@@ -63,6 +63,37 @@ class AdBuilderWorkflowTest extends TestCase
             ->set('formData.cta_type', 'NO_BUTTON')->set('formData.total_budget', 20)->set('formData.price_per_view', .05);
     }
 
+    public function test_bangladesh_draft_uses_server_owned_rate_and_calculates_total_and_end(): void
+    {
+        config(['ads.bangladesh.builder_enabled' => true]);
+        $this->builder()->set('formData.daily_budget', '10.25')
+            ->set('formData.duration_days', 3)
+            ->set('formData.start_at', '2026-12-05T10:00')
+            ->set('formData.price_per_view', 0.75)
+            ->set('formData.total_budget', 1)
+            ->set('targetTopicChips', ['business', 'social media'])
+            ->call('saveDraft')->assertHasNoErrors();
+
+        $saved = $this->ad->fresh();
+        $this->assertSame('BD', $saved->country_code);
+        $this->assertSame(0.01, (float) $saved->price_per_view);
+        $this->assertSame(30.75, (float) $saved->total_budget);
+        $this->assertSame('2026-12-08 00:00', $saved->end_at->setTimezone('Asia/Dhaka')->format('Y-m-d H:i'));
+        $this->assertSame(['business', 'social media'], $saved->target_topics);
+        $this->builder()->set('targetTopicChips', [])->call('saveDraft')->assertHasNoErrors();
+        $this->assertSame([], $this->ad->fresh()->target_topics);
+    }
+
+    public function test_bangladesh_draft_rejects_invalid_budget_and_interest(): void
+    {
+        config(['ads.bangladesh.builder_enabled' => true]);
+        $this->builder()->set('formData.daily_budget', '0.01')
+            ->set('formData.duration_days', 91)
+            ->set('targetTopicChips', ['politics'])
+            ->call('saveDraft')
+            ->assertHasErrors(['formData.daily_budget', 'formData.duration_days', 'targetTopicChips.0']);
+    }
+
     public function test_initial_form_has_no_preview_or_publish_action_and_cannot_skip_steps(): void
     {
         $this->builder()->assertDontSeeHtml('class="ad-preview-card"')->assertDontSeeHtml('wire:click="requestConfirmation"')

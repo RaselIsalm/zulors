@@ -9,6 +9,9 @@ use App\Rules\X\XRule;
 use Livewire\Component;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Renderless;
+use App\Services\Ad\AdInterestCatalog;
+use App\Services\Ad\AdRewardService;
+use App\Services\Ad\BangladeshAdBudget;
 use App\Services\Ad\AdCreativeUpload;
 use App\Services\Ad\AdCreativeTransfer;
 use App\Services\Ad\AdBuilderPersistence;
@@ -88,8 +91,8 @@ class Upsert extends Component
             'placement_flags' => $this->adData->placement_flags ?? ['feed'],
             'cta_type' => $ctaType,
             'destination_type' => $this->adData->destination_type ?: 'external_url',
-            'start_at' => $this->adData->start_at?->setTimezone(config('app.timezone', 'UTC'))->format('Y-m-d\\TH:i'),
-            'end_at' => $this->adData->end_at?->setTimezone(config('app.timezone', 'UTC'))->format('Y-m-d\\TH:i'),
+            'start_at' => $this->adData->start_at?->setTimezone($this->scheduleTimezone())->format('Y-m-d\\TH:i'),
+            'end_at' => $this->adData->end_at?->setTimezone($this->scheduleTimezone())->format('Y-m-d\\TH:i'),
             'frequency_cap' => $this->adData->frequency_cap,
             'target_category' => $this->adData->target_category,
             'media_type' => $this->adData->type ?: MediaType::IMAGE->value,
@@ -100,6 +103,8 @@ class Upsert extends Component
                 : ($this->adData->cta_text ?: __('business/ads.form.cta_presets.send_message')),
             'cta_message' => $this->adData->cta_message,
             'message_greeting' => $this->adData->message_greeting,
+            'daily_budget' => $this->adData->daily_budget,
+            'duration_days' => $this->adData->duration_days ?? 7,
             'total_budget' => $this->adData->total_budget,
             'price_per_view' => $this->adData->price_per_view ?: config('ads.price_per_view'),
             'target_topics' => $this->adData->target_topics_text,
@@ -246,7 +251,7 @@ class Upsert extends Component
             1 => ['source_type', 'objective', 'placement_flags', 'title'],
             2 => ['source_post_id', 'media_type', 'media_presentation'],
             3 => ['content', 'cta_type', 'cta_text', 'destination_type', 'target_url', 'cta_message', 'message_greeting'],
-            4 => ['total_budget', 'price_per_view', 'target_category', 'target_topics'],
+            4 => ['total_budget', 'price_per_view', 'daily_budget', 'duration_days', 'target_category', 'target_topics'],
             5 => ['start_at', 'end_at', 'frequency_cap'],
         ];
     }
@@ -360,9 +365,9 @@ class Upsert extends Component
             }
             $this->validate($rules, attributes: collect($this->formData)->mapWithKeys(fn($value, $key) => ['formData.' . $key => str_replace('_', ' ', $key)])->all());
             if ($step === null || $step === 5) {
-                foreach (['start_at', 'end_at'] as $field) {
+                foreach ($this->usesBangladeshBudget() ? ['start_at'] : ['start_at', 'end_at'] as $field) {
                     $date = $this->scheduleDate($field);
-                    if ($date && $date->setTimezone(config('app.timezone', 'UTC'))->format('Y-m-d\\TH:i') !== $this->formData[$field]) {
+                    if ($date && $date->setTimezone($this->scheduleTimezone())->format('Y-m-d\\TH:i') !== $this->formData[$field]) {
                         throw ValidationException::withMessages(['formData.' . $field => __('business/ads.builder.invalid_schedule_time')]);
                     }
                 }
@@ -390,6 +395,7 @@ class Upsert extends Component
                 }
             }
             if (($step === null || $step === 4) && $this->upsertType === 'edit'
+                && !$this->usesBangladeshBudget()
                 && (float) $this->formData['total_budget'] !== (float) $this->adData->total_budget) {
                 throw ValidationException::withMessages(['formData.total_budget' => __('business/ads.form.budget_edit')]);
             }
@@ -433,7 +439,12 @@ class Upsert extends Component
         return view('livewire.business.ads.upsert', [
             'selectedSourcePost' => $selectedPost,
             'selectedBoostPost' => $selectedPost ? $this->boostPostSummary($selectedPost) : null,
-            'previewData' => ($this->currentStep === 6 || ($this->currentStep === 2 && in_array('reels', $this->formData['placement_flags'] ?? [], true))) ? $this->previewData() : [],
+            'fixedBudget' => $this->usesBangladeshBudget(),
+            'budgetBalance' => $this->usesBangladeshBudget() ? app(AdRewardService::class)->getWalletSummary($this->adData->user)['balance'] : null,
+            'dailyViewHistory' => $this->usesBangladeshBudget() && in_array($this->currentStep, [4, 6], true)
+                ? app(BangladeshAdBudget::class)->historicalRange($this->formData['objective'], $this->formData['placement_flags'] ?? []) : null,
+            'fixedRateCents' => $this->fixedRateCents(),
+            'previewData' => ($this->currentStep === 6 || ($this->currentStep === 4 && $this->usesBangladeshBudget()) || ($this->currentStep === 2 && in_array('reels', $this->formData['placement_flags'] ?? [], true))) ? $this->previewData() : [],
         ]);
     }
 
@@ -513,6 +524,19 @@ class Upsert extends Component
             ];
         }
 
+        if ($this->usesBangladeshBudget()) {
+            unset($rules['formData.total_budget'], $rules['formData.price_per_view'], $rules['formData.end_at'], $rules['formData.target_topics']);
+            if ($this->upsertType === 'create') {
+                $rules['formData.daily_budget'] = ['required', 'numeric', 'decimal:0,2',
+                    'min:' . max(config('ads.bangladesh.min_daily'), $this->fixedRateCents() / 100), 'max:' . config('ads.bangladesh.max_daily')];
+                $rules['formData.duration_days'] = ['required', 'integer', 'between:1,' . config('ads.bangladesh.max_days')];
+            }
+            if ($this->upsertType === 'edit') unset($rules['formData.start_at']);
+            $rules['formData.target_category'] = ['nullable', Rule::in(AdInterestCatalog::CATEGORY_KEYS)];
+            $rules['targetTopicChips'] = ['array', 'max:' . AdInterestCatalog::MAX_SELECTED];
+            $rules['targetTopicChips.*'] = ['string', 'distinct', Rule::in(array_keys(AdInterestCatalog::TOPICS))];
+        }
+
         if ($draft) {
             foreach ($rules as $key => &$constraints) {
                 $constraints = array_map(fn($rule) => $rule === 'required' ? 'nullable' : $rule, $constraints);
@@ -529,11 +553,29 @@ class Upsert extends Component
         return $this->persistForm(true);
     }
 
+    private function usesBangladeshBudget(): bool
+    {
+        return $this->adData->billing_policy_version === BangladeshAdBudget::VERSION
+            || (config('ads.bangladesh.builder_enabled') && $this->adData->status === AdStatus::DRAFT && !$this->adData->total_budget);
+    }
+
+    private function fixedRateCents(): int
+    {
+        return $this->adData->billing_policy_version === BangladeshAdBudget::VERSION
+            ? BangladeshAdBudget::cents($this->adData->price_per_view)
+            : BangladeshAdBudget::rateCents();
+    }
+
+    private function scheduleTimezone(): string
+    {
+        return $this->usesBangladeshBudget() ? BangladeshAdBudget::ZONE : config('app.timezone', 'UTC');
+    }
+
     private function scheduleDate(string $field): ?Carbon
     {
         $value = $this->formData[$field] ?? null;
         return filled($value)
-            ? Carbon::createFromFormat('!Y-m-d\\TH:i', $value, config('app.timezone', 'UTC'))->setTimezone(date_default_timezone_get())
+            ? Carbon::createFromFormat('!Y-m-d\\TH:i', $value, $this->scheduleTimezone())->setTimezone(date_default_timezone_get())
             : null;
     }
 
@@ -566,7 +608,7 @@ class Upsert extends Component
                 : $this->formData['cta_type'],
             'destination_type' => $this->formData['destination_type'],
             'start_at' => $this->scheduleDate('start_at'),
-            'end_at' => $this->scheduleDate('end_at'),
+            'end_at' => $this->usesBangladeshBudget() ? null : $this->scheduleDate('end_at'),
             'frequency_cap' => $this->formData['frequency_cap'] ?: null,
             'target_category' => filled($this->formData['target_category'] ?? null) ? trim($this->formData['target_category']) : null,
             'title' => e($sourceType === 'post' ? $this->postPreviewTitle($sourcePost) : $this->formData['title']),
@@ -596,6 +638,24 @@ class Upsert extends Component
                 $updateData['approval'] = AdApproval::PENDING;
             }
 
+        }
+
+        if ($this->usesBangladeshBudget()) {
+            $creating = $this->upsertType === 'create';
+            $daily = $creating ? ($this->formData['daily_budget'] ?? null) : $this->adData->daily_budget;
+            $days = $creating ? ($this->formData['duration_days'] ?? null) : $this->adData->duration_days;
+            $start = $creating ? $updateData['start_at'] : $this->adData->start_at;
+            $updateData['start_at'] = $start;
+            $updateData['end_at'] = $start && $days ? app(BangladeshAdBudget::class)->endAt($start, (int) $days)
+                ->setTimezone(date_default_timezone_get()) : null;
+            $updateData['price_per_view'] = $this->fixedRateCents() / 100;
+            $updateData['country_code'] = 'BD';
+            $updateData['billing_policy_version'] = BangladeshAdBudget::VERSION;
+            if ($creating) {
+                $updateData['daily_budget'] = $daily;
+                $updateData['duration_days'] = $days;
+                $updateData['total_budget'] = BangladeshAdBudget::cents($daily) * (int) $days / 100;
+            }
         }
 
         $assets = [];
@@ -778,6 +838,7 @@ class Upsert extends Component
     private function normalizeTargetTopics(): array
     {
         $topics = $this->targetTopicChips;
+        if ($this->usesBangladeshBudget()) return $topics;
 
         if(empty($topics) && filled($this->formData['target_topics'] ?? null)) {
             $topics = preg_split('/[\s,]+/u', (string) $this->formData['target_topics']);
