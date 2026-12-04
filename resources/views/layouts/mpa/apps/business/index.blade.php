@@ -22,6 +22,8 @@
 
         @vite(theme_name() === 'dark' ? 'resources/css/business/dark/main.css' : 'resources/css/business/main.css')
 
+        <style>[x-cloak] { display: none !important; }</style>
+
         @stack('styles')
 
         @stack('scripts')
