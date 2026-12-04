@@ -21,9 +21,14 @@ const env = {
     MAIL_MAILER: 'array', BACKUP_EMAIL: 'tests@example.test', MAIL_FROM_ADDRESS: 'tests@example.test',
 };
 execFileSync('php', ['tests/browser/ad-builder-setup.php'], { env, stdio: 'inherit' });
-const server = spawn('php', ['-S', '127.0.0.1:' + port, '-t', 'public', 'tests/browser/ad-builder-router.php'], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+const server = spawn('php', [
+    '-d', 'memory_limit=512M', '-d', 'opcache.enable_cli=0', '-d', 'display_errors=stderr',
+    '-d', 'log_errors=1', '-d', 'error_log=/dev/stderr',
+    '-S', '127.0.0.1:' + port, '-t', path.resolve('public'), path.resolve('tests/browser/ad-builder-router.php'),
+], { env, stdio: ['ignore', 'ignore', 'pipe'] });
 let serverOutput = '';
 server.stderr.on('data', output => { serverOutput += output; });
+server.on('exit', (code, signal) => { serverOutput += 'PHP fixture server exited: ' + (signal ?? code) + '\n'; });
 let browser;
 
 try {
@@ -31,6 +36,7 @@ try {
         try { if ((await fetch(origin + '/up')).ok) break; } catch {}
         await new Promise(resolve => setTimeout(resolve, 100));
     }
+    assert.equal(server.exitCode, null, 'PHP fixture server stopped at startup');
     browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
     for (const width of [320, 390, 1440]) {
         const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 768 });

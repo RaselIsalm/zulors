@@ -7,6 +7,8 @@ if (getenv('APP_ENV') !== 'testing' || ! $testDirectory || ! is_dir($testDirecto
 }
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 $app = require dirname(__DIR__, 2) . '/bootstrap/app.php';
+// Keep runtime settings in the fixture process instead of inheriting the checkout's .env.
+$app->useEnvironmentPath($testDirectory)->loadEnvironmentFrom('.env');
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 if (getenv('AD_BUILDER_TEST_BUILD_DIRECTORY') === 'campaign-qa-build') {
     Illuminate\Support\Facades\Vite::useBuildDirectory('campaign-qa-build');
