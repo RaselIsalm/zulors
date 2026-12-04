@@ -11,7 +11,7 @@ final class AdImageVariants
     {
         $variants = [];
         try {
-            foreach ([480, 960] as $target) {
+            foreach ([128, 480, 960] as $target) {
                 if ($target >= $width) continue;
                 $image = app(ImageUploadService::class)->load($path)->scaleDownToFit($target, 1920);
                 $dimensions = $image->dimensions();

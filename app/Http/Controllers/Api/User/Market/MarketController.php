@@ -54,12 +54,36 @@ class MarketController extends Controller
 	                return $this->responseResourceNotFoundError('Product', $productId);
 	            }
 
+                $this->recordPromotedProductVisit($request, $productData);
+
 	            return $this->responseSuccess([
                 'data' => ProductResource::make($productData)
             ]);
         }
 
         return $this->responseResourceNotFoundError('Product', $productId);
+    }
+
+    private function recordPromotedProductVisit(Request $request, Product $product): void
+    {
+        $id = $request->string('ad_delivery')->toString();
+        if (! config('ads.campaign_product_ads') || ! \Illuminate\Support\Str::isUuid($id)) return;
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($request, $product, $id) {
+            $delivery = \App\Models\AdDelivery::query()->where('delivery_id', $id)
+                ->where('user_id', $request->user()->id)->where('placement', 'feed')
+                ->where('cta_clicked_at', '>=', now()->subDay())
+                ->whereHas('ad', fn ($query) => $query->where('promoted_product_id', $product->id))
+                ->lockForUpdate()->first();
+            if (! $delivery) return;
+
+            \App\Models\AdEvent::query()->firstOrCreate([
+                'delivery_id' => $id, 'event_type' => 'landing_visit',
+            ], [
+                'ad_id' => $delivery->ad_id, 'campaign_id' => $delivery->ad_id, 'user_id' => $delivery->user_id,
+                'placement' => 'feed', 'device' => 'web',
+            ]);
+        }, 3);
     }
 
     public function getCategories(Request $request)

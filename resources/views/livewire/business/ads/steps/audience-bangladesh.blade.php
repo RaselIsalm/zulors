@@ -5,7 +5,6 @@
         @endif
         <div class="ad-field-grid">
             <x-form.text-input labelIcon="wallet-03" labelIconType="line" name="formData.daily_budget" wire:model="formData.daily_budget" labelText="Daily budget (USD)" inputType="number" :isReadonly="$upsertType === 'edit'" step="0.01" min="{{ config('ads.bangladesh.min_daily') }}" max="{{ config('ads.bangladesh.max_daily') }}" />
-            <x-form.text-input labelIcon="calendar-01" labelIconType="line" name="formData.duration_days" wire:model="formData.duration_days" labelText="Duration (days)" inputType="number" :isReadonly="$upsertType === 'edit'" min="1" max="{{ config('ads.bangladesh.max_days') }}" />
         </div>
         <div class="ad-field-grid">
             <div>

@@ -18,6 +18,8 @@ class AdDestinationResolver
 
     public function resolve(Ad $ad): ?string
     {
+        if ($ad->promoted_product_id) return $ad->isSourceAvailable() ? $ad->promotedProduct->url : null;
+
         if($ad->cta_type === 'NO_BUTTON') {
             return null;
         }

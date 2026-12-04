@@ -7,6 +7,7 @@
             <button type="button" class="w-full rounded-lg px-3 py-2 text-left hover:bg-white/10" v-on:click="showReason = !showReason">Why this ad?</button>
             <p v-if="showReason" class="px-3 pb-2 text-xs leading-5 text-white/70">{{ reasonText }}</p>
             <button type="button" class="w-full rounded-lg px-3 py-2 text-left hover:bg-white/10 disabled:opacity-50" v-bind:disabled="hiding" v-on:click="hideAd">Hide ad</button>
+            <button type="button" class="w-full rounded-lg px-3 py-2 text-left hover:bg-white/10 disabled:opacity-50" :disabled="hiding" @click="hideAd('report')">Report ad</button>
             <p v-if="error" class="px-3 pt-1 text-xs text-red-300">{{ error }}</p>
         </div>
     </div>
@@ -32,13 +33,13 @@ const reasonText = computed(() => {
     return 'This advertiser is reaching people on Zulors.';
 });
 
-const hideAd = async () => {
+const hideAd = async (eventType = 'hide') => {
     if(hiding.value) return;
     hiding.value = true;
     error.value = '';
     try {
         await colibriAPI().ads().params({ placement: props.placement }).with({
-            event_type: 'hide', delivery_id: props.adData.delivery_id
+            event_type: eventType === 'report' ? 'report' : 'hide', delivery_id: props.adData.delivery_id
         }).sendTo(`event/${props.adData.id}`);
         open.value = false;
         emit('hide');

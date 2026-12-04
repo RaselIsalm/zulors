@@ -13,7 +13,7 @@
     </div>
     <div v-for="item in available" :key="item" role="tabpanel" :id="panelId(item)" :aria-labelledby="tabId(item)" :hidden="placement !== item" :tabindex="placement === item ? 0 : -1">
         <template v-if="item === placement">
-            <div v-if="item === 'reels'" class="ad-reel-preview-tools">
+            <div v-if="item === 'reels' || item === 'stories'" class="ad-reel-preview-tools">
                 <button type="button" class="ad-button" :aria-pressed="safeZone" @click="safeZone = !safeZone">{{ labels.safe_zone }}</button>
                 <p v-if="safeZone" class="ad-help">{{ labels.safe_zone_help }}</p>
             </div>
@@ -35,6 +35,13 @@
                     <div class="ad-reel-preview-rail" aria-hidden="true">
                         <SvgIcon v-for="icon in ['heart-rounded', 'message-circle-02', 'share-06']" :key="icon" :name="icon" type="line" classes="size-6" />
                     </div>
+                    <AdReelOverlay :ad-data="data" preview @activate="openDestination" />
+                </div>
+                <div v-else-if="item === 'stories'" class="ad-reel-preview-frame" :class="{ 'has-safe-zone': safeZone }">
+                    <AdPreviewVideo v-if="data.media_type === 'video' && data.media_url" :key="data.media_url"
+                        ref="players" :source="data.media_url" :poster="data.thumbnail_url" :metadata="data.media_metadata" :labels="labels" reel />
+                    <img v-else-if="data.media_url" :src="data.media_url" :alt="data.headline" class="size-full object-cover">
+                    <p v-else class="ad-reel-preview-placeholder">{{ labels.empty_preview }}</p>
                     <AdReelOverlay :ad-data="data" preview @activate="openDestination" />
                 </div>
                 <AdCompactCreative v-else :ad-data="data" :desktop="desktop" :ad-label="labels.ad" preview @activate="openDestination">
@@ -81,7 +88,7 @@ const id = useId();
 const placementLabel = `${id}-placement`;
 const tabId = item => `${id}-${item}-tab`;
 const panelId = item => `${id}-${item}-panel`;
-const available = computed(() => ['feed', 'reels', 'sidebar'].filter(item => props.data.placements.includes(item)));
+const available = computed(() => ['feed', 'reels', 'sidebar', 'stories'].filter(item => props.data.placements.includes(item)));
 const placement = ref(available.value.includes(props.initialPlacement) ? props.initialPlacement : available.value[0]);
 const safeZone = ref(false);
 const dialog = ref(null);

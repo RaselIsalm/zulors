@@ -93,19 +93,21 @@ class CampaignRevisions
                 $draft->update(['reviewed_post_snapshot' => true]);
             }
             $revision->update(['state' => 'submitted', 'base_version' => $revision->base_version ?? $this->version($ad)]);
+            $ad->recordCampaignActivity('update_submitted');
 
             return true;
         });
     }
 
-    public function decide(int $adId, int $revisionId, ?string $rejection): void
+    public function decide(int $adId, int $revisionId, ?string $rejection, bool $changesRequested = false): void
     {
-        DB::transaction(function () use ($adId, $revisionId, $rejection) {
+        DB::transaction(function () use ($adId, $revisionId, $rejection, $changesRequested) {
             $ad = Ad::campaigns()->excludeDraft()->lockForUpdate()->findOrFail($adId);
             $revision = $ad->revisions()->where('state', 'submitted')->lockForUpdate()->findOrFail($revisionId);
             $draft = Ad::query()->lockForUpdate()->findOrFail($revision->draft_ad_id);
             if ($rejection !== null) {
                 $revision->update(['state' => 'rejected', 'rejection_reason' => $rejection]);
+                $ad->recordCampaignActivity($changesRequested ? 'changes_requested' : 'update_rejected', $rejection);
 
                 return;
             }
@@ -124,6 +126,7 @@ class CampaignRevisions
                 'start_at', 'end_at', 'reels_media_id', 'campaign_name', 'reviewed_post_snapshot',
             ])) + ['last_edited_at' => now()]);
             $revision->update(['state' => 'approved']);
+            $ad->recordCampaignActivity('update_approved');
         });
     }
 

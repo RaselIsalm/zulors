@@ -17,6 +17,10 @@ class AdController extends Controller
 
     public function getAd(Request $request, TargetedAdService $targetedAdService, AdDeliveryService $deliveries)
     {
+        if ($request->query('placement') === 'stories' && ! config('ads.campaign_story_ads')) {
+            return $this->responseSuccess(['data' => null]);
+        }
+
         $adData = $targetedAdService->selectForRequest($request);
 
         // No published ads is a valid empty state for feeds.
@@ -27,8 +31,7 @@ class AdController extends Controller
             ]);
         }
         
-        $delivery = $deliveries->attach($adData, $request);
-        $adData->setAttribute('delivery_id', $delivery->delivery_id);
+        $deliveries->attach($adData, $request);
 
         return $this->responseSuccess([
             'data' => AdResource::make($adData)
@@ -47,14 +50,18 @@ class AdController extends Controller
     {
         $adData = Ad::published()->approved()->with(['media', 'reelsMedia', 'sourcePost.media', 'user'])->findOrFail($adId);
 
-        $placement = in_array($request->query('placement'), ['feed', 'reels', 'sidebar'], true)
+        abort_if($request->query('placement') === 'stories' && ! config('ads.campaign_story_ads'), 404);
+        $placement = in_array($request->query('placement'), \App\Services\Ad\AdDeliveryService::placements(), true)
             ? $request->query('placement')
             : 'sidebar';
         abort_unless($adData->isSourceAvailableForPlacement($placement), 404);
         abort_if(blank($destination = $destinationResolver->resolve($adData)), 404);
+        if ($adData->promoted_product_id && $request->filled('delivery_id')) {
+            $destination = url()->query($destination, ['ad_delivery' => $request->string('delivery_id')->toString()]);
+        }
 
-        $targetedAdService->recordClick($adData, $request);
         $targetedAdService->recordEvent($adData, $request->merge(['event_type' => 'cta_click']));
+        $targetedAdService->recordClick($adData, $request);
 
         return redirect()->away($destination);
     }
@@ -77,6 +84,7 @@ class AdController extends Controller
     public function event(int $adId, Request $request, TargetedAdService $targetedAdService)
     {
         $adData = Ad::published()->approved()->findOrFail($adId);
+        abort_if($adData->promoted_product_id && in_array($request->input('event_type'), ['landing_visit', 'conversion', 'lead'], true), 422);
         $event = $targetedAdService->recordEvent($adData, $request);
 
         return $this->responseSuccess(['data' => ['id' => $event->id]]);
@@ -112,21 +120,26 @@ class AdController extends Controller
             'type' => ['required', 'in:like,save,comment,share,report'],
             'content' => ['nullable', 'string', 'max:2000'],
             'parent_id' => ['nullable', 'integer'],
+            'active' => ['sometimes', 'boolean'],
         ]);
 
         $userId = $request->user()->id;
         $type = $data['type'];
         $engagement = null;
+        $changed = true;
 
         if(in_array($type, ['like', 'save'], true)) {
-            $engagement = $ad->engagements()->where(['user_id' => $userId, 'type' => $type])->first();
-            if($engagement) {
-                $engagement->delete();
-                $active = false;
-            } else {
-                $engagement = $ad->engagements()->create(['user_id' => $userId, 'type' => $type]);
-                $active = true;
-            }
+            [$active, $changed, $engagement] = \Illuminate\Support\Facades\DB::transaction(function () use ($ad, $userId, $type, $data) {
+                $current = Ad::published()->approved()->lockForUpdate()->findOrFail($ad->id);
+                $identity = ['user_id' => $userId, 'type' => $type];
+                $existing = $current->engagements()->where($identity)->first();
+                $active = array_key_exists('active', $data) ? (bool) $data['active'] : ! $existing;
+                if ($active) return [true, ! $existing, $existing ?? $current->engagements()->create($identity)];
+
+                if ($existing) $current->engagements()->where($identity)->delete();
+
+                return [false, (bool) $existing, null];
+            }, 3);
         } elseif($type === 'comment') {
             abort_if(blank(trim((string) ($data['content'] ?? ''))), 422, 'Comment content is required.');
             $parentId = $data['parent_id'] ?? null;
@@ -145,7 +158,7 @@ class AdController extends Controller
             $active = true;
         }
 
-        if($active && in_array($type, ['like', 'save', 'comment'], true)) {
+        if($active && $changed && in_array($type, ['like', 'save', 'comment'], true)) {
             $targetedAdService->recordEvent($ad, $request->merge(['event_type' => $type]));
         }
 

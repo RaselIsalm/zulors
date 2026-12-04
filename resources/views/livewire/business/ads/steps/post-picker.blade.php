@@ -81,6 +81,13 @@
                     <option value="recent">{{ __('business/ads.form.sort_recent') }}</option>
                     <option value="views">{{ __('business/ads.form.sort_views') }}</option>
                 </select>
+                <select aria-label="{{ __('Filter by post type') }}" x-model="type"
+                    x-on:change="refreshPosts()" x-bind:disabled="pendingPost !== null">
+                    <option value="">{{ __('All post types') }}</option>
+                    @foreach(array_keys($postIcons) as $postType)
+                        <option value="{{ $postType }}">{{ __('labels.'.$postType) }}</option>
+                    @endforeach
+                </select>
             </div>
 
             <div class="ad-post-results" x-ref="results" x-bind:aria-busy="loading">

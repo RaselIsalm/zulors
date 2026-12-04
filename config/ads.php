@@ -3,6 +3,12 @@
 return [
     'campaign_draft_writes_enabled' => env('ADS_CAMPAIGN_DRAFT_WRITES_ENABLED', true),
     'campaign_revisions_enabled' => env('ADS_CAMPAIGN_REVISIONS_ENABLED', true),
+    'campaign_product_ads' => env('ADS_CAMPAIGN_PRODUCT_ADS', false),
+    'campaign_story_ads' => env('ADS_CAMPAIGN_STORY_ADS', false),
+    'campaign_ranking_v2' => env('ADS_CAMPAIGN_RANKING_V2', false),
+    'campaign_ranking_shadow' => env('ADS_CAMPAIGN_RANKING_SHADOW', false),
+    'campaign_ranking_v2_percent' => (int) env('ADS_CAMPAIGN_RANKING_V2_PERCENT', 10),
+    'campaign_advanced' => env('ADS_CAMPAIGN_ADVANCED', false),
 	'messenger_enabled' => env('ADS_MESSENGER_ENABLED', false),
 	'name' => env('ADS_NAME', 'ZulorsAds'),
 	'document_links' => [

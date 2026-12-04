@@ -138,6 +138,8 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Run isolated campaign workflow checks
+        env:
+          CAMPAIGN_PERFORMANCE_LIMIT_MS: 150
         run: npm run test:campaign
 
       - name: Check isolated Messenger staging test configuration

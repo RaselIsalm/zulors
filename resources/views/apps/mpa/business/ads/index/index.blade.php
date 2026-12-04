@@ -7,10 +7,11 @@
             @include('business::ads.parts.create-draft')
         </div>
 
+        <p class="ad-notice" data-campaign-action-feedback role="status" @unless(session('campaign-action')) hidden @endunless>{{ session('campaign-action') }}</p>
         <div class="business-ads-tabs">
             <x-tabs.tabs>
                 @foreach(['all' => __('All Campaigns'), 'active' => __('Active'), 'draft' => __('Drafts').' ('.$draftCount.')', 'review' => __('In Review'), 'archived' => __('Archived')] as $tab => $label)
-                    <x-tabs.tab-item :active="$type === $tab" :href="route('business.ads.index', ['type' => $tab])" :textLabel="$label" />
+                    <x-tabs.tab-item :active="$type === $tab" :href="route('business.ads.index', array_filter(['type' => $tab, 'q' => request()->string('q')->toString()]))" :textLabel="$label" />
                 @endforeach
             </x-tabs.tabs>
         </div>
@@ -18,7 +19,7 @@
         <form method="GET" action="{{ route('business.ads.index') }}" class="campaign-search">
             <label class="sr-only" for="campaign-filter">{{ __('Filter campaigns') }}</label>
             <select id="campaign-filter" name="type" class="ad-button">
-                @foreach(['all' => __('All Campaigns'), 'active' => __('Active'), 'draft' => __('Drafts'), 'review' => __('In Review'), 'archived' => __('Archived'), 'scheduled' => __('Scheduled'), 'attention' => __('Needs attention')] as $filter => $label)
+                @foreach(['all' => __('All Campaigns'), 'active' => __('Active'), 'draft' => __('Drafts'), 'review' => __('In Review'), 'archived' => __('Archived'), 'scheduled' => __('Scheduled'), 'paused' => __('Paused'), 'completed' => __('Completed'), 'attention' => __('Needs attention'), 'deleted' => __('Recently deleted')] as $filter => $label)
                     <option value="{{ $filter }}" @selected($type === $filter)>{{ $label }}</option>
                 @endforeach
             </select>
@@ -41,6 +42,8 @@
                 @foreach($adsList as $ad)
                     @php
                         $draft = $ad->status === \App\Enums\Ad\AdStatus::DRAFT;
+                        $deleted = (bool) $ad->draft_deleted_at;
+                        $editableDraft = $draft && ! $deleted && ! $ad->creative_submitted_at;
                         $edit = route('business.ads.edit', $ad->id);
                         $show = $draft ? $edit : route('business.ads.show', $ad->id);
                         $objective = data_get($ad->builder_payload, 'form.objective', $ad->objective);
@@ -52,9 +55,13 @@
                             'awareness' => 'eye',
                             default => 'announcement-03',
                         };
-                        $thumbnail = $ad->preview_image_url;
+                        $thumbnail = $ad->campaign_thumbnail_url;
                         $uploadStatus = $ad->creativePublication?->status;
                         $status = match (true) {
+                            $deleted => __('Recently deleted'),
+                            (bool) $ad->archived_at => __('Archived'),
+                            (bool) $ad->promoted_product_id && ! $ad->isSourceAvailable() => __('Product unavailable'),
+                            $ad->pause_reason === 'product_unavailable' => __('Ready to resume'),
                             in_array($uploadStatus, ['failed', 'cancelled'], true) => __('Upload needs attention'),
                             (bool) $ad->creative_submitted_at && in_array($uploadStatus, ['uploading', 'processing', 'ready'], true) => __('Preparing media'),
                             $draft && $uploadStatus === 'processing' => __('Draft · Processing media'),
@@ -71,16 +78,25 @@
                             default => $ad->status->label(),
                         };
                     @endphp
-                    <div class="campaign-row" role="row">
+                    <div class="campaign-row" role="row" data-campaign-row="{{ $ad->id }}">
                         <div role="cell" class="campaign-label">
-                            <span class="campaign-art" aria-hidden="true">
-                                @if($thumbnail !== asset(config('ads.ad.default_preview')))
-                                    <img src="{{ $thumbnail }}" alt="" width="44" height="44" loading="lazy">
-                                @else
+                            <span class="campaign-art" aria-hidden="true" style="display:grid;width:44px;height:44px;flex:0 0 44px;place-items:center;overflow:hidden">
+                                <span style="display:grid;grid-area:1/1;width:20px;height:20px">
                                     <x-ui-icon :name="$icon" type="line" />
+                                </span>
+                                @if($thumbnail)
+                                    <img src="{{ $thumbnail }}" alt="" width="44" height="44" loading="lazy" decoding="async"
+                                        style="grid-area:1/1" onerror="this.hidden = true">
                                 @endif
                             </span>
-                            <div><a href="{{ $show }}" class="font-semibold">{{ $ad->campaign_label }}</a><small>#{{ $ad->id }}</small></div>
+                            <div>
+                                @if($deleted)
+                                    <strong>{{ $ad->campaign_label }}</strong>
+                                @else
+                                    <a href="{{ $show }}" class="font-semibold">{{ $ad->campaign_label }}</a>
+                                @endif
+                                <small>#{{ $ad->id }}</small>
+                            </div>
                         </div>
                         <div role="cell">
                             <span class="campaign-status">{{ $status }}</span>
@@ -91,6 +107,10 @@
                             @endif
                         </div>
                         <div role="cell" class="campaign-time">
+                            @unless($draft)
+                                <small>{{ $ad->formatted_spent_budget }} / {{ $ad->formatted_total_budget }}</small>
+                                <small>{{ __('Views') }} {{ $ad->formatted_views_count }}</small>
+                            @endunless
                             @if($ad->last_edited_at)
                                 <time datetime="{{ $ad->last_edited_at->toIso8601String() }}" title="{{ $ad->last_edited_at->toDayDateTimeString() }}">{{ $ad->last_edited_at->diffForHumans() }}</time>
                             @else
@@ -98,16 +118,22 @@
                             @endif
                         </div>
                         <div role="cell" class="campaign-actions" x-data="{ panel: 'actions' }">
-                            <a href="{{ $edit }}" class="ad-button campaign-continue">{{ $draft ? __('Continue') : __('Edit') }}</a>
+                            @if($deleted)
+                                <form method="POST" action="{{ route('business.ads.drafts.restore', [$ad, ...request()->only('type', 'q', 'page')]) }}" data-campaign-list-action>
+                                    @csrf
+                                    <button type="submit" class="ad-button">{{ __('Restore') }}</button>
+                                </form>
+                            @else
+                            <a href="{{ $draft || $ad->approval->isRejected() ? $edit : $show }}" class="ad-button campaign-continue">{{ $draft ? __('Continue') : ($ad->approval->isRejected() ? __('Fix & resubmit') : __('View results')) }}</a>
                             <button type="button" class="ad-button campaign-more" x-ref="trigger" aria-haspopup="dialog"
                                 aria-controls="campaign-actions-{{ $ad->id }}" aria-label="{{ __('More actions for :campaign', ['campaign' => $ad->campaign_label]) }}"
                                 x-on:click="panel = 'actions'; $refs.dialog.showModal()"><span aria-hidden="true">⋯</span></button>
-                            <dialog class="campaign-dialog" id="campaign-actions-{{ $ad->id }}" x-ref="dialog"
+                            <dialog class="campaign-dialog" style="inset:0;margin:auto;width:min(calc(100% - 32px), 400px)" id="campaign-actions-{{ $ad->id }}" x-ref="dialog"
                                 aria-labelledby="campaign-actions-title-{{ $ad->id }}"
                                 x-on:click.self="$refs.dialog.close()" x-on:close="$refs.trigger.focus({ preventScroll: true })">
                                 <div class="campaign-dialog-panel">
                                     <header class="campaign-dialog-header">
-                                        <span class="campaign-art" aria-hidden="true"><x-ui-icon :name="$icon" type="line" /></span>
+                                        <span class="campaign-art" aria-hidden="true" style="display:grid;width:44px;height:44px;place-items:center;overflow:hidden"><span style="width:20px;height:20px"><x-ui-icon :name="$icon" type="line" /></span></span>
                                         <button type="button" class="campaign-dialog-close" x-ref="close" x-on:click="$refs.dialog.close()"
                                             aria-label="{{ __('labels.close') }}" autofocus><span aria-hidden="true">×</span></button>
                                     </header>
@@ -116,20 +142,34 @@
                                         <form method="POST" action="{{ route('business.ads.duplicate', $ad) }}">
                                             @csrf
                                             <input type="hidden" name="creation_token" value="{{ Illuminate\Support\Str::uuid() }}">
-                                            <button type="submit" class="campaign-option"><x-ui-icon name="copy-06" type="line" />{{ __('Duplicate') }}</button>
+                                            <button type="submit" class="campaign-option"><span style="display:grid;width:20px;height:20px;flex:none"><x-ui-icon name="copy-06" type="line" /></span>{{ __('Duplicate') }}</button>
                                         </form>
-                                        @if($draft)
+                                        @if($editableDraft)
                                             <button type="button" class="campaign-option" x-on:click="panel = 'rename'; $nextTick(() => $refs.name.focus())">
-                                                <x-ui-icon name="edit-03" type="line" />{{ __('Rename') }}
+                                                <span style="display:grid;width:20px;height:20px;flex:none"><x-ui-icon name="edit-03" type="line" /></span>{{ __('Rename') }}
                                             </button>
                                             <button type="button" class="campaign-option campaign-delete"
                                                 x-on:click="panel = 'delete'; $nextTick(() => $refs.cancelDelete.focus())">
-                                                <x-ui-icon name="trash-04" type="line" />{{ __('Delete') }}
+                                                <span style="display:grid;width:20px;height:20px;flex:none"><x-ui-icon name="trash-04" type="line" /></span>{{ __('Delete') }}
                                             </button>
                                         @endif
+                                        @if(! $draft)
+                                            @if(config('ads.campaign_revisions_enabled') && $ad->approval->isApproved() && ! $ad->working_updates_count)
+                                                <form method="POST" action="{{ route('business.ads.revisions.start', $ad) }}">
+                                                    @csrf
+                                                    <button type="submit" class="campaign-option">{{ __('Edit') }}</button>
+                                                </form>
+                                            @else
+                                                <a href="{{ $edit }}" class="campaign-option">{{ __('Edit') }}</a>
+                                            @endif
+                                            <form method="POST" action="{{ $ad->archived_at ? route('business.ads.archive.restore', [$ad, ...request()->only('type', 'q', 'page')]) : route('business.ads.archive', [$ad, ...request()->only('type', 'q', 'page')]) }}" data-campaign-list-action>
+                                                @csrf
+                                                <button type="submit" class="campaign-option">{{ $ad->archived_at ? __('Restore') : __('Archive') }}</button>
+                                            </form>
+                                        @endif
                                     </div>
-                                    @if($draft)
-                                        <form class="campaign-dialog-form" method="POST" action="{{ route('business.ads.drafts.rename', $ad) }}"
+                                    @if($editableDraft)
+                                        <form class="campaign-dialog-form" method="POST" data-campaign-list-action action="{{ route('business.ads.drafts.rename', [$ad, ...request()->only('type', 'q', 'page')]) }}"
                                             x-cloak x-show="panel === 'rename'">
                                             @csrf
                                             <label for="campaign-name-{{ $ad->id }}">{{ __('Campaign name') }}</label>
@@ -140,10 +180,10 @@
                                                 <button type="submit" class="ad-button">{{ __('Rename') }}</button>
                                             </div>
                                         </form>
-                                        <form class="campaign-dialog-form" method="POST" action="{{ route('business.ads.destroy', $ad) }}"
+                                        <form class="campaign-dialog-form" method="POST" data-campaign-list-action action="{{ route('business.ads.destroy', [$ad, ...request()->only('type', 'q', 'page')]) }}"
                                             x-cloak x-show="panel === 'delete'">
                                             @csrf
-                                            <p>{{ __('Delete this campaign draft? This action cannot be undone.') }}</p>
+                                            <p>{{ __('Move this campaign draft to Recently deleted? You can restore it within seven days.') }}</p>
                                             <div class="campaign-dialog-footer">
                                                 <button type="button" class="ad-button" x-ref="cancelDelete" x-on:click="panel = 'actions'; $refs.close.focus()">{{ __('labels.cancel_button') }}</button>
                                                 <button type="submit" class="ad-button campaign-delete">{{ __('labels.delete_button') }}</button>
@@ -152,6 +192,7 @@
                                     @endif
                                 </div>
                             </dialog>
+                            @endif
                         </div>
                     </div>
                 @endforeach

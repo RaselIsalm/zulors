@@ -76,21 +76,26 @@ try {
             await name.fill('Independent ' + width);
         }
         const baselineDocuments = documents.length;
-        await section(6).getByRole('button', { name: 'Edit Campaign information' }).click();
-        await expect(section(1)).toBeVisible();
-        const headline = section(1).locator('[name="formData.title"]');
+        await section(6).getByRole('button', { name: 'Edit Content & CTA' }).click();
+        await expect(section(3)).toBeVisible();
+        const headline = section(3).locator('[name="formData.title"]');
         await headline.fill('');
-        await expect(section(1).getByRole('button', { name: 'Continue' })).toBeDisabled();
-        await expect(builder).toHaveAttribute('data-ad-visible-step', '1');
+        await section(3).getByRole('button', { name: 'Continue' }).click();
+        await expect(headline).toHaveAttribute('aria-invalid', 'true');
+        await expect(builder).toHaveAttribute('data-ad-visible-step', '3');
         await headline.fill('Campaign preview at ' + width);
         if (width < 1024) await builder.locator('details.ad-review-preview > summary').click();
         await builder.getByRole('tab', { name: width < 1024 ? 'Mobile Explore Card' : 'Sidebar', exact: true }).click();
         await expect(builder.locator('zulors-ad-preview')).toContainText('Campaign preview at ' + width);
         await builder.getByRole('tab', { name: 'Feed', exact: true }).click();
 
+        await section(3).getByRole('button', { name: 'Return to review' }).click();
+        await section(6).getByRole('button', { name: 'Edit Campaign information' }).click();
+        await expect(section(1)).toBeVisible();
+
         const writes = [];
         const watch = request => {
-            if (request.method() !== 'GET' && /livewire|\/draft/.test(request.url())) writes.push(request.url());
+            if (request.method() !== 'GET' && /livewire|\/draft/.test(request.url())) writes.push(request.postData() ?? '');
         };
         page.on('request', watch);
         const cdp = await context.newCDPSession(page);
@@ -136,7 +141,7 @@ try {
             await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
             page.off('request', watch);
         }
-        assert.deepEqual(writes, [], 'State changes and navigation should generate no write or validation requests');
+        assert.ok(writes.every(payload => payload.includes('saveManualDraft')), 'Step changes may only trigger background draft saves');
 
         if (width === 320) {
             await section(6).getByRole('button', { name: 'Edit Content & CTA' }).click();
@@ -222,7 +227,7 @@ try {
             await expect(page).toHaveURL(origin + '/business/ads/create');
             await expect(builder).toHaveAttribute('data-ad-visible-step', '1');
             await expect(builder.getByLabel('Campaign name', { exact: true })).toHaveValue('');
-            await section(1).locator('[name="formData.title"]').fill('Fresh campaign with image');
+            await builder.getByLabel('Campaign name', { exact: true }).fill('Fresh campaign with image');
             await section(1).getByRole('button', { name: 'Continue' }).click();
             const image = section(2).locator('#ad-file-creative');
             await image.setInputFiles(path.join(scratch, 'public', 'portrait.png'));
@@ -231,17 +236,42 @@ try {
             await expect(section(3)).toBeVisible();
             const other = await context.newPage();
             await other.goto(origin + '/business/ads?type=draft');
-            await expect(other.getByText('Fresh campaign with image', { exact: true })).toHaveCount(0);
-            await builder.getByRole('button', { name: 'Save Draft', exact: true }).click();
+            await section(3).locator('[name="formData.title"]').fill('Fresh campaign with image');
             await expect(page).toHaveURL(/\/business\/ads\/\d+\/edit/);
             await expect(builder.getByRole('status').filter({ hasText: 'Saved ·' })).toBeVisible();
             await page.reload();
             await expect(section(3)).toBeVisible();
             await expect(builder.locator('zulors-ad-preview img:visible').first()).toBeVisible();
+            await other.reload({ waitUntil: 'domcontentloaded' });
+            const draftRow = other.getByRole('row').filter({ hasText: 'Fresh campaign with image' });
+            const draftTab = other.getByRole('link', { name: /^Drafts \(\d+\)$/ });
+            const draftCount = Number((await draftTab.innerText()).match(/\d+/)[0]);
+            await draftRow.getByRole('button', { name: /More actions/ }).click();
+            const draftMenu = other.getByRole('dialog', { name: 'Fresh campaign with image' });
+            const deleteOption = draftMenu.locator('.campaign-dialog-options').getByRole('button', { name: 'Delete', exact: true });
+            const confirmation = draftMenu.locator('form').filter({ hasText: 'Move this campaign draft to Recently deleted?' });
+            await deleteOption.click();
+            await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click();
+            await expect(draftRow).toBeVisible();
+            await expect(confirmation).toBeHidden();
+            await deleteOption.click();
+            await confirmation.getByRole('button', { name: 'Delete', exact: true }).click();
+            await expect(draftRow).toHaveCount(0);
+            await expect(draftTab).toHaveText('Drafts (' + (draftCount - 1) + ')');
+            await expect(other).toHaveURL(/type=draft/);
+            await other.goto(origin + '/business/ads?type=deleted', { waitUntil: 'domcontentloaded' });
+            const [restore] = await Promise.all([
+                other.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/restore-draft')),
+                draftRow.getByRole('button', { name: 'Restore', exact: true }).click(),
+            ]);
+            assert.ok(restore.ok() || restore.status() === 302, 'Restore request returned HTTP ' + restore.status());
+            await expect(draftRow).toHaveCount(0);
+            await expect(draftTab).toHaveText('Drafts (' + draftCount + ')');
+            await expect(other).toHaveURL(/type=deleted/);
             await other.close();
         }
         assert.deepEqual(errors, []);
-        console.log(width + 'px: local navigation, manual saves, popup, resume and submission passed');
+        console.log(width + 'px: local navigation, draft saves, popup, resume and submission passed');
         await context.close();
     }
 } catch (error) {

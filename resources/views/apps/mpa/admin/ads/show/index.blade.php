@@ -25,9 +25,26 @@
                 @foreach($errors->all() as $error)<p role="alert">{{ $error }}</p>@endforeach
                 <button class="font-semibold mr-4" name="decision" value="approve">{{ __('Approve update') }}</button>
                 <button class="font-semibold" name="decision" value="reject">{{ __('Reject update') }}</button>
+                <button class="font-semibold ml-4" name="decision" value="request_changes">{{ __('Request changes') }}</button>
             </form>
         </section>
     @endif
+
+    @foreach($pendingVariants as $variant)
+        <section class="my-6 space-y-3">
+            <h2 class="font-semibold">{{ __('Creative variant in review') }}</h2>
+            <div class="grid gap-4 md:grid-cols-2">
+                <div><h3>{{ __('Current version') }}</h3><p>{{ $adData->display_title }}</p><p>{{ $adData->display_content }}</p></div>
+                <div><h3>{{ __('Proposed version') }}</h3><p>{{ $variant->headline }}</p><p>{{ $variant->caption }}</p></div>
+            </div>
+            <form method="POST" action="{{ route('admin.ads.variants.decide', [$adData, $variant]) }}" class="space-y-2">
+                @csrf
+                <label class="block">{{ __('Rejection reason') }} <textarea name="reason" maxlength="1000"></textarea></label>
+                <button class="font-semibold mr-4" name="decision" value="approved">{{ __('Approve variant') }}</button>
+                <button class="font-semibold" name="decision" value="rejected">{{ __('Reject variant') }}</button>
+            </form>
+        </section>
+    @endforeach
 
 	<x-sided-content>
 		<x-slot:sideContent>

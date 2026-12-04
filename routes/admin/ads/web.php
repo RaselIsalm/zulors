@@ -24,3 +24,5 @@ Route::post('/reject/{adId}', [App\Http\Controllers\Admin\Ad\AdController::class
 
 Route::post('/show/{adId}/revisions/{revisionId}', [App\Http\Controllers\Admin\Ad\AdController::class, 'decideRevision'])
     ->name('admin.ads.revisions.decide')->whereNumber(['adId', 'revisionId']);
+Route::post('/{adId}/creative-variants/{variantId}/decide', [App\Http\Controllers\Admin\Ad\AdController::class, 'decideVariant'])
+    ->name('admin.ads.variants.decide')->whereNumber(['adId', 'variantId']);

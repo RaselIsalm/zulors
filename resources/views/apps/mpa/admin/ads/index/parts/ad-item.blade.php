@@ -13,6 +13,8 @@
 	<x-table.td variant="muted">
 		{{ $adData->approval->label() }} {{ $adData->approval->emoji() }}
         @if($adData->pending_updates_count)<small class="block">{{ __('Update in review') }}</small>@endif
+        @if($adData->reports_count)<small class="block">{{ __('Reports') }} {{ $adData->reports_count }}</small>@endif
+        @if($adData->pending_variants_count)<small class="block">{{ __('Creative variants in review') }} {{ $adData->pending_variants_count }}</small>@endif
 	</x-table.td>
 	<x-table.td variant="strong" weight="medium">
 		{{ $adData->formatted_total_budget }}

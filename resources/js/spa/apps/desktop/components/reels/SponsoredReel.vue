@@ -48,6 +48,7 @@
 
 <script>
 import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
+import { shareSponsoredAd } from '@/kernel/services/ads/sponsored-social.js';
 import { computed, defineComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -182,27 +183,35 @@ export default defineComponent({
             }
         };
 
+        const pendingEngagements = new Set();
         const recordSocialEvent = (eventType) => {
             if (eventType === 'like' || eventType === 'save') {
-                return colibriAPI().ads().params({ placement: 'reels' }).with({ type: eventType, delivery_id: props.adData.delivery_id }).sendTo(`engage/${props.adData.id}`).then((response) => {
-                    engagementState.value.counts = { ...engagementState.value.counts, ...response.data.data.counts };
-                    engagementState.value.viewer[eventType === 'like' ? 'liked' : 'saved'] = response.data.data.active;
-                }).catch(() => {});
+                if (pendingEngagements.has(eventType)) return;
+                const field = eventType === 'like' ? 'liked' : 'saved';
+                const total = eventType === 'like' ? 'likes' : 'saves';
+                const previous = Boolean(engagementState.value.viewer[field]);
+                const oldCount = Number(engagementState.value.counts[total] || 0);
+                pendingEngagements.add(eventType);
+                engagementState.value.viewer[field] = !previous;
+                engagementState.value.counts[total] = Math.max(0, oldCount + (previous ? -1 : 1));
+                return colibriAPI().ads().params({ placement: 'reels' })
+                    .with({ type: eventType, active: !previous, delivery_id: props.adData.delivery_id })
+                    .sendTo(`engage/${props.adData.id}`).then((response) => {
+                        engagementState.value.counts = { ...engagementState.value.counts, ...response.data.data.counts };
+                        engagementState.value.viewer[field] = response.data.data.active;
+                    }).catch(() => {
+                        engagementState.value.viewer[field] = previous;
+                        engagementState.value.counts[total] = oldCount;
+                    }).finally(() => pendingEngagements.delete(eventType));
             }
             if (eventType === 'comment') {
                 commentsOpen.value = true;
                 return;
             }
             if (eventType === 'share') {
-                const link = window.location.href;
-                const share = navigator.share
-                    ? navigator.share({ url: link })
-                    : navigator.clipboard?.writeText(link);
-                if(!share) return;
-                return Promise.resolve(share).then(() => {
-                    engagementState.value.counts.shares = Number(engagementState.value.counts.shares || 0) + 1;
-                    return sendEvent('share');
-                }).catch(() => {});
+                return shareSponsoredAd(props.adData, 'reels').then(shared => {
+                    if (shared) engagementState.value.counts.shares = Number(engagementState.value.counts.shares || 0) + 1;
+                });
             }
             return sendEvent(eventType);
         };

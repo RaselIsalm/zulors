@@ -17,6 +17,12 @@ window.addEventListener('alpine:init', () => {
         version: null,
         saveRequest: null,
         pendingSave: null,
+        autosaveTimer: null,
+        autosaveEnabled: false,
+        recoveryKey: null,
+        recoveryOwner: null,
+        offline: globalThis.navigator?.onLine === false,
+        returningToReview: false,
         editUrl: null,
         steppingBack: false,
         saveFailed: false,
@@ -49,6 +55,7 @@ window.addEventListener('alpine:init', () => {
         get maxStep() { return Math.min(6, Math.max(this.activeStep, this.completed + 1)); },
         get saving() { return Boolean(this.saveRequest); },
         get saveStatus() {
+            if (this.offline && this.dirty) return settings.messages.offline;
             if (this.saveFailed) return this.saveMessage;
             if (this.saving) return settings.messages.saving;
             if (this.dirty || this.uploadNeedsPage) return settings.messages.unsaved;
@@ -63,6 +70,9 @@ window.addEventListener('alpine:init', () => {
             this.activeStep = this.$wire.currentStep;
             this.completed = this.$wire.completedStep;
             this.saved = this.state();
+            this.autosaveEnabled = Boolean(this.$root.dataset.draftRecovery);
+            this.recoveryKey = this.$root.dataset.draftRecovery || null;
+            if (this.recoveryKey) this.restoreRecovery();
             this.observeChanges();
             this.lastSaved = this.$root.dataset.savedAt || null;
             this.replaceStepHistory();
@@ -75,6 +85,7 @@ window.addEventListener('alpine:init', () => {
                 })));
             if (this.draftEditor) {
                 this.$nextTick(() => {
+                    this.queueAutosave();
                     if (this.visibleStep <= 2) return;
                     this.focusStep();
                 });
@@ -82,18 +93,73 @@ window.addEventListener('alpine:init', () => {
         },
 
         destroy() {
+            clearTimeout(this.autosaveTimer);
             this.previewMedia?.removeEventListener('change', this.previewResize);
             for (const file of Object.values(this.fallbackMedia)) URL.revokeObjectURL(file.url);
             this.interceptors.forEach(remove => remove());
         },
 
         reloadLatest() {
+            this.clearRecovery();
             this.$root.dataset.adDirty = 'false';
             window.location.reload();
         },
 
         onTransfer(transfer) {
             this.creativeTransfer = transfer;
+            this.queueAutosave();
+        },
+
+        restoreRecovery() {
+            try {
+                const recovery = JSON.parse(window.localStorage.getItem(this.recoveryKey) || 'null');
+                if (!recovery?.state || !recovery.savedAt || Date.now() - recovery.savedAt > 7 * 86_400_000) return;
+                const { state } = recovery;
+                this.recoveryOwner = recovery.owner;
+                if (sameValue(state, this.saved)) {
+                    this.clearRecovery();
+                    return;
+                }
+                this.conflict = recovery.version !== this.version;
+                this.$wire.$set('campaignName', state.name, false);
+                this.$wire.$set('formData', state.form, false);
+                this.$wire.$set('targetTopicChips', state.topics, false);
+                this.$wire.$set('directCreativeId', state.upload ?? null, false);
+                this.completed = Math.min(5, state.completed);
+                this.activeStep = Math.min(6, state.step, this.completed + 1);
+                this.saveFailed = this.conflict;
+                if (this.conflict) this.saveMessage = settings.messages.conflict;
+            } catch {
+                // Browser storage is optional and can be unavailable in a WebView.
+            }
+        },
+
+        clearRecovery() {
+            if (!this.recoveryKey) return;
+            try {
+                const record = JSON.parse(window.localStorage.getItem(this.recoveryKey) || 'null');
+                if (record?.owner && record.owner !== this.recoveryOwner) return;
+                window.localStorage.removeItem(this.recoveryKey);
+            } catch { /* storage unavailable */ }
+        },
+
+        queueAutosave() {
+            if (!this.autosaveEnabled || !this.dirty || this.creativeTransfer.submitted || this.creativeTransfer.published) return;
+            const locator = this.$root.dataset.draftStartUrl;
+            if (locator && window.history && window.location.href !== locator && !this.editUrl) {
+                window.history.replaceState(window.history.state, '', locator);
+            }
+            try {
+                window.localStorage.setItem(this.recoveryKey, JSON.stringify({
+                    version: this.version, state: this.state(), savedAt: Date.now(),
+                    owner: this.recoveryOwner ??= mutationId(),
+                }));
+            } catch { /* storage unavailable */ }
+            if (this.offline || this.saving || this.conflict || this.saveFailed || this.pendingAction || this.reviewReady || this.uploadNeedsPage) return;
+            clearTimeout(this.autosaveTimer);
+            this.autosaveTimer = setTimeout(() => {
+                if (!this.offline && !this.pendingAction && !this.reviewReady && this.dirty && !this.uploadNeedsPage) void this.saveDraft();
+            }, 750);
         },
 
         onFallbackFile({ field, file }) {
@@ -109,6 +175,7 @@ window.addEventListener('alpine:init', () => {
         onFallbackProgress({ field, uploading, failed = false }) {
             this.fallbackUploading[field] = uploading;
             this.fallbackFailed[field] = failed;
+            this.queueAutosave();
         },
 
         state() {
@@ -142,11 +209,19 @@ window.addEventListener('alpine:init', () => {
             }
             this.clientError = '';
             this.invalidField = '';
+            this.$nextTick(() => this.queueAutosave());
         },
 
         setSource(source) {
-            if (this.$wire.formData.source_type === source) return;
+            const product = source === 'product';
+            if (product) source = 'creative';
+            const previousProduct = this.$wire.formData.product_mode;
+            if (this.$wire.formData.source_type === source && Boolean(previousProduct) === product) return;
             this.$wire.$set('formData.source_type', source, false);
+            this.$wire.$set('formData.product_mode', product, false);
+            this.$wire.$set('formData.product_id', null, false);
+            if (product) this.$wire.$set('formData.placement_flags', ['feed'], false);
+            if (previousProduct && !product) this.setDestination('external_url');
             this.$wire.$set('formData.source_post_id', null, false);
             this.$wire.$set('formData.media_presentation', null, false);
             this.setCta(source === 'post' ? 'NO_BUTTON' : 'SEND_MESSAGE');
@@ -197,11 +272,12 @@ window.addEventListener('alpine:init', () => {
             const form = this.$wire.formData;
             const missing = value => String(value ?? '').trim() === '';
             const creative = form.source_type === 'creative';
-            if (step === 1) {
+            if (step === 1 && settings.steps?.[1]?.includes('title')) {
                 if (creative && (missing(form.title) || form.title.length > settings.limits.title)) return 'title';
                 if (!form.placement_flags?.length) return 'placement_flags';
             }
             if (step === 2) {
+                if (form.product_mode) return form.product_id ? '' : 'product_id';
                 if (!creative) return form.source_post_id && !this.$root.querySelector('[data-ad-removing-post="true"]') ? '' : 'source_post_id';
                 const upload = this.creativeTransfer;
                 const selected = upload.id && upload.type === form.media_type && ['uploading', 'processing', 'ready'].includes(upload.status);
@@ -211,26 +287,29 @@ window.addEventListener('alpine:init', () => {
                 if (upload.error === 'conflict' || (!selected && !local && !this.$wire.creative && (savedType !== form.media_type || this.$wire.removeMain))) return 'creative';
             }
             if (step === 3) {
+                if (settings.steps?.[3]?.includes('title') && creative && (missing(form.title) || form.title.length > settings.limits.title)) return 'title';
                 if (creative && (missing(form.content) || form.content.length > settings.limits.content)) return 'content';
                 if (form.cta_type === 'NO_BUTTON') return '';
                 if (missing(form.cta_text) || form.cta_text.length > settings.limits.cta) return 'cta_text';
                 const type = form.destination_type;
-                const derived = ['profile', 'zulors_message'].includes(type) || (type === 'internal_post' && !creative && form.source_post_id)
+                const derived = ['profile', 'zulors_message'].includes(type) || (type === 'product' && form.product_mode) || (type === 'internal_post' && !creative && form.source_post_id)
                     || (['phone', 'whatsapp'].includes(type) && hasPhone);
                 if (!derived && missing(form.target_url)) return 'target_url';
                 if (!derived && !this.validDestination(form.target_url)) return 'invalid_url';
             }
             if (step === 4) {
+                if (!form.placement_flags?.length) return 'placement_flags';
                 const inRange = (value, min, max) => !missing(value) && Number(value) >= min && Number(value) <= max;
                 if (settings.fixedBudget) {
                     if (!inRange(form.daily_budget, ...settings.limits.daily) || !/^\d+(?:\.\d{1,2})?$/.test(String(form.daily_budget))) return 'daily_budget';
-                    if (!inRange(form.duration_days, 1, settings.limits.days) || !Number.isInteger(Number(form.duration_days))) return 'duration_days';
                     return '';
                 }
                 if (!inRange(form.total_budget, ...settings.limits.budget)) return missing(form.total_budget) ? 'total_budget' : 'invalid_budget';
                 if (!inRange(form.price_per_view, ...settings.limits.bid)) return missing(form.price_per_view) ? 'price_per_view' : 'invalid_bid';
             }
             if (step === 5) {
+                if (settings.fixedBudget && (!Number.isInteger(Number(form.duration_days))
+                    || Number(form.duration_days) < 1 || Number(form.duration_days) > settings.limits.days)) return 'duration_days';
                 if (settings.fixedBudget && settings.newCampaign && form.schedule_mode === 'scheduled') {
                     if (!form.start_date) return 'start_date';
                     if (!form.start_time) return 'start_time';
@@ -299,11 +378,26 @@ window.addEventListener('alpine:init', () => {
                 step = origin + 1;
             }
             if (!step || step < 1 || step > this.maxStep || step === origin) return;
+            if (origin === 6 && action === 'editStep') this.returningToReview = true;
+            if (step === 6) this.returningToReview = false;
             this.markDirty();
             this.reviewSnapshot = null;
             this.activeStep = step;
             if (history && !this.steppingBack) this.pushStepHistory(step, origin);
+            this.queueAutosave();
             this.focusStep();
+        },
+
+        returnToReview() {
+            const invalid = [1, 2, 3, 4, 5].find(step => this.missingField(step));
+            if (invalid) {
+                this.activeStep = invalid;
+                this.navigate('nextStep');
+                this.replaceStepHistory();
+                return;
+            }
+            this.completed = 5;
+            this.navigate('editStep', 6);
         },
 
         locateValidation() {
@@ -330,6 +424,8 @@ window.addEventListener('alpine:init', () => {
 
         async saveDraft() {
             if (this.saving || this.conflict) return false;
+            if (this.offline) return false;
+            clearTimeout(this.autosaveTimer);
             const fresh = !this.$root.dataset.savedAt && !this.lastSaved;
             if (!fresh && !this.dirty && !this.uploadNeedsPage) return true;
             this.saveFailed = false;
@@ -360,6 +456,8 @@ window.addEventListener('alpine:init', () => {
                 this.saved = state;
                 this.pendingSave = null;
                 this.editUrl = result.edit_url;
+                this.clearRecovery();
+                this.recoveryKey = this.$root.dataset.draftRecovery || this.recoveryKey;
                 this.replaceStepHistory();
                 window.dispatchEvent(new CustomEvent('ad-builder-saved'));
                 return true;
@@ -369,6 +467,7 @@ window.addEventListener('alpine:init', () => {
                 return false;
             } finally {
                 this.saveRequest = null;
+                this.queueAutosave();
             }
         },
 
@@ -385,7 +484,9 @@ window.addEventListener('alpine:init', () => {
             const busyTimer = setTimeout(() => { this.slowAction = true; }, 150);
             try {
                 if (action === 'saveAndExit') {
-                    if (await this.saveDraft() && !this.dirty) {
+                    let saved = await this.saveDraft();
+                    while (saved && this.dirty) saved = await this.saveDraft();
+                    if (saved) {
                         this.$root.dataset.adDirty = 'false';
                         this.$dispatch('ad-editor-exit', this.$root.dataset.draftExitUrl);
                     }
@@ -404,6 +505,7 @@ window.addEventListener('alpine:init', () => {
                     if (action === 'saveAsNewDraft') {
                         const url = await this.$wire.$call(action, this.activeStep, this.completed);
                         if (typeof url === 'string') {
+                            this.clearRecovery();
                             this.$root.dataset.adDirty = 'false';
                             window.location.assign(url);
                         }
@@ -425,6 +527,7 @@ window.addEventListener('alpine:init', () => {
                 this.slowAction = false;
                 this.pendingAction = '';
                 this.observeChanges();
+                this.queueAutosave();
             }
         },
 
@@ -432,7 +535,7 @@ window.addEventListener('alpine:init', () => {
             const form = this.$wire.formData;
             switch (step) {
                 case 1: return [settings.objectives[form.objective], ...form.placement_flags.map(item => settings.placements[item])].filter(Boolean).join(' · ');
-                case 2: return form.source_type === 'post' ? this.$root.querySelector('[data-ad-selected-post] strong')?.textContent ?? settings.messages.boostPost
+                case 2: return form.product_mode ? this.$root.querySelector('[data-selected-product]')?.textContent : form.source_type === 'post' ? this.$root.querySelector('[data-ad-selected-post] strong')?.textContent ?? settings.messages.boostPost
                     : form.media_type === 'video' ? settings.messages.oneVideo : settings.messages.oneImage;
                 case 3: return form.cta_type === 'NO_BUTTON' ? settings.ctas.NO_BUTTON : form.cta_text;
                 case 4: return [settings.categories?.[form.target_category], ...(this.$wire.targetTopicChips ?? [])].filter(Boolean).join(', ') || settings.messages.broadAudience;
@@ -451,17 +554,20 @@ window.addEventListener('alpine:init', () => {
             const base = JSON.parse(element.dataset.preview);
             const form = this.$wire.formData;
             const creative = form.source_type === 'creative';
-            const sourceMatches = creative === (base.message_card_source === 'ad')
+            const sourceMatches = Boolean(form.product_mode) === Boolean(base.product_id)
+                && (!form.product_mode || Number(form.product_id) === Number(base.product_id))
+                && creative === (base.message_card_source === 'ad')
                 && (creative || Number(form.source_post_id) === Number(base.source_post_id));
             const upload = this.creativeTransfer;
             const fallback = this.fallbackMedia.creative;
-            const localUrl = creative && (upload.previewType === form.media_type ? upload.preview
+            const localUrl = creative && !form.product_mode && (upload.previewType === form.media_type ? upload.preview
                 : fallback?.type === form.media_type ? fallback.url : null);
             const reelsUrl = this.fallbackMedia.reelsCreative?.url;
             const useAsset = sourceMatches && (!creative || (base.media_type === form.media_type && !this.$wire.removeMain
                 && (!base.upload_id || base.upload_id === (this.$wire.directCreativeId ?? null))));
             const noButton = form.cta_type === 'NO_BUTTON';
             const derived = ['profile', 'zulors_message'].includes(form.destination_type)
+                || (form.destination_type === 'product' && form.product_mode)
                 || (['phone', 'whatsapp'].includes(form.destination_type) && hasPhone)
                 || (form.destination_type === 'internal_post' && Boolean(form.source_post_id));
             const target = derived ? (form.destination_type === base.destination_type ? base.target_url : null) : form.target_url;

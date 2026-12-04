@@ -32,6 +32,12 @@ use App\Services\Timeline\CreatorQualityService;
 
 Schedule::command('story:clear')->hourly();
 
+Schedule::call(function () {
+    \App\Models\Ad::query()->campaigns()->where('draft_deleted_at', '<=', now()->subDays(7))
+        ->select(['id', 'user_id'])->eachById(fn ($draft) =>
+            app(\App\Services\Ad\CampaignDrafts::class)->delete($draft->user_id, $draft->id, expiredOnly: true));
+})->name('campaign-draft-trash')->daily()->withoutOverlapping();
+
 Schedule::command('chat:invite-clear')->weekly();
 
 Schedule::command('interests:decay')->dailyAt('02:30');

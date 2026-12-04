@@ -33,12 +33,7 @@
             </div>
         </div>
     </div>
-    <div class="ad-schedule-duration">
-        <p><span x-text="daysLabel"></span></p>
-        @if($upsertType === 'create')
-            <button type="button" class="ad-button" x-on:click="$dispatch('ad-edit-duration')">{{ __('business/ads.schedule.edit_duration') }}</button>
-        @endif
-    </div>
+<x-form.text-input labelIcon="calendar-01" labelIconType="line" name="formData.duration_days" wire:model="formData.duration_days" labelText="Duration (days)" inputType="number" :isReadonly="$upsertType === 'edit'" min="1" max="{{ config('ads.bangladesh.max_days') }}" />
     @if($upsertType === 'create' && config('ads.bangladesh.renewal_controls_enabled'))
         <label class="ad-renew-option">
             <input type="checkbox" name="formData.renew_once" wire:model="formData.renew_once">

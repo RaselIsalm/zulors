@@ -26,12 +26,15 @@ class AdController extends Controller
         ];
 
         $ads = Ad::excludeDraft()
-            ->withCount(['revisions as pending_updates_count' => fn ($q) => $q->where('state', 'submitted')])
+            ->withCount(['revisions as pending_updates_count' => fn ($q) => $q->where('state', 'submitted'),
+                'events as reports_count' => fn ($q) => $q->where('event_type', 'report'),
+                'creativeVariants as pending_variants_count' => fn ($q) => $q->where('state', 'pending')])
             ->when(($this->filters['approval'] != 'all'), function($query) {
             $approval = AdApproval::tryFrom($this->filters['approval']);
             $query->where(fn ($ads) => $ads->where('approval', $approval)
                 ->when($approval === AdApproval::PENDING, fn ($pending) => $pending
-                    ->orWhereHas('revisions', fn ($revisions) => $revisions->where('state', 'submitted'))));
+                    ->orWhereHas('revisions', fn ($revisions) => $revisions->where('state', 'submitted'))
+                    ->orWhereHas('creativeVariants', fn ($variants) => $variants->where('state', 'pending'))));
         })->when((! empty($this->filters['search'])), function ($query) {
             $query->where(function($query) {
                 $query->where('title', 'like', "%{$this->filters['search']}%")
@@ -52,18 +55,38 @@ class AdController extends Controller
         return view('admin::ads.show.index', [
             'adData' => $adData,
             'pendingUpdate' => $adData->revisions()->where('state', 'submitted')->with('draft.media')->first(),
+            'pendingVariants' => config('ads.campaign_advanced') ? $adData->creativeVariants()->where('state', 'pending')->get() : collect(),
         ]);
+    }
+
+    public function decideVariant(int $adId, int $variantId, Request $request)
+    {
+        abort_unless(config('ads.campaign_advanced'), 404);
+        $data = $request->validate([
+            'decision' => ['required', 'in:approved,rejected'],
+            'reason' => ['required_if:decision,rejected', 'nullable', 'string', 'max:1000'],
+        ]);
+        DB::transaction(function () use ($adId, $variantId, $data) {
+            $ad = Ad::campaigns()->excludeDraft()->lockForUpdate()->findOrFail($adId);
+            $variant = \App\Models\CampaignCreativeVariant::query()->whereIn('campaign_ad_set_id', $ad->adSets()->select('id'))
+                ->where('state', 'pending')->lockForUpdate()->findOrFail($variantId);
+            $variant->update(['state' => $data['decision'], 'rejection_reason' => $data['reason'] ?? null]);
+            $ad->recordCampaignActivity('variant_'.$data['decision'], $data['reason'] ?? null);
+        }, 3);
+
+        return back();
     }
 
     public function decideRevision(int $adId, int $revisionId, Request $request)
     {
         abort_unless(config('ads.campaign_revisions_enabled'), 404);
         $data = $request->validate([
-            'decision' => ['required', 'in:approve,reject'],
-            'reason' => ['required_if:decision,reject', 'nullable', 'string', 'max:1000'],
+            'decision' => ['required', 'in:approve,reject,request_changes'],
+            'reason' => ['required_if:decision,reject,request_changes', 'nullable', 'string', 'max:1000'],
         ]);
         app(\App\Services\Ad\CampaignRevisions::class)->decide(
-            $adId, $revisionId, $data['decision'] === 'reject' ? $data['reason'] : null,
+            $adId, $revisionId, $data['decision'] === 'approve' ? null : $data['reason'],
+            $data['decision'] === 'request_changes',
         );
 
         return back();
@@ -96,6 +119,7 @@ class AdController extends Controller
                 'status' => AdStatus::PAUSED,
                 'rejection_reason' => $request->string('reason')->trim()->limit(1000)->value() ?: null,
             ]);
+            $adData->recordCampaignActivity('rejected', $adData->rejection_reason);
         }, 3);
 
         return back()->with('flashMessage', (new Flash(content: __('admin/flash.ad.reject_success')))->get());

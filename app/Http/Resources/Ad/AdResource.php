@@ -20,7 +20,7 @@ class AdResource extends JsonResource
         $legacyCtaType = blank($this->cta_type) && filled($this->target_url) && filled($this->cta_text)
             ? 'VISIT_WEBSITE'
             : ($this->cta_type ?: 'NO_BUTTON');
-        $placement = in_array($request->query('placement'), ['feed', 'reels', 'sidebar'], true)
+        $placement = in_array($request->query('placement'), \App\Services\Ad\AdDeliveryService::placements(), true)
             ? $request->query('placement')
             : 'sidebar';
         $nativeMessage = $this->destination_type === AdMessenger::DESTINATION;
@@ -41,15 +41,20 @@ class AdResource extends JsonResource
         $useReelsAsset = $placement === 'reels' && $this->reels_media_id && $this->reelsMedia;
         $placementMedia = $useReelsAsset ? $this->reelsMedia : $this->displayMedia();
         $placementSourceType = $useReelsAsset ? 'asset' : ($sourceType === 'post' ? 'post' : 'asset');
+        $variant = $this->resource->relationLoaded('deliveryVariant') ? $this->resource->getRelation('deliveryVariant') : null;
+        $headline = $variant?->headline ?? $this->display_title;
+        $caption = $variant?->caption ?? $this->display_content;
 
         return [
             'id' => $this->id,
             'campaign_id' => $this->id,
             'creative_id' => $this->id,
-            'title' => $this->display_title,
-            'headline' => $this->display_title,
-            'primary_text' => $this->display_content,
-            'content' => $this->display_content,
+            'creative_variant_id' => $variant?->id,
+            'title' => $headline,
+            'headline' => $headline,
+            'primary_text' => $caption,
+            'content' => $caption,
+            'share_url' => $this->isPostSourced() && $this->sourcePost ? $this->sourcePost->url : url("/ads/{$this->id}/details"),
             // Deliberately never expose the advertiser's destination URL to clients.
             'target_url' => null,
             'click_url' => $ctaEnabled ? url("{$clickPath}?placement={$placement}" . ($this->delivery_id ? '&delivery_id=' . urlencode($this->delivery_id) : '')) : null,
@@ -80,6 +85,11 @@ class AdResource extends JsonResource
             ],
             'advertiser' => new UserPreviewResource($advertiser, ['meta' => ['relationship' => ['follow' => $follow]]]),
             'objective' => $this->objective,
+            'product' => $this->promoted_product_id ? [
+                'id' => $this->promotedProduct?->hash_id,
+                'price' => $this->promotedProduct?->formatted_sale_price,
+                'in_stock' => $this->promotedProduct?->stock_quantity > 0,
+            ] : null,
             'placement_flags' => $this->placement_flags ?: ['sidebar'],
             'placement' => $placement,
             'media_presentation' => $this->media_presentation,

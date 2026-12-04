@@ -10,10 +10,11 @@
         <button v-on:click="closeStories" class="fixed top-4 right-4 2xl:top-8 2xl:right-8 text-par-m text-white opacity-60 hover:opacity-100">
             {{ $t('labels.close') }}
         </button>
-        <swiper-container v-if="!storyError" ref="storiesSwiperElement" v-on:swiperslidechange="handleSlideChange" init="false">
+        <AdStoryCreative v-if="storyAd" :ad-data="storyAd" @finish="finishStoryAd" />
+        <swiper-container v-show="!storyAd" v-if="!storyError" ref="storiesSwiperElement" v-on:swiperslidechange="handleSlideChange" init="false">
             <swiper-slide v-on:click="slideToStory(idx)" v-for="(storyItem, idx) in stories" class="w-[360px] h-[640px] 2xl:w-[400px] 2xl:h-[712px] shadow-xl" v-bind:key="storyItem.story_uuid">
                 <StoryPlayer 
-                    v-if="activeSlideIndex == idx" 
+                    v-if="activeSlideIndex == idx && !storyAd"
                     v-bind:storyItem="storyItem"
                     v-on:view="handleStoryView"
                     v-bind:key="storyPlayerKey(storyItem)"
@@ -25,7 +26,9 @@
 </template>
 
 <script>
-    import { computed, defineComponent, onMounted, onUnmounted, ref, nextTick } from 'vue';
+    import { computed, defineComponent, onMounted, onUnmounted, ref, nextTick, watch } from 'vue';
+    import AdStoryCreative from '@/kernel/vue/components/ads/AdStoryCreative.vue';
+    import { useStoryAdSlot } from '@/kernel/services/ads/story-slot.js';
     import { useRoute, useRouter } from 'vue-router';
     import { register  } from 'swiper/element/bundle';
     import { useStoriesStore } from '@D/store/stories/stories.store.js';
@@ -59,6 +62,13 @@
             const currentStory = computed(() => {
                 return stories.value[activeSlideIndex.value];
             });
+
+            const { storyAd, visitStory, showStoryAd } = useStoryAdSlot();
+            watch(() => currentStory.value?.story_uuid, visitStory);
+            const finishStoryAd = () => {
+                storyAd.value = null;
+                storiesSwiper?.swiper?.slideNext();
+            };
 
             const handleStoryDelete = async (frameId) => {
                 if(! currentStory.value) {
@@ -184,6 +194,7 @@
             }
 
             return {
+                storyAd, finishStoryAd,
                 stories: stories,
                 storyError: storyError,
                 storiesSwiperElement: storiesSwiperElement,
@@ -223,7 +234,7 @@
                 closeStories: closeStories,
                 handleStoryFinish: () => {
                     if(activeSlideIndex.value < (stories.value.length - 1)) {
-                        storiesSwiper?.swiper?.slideNext();
+                        if (!showStoryAd()) storiesSwiper?.swiper?.slideNext();
                     }
                     else{
                         closeStories();
@@ -232,6 +243,7 @@
             }
         },
         components: {
+            AdStoryCreative,
             StoryPlayer: StoryPlayer,
             StoryCard: StoryCard
         }

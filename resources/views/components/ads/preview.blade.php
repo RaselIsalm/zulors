@@ -11,6 +11,7 @@
     ]) + [
         'feed' => __('business/ads.form.feed'),
         'reels' => __('business/ads.form.reels'),
+        'stories' => __('business/ads.form.stories'),
         'sidebar' => __('business/ads.form.sidebar'),
         'placement' => __('business/ads.builder.placement_preview'),
         'only' => __('business/ads.builder.preview_only'),
@@ -30,4 +31,5 @@
     <div wire:ignore data-ad-preview-mount><div class="ad-preview-card" aria-busy="true">
         <p class="ad-help p-4" role="status">{{ __('business/ads.form.loading_preview') }}</p>
     </div></div>
+    <button type="button" class="ad-button" data-ad-preview-retry wire:ignore hidden>{{ __('Retry preview') }}</button>
 </zulors-ad-preview>

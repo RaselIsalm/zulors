@@ -22,6 +22,7 @@
             <img v-else class="relative size-full object-contain" v-bind:src="mediaUrl" :srcset="adData.media_srcset || undefined" sizes="(max-width: 640px) 100vw, 640px" v-bind:alt="adData.headline || adData.title" @load="readDimensions($event.target)">
         </div>
         </slot>
+        <p v-if="adData.product?.price" class="px-4 py-2 text-sm font-semibold">{{ adData.product.price }}</p>
         <AdFeedAttachment v-bind:adData="adData" :preview="preview" @activate="$emit('activate', $event)" />
         <div v-if="!preview" class="flex items-center gap-5 px-4 py-3 text-sm text-lab-sc">
             <button type="button" v-on:click="engage('like')" v-bind:class="{ 'text-brand-900': viewer.liked }" class="inline-flex items-center gap-1.5"><SvgIcon name="heart-rounded" type="line" classes="size-5"></SvgIcon><span>{{ counts.likes || 0 }}</span></button>
@@ -36,6 +37,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
+import { shareSponsoredAd } from '@/kernel/services/ads/sponsored-social.js';
 import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
 import AdDisclosureMenu from './AdDisclosureMenu.vue';
 import AdFeedAttachment from './AdFeedAttachment.vue';
@@ -67,24 +69,33 @@ const frameStyle = computed(() => {
 let observer;
 
 const updateCounts = (next) => { counts.value = { ...counts.value, ...next }; };
+const pendingEngagements = new Set();
 const engage = async (type) => {
+    if (props.preview || pendingEngagements.has(type)) return;
+    const field = type === 'like' ? 'liked' : 'saved';
+    const total = type === 'like' ? 'likes' : 'saves';
+    const previous = Boolean(viewer.value[field]);
+    const oldCount = Number(counts.value[total] || 0);
+    pendingEngagements.add(type);
+    viewer.value[field] = !previous;
+    counts.value[total] = Math.max(0, oldCount + (previous ? -1 : 1));
     try {
         const response = await colibriAPI().ads().params({ placement: 'feed' }).with({
-            type, delivery_id: props.adData.delivery_id
+            type, active: !previous, delivery_id: props.adData.delivery_id
         }).sendTo('engage/' + props.adData.id);
         updateCounts(response.data.data.counts || {});
-        viewer.value[type === 'like' ? 'liked' : 'saved'] = response.data.data.active;
-    } catch (_) {}
+        viewer.value[field] = response.data.data.active;
+    } catch (_) {
+        viewer.value[field] = previous;
+        counts.value[total] = oldCount;
+    } finally {
+        pendingEngagements.delete(type);
+    }
 };
 const shareAd = async () => {
-    try {
-        if(navigator.share) await navigator.share({ url: window.location.href });
-        else if(navigator.clipboard) await navigator.clipboard.writeText(window.location.href);
-        await colibriAPI().ads().params({ placement: 'feed' }).with({
-            event_type: 'share', delivery_id: props.adData.delivery_id
-        }).sendTo('event/' + props.adData.id);
+    if (await shareSponsoredAd(props.adData, 'feed')) {
         counts.value.shares = Number(counts.value.shares || 0) + 1;
-    } catch (_) {}
+    }
 };
 onMounted(() => {
     if(props.preview || !videoRef.value || !window.IntersectionObserver) return;

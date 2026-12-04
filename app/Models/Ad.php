@@ -29,6 +29,8 @@ class Ad extends Model
         'start_at' => 'datetime',
         'end_at' => 'datetime',
         'creative_submitted_at' => 'datetime',
+        'draft_deleted_at' => 'datetime',
+        'archived_at' => 'datetime',
         'frequency_cap' => 'integer',
         'created_at' => ModelTimestampCast::class,
         'last_show_at' => ModelTimestampCast::class,
@@ -61,7 +63,7 @@ class Ad extends Model
 
     public function scopeSavedDrafts($query)
     {
-        return $query->where('status', AdStatus::DRAFT)->where(fn ($drafts) => $drafts
+        return $query->whereNull('draft_deleted_at')->where('status', AdStatus::DRAFT)->where(fn ($drafts) => $drafts
             ->whereNull('creative_submitted_at')
             ->orWhereDoesntHave('creativePublication', fn ($uploads) => $uploads->whereIn('status', ['uploading', 'processing', 'ready'])));
     }
@@ -74,6 +76,16 @@ class Ad extends Model
     public function revisions()
     {
         return $this->hasMany(AdRevision::class);
+    }
+
+    public function adSets()
+    {
+        return $this->hasMany(CampaignAdSet::class);
+    }
+
+    public function creativeVariants()
+    {
+        return $this->hasManyThrough(CampaignCreativeVariant::class, CampaignAdSet::class);
     }
 
     public function scopeCampaigns($query)
@@ -108,7 +120,7 @@ class Ad extends Model
 
     public function scopePublished($query)
     {
-        return $query->where('status', AdStatus::PUBLISHED);
+        return $query->where('status', AdStatus::PUBLISHED)->whereNull('archived_at');
     }
 
     public function media()
@@ -131,6 +143,14 @@ class Ad extends Model
         return $this->hasMany(AdEngagement::class, 'ad_id');
     }
 
+    public function recordCampaignActivity(string $action, ?string $reason = null): void
+    {
+        \Illuminate\Support\Facades\DB::table('ad_campaign_activity')->insert([
+            'ad_id' => $this->id, 'actor_id' => auth()->id(), 'action' => $action,
+            'reason' => $reason, 'created_at' => now(),
+        ]);
+    }
+
     public function getPreviewImageUrlAttribute()
 	{
 		$media = $this->displayMedia();
@@ -145,6 +165,21 @@ class Ad extends Model
 
 		return $media->source_url ?: asset(config('ads.ad.default_preview'));
 	}
+
+    public function getCampaignThumbnailUrlAttribute(): ?string
+    {
+        $media = $this->displayMedia();
+        if (! $media) return null;
+        if ($media->thumbnail_url) return $media->thumbnail_url;
+        if ($media->type->isVideo()) return null;
+
+        $variant = collect(data_get($media->metadata, 'responsive_images', []))
+            ->filter(fn ($item) => ! empty($item['disk']) && ! empty($item['path']) && ! empty($item['width']))
+            ->sortBy('width')->first();
+        if ($variant) return \Illuminate\Support\Facades\Storage::disk($variant['disk'])->url($variant['path']);
+
+        return data_get($media->metadata, 'dimensions.width', PHP_INT_MAX) <= 480 ? $media->source_url : null;
+    }
 
     public function getDisplayTitleAttribute(): ?string
     {
@@ -176,8 +211,22 @@ class Ad extends Model
         return $this->source_type === 'post';
     }
 
+    public function promotedProduct()
+    {
+        return $this->belongsTo(Product::class, 'promoted_product_id');
+    }
+
     public function isSourceAvailable(): bool
     {
+        if ($this->promoted_product_id) {
+            return config('ads.campaign_product_ads')
+                && $this->promotedProduct?->user_id === $this->user_id
+                && $this->promotedProduct->status === \App\Enums\Product\ProductStatus::ACTIVE
+                && $this->promotedProduct->approval === \App\Enums\Product\ProductApproval::APPROVED
+                && $this->promotedProduct->stock_quantity > 0
+                && $this->displayMedia()?->status->isProcessed();
+        }
+
         if(! $this->isPostSourced()) {
             return true;
         }
@@ -202,6 +251,12 @@ class Ad extends Model
         if(! $this->isSourceAvailable()) {
             return false;
         }
+        if ($this->promoted_product_id) return $placement === 'feed';
+
+        if ($placement === 'stories') {
+            return config('ads.campaign_story_ads') && ! $this->isPostSourced()
+                && self::supportsStoryMedia($this->displayMedia());
+        }
 
         if($placement !== 'reels') {
             return true;
@@ -222,8 +277,22 @@ class Ad extends Model
         return ! $this->isPostSourced() || $media->type->isVideo();
     }
 
+    public static function supportsStoryMedia(?Media $media): bool
+    {
+        if (! $media || ! $media->status->isProcessed() || ! ($media->type->isVideo() || $media->type->isImage())) return false;
+        $size = data_get($media->metadata, 'display_dimensions') ?: data_get($media->metadata, 'dimensions', []);
+        $width = (int) ($size['width'] ?? 0);
+        $height = (int) ($size['height'] ?? 0);
+
+        return $height > 0 && abs($width / $height - 9 / 16) < 0.035;
+    }
+
     public function displayMedia(): ?Media
     {
+        if ($this->promoted_product_id) {
+            return $this->promotedProduct?->media->firstWhere('id', $this->promoted_media_id);
+        }
+
         if($this->isPostSourced() && ! $this->reviewed_post_snapshot) {
             return $this->sourcePost?->media?->first();
         }

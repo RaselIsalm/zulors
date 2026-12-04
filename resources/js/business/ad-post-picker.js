@@ -3,6 +3,7 @@ window.addEventListener('alpine:init', () => {
         posts: [],
         search: '',
         sort: 'recent',
+        type: '',
         page: 0,
         hasMore: false,
         loading: false,
@@ -45,8 +46,6 @@ window.addEventListener('alpine:init', () => {
                 ? this.$refs.search
                 : this.$refs.title;
             focus.focus();
-            this.search = '';
-            this.sort = 'recent';
             this.selectionError = '';
             if (stepPending) {
                 this.posts = [];
@@ -128,7 +127,7 @@ window.addEventListener('alpine:init', () => {
             this.loading = true;
             this.browsingError = false;
             try {
-                const result = await this.$wire.browseBoostPosts(this.search.trim(), this.sort, page);
+                const result = await this.$wire.browseBoostPosts(this.search.trim(), this.sort, page, this.type);
                 if (request !== this.request || !this.$refs.dialog?.open) return;
 
                 const seen = new Set(this.posts.map(post => post.id));

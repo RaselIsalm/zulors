@@ -16,11 +16,11 @@ use Throwable;
 class AdBuilderPersistence
 {
     public const STEP_FIELDS = [
-        1 => ['source_type', 'objective', 'placement_flags', 'title'],
-        2 => ['source_post_id', 'media_type', 'media_presentation'],
-        3 => ['content', 'cta_type', 'cta_text', 'destination_type', 'target_url', 'cta_message', 'message_greeting'],
-        4 => ['total_budget', 'price_per_view', 'target_category', 'target_topics', 'daily_budget', 'duration_days'],
-        5 => ['start_at', 'end_at', 'frequency_cap', 'schedule_mode', 'start_date', 'start_time', 'renew_once'],
+        1 => ['source_type', 'objective', 'product_mode'],
+        2 => ['source_post_id', 'product_id', 'media_type', 'media_presentation'],
+        3 => ['title', 'content', 'cta_type', 'cta_text', 'destination_type', 'target_url', 'cta_message', 'message_greeting'],
+        4 => ['placement_flags', 'total_budget', 'price_per_view', 'target_category', 'target_topics', 'daily_budget'],
+        5 => ['duration_days', 'start_at', 'end_at', 'frequency_cap', 'schedule_mode', 'start_date', 'start_time', 'renew_once'],
     ];
 
     public function patchDraft(Ad $ad, array $patch): Ad
@@ -28,7 +28,7 @@ class AdBuilderPersistence
         return DB::transaction(function () use ($ad, $patch) {
             abort_unless(config('ads.campaign_draft_writes_enabled'), 503);
             $current = Ad::query()->where('user_id', me()->id)->lockForUpdate()->findOrFail($ad->id);
-            abort_unless($current->status === AdStatus::DRAFT && ! $current->creative_submitted_at, 409);
+            abort_unless($current->status === AdStatus::DRAFT && ! $current->creative_submitted_at && ! $current->draft_deleted_at, 409);
             abort_if($current->campaignRevision && (! config('ads.campaign_revisions_enabled')
                 || $current->campaignRevision->state !== 'draft'), 409);
 
@@ -72,8 +72,10 @@ class AdBuilderPersistence
             'form.objective' => [Rule::in(['traffic', 'message', 'booking', 'offer', 'awareness'])],
             'form.media_type' => ['nullable', Rule::in(['image', 'video', 'text', 'gif'])],
             'form.source_post_id' => ['nullable', 'integer', 'min:1'],
-            'form.placement_flags' => ['array', 'max:3'],
-            'form.placement_flags.*' => ['distinct', Rule::in(['feed', 'reels', 'sidebar'])],
+            'form.product_mode' => ['boolean'],
+            'form.product_id' => ['nullable', 'integer', 'min:1'],
+            'form.placement_flags' => ['array', 'max:'.count(AdDeliveryService::placements())],
+            'form.placement_flags.*' => ['distinct', Rule::in(\App\Services\Ad\AdDeliveryService::placements())],
             'form.media_presentation' => ['nullable', 'array:reels'],
             'form.media_presentation.reels' => ['array:x,y,approved', 'required_array_keys:x,y,approved'],
             'form.media_presentation.reels.x' => ['numeric', 'between:0,100'],
@@ -117,6 +119,7 @@ class AdBuilderPersistence
         $obsolete = [];
         $saved = DB::transaction(function () use ($ad, $values, $version, $assets, $removeMain, $removeReels, $uploadId, $expectedUploadId, $draft, $revisionSubmit, $editor, &$obsolete) {
             $current = Ad::query()->where('user_id', me()->id)->lockForUpdate()->findOrFail($ad->id);
+            abort_if($current->draft_deleted_at, 409);
             if ($current->status === AdStatus::DRAFT) {
                 abort_unless(config('ads.campaign_draft_writes_enabled'), 503);
             }

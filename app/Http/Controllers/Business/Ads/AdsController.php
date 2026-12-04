@@ -18,7 +18,6 @@ namespace App\Http\Controllers\Business\Ads;
 use App\Enums\Ad\AdStatus;
 use App\Enums\Ad\AdApproval;
 use Illuminate\Http\Request;
-use App\Actions\Ad\DeleteAdAction;
 use App\Http\Controllers\Controller;
 use App\Services\Ad\AdRewardService;
 use App\Services\Ad\CampaignRevisions;
@@ -28,18 +27,29 @@ use Illuminate\Support\Facades\DB;
 
 class AdsController extends Controller
 {
+    private const FILTERS = ['all', 'active', 'archived', 'draft', 'review', 'scheduled', 'attention', 'paused', 'completed', 'deleted'];
+
     public function index(Request $request)
     {
         $type = $request->input('type', 'all');
-        $type = in_array($type, ['all', 'active', 'archived', 'draft', 'review', 'scheduled', 'attention'], true) ? $type : 'all';
-        $ads = me()->advertising()->campaigns()->with(['media', 'sourcePost.media', 'reelsMedia', 'creativePublication'])
+        $type = in_array($type, self::FILTERS, true) ? $type : 'all';
+        $ads = me()->advertising()->campaigns()->with(['media', 'sourcePost.media', 'reelsMedia', 'creativePublication', 'promotedProduct.media'])
             ->withCount(['revisions as working_updates_count' => fn ($q) => $q->where('state', 'draft'),
                 'revisions as pending_updates_count' => fn ($q) => $q->where('state', 'submitted')]);
         $draftCount = (clone $ads)->savedDrafts()->count();
 
         $request->attributes->set('campaignDraftCount', $draftCount);
 
+        if ($type !== 'deleted') $ads->whereNull('draft_deleted_at');
+        if (! in_array($type, ['all', 'archived'], true)) $ads->whereNull('archived_at');
+
         match ($type) {
+            'deleted' => $ads->where('status', AdStatus::DRAFT)->where('draft_deleted_at', '>', now()->subDays(7)),
+            'paused' => $ads->where('status', AdStatus::PAUSED),
+            'completed' => $ads->where(fn ($q) => $q->where('status', AdStatus::COMPLETED)
+                ->orWhere(fn ($live) => $live->where('status', AdStatus::PUBLISHED)->where('approval', AdApproval::APPROVED)
+                    ->where(fn ($ended) => $ended->where('end_at', '<=', now())->orWhereColumn('spent_budget', '>=', 'total_budget')))),
+
             'draft' => $ads->savedDrafts(),
             'review' => $ads->where(fn ($q) => $q
                 ->where(fn ($pending) => $pending->where('status', AdStatus::PUBLISHED)->where('approval', AdApproval::PENDING))
@@ -53,17 +63,40 @@ class AdsController extends Controller
             'scheduled' => $ads->where('status', AdStatus::PUBLISHED)->where('approval', AdApproval::APPROVED)
                 ->where('start_at', '>', now()),
             'attention' => $ads->where(fn ($q) => $q->where('approval', AdApproval::REJECTED)
-                ->orWhereIn('pause_reason', ['insufficient_funds', 'schedule_expired', 'delivery_unavailable', 'unsupported_currency'])
+                ->orWhereIn('pause_reason', ['insufficient_funds', 'schedule_expired', 'delivery_unavailable', 'unsupported_currency', 'product_unavailable'])
+                ->orWhere(fn ($products) => $products->whereNotNull('promoted_product_id')
+                    ->whereDoesntHave('promotedProduct', fn ($product) => $product->listable()))
                 ->orWhereHas('creativePublication', fn ($upload) => $upload->whereIn('status', ['failed', 'cancelled']))),
-            'archived' => $ads->whereIn('status', [AdStatus::COMPLETED, AdStatus::PAUSED]),
+            'archived' => $ads->whereNotNull('archived_at'),
             default => null,
         };
 
         $search = trim($request->string('q')->substr(0, 120)->toString());
         if ($search !== '') {
+            $id = preg_match('/^#?([0-9]{1,18})$/D', $search, $match) ? (int) $match[1] : null;
+            [$generatedName, $generatedDate] = array_pad(explode(' — ', $search, 2), 2, null);
+            $objectives = collect(__('business/ads.form.objectives'))->filter(fn ($label) =>
+                str_contains(mb_strtolower($label.' '.__('Campaign')), mb_strtolower($generatedName)))->keys()->all();
+            $generatedDay = null;
+            if ($generatedDate && preg_match('/^\d{2} [a-z]{3} \d{4}$/iD', $generatedDate)) {
+                try {
+                    $generatedDay = \Illuminate\Support\Carbon::createFromFormat('!d M Y', $generatedDate, config('app.timezone', 'UTC'))->utc();
+                } catch (\InvalidArgumentException) {
+                    $objectives = [];
+                }
+            } elseif ($generatedDate) {
+                $objectives = [];
+            }
             $ads->where(fn ($q) => $q->where('campaign_name', 'like', '%'.$search.'%')
                 ->orWhere('title', 'like', '%'.$search.'%')
-                ->when(ctype_digit($search), fn ($ids) => $ids->orWhere('id', $search)));
+                ->when($id !== null, fn ($ids) => $ids->orWhere('id', $id))
+                ->when($objectives, fn ($names) => $names->orWhere(fn ($generated) => $generated->whereNull('campaign_name')
+                    ->where('status', AdStatus::DRAFT)
+                    ->when($generatedDay, fn ($day) => $day->where('created_at', '>=', $generatedDay)
+                        ->where('created_at', '<', $generatedDay->copy()->addDay()))
+                    ->where(fn ($objective) => $objective->whereIn('builder_payload->form->objective', $objectives)
+                        ->orWhere(fn ($fallback) => $fallback->whereNull('builder_payload->form->objective')->where(fn ($legacy) => $legacy
+                            ->whereIn('objective', $objectives)->when(in_array('traffic', $objectives, true), fn ($default) => $default->orWhereNull('objective'))))))));
         }
 
         return view('business::ads.index.index', [
@@ -73,8 +106,14 @@ class AdsController extends Controller
         ]);
     }
 
-    public function create()
+    public function create(Request $request)
     {
+        $token = $request->string('draft_session')->toString();
+        if (\Illuminate\Support\Str::isUuid($token)) {
+            $draft = me()->advertising()->savedDrafts()->where('creation_token', $token)->first();
+            if ($draft) return redirect()->route('business.ads.edit', $draft);
+        }
+
         return response()->view('business::ads.create')->header('Cache-Control', 'private, no-store');
     }
 
@@ -96,7 +135,7 @@ class AdsController extends Controller
 
     public function edit($adId)
     {
-        $adData = me()->advertising()->with(['media', 'campaignRevision'])->findOrFail($adId);
+        $adData = me()->advertising()->whereNull('draft_deleted_at')->with(['media', 'campaignRevision'])->findOrFail($adId);
         if ($adData->campaignRevision) {
             abort_unless(config('ads.campaign_revisions_enabled') && $adData->campaignRevision->state === 'draft', 404);
         } elseif (config('ads.campaign_revisions_enabled') && $adData->approval === AdApproval::APPROVED
@@ -114,7 +153,7 @@ class AdsController extends Controller
 
     public function updateDraft(Request $request, int $adId, \App\Services\Ad\AdBuilderPersistence $builder)
     {
-        $ad = me()->advertising()->where('status', AdStatus::DRAFT)->findOrFail($adId);
+        $ad = me()->advertising()->whereNull('draft_deleted_at')->where('status', AdStatus::DRAFT)->findOrFail($adId);
         $patch = $request->validate([
             'version' => ['required', 'string', 'size:64'],
             'mutation' => ['required', 'uuid'],
@@ -155,7 +194,59 @@ class AdsController extends Controller
             $draft->update(['campaign_name' => $data['campaign_name'] ?? null, 'last_edited_at' => now()]);
         });
 
-        return redirect()->route('business.ads.index', ['type' => 'draft']);
+        return $this->listActionResponse($request, 'draft', __('Campaign renamed.'));
+    }
+
+    private function listActionResponse(Request $request, string $fallback, string $message)
+    {
+        if ($request->expectsJson()) return response()->json(['message' => $message]);
+
+        $context = $request->validate([
+            'type' => ['nullable', \Illuminate\Validation\Rule::in(self::FILTERS)],
+            'q' => ['nullable', 'string', 'max:120'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        return redirect()->route('business.ads.index', array_filter($context + ['type' => $fallback]))
+            ->with('campaign-action', $message);
+    }
+
+    public function restoreDraft(Request $request, int $adId)
+    {
+        DB::transaction(function () use ($adId) {
+            $draft = me()->advertising()->campaigns()->where('status', AdStatus::DRAFT)
+                ->where('draft_deleted_at', '>', now()->subDays(7))->lockForUpdate()->findOrFail($adId);
+            $draft->update(['draft_deleted_at' => null, 'last_edited_at' => now()]);
+            $draft->recordCampaignActivity('draft_restored');
+        });
+
+        return $this->listActionResponse($request, 'deleted', __('Draft restored.'));
+    }
+
+    public function archive(Request $request, int $adId)
+    {
+        DB::transaction(function () use ($adId) {
+            $ad = me()->advertising()->campaigns()->excludeDraft()->lockForUpdate()->findOrFail($adId);
+            if ($ad->archived_at) return;
+
+            $ad->update(['archived_at' => now(), ...($ad->status->isPublished() ? ['status' => AdStatus::PAUSED] : [])]);
+            $ad->recordCampaignActivity('archived');
+        }, 3);
+
+        return $this->listActionResponse($request, 'archived', __('Campaign archived.'));
+    }
+
+    public function restoreArchived(Request $request, int $adId)
+    {
+        DB::transaction(function () use ($adId) {
+            $ad = me()->advertising()->campaigns()->excludeDraft()->lockForUpdate()->findOrFail($adId);
+            if ($ad->archived_at) {
+                $ad->update(['archived_at' => null]);
+                $ad->recordCampaignActivity('restored');
+            }
+        }, 3);
+
+        return $this->listActionResponse($request, 'archived', __('Campaign restored.'));
     }
 
     public function duplicate(Request $request, int $adId)
@@ -169,14 +260,16 @@ class AdsController extends Controller
 
     public function show(Request $request, int $adId)
     {
-        $adData = me()->advertising()->excludeDraft()->with('media')->findOrFail($adId);
+        $adData = me()->advertising()->excludeDraft()->with(['media', 'promotedProduct.media'])->findOrFail($adId);
         $range = $request->validate([
             'from' => ['nullable', 'required_with:to', 'date_format:Y-m-d'],
             'to' => ['nullable', 'required_with:from', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'format' => ['nullable', 'in:csv'],
         ]);
+        $zone = \App\Services\Ad\BangladeshAdBudget::ZONE;
         $window = isset($range['from'], $range['to']) ? [
-            \Illuminate\Support\Carbon::parse($range['from'])->startOfDay(),
-            \Illuminate\Support\Carbon::parse($range['to'])->addDay()->startOfDay(),
+            \Illuminate\Support\Carbon::parse($range['from'], $zone)->startOfDay()->utc(),
+            \Illuminate\Support\Carbon::parse($range['to'], $zone)->addDay()->startOfDay()->utc(),
         ] : null;
         $filter = static fn ($query, string $column) => $window
             ? $query->where($column, '>=', $window[0])->where($column, '<', $window[1])
@@ -200,6 +293,7 @@ class AdsController extends Controller
             'billable_impressions' => ['billable_impression'], 'hide_report' => ['hide', 'report'],
             'video_views' => ['video_start'], 'three_second_views' => ['three_second_view'],
             'completions' => ['completed_view'], 'watch_seconds' => ['video_watch'], 'clicks' => ['cta_click'],
+            'landing_visits' => $adData->promoted_product_id ? ['landing_visit'] : [],
         ];
         $events = $filter($adData->events(), 'created_at')->whereIn('event_type', array_merge(...array_values($eventTypes)))
             ->selectRaw('placement, event_type, COUNT(*) as total, SUM(watch_time_seconds) as seconds')
@@ -219,7 +313,7 @@ class AdsController extends Controller
             return [$placement => array_replace($counts, [
                 'impressions' => $count, 'clicks' => $clicks, 'reach' => $reach,
                 'served' => (int) $served->get($placement, 0), 'viewable_impressions' => (int) ($visible?->total ?? 0),
-                'verified_conversions' => (int) $conversions->get($placement, 0),
+                'reported_conversions' => (int) $conversions->get($placement, 0),
                 'frequency' => $reach ? round(($visible?->total ?? 0) / $reach, 2) : 0,
                 'watch_seconds' => round((float) ($data->get('video_watch')?->seconds ?? 0), 1),
                 'ctr' => $count ? round($clicks * 100 / $count, 2) : 0,
@@ -230,22 +324,56 @@ class AdsController extends Controller
         $opens = $filter(clone $messenger, 'opened_at')->count();
         $replies = $filter((clone $messenger)->join('messages', 'messages.id', '=', 'ad_messenger_attributions.first_message_id'),
             'messages.created_at')->count();
-        $views = $window ? $placements->sum('viewable_impressions') : (int) $adData->views_count;
+        $day = static fn (string $column): string => DB::connection()->getDriverName() === 'sqlite'
+            ? "date($column, '+6 hours')" : "DATE(DATE_ADD($column, INTERVAL 6 HOUR))";
+        $dailyViews = (clone $viewable)->selectRaw($day('viewable_at').' as day, COUNT(*) as total')
+            ->groupBy('day')->pluck('total', 'day');
+        $dailyClicks = $filter($adData->events()->where('event_type', 'cta_click'), 'created_at')
+            ->selectRaw($day('created_at').' as day, COUNT(*) as total')->groupBy('day')->pluck('total', 'day');
+        $dailySpend = (clone $viewable)->whereNotNull('charged_cents')
+            ->selectRaw($day('viewable_at').' as day, SUM(charged_cents) as total')->groupBy('day')->pluck('total', 'day');
+        if ($adData->billing_policy_version === \App\Services\Ad\BangladeshAdBudget::VERSION) {
+            $dailySpend = DB::table('ad_daily_spend')->where('ad_id', $adData->id)
+                ->when($window, fn ($query) => $query->whereBetween('day', [$range['from'], $range['to']]))
+                ->pluck('spent_cents', 'day');
+        }
+        $days = $dailyViews->keys()->merge($dailyClicks->keys())->merge($dailySpend->keys())->unique()->sort()->values();
+        $daily = $days->map(fn ($date) => [
+            'day' => $date,
+            'views' => (int) $dailyViews->get($date, 0),
+            'clicks' => (int) $dailyClicks->get($date, 0),
+            'spend' => $dailySpend->has($date) ? number_format($dailySpend->get($date) / 100, 2, '.', '') : null,
+        ]);
+        $views = $window ? $daily->sum('views') : (int) $adData->views_count;
         $clicks = $window ? $placements->sum('clicks') : (int) $adData->clicks_count;
+
+        if (($range['format'] ?? null) === 'csv') {
+            return response()->streamDownload(function () use ($daily) {
+                $stream = fopen('php://output', 'w');
+                fputcsv($stream, ['Date (Asia/Dhaka)', 'Viewable impressions', 'CTA clicks', 'Recorded spend'], escape: '');
+                foreach ($daily as $row) fputcsv($stream, $row, escape: '');
+                fclose($stream);
+            }, 'campaign-'.$adData->id.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }
 
         return view('business::ads.show.index', [
             'adData' => $adData,
             'analyticsRange' => $range,
+            'analyticsDays' => $daily,
+            'campaignActivity' => DB::table('ad_campaign_activity')->where('ad_id', $adData->id)->latest('id')->limit(50)->get(),
+            'recordedSpend' => $dailySpend->isEmpty() ? null : $dailySpend->sum() / 100,
             'adAnalytics' => [
                 'reach' => $window ? $viewable->distinct()->count('viewer_key') : $impressions->distinct()->count('fingerprint'),
                 'ctr' => $views ? round($clicks * 100 / $views, 2) : 0,
+                'views' => $views,
                 'cta_clicks' => $clicks, 'chat_opens' => $opens, 'first_ad_messages' => $replies,
+                'landing_visits' => $placements->sum('landing_visits'),
                 'placements' => $placements,
             ],
         ]);
     }
 
-    public function destroy($adId)
+    public function destroy(Request $request, $adId)
     {
         $adData = me()->advertising()->findOrFail($adId);
 
@@ -256,14 +384,20 @@ class AdsController extends Controller
         }
 
         if ($adData->status === AdStatus::DRAFT) {
-            app(\App\Services\Ad\CampaignDrafts::class)->delete(me()->id, $adData->id);
+            DB::transaction(function () use ($adId) {
+                $draft = me()->advertising()->campaigns()->where('status', AdStatus::DRAFT)
+                    ->lockForUpdate()->findOrFail($adId);
+                abort_if($draft->creative_submitted_at, 409);
+                if (! $draft->draft_deleted_at) {
+                    $draft->update(['draft_deleted_at' => now()]);
+                    $draft->recordCampaignActivity('draft_deleted');
+                }
+            }, 3);
 
-            return redirect()->route('business.ads.index', ['type' => 'draft']);
+            return $this->listActionResponse($request, 'draft', __('Draft moved to Recently deleted.'));
         }
 
-        (new DeleteAdAction($adData))->execute();
-
-        return redirect()->route('business.ads.index');
+        return $this->archive($request, (int) $adId);
     }
 
     public function pause($adId)
@@ -272,6 +406,7 @@ class AdsController extends Controller
             $adData = me()->advertising()->lockForUpdate()->findOrFail($adId);
             if ($adData->status->isPublished()) {
                 $adData->update(['status' => AdStatus::PAUSED, 'pause_reason' => null]);
+                $adData->recordCampaignActivity('paused');
             }
         }, 3);
 
@@ -281,9 +416,13 @@ class AdsController extends Controller
     public function publish($adId)
     {
         $adData = me()->advertising()->findOrFail($adId);
-        if ($adData->status->isPaused()) app(AdRewardService::class)->activate($adData);
+        if ($adData->status->isPaused() && ! $adData->archived_at && $adData->isSourceAvailable()) {
+            app(AdRewardService::class)->activate($adData);
+        }
+        $adData->refresh();
 
-        return redirect()->route('business.ads.show', $adId);
+        return redirect()->route('business.ads.show', $adId)->with('campaign-action',
+            $adData->status->isPublished() ? __('Campaign resumed.') : __('Campaign remains paused. Check its delivery status.'));
     }
 
     public function disableRenewal(int $adId, \App\Services\Ad\BangladeshAdRenewal $renewal)

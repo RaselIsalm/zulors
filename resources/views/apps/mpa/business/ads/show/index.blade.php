@@ -1,6 +1,12 @@
 @extends('businessLayout::index')
 
 @section('pageContent')
+    @if(session('campaign-action'))
+        <p class="ad-notice" role="status">{{ session('campaign-action') }}</p>
+    @endif
+    @if($adData->archived_at)
+        <p class="ad-notice">{{ __('Archived') }}</p>
+    @endif
     @php
         $pendingUpdate = $adData->revisions()->where('state', 'submitted')->exists();
         $workingUpdate = $adData->revisions()->where('state', 'draft')->exists();
@@ -18,7 +24,7 @@
     <div x-data="alpineComponent">
         <x-sided-content>
             <x-slot:sideContent>
-                <x-entity.previews.ad :adData="$adData"></x-entity.previews.ad>
+                <div id="campaign-creative"><x-entity.previews.ad :adData="$adData"></x-entity.previews.ad></div>
                 @if($adData->billing_policy_version === \App\Services\Ad\BangladeshAdBudget::VERSION)
                     @php($scheduleStatus = app(\App\Services\Ad\BangladeshAdBudget::class)->scheduleStatus($adData))
                     <div class="mt-4 rounded-2xl border border-bord-pr px-5 py-4">
@@ -65,11 +71,11 @@
                         </div>
                     </div>
                 @endif
-                @if($adData->isPostSourced() && ! $adData->isSourceAvailable())
+                @if(($adData->isPostSourced() || $adData->promoted_product_id) && ! $adData->isSourceAvailable())
                     <div class="mt-4">
                         <div class="bg-amber-50 border-amber-300 border rounded-2xl py-4 px-5">
                             <p class="text-amber-800 text-par-s font-normal">
-                                {{ __('business/ads.source_unavailable') }}
+                                {{ $adData->promoted_product_id ? __('This Marketplace product is currently unavailable.') : __('business/ads.source_unavailable') }}
                             </p>
                         </div>
                     </div>
@@ -88,7 +94,7 @@
                                     <x-ui.buttons.icon></x-ui.buttons.icon>
                                 </span>
                             </x-slot:dropdownButton>
-                            @if($adData->approval->isApproved())
+                            @if($adData->approval->isApproved() && ! $adData->archived_at)
                                 @if($adData->status->isPaused())
                                     <x-ui.dropdown.item x-on:click="publishAd" itemText="{{ __('business/dd.ad.publish_ad') }}">
                                         <x-slot:itemIcon>
@@ -111,7 +117,7 @@
                             </x-ui.dropdown.item>
                             <x-div></x-div>
 
-                            <x-ui.dropdown.item x-on:click="deleteAd" :danger="true" itemText="{{ __('business/dd.ad.delete_ad') }}">
+                            <x-ui.dropdown.item x-on:click="deleteAd" :danger="true" itemText="{{ $adData->archived_at ? __('Restore') : __('Archive') }}">
                                 <x-slot:itemIcon>
                                     <x-ui-icon type="line" name="trash-04"></x-ui-icon>
                                 </x-slot:itemIcon>
@@ -120,10 +126,24 @@
                     </x-slot:controlOptions>
                 </x-entity.header>
             </div>
-            <div class="mb-4">
+            <nav class="campaign-search mb-4" aria-label="{{ __('Campaign details') }}">
+                @foreach(['overview' => __('Overview'), 'delivery' => __('Delivery'), 'creative' => __('Creative'), 'activity' => __('Activity'), 'spend' => __('Spend')] as $section => $label)
+                    <a class="ad-button" href="#campaign-{{ $section }}">{{ $label }}</a>
+                @endforeach
+                @if(config('ads.campaign_advanced') && $adData->approval->isApproved())
+                    <a class="ad-button" href="{{ route('business.ads.advanced', $adData) }}">{{ __('Ad sets and tests') }}</a>
+                @endif
+            </nav>
+            <div class="mb-4" id="campaign-overview">
                 <x-entity.title title="{{ __('business/ads.about_ad') }}" captionTitle="{{ __('business/ads.last_show_date') }}" caption="{{ $adData->last_show_at ? $adData->last_show_at->getFormatted() : __('labels.never') }}"></x-entity.title>
             </div>
-            <div class="mb-6">
+            <div class="mb-6" id="campaign-spend">
+                @if(!empty($analyticsRange['from']))
+                    <p class="ad-help">{{ __('Spend in selected dates') }}
+                        {{ $recordedSpend === null ? __('No dated charge records') : \App\Support\Num::currency($recordedSpend, $adData->user?->wallet?->currency) }}
+                    </p>
+                    <p class="ad-help">{{ __('Lifetime budget and spend') }}</p>
+                @endif
                 <x-counter.counter>
                     <x-counter.counter-item counterValue="{{ $adData->formatted_spent_budget }}" captionText="{{ __('business/ads.spent_budget') }}"></x-counter.counter-item>
                     <x-counter.counter-item counterValue="{{ $adData->formatted_total_budget }}" captionText="{{ __('business/ads.total_budget') }}"></x-counter.counter-item>
@@ -131,13 +151,21 @@
                     <x-counter.counter-item counterValue="{{ $adData->formatted_views_count }}" captionText="{{ __('labels.views') }}"></x-counter.counter-item>
                     <x-counter.counter-item counterValue="{{ $adData->formatted_clicks_count }}" captionText="{{ __('business/ads.clicks') }}"></x-counter.counter-item>
                 </x-counter.counter>
+                @if($adData->funding_metadata)
+                    <dl class="mt-3">
+                        <div>{{ __('Allocated funds') }} {{ \App\Support\Num::currency((float) data_get($adData->funding_metadata, 'total_amount', 0) + (float) data_get($adData->funding_metadata, 'renewal.total_amount', 0)) }}</div>
+                        <div>{{ __('Refunded funds') }} {{ \App\Support\Num::currency(data_get($adData->funding_metadata, 'refunded_amount', 0)) }}</div>
+                    </dl>
+                @endif
             </div>
-            <div class="mb-8">
+            <div class="mb-8" id="campaign-delivery">
                 <x-entity.title title="Campaign analytics"></x-entity.title>
                 <form method="GET" action="{{ route('business.ads.show', $adData) }}" class="campaign-save-bar mb-4">
                     <label>{{ __('From') }} <input type="date" name="from" value="{{ $analyticsRange['from'] ?? '' }}" class="ad-button" required></label>
                     <label>{{ __('To') }} <input type="date" name="to" value="{{ $analyticsRange['to'] ?? '' }}" class="ad-button" required></label>
                     <button type="submit" class="ad-button">{{ __('Apply dates') }}</button>
+                    <a class="ad-button" download href="{{ route('business.ads.show', [$adData, ...request()->only('from', 'to'), 'format' => 'csv']) }}">{{ __('Export CSV') }}</a>
+                    <span>{{ __('Dhaka time') }}</span>
                     @if(!empty($analyticsRange['from']))
                         <a class="ad-button" href="{{ route('business.ads.show', $adData) }}">{{ __('All time') }}</a>
                     @endif
@@ -155,6 +183,12 @@
                         <x-slot:labelText>CTA clicks</x-slot:labelText>
                         <x-slot:labelValue>{{ $adAnalytics['cta_clicks'] }}</x-slot:labelValue>
                     </x-line-table.row>
+                    @if($adData->promoted_product_id)
+                        <x-line-table.row>
+                            <x-slot:labelText>{{ __('Verified Marketplace visits') }}</x-slot:labelText>
+                            <x-slot:labelValue>{{ $adAnalytics['landing_visits'] }}</x-slot:labelValue>
+                        </x-line-table.row>
+                    @endif
                     @if($adData->destination_type === 'zulors_message' || $adAnalytics['chat_opens'])
                         <x-line-table.row>
                             <x-slot:labelText>{{ __('Chat opened') }}</x-slot:labelText>
@@ -168,7 +202,7 @@
                     @foreach($adAnalytics['placements'] as $placement => $stats)
                         <x-line-table.row>
                             <x-slot:labelText>{{ ucfirst($placement) }} performance</x-slot:labelText>
-                            <x-slot:labelValue>{{ $stats['served'] }} served / {{ $stats['viewable_impressions'] }} viewable / {{ $stats['billable_impressions'] }} billable / {{ $stats['reach'] }} reach / {{ number_format($stats['frequency'], 2) }} avg frequency / {{ $stats['video_views'] }} video views / {{ $stats['three_second_views'] }} 3-second views / {{ $stats['completions'] }} completions / {{ number_format($stats['watch_seconds'], 1) }} watch seconds / {{ $stats['clicks'] }} CTA clicks / {{ number_format($stats['ctr'], 2) }}% CTR / {{ $stats['verified_conversions'] }} verified conversions / {{ $stats['hide_report'] }} hide/report</x-slot:labelValue>
+                            <x-slot:labelValue>{{ $stats['served'] }} served / {{ $stats['viewable_impressions'] }} viewable / {{ $stats['billable_impressions'] }} billable / {{ $stats['reach'] }} reach / {{ number_format($stats['frequency'], 2) }} avg frequency / {{ $stats['video_views'] }} video views / {{ $stats['three_second_views'] }} 3-second views / {{ $stats['completions'] }} completions / {{ number_format($stats['watch_seconds'], 1) }} watch seconds / {{ $stats['clicks'] }} CTA clicks / {{ number_format($stats['ctr'], 2) }}% CTR / {{ $stats['reported_conversions'] }} reported conversions / {{ $stats['hide_report'] }} hide/report</x-slot:labelValue>
                         </x-line-table.row>
                     @endforeach
                 </x-line-table.table>
@@ -290,11 +324,33 @@
                 </x-line-table.table>
             </div>
             <div class="mb-2">
-                <x-entity.title title="{{ __('business/ads.ad_show_stats') }}" caption="{{ now()->locale(app()->getLocale())->format('F, Y') }}"></x-entity.title>
+                <x-entity.title title="{{ __('business/ads.ad_show_stats') }}" caption="{{ __('Daily delivery · Dhaka time') }}"></x-entity.title>
             </div>
             <div class="mb-6">
-                <div id="chart" class="bg-input-pr"></div>
+                @if($analyticsDays->isEmpty())
+                    <p>{{ __('No recorded delivery events in this date range.') }}</p>
+                @else
+                    <div id="chart" class="bg-input-pr" data-daily="{{ json_encode($analyticsDays) }}"
+                        data-views="{{ __('Viewable impressions') }}" data-clicks="{{ __('CTA clicks') }}"></div>
+                @endif
             </div>
+            <section class="mb-6" id="campaign-activity">
+                <x-entity.title :title="__('Activity')"></x-entity.title>
+                <x-line-table.table>
+                    @forelse($campaignActivity as $activity)
+                        <x-line-table.row>
+                            <x-slot:labelText>{{ __(ucfirst(str_replace('_', ' ', $activity->action))) }}</x-slot:labelText>
+                            <x-slot:labelValue>
+                                {{ \Illuminate\Support\Carbon::parse($activity->created_at, 'UTC')->setTimezone('Asia/Dhaka')->format('d M Y H:i') }}
+                                @if($activity->actor_id)<small>{{ __('Account') }} #{{ $activity->actor_id }}</small>@endif
+                                @if($activity->reason)<p>{{ $activity->reason }}</p>@endif
+                            </x-slot:labelValue>
+                        </x-line-table.row>
+                    @empty
+                        <p>{{ __('No campaign activity recorded yet.') }}</p>
+                    @endforelse
+                </x-line-table.table>
+            </section>
             <div class="block">
                 <div class="mb-2">
                     <x-entity.title title="{{ __('labels.additional_info') }}"></x-entity.title>
@@ -325,9 +381,10 @@
         const alpineComponent = {
             deleteAd: () => {
                 Alpine.store('confirmModal').open({
-                    title: "{{ __('business/prompt.delete_ad.title') }}",
-                    desc: "{{ __('business/prompt.delete_ad.description') }}",
-                    formAction: "{{ route('business.ads.destroy', $adData->id) }}"
+                    title: @js($adData->archived_at ? __('Restore campaign') : __('Archive campaign')),
+                    desc: @js($adData->archived_at ? __('Restore this campaign to the list without resuming delivery?') : __('Archive this campaign and stop delivery? Its reports will remain available.')),
+                    formAction: @js(route($adData->archived_at ? 'business.ads.archive.restore' : 'business.ads.archive', $adData->id)),
+                    confirmButtonText: @js($adData->archived_at ? __('Restore') : __('Archive'))
                 });
             },
             pauseAd: () => {
@@ -349,40 +406,16 @@
         };
 
         window.addEventListener('load', () => {
-            window.__businessActiveChart = new ApexCharts(document.querySelector("#chart"), {
-                chart: {
-                    type: 'area', // or whichever chart type you're using
-                    height: 240,
-                    toolbar: {
-                        show: false  // This hides the zoom, pan, reset (home), and menu controls
-                    }
-                },
-                series: [{
-                    name: 'Data',
-                    data: [150, 200, 170, 240, 300, 250, 220],
-                }],
-                xaxis: {
-                    categories: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
-                    type: 'category',
-                    labels: {
-                        rotate: -90, // Rotates the datetime labels on the X-axis
-                    }
-                },
-                grid: {
-                    xaxis: {
-                        lines: {
-                            show: true // Enable vertical grid lines along the X-axis
-                        }
-                    },
-                    yaxis: {
-                        lines: {
-                            show: false // Disable horizontal grid lines along the Y-axis (optional)
-                        }
-                    },
-                    borderColor: '#ffffff', // Set grid lines color to light gray
-                    strokeDashArray: 0, // Solid line
-                    position: 'back', // Ensure grid lines are behind the chart
-                }
+            const chart = document.querySelector('#chart');
+            if (!chart) return;
+            const daily = JSON.parse(chart.dataset.daily);
+            window.__businessActiveChart = new ApexCharts(chart, {
+                chart: { type: 'area', height: 240, toolbar: { show: false } },
+                series: [
+                    { name: chart.dataset.views, data: daily.map(day => day.views) },
+                    { name: chart.dataset.clicks, data: daily.map(day => day.clicks) }
+                ],
+                xaxis: { categories: daily.map(day => day.day) }
             });
             window.__businessActiveChart.render();
         });

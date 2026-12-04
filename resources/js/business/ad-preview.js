@@ -30,6 +30,15 @@ class ZulorsAdPreview extends HTMLElement {
         } catch (error) {
             const status = this.querySelector('[role="status"]');
             if (status) status.textContent = JSON.parse(this.dataset.labels).error;
+            const retry = this.querySelector('[data-ad-preview-retry]');
+            if (retry) {
+                retry.hidden = false;
+                retry.onclick = () => {
+                    retry.hidden = true;
+                    previewModule = null;
+                    void this.connectedCallback();
+                };
+            }
             console.error(error);
         }
     }

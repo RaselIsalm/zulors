@@ -20,6 +20,7 @@ class CampaignDrafts
         'headline', 'primary_text', 'content', 'cta_text', 'cta_message', 'message_greeting',
         'total_budget', 'price_per_view', 'target_topics', 'target_url', 'media_presentation',
         'daily_budget', 'duration_days', 'billing_policy_version', 'country_code', 'renew_once',
+        'promoted_product_id', 'promoted_media_id',
     ];
 
     public function duplicate(int $ownerId, int $sourceId, string $token, ?array $draftValues = null, array $assets = [], bool $removeMain = false, bool $removeReels = false, ?string $editor = null, ?string $stagedUpload = null): Ad
@@ -28,7 +29,7 @@ class CampaignDrafts
         try {
             return DB::transaction(function () use ($ownerId, $sourceId, $token, $draftValues, $assets, $removeMain, $removeReels, $editor, $stagedUpload, &$files) {
                 $owner = User::query()->lockForUpdate()->findOrFail($ownerId);
-                $source = $owner->advertising()->campaigns()->lockForUpdate()->findOrFail($sourceId);
+                $source = $owner->advertising()->campaigns()->whereNull('draft_deleted_at')->lockForUpdate()->findOrFail($sourceId);
                 $existing = $owner->advertising()->where('creation_token', $token)->first();
                 if ($existing) {
                     return $existing;
@@ -96,11 +97,14 @@ class CampaignDrafts
         }
     }
 
-    public function delete(int $ownerId, int $adId): void
+    public function delete(int $ownerId, int $adId, bool $expiredOnly = false): void
     {
-        DB::transaction(function () use ($ownerId, $adId) {
-            $ad = Ad::query()->where('user_id', $ownerId)->where('status', AdStatus::DRAFT)
-                ->lockForUpdate()->findOrFail($adId);
+        DB::transaction(function () use ($ownerId, $adId, $expiredOnly) {
+            $query = Ad::query()->where('user_id', $ownerId)->where('status', AdStatus::DRAFT)->lockForUpdate();
+            $ad = $expiredOnly
+                ? $query->where('draft_deleted_at', '<=', now()->subDays(7))->find($adId)
+                : $query->findOrFail($adId);
+            if (! $ad) return;
             app(AdCreativeTransfer::class)->cancel($ad);
 
             foreach ($ad->media as $media) {

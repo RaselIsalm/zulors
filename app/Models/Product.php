@@ -33,6 +33,19 @@ class Product extends Model
 
 	public $guarded = [];
 
+    protected static function booted(): void
+    {
+        static::updated(function (Product $product) {
+            if (! config('ads.campaign_product_ads') || ! $product->wasChanged(['stock_quantity', 'status', 'approval'])) return;
+            if ($product->status === ProductStatus::ACTIVE && $product->approval->isApproved() && $product->stock_quantity > 0) return;
+
+            Ad::query()->published()->where('promoted_product_id', $product->id)->update([
+                'status' => \App\Enums\Ad\AdStatus::PAUSED,
+                'pause_reason' => 'product_unavailable',
+            ]);
+        });
+    }
+
 	public function scopeWithRelations($query)
 	{
 		return $query->with(['media', 'category', 'store', 'user' => function($query) {

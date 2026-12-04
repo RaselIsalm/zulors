@@ -109,7 +109,7 @@
 			});
 
 			onMounted(async () => {
-				await marketStore.fetchProduct(props.product_id);
+				await marketStore.fetchProduct(props.product_id, new URLSearchParams(window.location.search).get('ad_delivery'));
 
 				if(! productData.value) {
 					router.push({ name: 'error_404' });

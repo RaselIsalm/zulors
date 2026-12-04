@@ -471,6 +471,7 @@ class AdRewardService
     {
         DB::transaction(function () use ($ad, $approve) {
             $current = Ad::query()->excludeDraft()->lockForUpdate()->findOrFail($ad->id);
+            if ($current->archived_at) return;
             if ($approve) {
                 if ($current->approval->isApproved()) return;
                 abort_unless($current->approval === AdApproval::PENDING, 409);
@@ -479,6 +480,8 @@ class AdRewardService
             }
             if ($current->billing_policy_version === BangladeshAdBudget::VERSION) {
                 app(BangladeshAdBudget::class)->activate($current, $approve);
+                $current->refresh();
+                $current->recordCampaignActivity($approve ? 'approved' : 'resume_requested', $current->pause_reason);
                 return;
             }
 
@@ -491,6 +494,7 @@ class AdRewardService
                 'pause_reason' => $funded ? null : ($expired ? 'schedule_expired' : 'insufficient_funds'),
                 'funding_metadata' => $funding['metadata'] ?? $current->funding_metadata,
             ]);
+            $current->recordCampaignActivity($approve ? 'approved' : 'resume_requested', $current->pause_reason);
         }, 3);
     }
 

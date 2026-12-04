@@ -1,3 +1,27 @@
+<div class="ad-subsection" x-data="{ manual: !($wire.formData.placement_flags?.length === 1 && $wire.formData.placement_flags[0] === 'feed') }">
+    <p class="ad-field-label">{{ __('Placement mode') }}</p>
+    <div class="ad-options">
+        <button type="button" class="ad-button" x-bind:aria-pressed="String(!manual)"
+            x-on:click="manual = false; $wire.$set('formData.placement_flags', ['feed'], false)">{{ __('Recommended') }}</button>
+        <button type="button" class="ad-button" x-bind:aria-pressed="String(manual)"
+            x-on:click="manual = true">{{ __('Manual') }}</button>
+    </div>
+    <p class="ad-help" x-show="!manual">{{ __('Feed is available for eligible creatives.') }}</p>
+    <div x-show="manual"><fieldset>
+    <legend class="ad-field-label"><x-ads.icon name="grid-01" type="line" />{{ __('business/ads.form.placements') }} *</legend>
+    <div class="ad-options ad-placement-options">
+        @foreach(['feed' => 'file-02', 'reels' => 'film-02', 'sidebar' => 'layout-alt-02', ...(config('ads.campaign_story_ads') ? ['stories' => 'film-02'] : [])] as $placement => $icon)
+            <label class="ad-choice">
+                <x-ads.icon :name="$icon" type="line" class="ad-choice-icon" />
+                <span class="ad-choice-text">{{ __('business/ads.form.' . $placement) }}</span>
+                <input type="checkbox" name="formData.placement_flags" wire:model="formData.placement_flags" value="{{ $placement }}" x-bind:disabled="$wire.formData.product_mode && @js($placement !== 'feed')">
+            </label>
+        @endforeach
+    </div>
+    <x-ads.error field="formData.placement_flags" />
+</fieldset>
+    </div>
+</div>
 @if($fixedBudget)
     @include('livewire.business.ads.steps.audience-bangladesh')
 @else

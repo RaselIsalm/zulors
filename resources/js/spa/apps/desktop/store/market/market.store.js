@@ -114,18 +114,18 @@ const useMarketStore = defineStore('marketplace', {
 				return false;
 			});
 		},
-		fetchProduct: async function(id) {
-			if(this.productCache[id]) {
+		fetchProduct: async function(id, adDelivery = null) {
+			if(!adDelivery && this.productCache[id]) {
 				this.product = this.productCache[id];
 
 				return this.product;
 			}
 
-			if(this.product && (this.product.id == id || this.product.hash_id == id)) {
+			if(!adDelivery && this.product && (this.product.id == id || this.product.hash_id == id)) {
 				return this.product;
 			}
 
-			await colibriAPI().marketplace().getFrom(`products/${id}`).then((response) => {
+			await colibriAPI().marketplace().params(adDelivery ? { ad_delivery: adDelivery } : {}).getFrom(`products/${id}`).then((response) => {
 				this.product = response.data.data;
 
 				if(this.product) {

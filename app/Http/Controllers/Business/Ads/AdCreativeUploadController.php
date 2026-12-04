@@ -139,7 +139,7 @@ final class AdCreativeUploadController extends Controller
 
     private function owned(int $adId, bool $lock = false): Ad
     {
-        $ad = Ad::where('user_id', me()->id)->when($lock, fn ($query) => $query->lockForUpdate())->findOrFail($adId);
+        $ad = Ad::where('user_id', me()->id)->whereNull('draft_deleted_at')->when($lock, fn ($query) => $query->lockForUpdate())->findOrFail($adId);
         if ($ad->campaignRevision) {
             abort_unless(config('ads.campaign_revisions_enabled') && $ad->campaignRevision->state === 'draft', 409);
         }

@@ -486,9 +486,9 @@ function drainBusinessPrefetchQueue() {
 	}
 }
 
-function requestBusinessPage(path, { priority = false } = {}) {
+function requestBusinessPage(path, { priority = false, fresh = false } = {}) {
 	const key = getBusinessCacheKey(path);
-	let job = pendingBusinessPageRequests.get(key);
+	let job = fresh ? null : pendingBusinessPageRequests.get(key);
 
 	if(job) {
 		if(priority) {
@@ -761,7 +761,7 @@ async function navigateBusinessShell(path, {
 	if(cached) {
 		const renderStartedAt = performance.now();
 		const applied = applyBusinessShellPage(cached.page, path, {
-			scrollTop: historyMode === 'pop' ? scrollTop : 0,
+			scrollTop,
 			metric: {
 				path: key,
 				source: cached.oneShot ? 'prefetch' : (cached.fresh ? 'cache' : 'stale-cache'),
@@ -797,7 +797,7 @@ async function navigateBusinessShell(path, {
 
 		const renderStartedAt = performance.now();
 		const applied = applyBusinessShellPage(page, path, {
-			scrollTop: historyMode === 'pop' ? scrollTop : 0,
+			scrollTop,
 			metric: {
 				path: key,
 				source: 'network',
@@ -816,12 +816,13 @@ async function navigateBusinessShell(path, {
 	}
 }
 
-async function revalidateBusinessPage(path, sequence) {
+async function revalidateBusinessPage(path, sequence, { fresh = false } = {}) {
 	try {
-		const page = await requestBusinessPage(path, { priority: true });
+		const page = await requestBusinessPage(path, { priority: true, fresh });
 		businessPageCache.set(path, page);
 
 		if(sequence !== businessNavigationSequence || getBusinessCacheKey(`${location.pathname}${location.search}`) !== path || businessFormHasUnsavedChanges()
+            || (!fresh && document.querySelector('[data-campaign-list-action][data-submitting]'))
             || (isCampaignList(path) && document.querySelector('.campaign-dialog[open], .campaign-search :focus'))) {
 			return;
 		}
@@ -880,7 +881,8 @@ function initBusinessShellNavigation() {
 
 		event.preventDefault();
 		const label = anchor.getAttribute('aria-label') || anchor.textContent.trim().replace(/\s+/g, ' ');
-		void navigateBusinessShell(path, { preferredLabel: label });
+		const campaignFilterScroll = isCampaignList(path) && isCampaignList(currentPath) ? window.scrollY : 0;
+		void navigateBusinessShell(path, { preferredLabel: label, scrollTop: campaignFilterScroll });
 	});
 
 	document.addEventListener('mouseover', event => {
@@ -937,6 +939,49 @@ function initBusinessShellNavigation() {
             businessPageCache.clear();
         }
     }, true);
+    document.addEventListener('submit', async event => {
+        const form = event.target.closest?.('[data-campaign-list-action]');
+        if (!form || event.defaultPrevented) return;
+        event.preventDefault();
+        if (form.dataset.submitting) return;
+
+        const path = getBusinessCacheKey(location.pathname + location.search);
+        const button = event.submitter ?? form.querySelector('[type="submit"]');
+        const feedback = document.querySelector('[data-campaign-action-feedback]');
+        const dialog = form.closest('dialog');
+        const sequence = businessNavigationSequence;
+        const status = document.createElement('p');
+        status.setAttribute('role', 'alert');
+        form.querySelector('[role="alert"]')?.remove();
+        form.dataset.submitting = 'true';
+        if (button) button.disabled = true;
+
+        try {
+            const response = await fetch(form.action, {
+                method: 'POST',
+                body: new FormData(form),
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.message);
+            if (sequence !== businessNavigationSequence || getBusinessCacheKey(location.pathname + location.search) !== path) return;
+
+            dialog?.close();
+            businessPageCache.clear();
+            await revalidateBusinessPage(path, sequence, { fresh: true });
+            const updatedFeedback = document.querySelector('[data-campaign-action-feedback]') ?? feedback;
+            if (sequence === businessNavigationSequence && updatedFeedback) {
+                updatedFeedback.textContent = result.message;
+                updatedFeedback.hidden = false;
+            }
+        } catch (error) {
+            status.textContent = error.message || 'Could not update the campaign. Try again.';
+            if (form.isConnected) form.append(status);
+        } finally {
+            delete form.dataset.submitting;
+            if (button) button.disabled = false;
+        }
+    });
     window.addEventListener('ad-builder-saved', () => businessPageCache.clear());
     document.addEventListener('ad-editor-exit', event => {
         void navigateBusinessShell(event.detail);
@@ -1059,7 +1104,8 @@ function initBusinessInstantRefresh() {
 
 	const shouldSkipRefresh = () => {
 		return document.hidden || body.dataset.businessAutoRefresh !== 'on' || body.hasAttribute('data-business-nav-pending')
-            || isEditingField() || isConfirmModalOpen() || Boolean(document.querySelector('.campaign-dialog[open]'));
+            || isEditingField() || isConfirmModalOpen()
+            || Boolean(document.querySelector('.campaign-dialog[open], [data-campaign-list-action][data-submitting]'));
 	};
 
 	const refreshPage = async (reason = 'manual', force = false) => {

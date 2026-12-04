@@ -88,6 +88,21 @@ Route::post('/ads/{adId}/duplicate', [App\Http\Controllers\Business\Ads\AdsContr
 Route::post('/ads/{adId}/delete', [App\Http\Controllers\Business\Ads\AdsController::class, 'destroy'])
     ->name('business.ads.destroy')->where('adId', '\d+');
 
+Route::post('/ads/{adId}/restore-draft', [App\Http\Controllers\Business\Ads\AdsController::class, 'restoreDraft'])
+    ->name('business.ads.drafts.restore')->whereNumber('adId');
+Route::post('/ads/{adId}/archive', [App\Http\Controllers\Business\Ads\AdsController::class, 'archive'])
+    ->name('business.ads.archive')->whereNumber('adId');
+Route::post('/ads/{adId}/restore-archive', [App\Http\Controllers\Business\Ads\AdsController::class, 'restoreArchived'])
+    ->name('business.ads.archive.restore')->whereNumber('adId');
+
+Route::prefix('/ads/{adId}/advanced')->whereNumber('adId')->controller(App\Http\Controllers\Business\Ads\CampaignAdvancedController::class)->group(function () {
+    Route::get('/', 'show')->name('business.ads.advanced');
+    Route::post('/sets', 'createSet')->name('business.ads.advanced.set.store');
+    Route::post('/sets/{setId}/duplicate', 'duplicateSet')->whereNumber('setId')->name('business.ads.advanced.set.duplicate');
+    Route::post('/sets/{setId}/variants', 'createVariant')->whereNumber('setId')->name('business.ads.advanced.variant.store');
+    Route::post('/variants/{variantId}/experiment', 'experiment')->whereNumber('variantId')->name('business.ads.advanced.experiment');
+});
+
 Route::prefix('/ads/{adId}/creative-upload')->whereNumber('adId')->middleware('throttle:120,1')->group(function () {
     Route::get('/', [\App\Http\Controllers\Business\Ads\AdCreativeUploadController::class, 'status'])->name('business.ads.creative.status');
     foreach (['start', 'resume', 'complete', 'retry', 'remove'] as $action) {

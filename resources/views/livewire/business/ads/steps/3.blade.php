@@ -1,9 +1,15 @@
+<div x-show="$wire.formData.source_type === 'creative'" @if($formData['source_type'] !== 'creative') style="display:none" @endif>
+        <x-form.text-input labelIcon="file-02" labelIconType="line" name="formData.title" wire:model="formData.title" labelText="{{ __('business/ads.builder.campaign_title') }}" maxlength="120" placeholder="{{ __('business/ads.form.title_placeholder') }}">
+            <x-slot:feedbackInfo>{{ __('business/ads.builder.campaign_title_help') }}</x-slot:feedbackInfo>
+        </x-form.text-input>
+    </div>
 <div x-show="$wire.formData.source_type === 'creative'" x-cloak>
 <x-form.text-input labelIcon="file-02" labelIconType="line" name="formData.content" wire:model="formData.content" labelText="{{ __('business/ads.builder.caption') }}" :asText="true" maxlength="2000">
  <x-slot:feedbackInfo>{{ __('business/ads.form.content_helper') }}</x-slot:feedbackInfo>
 </x-form.text-input>
 </div>
 <p class="ad-help" x-show="$wire.formData.source_type === 'post'" x-cloak>{{ __('business/ads.builder.post_content_help') }}</p>
+<div x-show="!$wire.formData.product_mode">
 <x-ads.picker field="cta_type" :value="$formData['cta_type']" :label="__('business/ads.form.cta')" icon="cursor-02"
     :options="__('business/ads.builder.ctas')" :live="false"
     :icons="['NO_BUTTON' => 'slash-octagon', 'LEARN_MORE' => 'book-open-01', 'VISIT_WEBSITE' => 'arrow-up-right',
@@ -51,3 +57,5 @@
         labelText="{{ __('business/ads.builder.whatsapp_message') }}" maxlength="500" />
 </div>
 </div>
+</div>
+<p class="ad-help" x-show="$wire.formData.product_mode">{{ __('View product opens this Marketplace listing.') }}</p>

@@ -86,7 +86,8 @@ class Upsert extends Component
     {
         $this->adData = $adData ?? $this->emptyCampaign();
         $this->authorizeOwner();
-        $this->editorToken = $manual ? (string) Str::uuid() : null;
+        $resume = ! $adData?->exists ? request()->string('draft_session')->toString() : '';
+        $this->editorToken = $manual ? (Str::isUuid($resume) ? $resume : (string) Str::uuid()) : null;
         if ($this->adData->exists) $this->adData = $this->adData->fresh();
         $this->revisionId = $this->adData->campaignRevision?->id;
         if ($this->revisionId) {
@@ -107,6 +108,8 @@ class Upsert extends Component
             'media_presentation' => $this->adData->media_presentation,
             'source_type' => $sourceType,
             'source_post_id' => $this->adData->source_post_id,
+            'product_mode' => (bool) $this->adData->promoted_product_id,
+            'product_id' => $this->adData->promoted_product_id,
             'objective' => $this->adData->objective ?: 'traffic',
             'placement_flags' => $this->adData->placement_flags ?? ['feed'],
             'cta_type' => $ctaType,
@@ -273,7 +276,16 @@ class Upsert extends Component
 
     private function stepFields(): array
     {
-        return AdBuilderPersistence::STEP_FIELDS;
+        $fields = AdBuilderPersistence::STEP_FIELDS;
+        if ($this->editorToken) return $fields;
+
+        // Pre-existing server-driven callers use the original field order.
+        $fields[1] = [...$fields[1], 'title', 'placement_flags'];
+        $fields[3] = array_diff($fields[3], ['title']);
+        $fields[4] = [...array_diff($fields[4], ['placement_flags']), 'duration_days'];
+        $fields[5] = array_diff($fields[5], ['duration_days']);
+
+        return $fields;
     }
 
     public function setReelsCrop(float $x, float $y, bool $approved = false): void
@@ -378,7 +390,7 @@ class Upsert extends Component
         if ($this->upsertType === 'create' && $this->adData->exists) {
             $ad = $this->adData->fresh();
             $saved = app(AdBuilderPersistence::class)->version($ad);
-            if ($ad->status !== AdStatus::DRAFT || $ad->creative_submitted_at
+            if ($ad->status !== AdStatus::DRAFT || $ad->creative_submitted_at || $ad->draft_deleted_at
                 || ($ad->campaignRevision && $ad->campaignRevision->state !== 'draft')
                 || ! hash_equals($saved, $version ?? '')) {
                 throw ValidationException::withMessages(['save' => __('business/ads.builder.conflict')]);
@@ -497,7 +509,11 @@ class Upsert extends Component
             if ($step === null || $step === 2) {
                 $this->validateUpload('creative');
                 $this->validateUpload('reelsCreative');
-                if (($this->formData['source_type'] ?? '') === 'post') {
+                if (! $draft && ($this->formData['product_mode'] ?? false)) {
+                    if (($this->formData['source_type'] ?? '') !== 'creative' || ! $this->selectedProduct()) {
+                        throw ValidationException::withMessages(['formData.product_id' => __('Choose an available product from your Marketplace listings.')]);
+                    }
+                } elseif (($this->formData['source_type'] ?? '') === 'post') {
                     $post = $this->selectedSourcePost();
                     if ((! $draft || filled($this->formData['source_post_id'] ?? null)) && ! $post) {
                         throw ValidationException::withMessages(['formData.source_post_id' => __('business/ads.form.source_post_required')]);
@@ -521,11 +537,23 @@ class Upsert extends Component
                 && (float) $this->formData['total_budget'] !== (float) $this->adData->total_budget) {
                 throw ValidationException::withMessages(['formData.total_budget' => __('business/ads.form.budget_edit')]);
             }
+            if (! $draft && ($step === null || $step === 4) && ($this->formData['product_mode'] ?? false)
+                && $this->formData['placement_flags'] !== ['feed']) {
+                throw ValidationException::withMessages(['formData.placement_flags' => __('Product ads use the Feed placement.')]);
+            }
             if (! $draft && ($step === null || $step === 2) && $this->upsertType === 'create'
                 && ($this->formData['source_type'] ?? '') === 'creative' && $this->formData['media_type'] === 'image'
                 && in_array('reels', $this->formData['placement_flags'] ?? [], true)) {
                 $placements = array_values(array_diff($this->formData['placement_flags'], ['reels']));
                 $this->formData['placement_flags'] = $placements ?: ['feed'];
+            }
+            if (! $draft && $step === null && in_array('stories', $this->formData['placement_flags'] ?? [], true)) {
+                $upload = $this->directCreative();
+                $media = $upload?->status === 'ready' ? new \App\Models\Media($upload->items->first()->output) : $this->adMedia->first();
+                if ($this->formData['source_type'] !== 'creative' || $this->adData->promoted_product_id
+                    || $this->formData['destination_type'] === 'zulors_message' || ! Ad::supportsStoryMedia($media)) {
+                    throw ValidationException::withMessages(['formData.placement_flags' => __('Stories require a ready 9:16 image or video and a website or profile CTA.')]);
+                }
             }
             if (! $draft && $step === null && in_array('reels', $this->formData['placement_flags'] ?? [], true)
                 && ($this->adData->status === AdStatus::DRAFT || data_get($this->formData, 'media_presentation.reels'))
@@ -573,6 +601,7 @@ class Upsert extends Component
         $form = $schedule ? array_replace($this->formData, $schedule) : $this->formData;
 
         return view('livewire.business.ads.upsert', [
+            'selectedProduct' => $this->selectedProduct(),
             'selectedSourcePost' => $selectedPost,
             'selectedBoostPost' => $selectedPost ? $this->boostPostSummary($selectedPost) : null,
             'previewData' => $this->previewData($selectedPost),
@@ -603,9 +632,11 @@ class Upsert extends Component
             'formData.media_presentation.reels.y' => ['required_with:formData.media_presentation.reels', 'numeric', 'between:0,100'],
             'formData.media_presentation.reels.approved' => ['sometimes', 'boolean'],
             'formData.source_type' => ['required', Rule::in(['creative', 'post'])],
+            'formData.product_mode' => ['sometimes', 'boolean'],
+            'formData.product_id' => ['nullable', 'integer', 'min:1'],
             'formData.objective' => ['required', Rule::in(['traffic', 'message', 'booking', 'offer', 'awareness'])],
             'formData.placement_flags' => ['required', 'array', 'min:1'],
-            'formData.placement_flags.*' => [Rule::in(['feed', 'reels', 'sidebar'])],
+            'formData.placement_flags.*' => [Rule::in(\App\Services\Ad\AdDeliveryService::placements())],
             'formData.cta_type' => ['required', Rule::in(['NO_BUTTON', 'ORDER_NOW', 'BOOK_NOW', 'GET_OFFER', 'SIGN_UP', 'SEND_MESSAGE', 'LEARN_MORE', 'VISIT_WEBSITE', 'CALL_NOW', 'WHATSAPP_MESSAGE'])],
             'formData.destination_type' => ['required', Rule::in(['external_url', 'internal_post', 'profile', 'message', ...((config('ads.messenger_enabled') || $this->adData->destination_type === 'zulors_message') ? ['zulors_message'] : []), 'product', 'offer', 'booking', 'phone', 'whatsapp'])],
             'formData.start_at' => ['nullable', 'date_format:Y-m-d\\TH:i'],
@@ -642,6 +673,7 @@ class Upsert extends Component
             && filled($this->formData['source_post_id'] ?? null);
         $derivedDestination = in_array($destinationType, ['profile', 'zulors_message'], true)
             || ($destinationType === 'internal_post' && $hasSourcePost)
+            || ($destinationType === 'product' && ($this->formData['product_mode'] ?? false))
             || in_array($destinationType, ['phone', 'whatsapp'], true) && $hasAdvertiserPhone;
 
         if(($this->formData['cta_type'] ?? '') !== 'NO_BUTTON' && ($this->formData['cta_text'] ?? '') !== $noButton && ! $derivedDestination) {
@@ -756,7 +788,7 @@ class Upsert extends Component
                 $this->creative = $this->reelsCreative = null;
                 $this->removeMain = $this->removeReels = false;
                 $this->refreshAdMedia();
-            } elseif ((! $created && ! hash_equals($currentVersion, $version)) || $current->status !== AdStatus::DRAFT
+            } elseif ((! $created && ! hash_equals($currentVersion, $version)) || $current->status !== AdStatus::DRAFT || $current->draft_deleted_at
                 || $current->creative_submitted_at || ! $this->writeBuilder($values, draft: true)) {
                 throw ValidationException::withMessages(['save' => [! $created && ! hash_equals($currentVersion, $version)
                     ? __('business/ads.builder.conflict') : __('business/ads.builder.save_error')]]);
@@ -842,7 +874,7 @@ class Upsert extends Component
         }
         $rules['formData.title'] = ['nullable', 'string', 'max:'.config('ads.ad.validation.title.max')];
         $rules['formData.content'] = ['nullable', 'string', 'max:'.config('ads.ad.validation.content.max')];
-        $rules['formData.placement_flags'][] = 'max:3';
+        $rules['formData.placement_flags'][] = 'max:'.count(\App\Services\Ad\AdDeliveryService::placements());
         $rules['targetTopicChips'][] = 'max:30';
         $rules['campaignName'] = ['string', 'max:120'];
         $this->validate($rules);
@@ -970,6 +1002,8 @@ class Upsert extends Component
 
         $sourceType = $this->formData['source_type'] ?? 'creative';
         $sourcePost = $sourceType === 'post' ? $this->selectedSourcePost() : null;
+        $product = $this->selectedProduct();
+        $productMedia = $this->productMedia($product);
 
         $updateData = [
             'campaign_name' => trim($this->campaignName) ?: ($this->upsertType === 'create'
@@ -979,29 +1013,32 @@ class Upsert extends Component
             'media_presentation' => $this->formData['media_presentation'] ?? null,
             'source_type' => $sourceType,
             'source_post_id' => $sourcePost?->id,
+            'promoted_product_id' => $product?->id,
+            'promoted_media_id' => $productMedia?->id,
             'objective' => $this->formData['objective'],
             'placement_flags' => array_values(array_unique($this->formData['placement_flags'] ?? [])),
-            'cta_type' => ($this->formData['cta_type'] ?? '') === 'NO_BUTTON' || ($this->formData['cta_text'] ?? '') === $noButton
+            'cta_type' => $product ? 'VISIT_WEBSITE' : ((($this->formData['cta_type'] ?? '') === 'NO_BUTTON' || ($this->formData['cta_text'] ?? '') === $noButton)
                 ? 'NO_BUTTON'
-                : $this->formData['cta_type'],
-            'destination_type' => $this->formData['destination_type'],
+                : $this->formData['cta_type']),
+            'destination_type' => $product ? 'product' : $this->formData['destination_type'],
             'start_at' => $this->usesBangladeshBudget() ? null : $this->scheduleDate('start_at'),
             'end_at' => $this->usesBangladeshBudget() ? null : $this->scheduleDate('end_at'),
             'frequency_cap' => $this->formData['frequency_cap'] ?: null,
             'target_category' => filled($this->formData['target_category'] ?? null) ? trim($this->formData['target_category']) : null,
-            'title' => e($sourceType === 'post' ? $this->postPreviewTitle($sourcePost) : $this->formData['title']),
+            'title' => e($product ? str($product->title)->limit(config('ads.ad.validation.title.max'), '')->toString()
+                : ($sourceType === 'post' ? $this->postPreviewTitle($sourcePost) : $this->formData['title'])),
             'headline' => null,
             'primary_text' => null,
             'content' => e($sourceType === 'post' ? $sourcePost?->content : $this->formData['content']),
-            'cta_text' => e($isNoButton ? $noButton : $this->formData['cta_text']),
+            'cta_text' => e($product ? __('View product') : ($isNoButton ? $noButton : $this->formData['cta_text'])),
             'message_greeting' => ! $isNoButton && $destinationType === 'zulors_message'
                 ? (blank($greeting = trim((string) ($this->formData['message_greeting'] ?? ''))) ? null : $greeting)
                 : null,
             'cta_message' => $isNoButton ? null : (trim((string) ($this->formData['cta_message'] ?? '')) ?: null),
             'price_per_view' => $this->formData['price_per_view'] ?: config('ads.price_per_view'),
             'target_topics' => $this->normalizeTargetTopics(),
-            'target_url' => $isNoButton || $derivedDestination || blank($this->formData['target_url'] ?? null) ? null : app(AdUrlNormalizer::class)->normalize($this->formData['target_url']),
-            'type' => $sourceType === 'post' ? $this->postAdType($sourcePost) : $this->formData['media_type'],
+            'target_url' => $product || $isNoButton || $derivedDestination || blank($this->formData['target_url'] ?? null) ? null : app(AdUrlNormalizer::class)->normalize($this->formData['target_url']),
+            'type' => $product ? 'image' : ($sourceType === 'post' ? $this->postAdType($sourcePost) : $this->formData['media_type']),
         ];
 
         if($this->upsertType == 'create') {
@@ -1030,11 +1067,14 @@ class Upsert extends Component
             $revision = $this->adData->campaignRevision()->firstOrFail();
             $submitted = app(CampaignRevisions::class)->submit($revision, me()->id,
                 fn () => $this->writeBuilder($updateData, revisionSubmit: true));
+            if ($submitted) $this->dispatch('ad-publication-saved');
 
             return $submitted ? redirect()->route('business.ads.show', $revision->ad_id) : false;
         }
 
         if (! $this->writeBuilder($updateData)) return false;
+        $this->adData->recordCampaignActivity($this->upsertType === 'create' ? 'submitted' : 'edited');
+        $this->dispatch('ad-publication-saved');
         if ($this->adData->creative_submitted_at) {
             $this->savedMessage = __('business/ads.builder.preparing_video');
             $this->confirming = false;
@@ -1057,8 +1097,10 @@ class Upsert extends Component
         try {
             $assets = $this->prepareDraftAssets($sourceType, $placements);
             $this->adData = app(AdBuilderPersistence::class)->save($this->adData, $updateData, $this->savedVersion, $assets,
-                $this->removeMain || $sourceType === 'post', $this->removeReels || ! in_array('reels', $placements, true),
-                $this->directCreative()?->id, $this->directCreativeId, $draft, $revisionSubmit, $this->editorToken);
+                $this->removeMain || $sourceType === 'post' || (bool) ($updateData['promoted_product_id'] ?? null),
+                $this->removeReels || ! in_array('reels', $placements, true),
+                ($this->formData['product_mode'] ?? false) ? null : $this->directCreative()?->id,
+                $this->directCreativeId, $draft, $revisionSubmit, $this->editorToken);
         } catch (Throwable $e) {
             foreach ($assets as $asset) $uploads->discard($asset);
             if ($e instanceof ValidationException) throw $e;
@@ -1078,7 +1120,7 @@ class Upsert extends Component
         $uploads = app(AdCreativeUpload::class);
         $assets = [];
         try {
-            if ($sourceType === 'creative' && $this->creative) {
+            if ($sourceType === 'creative' && ! ($this->formData['product_mode'] ?? false) && $this->creative) {
                 $assets['main'] = $uploads->prepare($this->creative, $this->formData['media_type']);
             }
             if (in_array('reels', $placements, true) && $this->reelsCreative) {
@@ -1270,7 +1312,7 @@ class Upsert extends Component
     }
 
     #[Renderless]
-    public function browseBoostPosts(string $search = '', string $sort = 'recent', int $page = 1): array
+    public function browseBoostPosts(string $search = '', string $sort = 'recent', int $page = 1, string $type = ''): array
     {
         if (($this->formData['source_type'] ?? '') !== 'post') {
             return ['posts' => [], 'hasMore' => false];
@@ -1285,6 +1327,7 @@ class Upsert extends Component
             ->where('user_id', me()->id)
             ->where('status', PostStatus::ACTIVE)
             ->whereIn('type', $this->supportedBoostPostTypes())
+            ->when(in_array($type, $this->supportedBoostPostTypes(), true), fn ($query) => $query->where('type', $type))
             ->with(['media' => fn($mediaQuery) => $mediaQuery->orderBy('order')->orderBy('id')]);
 
         if ($search !== '') {
@@ -1391,11 +1434,67 @@ class Upsert extends Component
         return $media?->type->value ?: ($post?->type->value ?: MediaType::IMAGE->value);
     }
 
+    private function campaignProducts()
+    {
+        return \App\Models\Product::query()->listable()->where('user_id', me()->id)
+            ->whereHas('media', fn ($query) => $query->where('type', 'image')->where('status', 'processed'))
+            ->with('media');
+    }
+
+    public function browseProducts(string $search = '', int $category = 0, int $page = 1): array
+    {
+        $this->authorizeOwner();
+        abort_unless(config('ads.campaign_product_ads'), 404);
+        $products = $this->campaignProducts()->filter([
+            'query' => Str::limit(trim($search), 120, ''), 'category_id' => $category,
+        ])->latest('id')->simplePaginate(12, page: max(1, $page));
+
+        return ['items' => $products->map(fn ($product) => [
+            'id' => $product->id, 'title' => $product->title,
+            'image' => $this->productMedia($product)?->source_url, 'price' => $product->formatted_price,
+        ])->all(), 'more' => $products->hasMorePages()];
+    }
+
+    public function chooseProduct(int $productId): bool
+    {
+        $this->authorizeOwner();
+        abort_unless(config('ads.campaign_product_ads'), 404);
+        $product = $this->campaignProducts()->find($productId);
+        if (! $product) return false;
+
+        $this->formData = array_replace($this->formData, [
+            'source_type' => 'creative', 'product_mode' => true, 'product_id' => $product->id,
+            'source_post_id' => null, 'media_type' => 'image', 'placement_flags' => ['feed'], 'media_presentation' => null,
+            'title' => Str::limit($product->title, config('ads.ad.validation.title.max'), ''),
+            'content' => Str::limit(strip_tags($product->description ?: $product->title), config('ads.ad.validation.content.max'), ''),
+            'cta_type' => 'VISIT_WEBSITE', 'cta_text' => __('View product'), 'destination_type' => 'product', 'target_url' => null,
+        ]);
+        $this->creative = $this->reelsCreative = null;
+        $this->directCreativeId = null;
+
+        return true;
+    }
+
+    private function selectedProduct(): ?\App\Models\Product
+    {
+        $id = $this->formData['product_id'] ?? null;
+        if (! $id || ! ($this->formData['product_mode'] ?? false) || ! config('ads.campaign_product_ads')) return null;
+
+        return $this->campaignProducts()->find($id);
+    }
+
+    private function productMedia(?\App\Models\Product $product): ?\App\Models\Media
+    {
+        return $product?->media->first(fn ($media) => $media->type->isImage() && $media->status->isProcessed());
+    }
+
     private function previewData(?Post $post): array
     {
         $media = $post ? $post->media->first() : ($this->removeMain ? null : $this->adMedia->first());
         $upload = $this->directCreative();
         if ($upload?->status === 'ready') $media = new \App\Models\Media($upload->items->first()->output);
+        $product = $this->selectedProduct();
+        if ($product) $media = $this->productMedia($product);
         $temporary = ! $post && $this->creative && ! $this->getErrorBag()->has('creative') ? $this->creative : null;
         $title = $post ? $this->postPreviewTitle($post) : ($this->formData['title'] ?? '');
         $content = $post ? $post->content : ($this->formData['content'] ?? '');
@@ -1403,7 +1502,7 @@ class Upsert extends Component
         $previewAd = clone $this->adData;
         $previewAd->fill(collect($this->formData)->only(['cta_type', 'destination_type', 'target_url', 'cta_message', 'message_greeting'])->all());
         $previewAd->setRelation('sourcePost', $post);
-        $destination = app(AdDestinationResolver::class)->resolve($previewAd);
+        $destination = $product?->url ?? app(AdDestinationResolver::class)->resolve($previewAd);
         $nativeMessage = config('ads.messenger_enabled') && $previewAd->destination_type === 'zulors_message'
             && $previewAd->cta_type !== 'NO_BUTTON';
         $gallery = $post && $media?->type->isImage() ? AdImageGallery::presentation($post->media) : [];
@@ -1418,6 +1517,7 @@ class Upsert extends Component
             'reels_metadata' => \Illuminate\Support\Arr::only(($reels ?: $media)?->metadata ?? [], $metadataKeys),
             'title' => $title,
             'source_post_id' => $post?->id,
+            'product_id' => $product?->id,
             'source_content' => html_entity_decode((string) $content, ENT_QUOTES, 'UTF-8'),
             'destination_type' => $previewAd->destination_type,
             'headline' => $title,

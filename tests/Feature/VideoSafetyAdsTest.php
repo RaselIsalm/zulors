@@ -581,6 +581,7 @@ class VideoSafetyAdsTest extends TestCase
 
     public function test_campaign_detail_reports_video_metrics_by_placement(): void
     {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-04 23:00:00', 'UTC'));
         $advertiser = $this->createUser('placement-analytics-owner');
         $ad = $this->createAd('Placement analytics campaign', [], [
             'owner' => $advertiser,
@@ -625,7 +626,7 @@ class VideoSafetyAdsTest extends TestCase
             'campaign_id' => $ad->id, 'event_type' => 'video_start', 'placement' => 'reels',
             'created_at' => now()->subDays(2),
         ]);
-        $today = now()->toDateString();
+        $today = now(\App\Services\Ad\BangladeshAdBudget::ZONE)->toDateString();
         $this->get(route('business.ads.show', ['adId' => $ad->id, 'from' => $today, 'to' => $today]))
             ->assertOk()
             ->assertViewHas('adAnalytics', fn (array $analytics) => $analytics['placements']['reels']['video_views'] === 1);
@@ -765,6 +766,7 @@ class VideoSafetyAdsTest extends TestCase
             ->assertJsonPath('data.3.type', 'ad')
             ->assertJsonPath('data.3.ad.id', $ad->id)
             ->assertJsonPath('data.3.ad.source_post.id', $post->id)
+            ->assertJsonPath('data.3.ad.share_url', $post->url)
             ->assertJsonPath('data.3.ad.click_url', null);
     }
 

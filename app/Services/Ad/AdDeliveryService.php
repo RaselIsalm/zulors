@@ -8,6 +8,7 @@ use App\Enums\Ad\AdStatus;
 use App\Models\Ad;
 use App\Models\AdDelivery;
 use App\Models\AdEvent;
+use App\Models\CampaignCreativeVariant;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -18,22 +19,30 @@ class AdDeliveryService
     public const IMAGE_VIEWABLE_SECONDS = 1;
     public const VIDEO_VIEWABLE_SECONDS = 2;
 
+    public static function placements(): array
+    {
+        return ['feed', 'reels', 'sidebar', ...(config('ads.campaign_story_ads') ? ['stories'] : [])];
+    }
+
     public function __construct(private TargetedAdService $targetedAds, private BangladeshAdBudget $bangladesh)
     {
     }
 
     public function create(Ad $ad, Request $request, string $lane = 'relevance', array $reasons = []): AdDelivery
     {
+        $viewerKey = $this->targetedAds->fingerprint($request, $request->user());
+        $placement = $this->placement($request);
         return AdDelivery::query()->create([
             'delivery_id' => (string) Str::uuid(),
             'ad_id' => $ad->id,
             'user_id' => $request->user()?->id,
-            'viewer_key' => $this->targetedAds->fingerprint($request, $request->user()),
-            'placement' => $this->placement($request),
+            'viewer_key' => $viewerKey,
+            'placement' => $placement,
             'selection_lane' => $lane,
             'model_version' => (string) ($ad->selection_model_version ?: 'rules-v1'),
             'reason_codes' => $reasons,
             'served_at' => now(),
+            ...app(CampaignExperiments::class)->assignment($ad, $placement, $viewerKey, $request),
         ]);
     }
 
@@ -70,12 +79,17 @@ class AdDeliveryService
                     && $elapsed <= 30 * 60 * 1000 && $seconds * 1000 <= $elapsed + 250;
             }
             abort_unless($eligibleView, 422, 'The ad has not met the viewability threshold.');
+            abort_unless($this->targetedAds->withinViewCaps($ad, $viewerKey), 409, 'The viewer frequency cap was reached.');
+            $beforeCharge = \App\Services\Ad\BangladeshAdBudget::cents($ad->spent_budget);
             if ($fixed) abort_unless($this->bangladesh->charge($ad), 409);
             $delivery->viewable_at = now();
             $delivery->save();
 
             $this->targetedAds->recordImpression($ad, $request);
             $charged = $fixed || (new AdShowAction($ad))->execute();
+            if ($charged) {
+                $delivery->update(['charged_cents' => max(0, BangladeshAdBudget::cents($ad->spent_budget) - $beforeCharge)]);
+            }
             AdEvent::query()->firstOrCreate([
                 'delivery_id' => $delivery->delivery_id,
                 'event_type' => 'impression',
@@ -108,12 +122,17 @@ class AdDeliveryService
 
     public function attach(Ad $ad, Request $request): AdDelivery
     {
-        return $this->create(
+        $delivery = $this->create(
             $ad,
             $request,
             (string) ($ad->selection_lane ?: 'relevance'),
             (array) ($ad->selection_reasons ?: []),
         );
+        $ad->setAttribute('delivery_id', $delivery->delivery_id);
+        $ad->setRelation('deliveryVariant', $delivery->experiment_arm === 'B' && $delivery->campaign_variant_id
+            ? CampaignCreativeVariant::find($delivery->campaign_variant_id) : null);
+
+        return $delivery;
     }
 
     public function linkEvent(Ad $ad, Request $request, string $eventType): ?AdDelivery
@@ -146,7 +165,7 @@ class AdDeliveryService
 
     public function isEligibleNow(Ad $ad, string $placement): bool
     {
-        if($ad->status !== AdStatus::PUBLISHED || $ad->approval !== AdApproval::APPROVED) {
+        if($ad->status !== AdStatus::PUBLISHED || $ad->approval !== AdApproval::APPROVED || $ad->archived_at) {
             return false;
         }
         if($ad->start_at?->isFuture() || $ad->end_at?->lte(now())) {
@@ -156,14 +175,14 @@ class AdDeliveryService
             return false;
         }
 
-        return in_array($placement, ['feed', 'reels', 'sidebar'], true)
+        return in_array($placement, self::placements(), true)
             && (empty($ad->placement_flags) ? $placement === 'sidebar' : in_array($placement, $ad->placement_flags, true))
             && $ad->isSourceAvailableForPlacement($placement);
     }
 
     private function placement(Request $request): string
     {
-        return in_array($request->query('placement'), ['feed', 'reels', 'sidebar'], true)
+        return in_array($request->query('placement'), self::placements(), true)
             ? $request->query('placement')
             : 'sidebar';
     }

@@ -318,7 +318,6 @@ class FeedController extends Controller
             }
 
             $delivery = app(\App\Services\Ad\AdDeliveryService::class)->attach($ad, $request);
-            $ad->setAttribute('delivery_id', $delivery->delivery_id);
 
             $sponsored = [
                 'id' => 'ad-' . $ad->id,

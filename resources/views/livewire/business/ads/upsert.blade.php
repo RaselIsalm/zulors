@@ -4,6 +4,7 @@
     'content' => __('business/ads.builder.required_caption'),
     'creative' => __('business/ads.form.creative_required'),
     'source_post_id' => __('business/ads.form.source_post_required'),
+    'product_id' => __('Choose an available product from your Marketplace listings.'),
     'total_budget' => __('business/ads.builder.required_budget'),
     'price_per_view' => __('business/ads.builder.required_bid'),
     'cta_text' => __('business/ads.builder.required_button_name'),
@@ -22,7 +23,7 @@
     'steps' => \App\Services\Ad\AdBuilderPersistence::STEP_FIELDS,
     'ctas' => __('business/ads.builder.ctas'),
     'objectives' => __('business/ads.form.objectives'),
-    'placements' => collect(['feed', 'reels', 'sidebar'])->mapWithKeys(fn ($item) => [$item => __('business/ads.form.'.$item)]),
+    'placements' => collect(\App\Services\Ad\AdDeliveryService::placements())->mapWithKeys(fn ($item) => [$item => __('business/ads.form.'.$item)]),
     'categories' => __('business/ads.form.target_categories'),
     'currency' => config('app.default_currency') ?: 'USD',
     'fixedBudget' => $fixedBudget,
@@ -40,6 +41,7 @@
     ],
     'messages' => [
         'saving' => __('Saving…'), 'unsaved' => __('Unsaved changes'), 'saved' => __('Saved · __TIME__'), 'failed' => __('Could not save'),
+        'offline' => __('Offline · changes kept on this device'),
         'conflict' => __('business/ads.builder.conflict'),
         'waitForUpload' => __('Wait for the selected upload to finish connecting, then try again.'),
         'oneVideo' => __('business/ads.review.one_video'), 'oneImage' => __('business/ads.review.one_image'),
@@ -54,20 +56,28 @@
     @endif
     @if($upsertType === 'create')
         data-draft-editor
+        @if(config('ads.campaign_draft_writes_enabled') && ! $adData->creative_submitted_at)
+            data-draft-recovery="zulors:draft:{{ $adData->user_id }}:{{ $adData->id ?: $editorToken }}"
+            @unless($adData->exists)
+                data-draft-start-url="{{ route('business.ads.create', ['draft_session' => $editorToken]) }}"
+            @endunless
+        @endif
         data-saved-at="{{ $adData->last_edited_at?->toISOString() }}"
         data-draft-exit-url="{{ $revisionId ? route('business.ads.show', $adData->campaignRevision->ad_id) : route('business.ads.index', ['type' => 'draft']) }}"
     @endif
-    x-effect="observeChanges()"
+    x-effect="observeChanges(); queueAutosave()"
+    x-on:offline.window="offline = true"
+    x-on:online.window="offline = false; if (!conflict) saveFailed = false; queueAutosave()"
     x-on:ad-preview-source="livePreview()"
     x-on:popstate.window="restoreStep($event)"
     x-on:ad-native-back="back()"
-    x-on:ad-edit-duration="navigate('editStep', 4); $nextTick(() => $root.querySelector('[name=&quot;formData.duration_days&quot;]')?.focus())"
     x-bind:data-ad-pending="pendingAction"
     x-bind:data-ad-visible-step="visibleStep"
     x-bind:data-ad-dirty="!allowSubmissionRedirect && (dirty || uploadNeedsPage) ? 'true' : 'false'"
     x-on:input="if ($event.isTrusted && ($event.target.name?.startsWith('formData.') || $event.target.name === 'campaignName')) markDirty()"
     x-on:change="if ($event.isTrusted && ($event.target.type === 'file' || ($event.target.name?.startsWith('formData.') || $event.target.name === 'campaignName'))) markDirty()"
     x-on:ad-submission-cancelled.window="creativeTransfer = {...creativeTransfer, submitted: false}"
+    x-on:ad-publication-saved.window="clearRecovery()"
     x-on:ad-creative-state="onTransfer($event.detail)"
     x-on:ad-fallback-preview="onFallbackFile($event.detail)"
     x-on:ad-fallback-progress="onFallbackProgress($event.detail)"
@@ -156,7 +166,8 @@
                             @include('livewire.business.ads.steps.' . $number)
                             <div class="ad-step-actions">
                                 @if($number > 1)<button type="button" class="ad-button" x-on:click="back()"><x-ads.icon name="arrow-left" type="solid" />{{ __('business/ads.builder.back') }}</button>@endif
-                                <button type="submit" class="ad-button ad-primary" x-bind:disabled="Boolean(missingField({{ $number }}))">{{ __('business/ads.builder.' . ($number === 5 ? 'review' : 'continue')) }}<span class="ad-icon" aria-hidden="true"><x-ui-icon name="chevron-right" type="line" /></span></button>
+                                <button type="submit" class="ad-button ad-primary">{{ __('business/ads.builder.' . ($number === 5 ? 'review' : 'continue')) }}<span class="ad-icon" aria-hidden="true"><x-ui-icon name="chevron-right" type="line" /></span></button>
+                                <button type="button" class="ad-button" x-show="returningToReview" x-cloak x-on:click="returnToReview()">{{ __('Return to review') }}</button>
                             </div>
                         </div>
                     </section>
