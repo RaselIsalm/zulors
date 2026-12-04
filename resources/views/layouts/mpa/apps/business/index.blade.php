@@ -20,11 +20,7 @@
             config('assets.fonts.mono')
         ])
 
-        @if(theme_name() == 'dark')
-            <link rel="stylesheet" href="{{ asset('build/assets/business-main-dark.css') }}?v={{ $buildNumber }}">
-        @else
-            @vite('resources/css/business/main.css')
-        @endif
+        @vite(theme_name() === 'dark' ? 'resources/css/business/dark/main.css' : 'resources/css/business/main.css')
 
         @stack('styles')
 
