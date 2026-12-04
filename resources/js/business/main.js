@@ -822,7 +822,7 @@ async function revalidateBusinessPage(path, sequence) {
 		businessPageCache.set(path, page);
 
 		if(sequence !== businessNavigationSequence || getBusinessCacheKey(`${location.pathname}${location.search}`) !== path || businessFormHasUnsavedChanges()
-            || (isCampaignList(path) && document.querySelector('.campaign-actions details[open], .campaign-search :focus'))) {
+            || (isCampaignList(path) && document.querySelector('.campaign-dialog[open], .campaign-search :focus'))) {
 			return;
 		}
 
@@ -1058,11 +1058,12 @@ function initBusinessInstantRefresh() {
 	};
 
 	const shouldSkipRefresh = () => {
-		return document.hidden || isEditingField() || isConfirmModalOpen() || Boolean(document.querySelector('.campaign-dialog[open]'));
+		return document.hidden || body.dataset.businessAutoRefresh !== 'on' || body.hasAttribute('data-business-nav-pending')
+            || isEditingField() || isConfirmModalOpen() || Boolean(document.querySelector('.campaign-dialog[open]'));
 	};
 
 	const refreshPage = async (reason = 'manual', force = false) => {
-		if(body.dataset.businessAutoRefresh !== 'on' || refreshInProgress || shouldSkipRefresh()) {
+		if(refreshInProgress || shouldSkipRefresh()) {
 			return false;
 		}
 
@@ -1086,9 +1087,11 @@ function initBusinessInstantRefresh() {
 
 		refreshInProgress = true;
 		lastRefreshAt = Date.now();
+		const refreshUrl = window.location.href;
+		const refreshSequence = businessNavigationSequence;
 
 		try {
-			const response = await fetch(window.location.href, {
+			const response = await fetch(refreshUrl, {
 				cache: 'no-store',
 				credentials: 'same-origin',
 				headers: {
@@ -1112,7 +1115,8 @@ function initBusinessInstantRefresh() {
 			const parsedDocument = new DOMParser().parseFromString(html, 'text/html');
 			const nextRegion = parsedDocument.querySelector(refreshRegionSelector);
 
-			if(! nextRegion || shouldSkipRefresh()) {
+			if(! nextRegion || shouldSkipRefresh() || window.location.href !== refreshUrl
+                || businessNavigationSequence !== refreshSequence || !currentRegion.isConnected) {
 				return false;
 			}
 

@@ -192,8 +192,26 @@ try {
         await expect(page).toHaveURL(origin + '/business/ads');
         await expect(page.getByRole('row').filter({ hasText: 'Independent ' + width })).toContainText('In Review');
         if (width === 1440) {
-            await page.goto(origin + '/business/ads/create', { waitUntil: 'domcontentloaded' });
-            await expect(page).not.toHaveURL(editUrl);
+            const refresh = page.waitForRequest(request => request.headers()['x-business-instant-refresh'] === 'event');
+            let releaseRefresh;
+            const refreshGate = new Promise(resolve => { releaseRefresh = resolve; });
+            const holdRefresh = async route => {
+                if (route.request().headers()['x-business-instant-refresh'] !== 'event') return route.continue();
+                const response = await route.fetch();
+                await refreshGate;
+                await route.fulfill({ response });
+            };
+            await page.route('**/business/ads', holdRefresh);
+            await page.evaluate(() => window.dispatchEvent(new Event('business:refresh')));
+            await refresh;
+            try {
+                await page.locator('[data-campaign-create]:visible').first().click();
+                await expect(section(1)).toBeVisible();
+            } finally {
+                releaseRefresh();
+                await page.unroute('**/business/ads', holdRefresh);
+            }
+            await expect(page).toHaveURL(origin + '/business/ads/create');
             await expect(builder).toHaveAttribute('data-ad-visible-step', '1');
             await expect(builder.getByLabel('Campaign name', { exact: true })).toHaveValue('');
             await section(1).locator('[name="formData.title"]').fill('Fresh campaign with image');
