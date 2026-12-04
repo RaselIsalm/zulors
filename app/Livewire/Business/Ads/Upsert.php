@@ -5,6 +5,7 @@ namespace App\Livewire\Business\Ads;
 use Throwable;
 use App\Models\Ad;
 use App\Models\Post;
+use App\Models\User;
 use App\Rules\X\XRule;
 use Livewire\Component;
 use Livewire\Attributes\Locked;
@@ -24,6 +25,8 @@ use Livewire\WithFileUploads;
 use App\Enums\Media\MediaType;
 use App\Enums\Media\MediaStatus;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use App\Services\Timeline\TopicExtractionService;
@@ -38,6 +41,7 @@ class Upsert extends Component
 
     #[Locked]
     public Ad $adData;
+    #[Locked] public ?string $editorToken = null;
     #[Locked]
     public string $upsertType;
     public $formData = [];
@@ -63,7 +67,14 @@ class Upsert extends Component
 
     public function hydrate(): void
     {
+        if (! $this->adData->exists && $this->editorToken) $this->adData = $this->emptyCampaign();
         $this->authorizeOwner();
+    }
+
+    private function emptyCampaign(): Ad
+    {
+        return (new Ad(['user_id' => me()->id, 'status' => AdStatus::DRAFT, 'created_at' => now()]))
+            ->setRelation('user', me());
     }
 
     private function authorizeOwner(): void
@@ -71,17 +82,19 @@ class Upsert extends Component
         abort_unless(auth()->check() && (int) $this->adData->user_id === (int) me()->id, 403);
     }
 
-    public function mount()
+    public function mount(?Ad $adData = null, bool $manual = false)
     {
+        $this->adData = $adData ?? $this->emptyCampaign();
         $this->authorizeOwner();
-        $this->adData = $this->adData->fresh();
+        $this->editorToken = $manual ? (string) Str::uuid() : null;
+        if ($this->adData->exists) $this->adData = $this->adData->fresh();
         $this->revisionId = $this->adData->campaignRevision?->id;
         if ($this->revisionId) {
             abort_unless(config('ads.campaign_revisions_enabled') && $this->adData->campaignRevision->state === 'draft', 404);
         }
         $this->campaignName = $this->adData->campaign_name ?? '';
         $this->directCreativeId = $this->adData->creative_upload_id;
-        $this->savedVersion = app(AdBuilderPersistence::class)->version($this->adData);
+        $this->savedVersion = ($this->adData->exists ? app(AdBuilderPersistence::class)->version($this->adData) : '');
         $this->refreshAdMedia();
         $sourceType = $this->adData->source_type ?: 'creative';
         $ctaType = $this->adData->cta_type ?: ($sourceType === 'post'
@@ -191,7 +204,11 @@ class Upsert extends Component
             || ! $this->directCreativeId) {
             return null;
         }
-        $upload = app(AdCreativeTransfer::class)->current($this->adData->fresh());
+        $transfer = app(AdCreativeTransfer::class);
+        $ad = $this->adData->exists ? $this->adData->fresh() : $this->adData;
+        $upload = $this->editorToken
+            ? $transfer->selected($ad, $this->editorToken, $this->directCreativeId)
+            : $transfer->current($ad);
 
         return $upload?->id === $this->directCreativeId && $upload->items->first()?->type === ($this->formData['media_type'] ?? null)
             && ! in_array($upload->status, ['cancelled', 'published'], true) ? $upload : null;
@@ -199,7 +216,7 @@ class Upsert extends Component
 
     public function updatedDirectCreativeId(): void
     {
-        $this->formData['media_presentation'] = null;
+        if (! $this->editorToken) $this->formData['media_presentation'] = null;
         $this->invalidateReview(2);
         $this->resetValidation('creative');
     }
@@ -304,7 +321,7 @@ class Upsert extends Component
             $previous = $this->currentStep;
             $this->currentStep = $step;
             $this->confirming = false;
-            if ($this->upsertType === 'create' && ! $this->adData->creative_submitted_at) {
+            if (! $this->editorToken && $this->upsertType === 'create' && ! $this->adData->creative_submitted_at) {
                 try {
                     if ($this->saveDraft() !== true) $this->currentStep = $previous;
                 } catch (ValidationException $error) {
@@ -328,7 +345,7 @@ class Upsert extends Component
             $this->reviewFingerprint = $this->fingerprint();
         }
         $this->currentStep = min(6, $this->currentStep + 1);
-        if ($this->upsertType === 'create') {
+        if (! $this->editorToken && $this->upsertType === 'create') {
             try {
                 if ($this->saveDraft() !== true) {
                     $this->currentStep = $previous;
@@ -358,7 +375,7 @@ class Upsert extends Component
     public function prepareReview(?string $version = null): void
     {
         $this->authorizeOwner();
-        if ($this->upsertType === 'create') {
+        if ($this->upsertType === 'create' && $this->adData->exists) {
             $ad = $this->adData->fresh();
             $saved = app(AdBuilderPersistence::class)->version($ad);
             if ($ad->status !== AdStatus::DRAFT || $ad->creative_submitted_at
@@ -369,10 +386,12 @@ class Upsert extends Component
 
             $this->adData = $ad;
             $this->savedVersion = $saved;
-            $this->directCreativeId = $ad->creative_upload_id;
-            $this->campaignName = $ad->campaign_name ?? '';
-            $this->formData = array_replace($this->formData, $ad->builder_payload['form'] ?? []);
-            $this->targetTopicChips = $ad->builder_payload['topics'] ?? $this->targetTopicChips;
+            if (! $this->editorToken) {
+                $this->directCreativeId = $ad->creative_upload_id;
+                $this->campaignName = $ad->campaign_name ?? '';
+                $this->formData = array_replace($this->formData, $ad->builder_payload['form'] ?? []);
+                $this->targetTopicChips = $ad->builder_payload['topics'] ?? $this->targetTopicChips;
+            }
             $this->refreshAdMedia();
         }
 
@@ -407,7 +426,19 @@ class Upsert extends Component
         if ($redirect = $this->existingSubmission()) return $redirect;
 
         try {
-            return $this->persistForm();
+            if ($this->adData->exists) return $this->persistForm();
+
+            return $this->persistNew(function (bool $created) {
+                if (! $created) {
+                    abort_unless($result = $this->existingSubmission(), 409);
+                    return $result;
+                }
+
+                $result = $this->persistForm();
+                if ($result === false) throw ValidationException::withMessages(['save' => __('business/ads.builder.save_error')]);
+
+                return $result ?? redirect()->route('business.ads.edit', $this->adData);
+            });
         } catch (ValidationException $error) {
             if ($redirect = $this->existingSubmission()) return $redirect;
             throw $error;
@@ -416,7 +447,7 @@ class Upsert extends Component
 
     private function existingSubmission()
     {
-        if (! $this->submissionToken || $this->upsertType !== 'create') return null;
+        if (! $this->submissionToken || $this->upsertType !== 'create' || ! $this->adData->exists) return null;
 
         $ad = $this->adData->fresh();
         if (data_get($ad?->builder_payload, 'submission_receipt') !== $this->submissionToken) return null;
@@ -666,6 +697,87 @@ class Upsert extends Component
         return $rules;
     }
 
+    private function persistNew(callable $persist)
+    {
+        abort_unless($this->editorToken && config('ads.campaign_draft_writes_enabled'), 503);
+        $empty = $this->adData;
+        try {
+            return DB::transaction(function () use ($persist) {
+                $owner = User::query()->lockForUpdate()->findOrFail(me()->id);
+                $draft = $owner->advertising()->firstOrCreate(['creation_token' => $this->editorToken], ['status' => AdStatus::DRAFT]);
+                $this->adData = $draft->fresh();
+                $this->savedVersion = app(AdBuilderPersistence::class)->version($this->adData);
+
+                return $persist($draft->wasRecentlyCreated);
+            });
+        } catch (Throwable $error) {
+            $this->adData = $empty;
+            $this->savedVersion = '';
+            throw $error;
+        }
+    }
+
+    public function saveManualDraft(int $step, int $completed, string $version, string $mutation, array $state): array
+    {
+        $this->authorizeOwner();
+        abort_unless($this->editorToken && $this->upsertType === 'create' && Str::isUuid($mutation)
+            && $step >= 1 && $step <= 6 && $completed >= 0 && $completed <= 5, 422);
+        $this->resetValidation('save');
+        validator($state, [
+            'name' => ['nullable', 'string', 'max:120'], 'form' => ['required', 'array'],
+            'topics' => ['present', 'array', 'max:30'], 'topics.*' => ['string', 'max:320'],
+            'upload' => ['nullable', 'uuid'],
+        ])->validate();
+        $editing = [$this->campaignName, $this->formData, $this->targetTopicChips, $this->directCreativeId];
+        $this->campaignName = $state['name'] ?? '';
+        $this->formData = $state['form'];
+        $this->targetTopicChips = $state['topics'];
+        $this->directCreativeId = $state['upload'] ?? null;
+        try {
+            return $this->persistManualDraft($step, $completed, $version, $mutation);
+        } finally {
+            [$this->campaignName, $this->formData, $this->targetTopicChips, $this->directCreativeId] = $editing;
+        }
+    }
+
+    private function persistManualDraft(int $step, int $completed, string $version, string $mutation): array
+    {
+        $this->currentStep = min($step, $completed + 1);
+        $this->completedStep = $completed;
+        $values = $this->draftValues();
+        $values['builder_payload']['last_mutation'] = $mutation;
+
+        $persist = function (bool $created) use ($values, $version, $mutation) {
+            $current = $this->adData->fresh();
+            $currentVersion = app(AdBuilderPersistence::class)->version($current);
+            if (data_get($current->builder_payload, 'last_mutation') === $mutation) {
+                $this->adData = $current;
+                $this->savedVersion = $currentVersion;
+                $this->creative = $this->reelsCreative = null;
+                $this->removeMain = $this->removeReels = false;
+                $this->refreshAdMedia();
+            } elseif ((! $created && ! hash_equals($currentVersion, $version)) || $current->status !== AdStatus::DRAFT
+                || $current->creative_submitted_at || ! $this->writeBuilder($values, draft: true)) {
+                throw ValidationException::withMessages(['save' => [! $created && ! hash_equals($currentVersion, $version)
+                    ? __('business/ads.builder.conflict') : __('business/ads.builder.save_error')]]);
+            }
+
+            return [
+                'version' => $this->savedVersion,
+                'saved_at' => $this->adData->last_edited_at?->toISOString(),
+                'edit_url' => route('business.ads.edit', $this->adData),
+            ];
+        };
+
+        try {
+            return $this->adData->exists ? $persist(false) : $this->persistNew($persist);
+        } catch (ValidationException $error) {
+            $this->setErrorBag($error->validator->errors());
+
+            return ['conflict' => ($error->errors()['save'][0] ?? null) === __('business/ads.builder.conflict')];
+        }
+    }
+
     public function saveDraft(?int $step = null, ?int $completed = null, ?string $version = null)
     {
         $this->authorizeOwner();
@@ -705,8 +817,10 @@ class Upsert extends Component
         }
         $assets = $this->prepareDraftAssets($this->formData['source_type'] ?? 'creative', $this->formData['placement_flags'] ?? []);
         try {
+            $selected = $this->directCreative();
+            $staged = $this->editorToken && $selected && ! data_get($selected->payload, 'ad_id') ? $selected->id : null;
             $new = app(\App\Services\Ad\CampaignDrafts::class)->duplicate(me()->id, $this->adData->id,
-                (string) \Illuminate\Support\Str::uuid(), $values, $assets, $this->removeMain, $this->removeReels);
+                (string) Str::uuid(), $values, $assets, $this->removeMain, $this->removeReels, $this->editorToken, $staged);
         } catch (Throwable $error) {
             foreach ($assets as $asset) app(AdCreativeUpload::class)->discard($asset);
             throw $error;
@@ -948,7 +1062,7 @@ class Upsert extends Component
             $assets = $this->prepareDraftAssets($sourceType, $placements);
             $this->adData = app(AdBuilderPersistence::class)->save($this->adData, $updateData, $this->savedVersion, $assets,
                 $this->removeMain || $sourceType === 'post', $this->removeReels || ! in_array('reels', $placements, true),
-                $this->directCreative()?->id, $this->directCreativeId, $draft, $revisionSubmit);
+                $this->directCreative()?->id, $this->directCreativeId, $draft, $revisionSubmit, $this->editorToken);
         } catch (Throwable $e) {
             foreach ($assets as $asset) $uploads->discard($asset);
             if ($e instanceof ValidationException) throw $e;
@@ -1303,6 +1417,7 @@ class Upsert extends Component
         $defaultPoster = asset(config('ads.ad.default_preview'));
         return [
             'media_presentation' => $this->formData['media_presentation'] ?? null,
+            'upload_id' => $upload?->status === 'ready' ? $upload->id : null,
             'media_metadata' => \Illuminate\Support\Arr::only($media?->metadata ?? [], $metadataKeys),
             'reels_metadata' => \Illuminate\Support\Arr::only(($reels ?: $media)?->metadata ?? [], $metadataKeys),
             'title' => $title,
@@ -1333,6 +1448,8 @@ class Upsert extends Component
     private function freshAdMedia()
     {
         $this->adData->unsetRelation('media');
+
+        if (! $this->adData->exists) return new \Illuminate\Database\Eloquent\Collection();
 
         return $this->adData->media()->get()
             ->reject(fn($mediaItem) => (int) $mediaItem->id === (int) $this->adData->reels_media_id)

@@ -1,56 +1,10 @@
-const SAVE_DELAY = 750;
-const RETRYABLE_STATUS = [0, 408, 429, 500, 502, 503, 504];
-const RECOVERY_DATABASE = 'zulors-campaign-drafts';
-
 function mutationId() {
     return globalThis.crypto.randomUUID?.() ?? '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, digit =>
         (Number(digit) ^ (globalThis.crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (Number(digit) / 4)))).toString(16));
 }
 
-function draftCache(key, value, scope = null) {
-    const data = value == null ? value : JSON.parse(JSON.stringify(value));
-    return new Promise((resolve, reject) => {
-        if (!window.indexedDB) {
-            reject(new Error('Draft recovery storage is unavailable'));
-            return;
-        }
-
-        const request = window.indexedDB.open(RECOVERY_DATABASE, 1);
-        request.onupgradeneeded = () => request.result.createObjectStore('pending');
-        request.onerror = () => reject(request.error);
-        request.onsuccess = () => {
-            const db = request.result;
-            const transaction = db.transaction('pending', value === undefined ? 'readonly' : 'readwrite');
-            const store = transaction.objectStore('pending');
-            const operation = scope ? store.getAll(IDBKeyRange.bound(scope + ':', scope + ':\uffff'))
-                : data === undefined ? store.get(key) : data === null ? store.delete(key) : store.put(data, key);
-            transaction.oncomplete = () => { db.close(); resolve(operation.result); };
-            transaction.onabort = () => { db.close(); reject(transaction.error); };
-        };
-    });
-}
-
 function sameValue(a, b) {
     return JSON.stringify(a) === JSON.stringify(b);
-}
-
-if (typeof document !== 'undefined') {
-    document.addEventListener('click', event => {
-        const link = event.target.closest?.('a[href]');
-        if (!link || !window.indexedDB || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        const url = new URL(link.href);
-        if (url.origin !== window.location.origin || !['/logout', '/auth/logout'].includes(url.pathname)) return;
-
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        const leave = () => window.location.assign(url.href);
-        try {
-            const request = window.indexedDB.deleteDatabase(RECOVERY_DATABASE);
-            request.onsuccess = request.onerror = request.onblocked = leave;
-        } catch {
-            leave();
-        }
-    }, true);
 }
 
 window.addEventListener('alpine:init', () => {
@@ -61,24 +15,19 @@ window.addEventListener('alpine:init', () => {
         saved: null,
         observed: null,
         version: null,
-        saveTimer: null,
         saveRequest: null,
-        pendingPatch: null,
+        pendingSave: null,
+        editUrl: null,
+        steppingBack: false,
         saveFailed: false,
         saveMessage: '',
-        saveAttempts: 0,
         conflict: false,
-        storageUnavailable: false,
-        cacheReady: false,
-        recovery: null,
-        recoveryTab: null,
-        needsCreativeReselection: false,
         lastSaved: null,
         draftEditor: false,
         pendingAction: '',
         slowAction: false,
+        allowSubmissionRedirect: false,
         actionFailed: false,
-        checkingCreative: false,
         clientError: '',
         invalidField: '',
         inputRevision: 0,
@@ -89,9 +38,9 @@ window.addEventListener('alpine:init', () => {
         creativeTransfer: {},
         fallbackMedia: {},
         fallbackUploading: {},
+        fallbackFailed: {},
         previewAsset: null,
         interceptors: [],
-        disposed: false,
 
         get visibleStep() { return this.activeStep; },
         get uploadNeedsPage() { return Object.values(this.fallbackUploading).some(Boolean) || this.creativeTransfer.phase === 'starting'; },
@@ -102,10 +51,10 @@ window.addEventListener('alpine:init', () => {
         get saveStatus() {
             if (this.saveFailed) return this.saveMessage;
             if (this.saving) return settings.messages.saving;
-            if (this.dirty) return settings.messages.unsaved;
+            if (this.dirty || this.uploadNeedsPage) return settings.messages.unsaved;
             return this.lastSaved
                 ? settings.messages.saved.replace('__TIME__', new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(new Date(this.lastSaved)))
-                : settings.messages.allSaved;
+                : '';
         },
 
         init() {
@@ -114,22 +63,16 @@ window.addEventListener('alpine:init', () => {
             this.activeStep = this.$wire.currentStep;
             this.completed = this.$wire.completedStep;
             this.saved = this.observed = this.state();
+            this.lastSaved = this.$root.dataset.savedAt || null;
             this.replaceStepHistory();
             this.previewMedia = window.matchMedia('(min-width: 1024px)');
             this.previewResize = event => { this.previewDesktop = event.matches; };
             this.previewMedia.addEventListener('change', this.previewResize);
-            this.interceptors = ['prepareReview', 'confirmSave', 'cancelConfirmation', 'cancelSubmission', 'saveDraft', 'saveAsNewDraft']
+            this.interceptors = ['prepareReview', 'confirmSave', 'cancelConfirmation', 'cancelSubmission', 'saveManualDraft', 'saveAsNewDraft']
                 .map(action => this.$wire.$interceptRequest(action, ({ onError }) => onError(({ response, preventDefault }) => {
                     if (response.status !== 419) preventDefault();
                 })));
             if (this.draftEditor) {
-                try {
-                    this.recoveryTab = window.sessionStorage.getItem('zulors-campaign-tab') ?? mutationId();
-                    window.sessionStorage.setItem('zulors-campaign-tab', this.recoveryTab);
-                } catch {
-                    this.recoveryTab = mutationId();
-                }
-                this.restoreRecovery();
                 this.$nextTick(() => {
                     if (this.visibleStep <= 2) return;
                     this.focusStep();
@@ -138,104 +81,18 @@ window.addEventListener('alpine:init', () => {
         },
 
         destroy() {
-            this.disposed = true;
-            clearTimeout(this.saveTimer);
             this.previewMedia?.removeEventListener('change', this.previewResize);
             for (const file of Object.values(this.fallbackMedia)) URL.revokeObjectURL(file.url);
             this.interceptors.forEach(remove => remove());
         },
 
-        get cacheKey() { return this.$root.dataset.draftRecoveryKey + ':' + this.recoveryTab; },
-
-        async restoreRecovery() {
-            try {
-                let record = await draftCache(this.cacheKey);
-                if (!record && this.$root.dataset.draftRecoveryKey) {
-                    const candidates = await draftCache(null, undefined, this.$root.dataset.draftRecoveryKey);
-                    record = candidates.sort((a, b) => b.timestamp - a.timestamp)[0];
-                }
-                if (this.disposed) return;
-                this.cacheReady = true;
-                if (!record?.state) { this.remember(); return; }
-                const sameUpload = !record.upload || record.upload === this.$wire.directCreativeId;
-                if (Date.now() - record.timestamp > 7 * 86400_000
-                    || (!record.reselectFile && sameUpload && sameValue(record.state, this.saved))) {
-                    this.writeRecovery(null, record.key);
-                } else {
-                    this.recovery = record;
-                }
-            } catch {
-                this.storageUnavailable = true;
-            }
-        },
-
-        writeRecovery(record, key = this.cacheKey) {
-            if (!this.cacheReady || this.storageUnavailable) return;
-            draftCache(key, record).catch(() => { this.storageUnavailable = true; });
-        },
-
-        remember() {
-            if (!this.draftEditor || this.recovery || this.disposed) return;
-            this.writeRecovery(this.dirty || this.uploadNeedsPage ? {
-                key: this.cacheKey,
-                state: this.state(),
-                version: this.version,
-                pending: this.pendingPatch,
-                upload: this.$wire.directCreativeId ?? null,
-                reselectFile: Object.values(this.fallbackUploading).some(Boolean),
-                timestamp: Date.now(),
-            } : null);
-        },
-
-        applyRecovery() {
-            const record = this.recovery;
-            if (!record) return;
-            this.recovery = null;
-            this.$wire.$set('campaignName', record.state.name, false);
-            for (const [key, value] of Object.entries(record.state.form)) {
-                this.$wire.$set('formData.' + key, value, false);
-            }
-            this.$wire.$set('targetTopicChips', record.state.topics, false);
-            this.needsCreativeReselection = record.reselectFile || Boolean(record.upload && this.$wire.directCreativeId !== record.upload);
-            this.activeStep = record.state.step;
-            this.completed = record.state.completed;
-            this.observed = this.state();
-            this.replaceStepHistory();
-            this.focusStep();
-            const acknowledged = record.pending?.body.mutation
-                && record.pending.body.mutation === this.$root.dataset.draftMutation;
-            this.conflict = record.version !== this.version && !acknowledged;
-            this.pendingPatch = this.conflict || acknowledged ? null : record.pending;
-            this.saveFailed = this.conflict;
-            this.saveMessage = this.conflict ? settings.messages.conflict : '';
-            this.remember();
-            if (record.key && record.key !== this.cacheKey) this.writeRecovery(null, record.key);
-            this.scheduleSave();
-        },
-
-        discardRecovery() {
-            this.writeRecovery(null, this.recovery?.key);
-            this.recovery = null;
-            this.remember();
-        },
-
-        async reloadLatest() {
-            this.disposed = true;
-            this.recovery = null;
-            this.saved = this.state();
-            try { if (this.cacheReady) await draftCache(this.cacheKey, null); } catch { /* Storage is optional. */ }
+        reloadLatest() {
             this.$root.dataset.adDirty = 'false';
             window.location.reload();
         },
 
         onTransfer(transfer) {
             this.creativeTransfer = transfer;
-            if (transfer.preview || transfer.status === 'ready') this.needsCreativeReselection = false;
-            if (this.waitingForCreative && !['starting', 'removing'].includes(transfer.phase)) {
-                this.waitingForCreative = false;
-                if (this.visibleStep === 2 && !transfer.error) this.navigate('nextStep');
-            }
-            this.remember();
         },
 
         onFallbackFile({ field, file }) {
@@ -243,29 +100,22 @@ window.addEventListener('alpine:init', () => {
             if (existing) URL.revokeObjectURL(existing.url);
             if (file) {
                 this.fallbackMedia[field] = { url: URL.createObjectURL(file), type: file.type.startsWith('video/') ? 'video' : 'image' };
-                this.needsCreativeReselection = false;
             } else {
                 delete this.fallbackMedia[field];
             }
         },
 
-        onFallbackProgress({ field, uploading }) {
+        onFallbackProgress({ field, uploading, failed = false }) {
             this.fallbackUploading[field] = uploading;
-            if (!this.uploadNeedsPage && this.saveMessage === settings.messages.waitForUpload) {
-                this.saveFailed = false;
-                this.saveMessage = '';
-                this.scheduleSave();
-            }
-            this.remember();
+            this.fallbackFailed[field] = failed;
         },
-
-        waitingForCreative: false,
 
         state() {
             return JSON.parse(JSON.stringify({
                 name: this.$wire.campaignName,
                 form: this.$wire.formData,
                 topics: this.$wire.targetTopicChips ?? [],
+                upload: this.$wire.directCreativeId ?? null,
                 step: this.activeStep,
                 completed: this.completed,
             }));
@@ -341,8 +191,6 @@ window.addEventListener('alpine:init', () => {
                 if (!sameValue(state.topics, this.observed.topics)) this.completed = Math.min(this.completed, 3);
             }
             this.observed = this.state();
-            this.remember();
-            this.scheduleSave();
         },
 
         missingField(step) {
@@ -357,8 +205,9 @@ window.addEventListener('alpine:init', () => {
                 if (!creative) return form.source_post_id && !this.$root.querySelector('[data-ad-removing-post="true"]') ? '' : 'source_post_id';
                 const upload = this.creativeTransfer;
                 const selected = upload.id && upload.type === form.media_type && ['uploading', 'processing', 'ready'].includes(upload.status);
-                const local = this.fallbackMedia.creative?.type === form.media_type;
-                const savedType = this.$root.querySelector('[data-ad-step="2"]').dataset.savedCreative;
+                const local = upload.previewType === form.media_type && Boolean(upload.preview) && !upload.error
+                    || this.fallbackMedia.creative?.type === form.media_type;
+                const savedType = this.$root.querySelector('[data-ad-step="2"]')?.dataset.savedCreative;
                 if (upload.error === 'conflict' || (!selected && !local && !this.$wire.creative && (savedType !== form.media_type || this.$wire.removeMain))) return 'creative';
             }
             if (step === 3) {
@@ -408,28 +257,38 @@ window.addEventListener('alpine:init', () => {
                 ...window.history.state,
                 campaignId: this.$root.dataset.campaignId,
                 campaignStep: this.activeStep,
-            }, '');
+            }, '', this.editUrl ?? '');
         },
 
         restoreStep(event) {
-            if (event.state?.campaignId === this.$root.dataset.campaignId) {
-                this.navigate('editStep', Math.min(event.state.campaignStep, this.maxStep), false);
+            if (event.state?.campaignId !== this.$root.dataset.campaignId) return;
+            const step = Math.min(event.state.campaignStep, this.maxStep);
+            if (this.steppingBack) {
+                this.steppingBack = false;
+                if (step !== this.activeStep) this.pushStepHistory(this.activeStep, step);
+                else if (this.editUrl) this.replaceStepHistory();
+                return;
             }
+            this.navigate('editStep', step, false);
+            if (this.editUrl) this.replaceStepHistory();
+        },
+
+        pushStepHistory(step, origin) {
+            if (!this.$root.dataset.campaignId || !window.history) return;
+            window.history.pushState({
+                ...window.history.state,
+                campaignId: this.$root.dataset.campaignId,
+                campaignStep: step,
+                previousCampaignStep: origin,
+            }, '', this.editUrl ?? '');
         },
 
         navigate(action, step = null, history = true) {
             if (this.creativeTransfer.published || this.pendingAction === 'confirmSave') return;
             this.observeChanges();
             const origin = this.visibleStep;
-            this.waitingForCreative = false;
             if (action === 'nextStep') {
                 if (origin >= 6) return;
-                if (origin === 2 && this.$wire.formData.source_type === 'creative'
-                    && (['starting', 'removing'].includes(this.creativeTransfer.phase)
-                        || (this.$root.querySelector('[data-ad-direct-file]') && !this.creativeTransfer.initialized))) {
-                    this.waitingForCreative = true;
-                    return;
-                }
                 const field = this.missingField(origin);
                 if (field) {
                     this.clientError = errors[field];
@@ -444,13 +303,8 @@ window.addEventListener('alpine:init', () => {
             this.markDirty();
             this.reviewSnapshot = null;
             this.activeStep = step;
-            if (history && window.history && this.$root.dataset.campaignId) window.history.pushState({
-                ...window.history.state,
-                campaignId: this.$root.dataset.campaignId,
-                campaignStep: step,
-            }, '');
+            if (history && !this.steppingBack) this.pushStepHistory(step, origin);
             this.focusStep();
-            this.observeChanges();
         },
 
         locateValidation() {
@@ -462,123 +316,61 @@ window.addEventListener('alpine:init', () => {
             this.observeChanges();
         },
 
-        scheduleSave() {
-            if (!this.draftEditor || this.disposed || this.saveRequest || this.pendingAction || this.saveFailed || this.recovery || this.reviewReady
-                || this.creativeTransfer.submitted || this.creativeTransfer.published) return;
-            clearTimeout(this.saveTimer);
-            if (this.dirty) this.saveTimer = setTimeout(() => this.saveDraft(), SAVE_DELAY);
-        },
-
-        draftPatch(state) {
-            const firstWrite = !this.lastSaved;
-            const form = Object.fromEntries(Object.entries(state.form)
-                .filter(([key, value]) => firstWrite || !sameValue(value, this.saved.form[key])));
-            const body = {
-                version: this.version,
-                mutation: mutationId(),
-                step: state.step,
-                completed: state.completed,
-                form,
-            };
-            if (firstWrite || state.name !== this.saved.name) body.name = state.name;
-            if (firstWrite || !sameValue(state.topics, this.saved.topics)) body.topics = state.topics;
-            return { body, state };
-        },
-
-        async sendPatch(patch) {
-            const controller = new AbortController();
-            const deadline = setTimeout(() => controller.abort(), 15000);
-            try {
-                const response = await fetch(this.$root.dataset.draftSaveUrl, {
-                    method: 'PATCH',
-                    credentials: 'same-origin',
-                    signal: controller.signal,
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Accept': 'application/json',
-                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
-                    },
-                    body: JSON.stringify(patch.body),
-                });
-                const result = await response.json().catch(() => ({}));
-                if (!response.ok || !result.version) {
-                    throw Object.assign(new Error(result.message ?? 'save'), {
-                        status: response.status,
-                        conflict: result.code === 'draft_conflict',
-                    });
-                }
-                return result;
-            } finally {
-                clearTimeout(deadline);
+        back() {
+            const previous = this.visibleStep - 1;
+            if (previous < 1) return;
+            this.navigate('editStep', previous, false);
+            if (this.steppingBack) return;
+            if (window.history.state?.previousCampaignStep === previous) {
+                this.steppingBack = true;
+                window.history.back();
+            } else {
+                this.replaceStepHistory();
             }
         },
 
-        saveDraft() {
-            clearTimeout(this.saveTimer);
-            if (this.saveRequest) return this.saveRequest;
-            if (!this.draftEditor || this.recovery || this.conflict || !this.dirty) return Promise.resolve(!this.dirty);
-            if (this.creativeTransfer.submitted || this.creativeTransfer.published) return Promise.resolve(false);
+        async saveDraft() {
+            if (this.saving || this.conflict) return false;
+            const fresh = !this.$root.dataset.savedAt && !this.lastSaved;
+            if (!fresh && !this.dirty && !this.uploadNeedsPage) return true;
             this.saveFailed = false;
-            this.saveRequest = this.writeDraft().finally(() => {
-                this.saveRequest = null;
-                this.remember();
-                this.scheduleSave();
-            });
-            return this.saveRequest;
-        },
-
-        async writeDraft() {
-            const state = this.state();
-            const media = !this.pendingPatch && this.legacyMediaChanged;
+            this.saveRequest = true;
             try {
-                if (media) {
-                    const saved = await this.$wire.$call('saveDraft', state.step, state.completed, this.version);
-                    if (saved !== true) throw new Error('save');
-                    this.version = this.$wire.savedVersion;
-                    this.lastSaved = new Date().toISOString();
-                    this.saved = state;
-                } else {
-                    const patch = this.pendingPatch ?? this.draftPatch(state);
-                    this.pendingPatch = patch;
-                    this.remember();
-                    const result = await this.sendPatch(patch);
-                    this.version = result.version;
-                    this.lastSaved = result.saved_at;
-                    this.saved = patch.state;
-                    this.pendingPatch = null;
+                // Save applies the chosen file once the transfer has an ID (or a temporary local file).
+                // Navigation remains available while an explicit save is waiting.
+                const deadline = Date.now() + 60_000;
+                while (this.uploadNeedsPage && Date.now() < deadline && this.$root.isConnected !== false) {
+                    await new Promise(resolve => setTimeout(resolve, 120));
                 }
-                this.saveFailed = false;
-                this.saveAttempts = 0;
+                if (this.$root.isConnected === false) return false;
+                if (this.uploadNeedsPage || this.creativeTransfer.error || Object.values(this.fallbackFailed).some(Boolean)) {
+                    this.saveFailed = true;
+                    this.saveMessage = this.uploadNeedsPage ? settings.messages.waitForUpload : settings.messages.failed;
+                    return false;
+                }
+                if (!this.pendingSave) this.pendingSave = { state: this.state(), mutation: mutationId() };
+                const { state, mutation } = this.pendingSave;
+                const result = await this.$wire.$call('saveManualDraft', state.step, state.completed, this.version, mutation, state);
+                if (!result?.version) {
+                    this.conflict = Boolean(result?.conflict);
+                    this.pendingSave = null;
+                    throw new Error('save');
+                }
+                this.version = result.version;
+                this.lastSaved = result.saved_at;
+                this.saved = state;
+                this.pendingSave = null;
+                this.editUrl = result.edit_url;
+                this.replaceStepHistory();
                 window.dispatchEvent(new CustomEvent('ad-builder-saved'));
                 return true;
-            } catch (error) {
-                const status = error.status ?? 0;
-                this.conflict = Boolean(error.conflict) || status === 409;
+            } catch {
                 this.saveFailed = true;
-                this.saveMessage = this.conflict ? settings.messages.conflict
-                    : !navigator.onLine ? settings.messages.offline
-                    : [401, 419].includes(status) ? settings.messages.session
-                    : settings.messages.failed;
-                if (!RETRYABLE_STATUS.includes(status)) this.pendingPatch = null;
-                if (navigator.onLine && RETRYABLE_STATUS.includes(status) && this.saveAttempts < 2) {
-                    this.saveTimer = setTimeout(() => this.saveDraft(), 1000 * (2 ** this.saveAttempts++));
-                }
+                this.saveMessage = this.conflict ? settings.messages.conflict : settings.messages.failed;
                 return false;
+            } finally {
+                this.saveRequest = null;
             }
-        },
-
-        async flushDraft() {
-            if (!this.draftEditor) return true;
-            if (this.uploadNeedsPage) {
-                this.saveFailed = true;
-                this.saveMessage = settings.messages.waitForUpload;
-                return false;
-            }
-            if (this.saveRequest && !await this.saveRequest) return false;
-            while (this.dirty) {
-                if (!await this.saveDraft()) return false;
-            }
-            return !this.conflict && !this.recovery;
         },
 
         async act(action, step = null) {
@@ -594,9 +386,12 @@ window.addEventListener('alpine:init', () => {
             const busyTimer = setTimeout(() => { this.slowAction = true; }, 150);
             try {
                 if (action === 'saveAndExit') {
-                    if (await this.flushDraft()) window.location.assign(this.$root.dataset.draftExitUrl);
+                    if (await this.saveDraft() && !this.dirty) {
+                        this.$root.dataset.adDirty = 'false';
+                        this.$dispatch('ad-editor-exit', this.$root.dataset.draftExitUrl);
+                    }
                 } else if (action === 'requestConfirmation') {
-                    if (await this.flushDraft() && this.visibleStep === 6) {
+                    if (!this.saving && !this.conflict && !this.uploadNeedsPage && this.visibleStep === 6) {
                         const revision = this.inputRevision;
                         await this.$wire.$call('prepareReview', this.draftEditor ? this.version : null);
                         if (this.$wire.confirming && this.visibleStep === 6 && this.inputRevision === revision) this.reviewSnapshot = this.snapshot();
@@ -610,13 +405,16 @@ window.addEventListener('alpine:init', () => {
                     if (action === 'saveAsNewDraft') {
                         const url = await this.$wire.$call(action, this.activeStep, this.completed);
                         if (typeof url === 'string') {
-                            this.disposed = true;
-                            try { if (this.cacheReady) await draftCache(this.cacheKey, null); } catch { /* Storage is optional. */ }
                             this.$root.dataset.adDirty = 'false';
                             window.location.assign(url);
                         }
                     } else {
-                        await this.$wire.$call(action);
+                        if (action === 'confirmSave') this.allowSubmissionRedirect = true;
+                        try {
+                            await this.$wire.$call(action);
+                        } finally {
+                            if (action === 'confirmSave') this.allowSubmissionRedirect = false;
+                        }
                     }
                     if (action === 'cancelSubmission') this.version = this.$wire.savedVersion;
                 }
@@ -661,7 +459,8 @@ window.addEventListener('alpine:init', () => {
             const localUrl = creative && (upload.previewType === form.media_type ? upload.preview
                 : fallback?.type === form.media_type ? fallback.url : null);
             const reelsUrl = this.fallbackMedia.reelsCreative?.url;
-            const useAsset = sourceMatches && (!creative || (base.media_type === form.media_type && !this.$wire.removeMain));
+            const useAsset = sourceMatches && (!creative || (base.media_type === form.media_type && !this.$wire.removeMain
+                && (!base.upload_id || base.upload_id === (this.$wire.directCreativeId ?? null))));
             const noButton = form.cta_type === 'NO_BUTTON';
             const derived = ['profile', 'zulors_message'].includes(form.destination_type)
                 || (['phone', 'whatsapp'].includes(form.destination_type) && hasPhone)
@@ -694,7 +493,7 @@ window.addEventListener('alpine:init', () => {
                 media_presentation: form.media_presentation,
             };
             if (!sameValue(this.previewAsset, preview)) this.previewAsset = preview;
-            element.liveData = preview;
+            if (element.liveData !== this.previewAsset) element.liveData = this.previewAsset;
         },
 
         focusStep(errors = false, field = '') {

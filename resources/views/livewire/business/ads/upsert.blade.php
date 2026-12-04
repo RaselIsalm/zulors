@@ -39,9 +39,7 @@
         'days' => config('ads.bangladesh.max_days'),
     ],
     'messages' => [
-        'saving' => __('Saving…'), 'unsaved' => __('Unsaved changes'), 'allSaved' => __('All changes saved'),
-        'saved' => __('Saved · __TIME__'), 'offline' => __('Offline — changes are waiting to sync.'),
-        'failed' => __('Could not save'), 'session' => __('Your session expired. Sign in again to sync this draft.'),
+        'saving' => __('Saving…'), 'unsaved' => __('Unsaved changes'), 'saved' => __('Saved · __TIME__'), 'failed' => __('Could not save'),
         'conflict' => __('business/ads.builder.conflict'),
         'waitForUpload' => __('Wait for the selected upload to finish connecting, then try again.'),
         'oneVideo' => __('business/ads.review.one_video'), 'oneImage' => __('business/ads.review.one_image'),
@@ -50,29 +48,25 @@
         'defaultFrequency' => __('business/ads.review.default_frequency'),
     ],
 ]))"
-    data-campaign-id="{{ $adData->id }}"
+    data-campaign-id="{{ $editorToken ?? $adData->id }}"
     @if($fixedBudget && ($upsertType === 'edit' || $revisionId) && $adData->end_at)
         data-ad-schedule-end="{{ $adData->end_at->copy()->setTimezone(\App\Services\Ad\BangladeshAdBudget::ZONE)->format('Y-m-d\TH:i') }}"
     @endif
     @if($upsertType === 'create')
         data-draft-editor
-        data-draft-recovery-key="{{ $adData->user_id }}:{{ $adData->id }}"
-        data-draft-mutation="{{ $adData->builder_payload['last_mutation'] ?? '' }}"
-        data-draft-save-url="{{ route('business.ads.drafts.update', $adData) }}"
+        data-saved-at="{{ $adData->last_edited_at?->toISOString() }}"
         data-draft-exit-url="{{ $revisionId ? route('business.ads.show', $adData->campaignRevision->ad_id) : route('business.ads.index', ['type' => 'draft']) }}"
     @endif
-    x-effect="snapshot(); legacyMediaChanged; observeChanges(); livePreview()"
+    x-effect="observeChanges(); livePreview()"
     x-on:ad-preview-source="livePreview()"
     x-on:popstate.window="restoreStep($event)"
-    x-on:ad-native-back="if (visibleStep > 1) navigate('editStep', visibleStep - 1)"
+    x-on:ad-native-back="back()"
     x-on:ad-edit-duration="navigate('editStep', 4); $nextTick(() => $root.querySelector('[name=&quot;formData.duration_days&quot;]')?.focus())"
-    x-on:ad-flush="flushDraft().then($event.detail)"
     x-bind:data-ad-pending="pendingAction"
     x-bind:data-ad-visible-step="visibleStep"
-    x-bind:data-ad-dirty="dirty || uploadNeedsPage ? 'true' : 'false'"
+    x-bind:data-ad-dirty="!allowSubmissionRedirect && (dirty || uploadNeedsPage) ? 'true' : 'false'"
     x-on:input="if ($event.isTrusted && ($event.target.name?.startsWith('formData.') || $event.target.name === 'campaignName')) markDirty()"
     x-on:change="if ($event.isTrusted && ($event.target.type === 'file' || ($event.target.name?.startsWith('formData.') || $event.target.name === 'campaignName'))) markDirty()"
-    x-on:online.window="if (saveFailed && dirty) { saveAttempts = 0; act('saveDraft'); }"
     x-on:ad-submission-cancelled.window="creativeTransfer = {...creativeTransfer, submitted: false}"
     x-on:ad-creative-state="onTransfer($event.detail)"
     x-on:ad-fallback-preview="onFallbackFile($event.detail)"
@@ -104,7 +98,9 @@
             <button type="button" class="ad-button" x-show="conflict" x-cloak
                 x-on:click="act('saveAsNewDraft')" x-bind:disabled="Boolean(pendingAction)">{{ __('Save as new draft') }}</button>
             <button type="button" class="ad-button" x-show="saveFailed && !conflict" x-cloak x-on:click="act('saveDraft')">{{ __('Retry') }}</button>
-            <button type="button" class="ad-button" x-bind:disabled="Boolean(pendingAction || recovery)" x-on:click="act('saveAndExit')">{{ __('Save & Exit') }}</button>
+            <button type="button" class="ad-button" x-bind:disabled="saving || Boolean(pendingAction) || conflict || (lastSaved && !dirty)"
+                x-bind:aria-busy="saving" x-on:click="act('saveDraft')"><x-ads.icon name="save-01" type="line" />{{ __('Save Draft') }}</button>
+            <button type="button" class="ad-button" x-bind:disabled="saving || Boolean(pendingAction) || conflict" x-on:click="act('saveAndExit')">{{ __('Save & Exit') }}</button>
             @if($adData->creative_submitted_at)
                 <button type="button" class="ad-button" x-bind:disabled="Boolean(pendingAction) || creativeTransfer.published"
                     x-on:click="act('cancelSubmission')">{{ __('Cancel submission') }}</button>
@@ -129,21 +125,12 @@
             </li>
         @endforeach
     </ol>
-    <div class="ad-notice" x-cloak x-show="recovery" role="status">
-        <span>{{ __('This browser has unsaved changes for this draft.') }}</span>
-        <button type="button" class="ad-button" x-on:click="applyRecovery()">{{ __('Recover changes') }}</button>
-        <button type="button" class="ad-button" x-on:click="discardRecovery()">{{ __('Use server version') }}</button>
-    </div>
-    <p class="ad-help" x-cloak x-show="storageUnavailable && dirty">{{ __('Draft recovery is unavailable on this browser. Keep this page open until the changes sync.') }}</p>
-    <p class="ad-notice" x-cloak x-show="needsCreativeReselection" role="status">{{ __('Select the creative again to restore the local upload.') }}</p>
     <p class="ad-notice ad-error" role="alert" x-show="actionFailed" x-cloak>{{ __('business/ads.builder.action_retry') }}</p>
     @if($savedMessage)<p class="ad-success" role="status" @if($adData->creative_submitted_at) x-show="!creativeTransfer.published && !creativeTransfer.submitted" @endif>{{ $savedMessage }}</p>@endif
     <p x-cloak x-show="creativeTransfer.submitted && !creativeTransfer.published && creativeTransfer.status !== 'failed' && creativeTransfer.status !== 'cancelled'" class="ad-notice" role="status">{{ __('business/ads.builder.preparing_video') }}</p>
     <p x-cloak x-show="creativeTransfer.submitted && ['failed', 'cancelled'].includes(creativeTransfer.status)" class="ad-error" role="alert">{{ __('business/ads.builder.creative_pending_failed') }}</p>
     <p x-cloak x-show="creativeTransfer.published" class="ad-success" role="status">{{ __('business/ads.builder.submitted') }} <a class="ad-policy-link" href="{{ route('business.ads.index') }}">{{ __('business/ads.builder.view_campaigns') }}</a></p>
-    <p class="ad-help ad-dirty-status" x-cloak x-show="dirty" x-text="dirty ? @js(__('business/ads.builder.unsaved')) : ''" aria-live="polite"></p>
     <div class="ad-error-summary" role="alert" tabindex="-1" x-show="clientError" x-cloak x-text="clientError"></div>
-    <p class="ad-help" role="status" x-show="waitingForCreative" x-cloak>{{ __('business/ads.builder.checking_media') }}</p>
     @if($errors->any())<div class="ad-error-summary" role="alert" tabindex="-1"><strong>{{ __('business/ads.builder.fix_errors') }}</strong><ul>@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
     <form x-on:submit.prevent="act('nextStep')" novalidate>
         <div class="ad-review-grid" x-bind:class="{ 'is-editing': visibleStep < 6 }">
@@ -168,8 +155,8 @@
                         <div x-show="visibleStep === {{ $number }}" @if($currentStep !== $number) style="display:none" @endif class="ad-section-body">
                             @include('livewire.business.ads.steps.' . $number)
                             <div class="ad-step-actions">
-                                @if($number > 1)<button type="button" class="ad-button" x-on:click="act('editStep', {{ $number - 1 }})"><x-ads.icon name="arrow-left" type="solid" />{{ __('business/ads.builder.back') }}</button>@endif
-                                <button type="submit" class="ad-button ad-primary" x-bind:aria-busy="waitingForCreative">{{ __('business/ads.builder.' . ($number === 5 ? 'review' : 'continue')) }}<span class="ad-icon" aria-hidden="true"><x-ui-icon name="chevron-right" type="line" /></span></button>
+                                @if($number > 1)<button type="button" class="ad-button" x-on:click="back()"><x-ads.icon name="arrow-left" type="solid" />{{ __('business/ads.builder.back') }}</button>@endif
+                                <button type="submit" class="ad-button ad-primary" x-bind:disabled="Boolean(missingField(visibleStep))">{{ __('business/ads.builder.' . ($number === 5 ? 'review' : 'continue')) }}<span class="ad-icon" aria-hidden="true"><x-ui-icon name="chevron-right" type="line" /></span></button>
                             </div>
                         </div>
                     </section>

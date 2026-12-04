@@ -95,6 +95,13 @@ Route::prefix('/ads/{adId}/creative-upload')->whereNumber('adId')->middleware('t
     }
 });
 
+Route::prefix('/ads/creative-staging/{adId}')->whereUuid('adId')->middleware('throttle:120,1')->group(function () {
+    Route::get('/', [\App\Http\Controllers\Business\Ads\AdCreativeUploadController::class, 'status'])->name('business.ads.creative.staging');
+    foreach (['start', 'resume', 'complete', 'retry'] as $action) {
+        Route::post('/'.$action, [\App\Http\Controllers\Business\Ads\AdCreativeUploadController::class, $action]);
+    }
+});
+
 Route::post('/ads/{adId}/pause', [App\Http\Controllers\Business\Ads\AdsController::class, 'pause'])->name('business.ads.pause')
     ->where('adId', '\d+');
 

@@ -606,7 +606,10 @@ function prefetchContextualBusinessPage(path) {
 	const pathname = new URL(path, window.location.origin).pathname;
 	let selector = null;
 
-	if(pathname.startsWith('/business/market/') && !pathname.endsWith('/create')) {
+	if(pathname === '/business' || pathname === '/business/' || pathname.startsWith('/business/ads/')) {
+        selector = 'a[data-business-tab="campaign"], .campaign-sidebar-drafts';
+    }
+    else if(pathname.startsWith('/business/market/') && !pathname.endsWith('/create')) {
 		selector = 'a[data-business-create-action][href*="/business/market/create"], .business-mobile-topbar a[data-business-create-action]';
 	}
 	else if(pathname === '/business/market') {
@@ -935,6 +938,9 @@ function initBusinessShellNavigation() {
         }
     }, true);
     window.addEventListener('ad-builder-saved', () => businessPageCache.clear());
+    document.addEventListener('ad-editor-exit', event => {
+        void navigateBusinessShell(event.detail);
+    });
     window.addEventListener('pageshow', event => {
         if (event.persisted && isCampaignList(location.pathname)) {
             businessPageCache.clear();
@@ -965,7 +971,7 @@ function initBusinessNativeBridge() {
 	window.ZulorsNativeBack = {
 		handle() {
 			const builder = document.querySelector('[data-ad-builder]');
-			const dialog = [...(builder?.querySelectorAll('dialog[open]') ?? [])].at(-1);
+			const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
 			if (dialog) {
 				dialog.close();
 				return true;
@@ -1052,7 +1058,7 @@ function initBusinessInstantRefresh() {
 	};
 
 	const shouldSkipRefresh = () => {
-		return document.hidden || isEditingField() || isConfirmModalOpen();
+		return document.hidden || isEditingField() || isConfirmModalOpen() || Boolean(document.querySelector('.campaign-dialog[open]'));
 	};
 
 	const refreshPage = async (reason = 'manual', force = false) => {

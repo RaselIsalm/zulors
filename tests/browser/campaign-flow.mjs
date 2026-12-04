@@ -57,8 +57,10 @@ try {
             const name = builder.getByLabel('Campaign name', { exact: true });
             await name.fill('Newest server save');
             await expect(builder.getByRole('status').filter({ hasText: 'Unsaved changes' })).toBeVisible();
+            await builder.getByRole('button', { name: 'Save Draft', exact: true }).click();
             await expect(builder.getByRole('status').filter({ hasText: 'Saved ·' })).toBeVisible();
             await second.getByLabel('Campaign name', { exact: true }).fill('Preserved conflicting draft');
+            await second.getByRole('button', { name: 'Save Draft', exact: true }).click();
             await expect(second.getByRole('button', { name: 'Save as new draft' })).toBeVisible();
             await second.getByRole('button', { name: 'Save as new draft' }).click();
             await expect(second).not.toHaveURL(editUrl);
@@ -72,8 +74,7 @@ try {
         await expect(section(1)).toBeVisible();
         const headline = section(1).locator('[name="formData.title"]');
         await headline.fill('');
-        await section(1).getByRole('button', { name: 'Continue' }).click();
-        await expect(headline).toBeFocused();
+        await expect(section(1).getByRole('button', { name: 'Continue' })).toBeDisabled();
         await expect(builder).toHaveAttribute('data-ad-visible-step', '1');
         await headline.fill('Campaign preview at ' + width);
         if (width < 1024) await builder.locator('details.ad-review-preview > summary').click();
@@ -81,14 +82,15 @@ try {
         await expect(builder.locator('zulors-ad-preview')).toContainText('Campaign preview at ' + width);
         await builder.getByRole('tab', { name: 'Feed', exact: true }).click();
 
-        const patch = page.waitForRequest(request => request.method() === 'PATCH' && request.url().endsWith('/draft'));
-        const patchResponse = page.waitForResponse(response => response.request().method() === 'PATCH' && response.url().endsWith('/draft'));
-        let release;
-        const gate = new Promise(resolve => { release = resolve; });
-        await page.route('**/business/ads/*/draft', async route => { await gate; await route.continue(); });
+        const writes = [];
+        const watch = request => {
+            if (request.method() !== 'GET' && /livewire|\/draft/.test(request.url())) writes.push(request.url());
+        };
+        page.on('request', watch);
+        const cdp = await context.newCDPSession(page);
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
         try {
-            await builder.getByLabel('Campaign name', { exact: true }).fill('Before autosave ' + width);
-            await patch;
+            await builder.getByLabel('Campaign name', { exact: true }).fill('Manual save ' + width);
             const samples = await builder.evaluate(async element => {
                 const measurements = [];
                 for (let index = 0; index < 30; index++) {
@@ -112,8 +114,8 @@ try {
                 return measurements.sort((a, b) => a - b);
             });
             const p95 = samples[Math.ceil(samples.length * .95) - 1];
-            assert.ok(p95 <= 200, 'Step navigation p95 was ' + p95 + ' ms');
-            console.log(width + 'px: navigation p95 ' + Math.round(p95) + ' ms with autosave held');
+            assert.ok(p95 <= 100, 'Step navigation p95 was ' + p95 + ' ms');
+            console.log(width + 'px: navigation p95 ' + Math.round(p95) + ' ms at 4× CPU throttling');
             for (let current = 1; current <= 5; current++) {
                 const next = section(current).locator('button[type="submit"]');
                 await expect(next).toBeEnabled();
@@ -124,10 +126,10 @@ try {
             assert.equal(documents.length, baselineDocuments, 'Switching steps should keep the current document');
             assert.deepEqual(adEvents, [], 'Preview should not make delivery, wallet, or messaging calls');
         } finally {
-            release();
-            await patchResponse;
+            await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+            page.off('request', watch);
         }
-        await page.unrouteAll({ behavior: 'wait' });
+        assert.deepEqual(writes, [], 'State changes and navigation should generate no write or validation requests');
 
         if (width === 320) {
             await section(6).getByRole('button', { name: 'Edit Content & CTA' }).click();
@@ -144,27 +146,39 @@ try {
         }
 
         if (width === 390) {
-            const draftRoute = '**/business/ads/*/draft';
-            await page.route(draftRoute, route => route.abort('internetdisconnected'));
-            await builder.getByLabel('Campaign name', { exact: true }).fill('Recover after reload');
+            const draftRoute = /\/livewire[^/]*\/update$/;
+            const abortSave = route => route.request().postData()?.includes('saveManualDraft')
+                ? route.abort('internetdisconnected') : route.continue();
+            await page.route(draftRoute, abortSave);
+            const campaignName = builder.getByLabel('Campaign name', { exact: true });
+            await campaignName.fill('Keep after failed save');
+            await builder.getByRole('button', { name: 'Save Draft', exact: true }).click();
             await expect(builder.getByRole('status').filter({ hasText: 'Could not save' })).toBeVisible();
-            page.once('dialog', dialog => dialog.accept());
-            await page.reload({ waitUntil: 'domcontentloaded' });
-            await expect(builder.getByRole('button', { name: 'Recover changes' })).toBeVisible();
-            await page.unroute(draftRoute);
-            await builder.getByRole('button', { name: 'Recover changes' }).click();
-            await expect(builder.getByLabel('Campaign name', { exact: true })).toHaveValue('Recover after reload');
+            await expect(campaignName).toHaveValue('Keep after failed save');
+            await page.unroute(draftRoute, abortSave);
+            await builder.getByRole('button', { name: 'Retry', exact: true }).click();
             await expect(builder.getByRole('status').filter({ hasText: 'Saved ·' })).toBeVisible();
         }
 
         await builder.getByLabel('Campaign name', { exact: true }).fill('Independent ' + width);
         await builder.getByRole('button', { name: 'Save & Exit', exact: true }).click();
         await expect(page).toHaveURL(/type=draft/);
-        await page.getByRole('link', { name: 'Independent ' + width, exact: true }).click();
+        const row = page.getByRole('row').filter({ hasText: 'Independent ' + width });
+        const more = row.getByRole('button', { name: /More actions/ });
+        const rowHeight = (await row.boundingBox()).height;
+        await more.click();
+        const actions = page.getByRole('dialog', { name: 'Independent ' + width });
+        await expect(actions.getByRole('button', { name: 'Duplicate' })).toBeVisible();
+        assert.equal((await row.boundingBox()).height, rowHeight, 'Dialog must not resize the campaign row');
+        await actions.getByRole('button', { name: 'Rename' }).click();
+        await expect(actions.getByLabel('Campaign name')).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(actions).toBeHidden();
+        await expect(more).toBeFocused();
+        await row.getByRole('link', { name: 'Continue', exact: true }).click();
         await expect(page).toHaveURL(editUrl);
         await expect(builder).toHaveAttribute('data-ad-visible-step', '6');
         await expect(builder.getByRole('tab', { name: 'Feed', exact: true })).toBeVisible();
-        await expect(builder.getByRole('button', { name: 'Recover changes' })).toBeHidden();
 
         await builder.getByRole('button', { name: 'Submit for review', exact: true }).click();
         await expect(builder.getByRole('button', { name: 'Confirm submission' })).toBeVisible();
@@ -173,7 +187,6 @@ try {
         await expect(page.getByRole('row').filter({ hasText: 'Independent ' + width })).toContainText('In Review');
         if (width === 1440) {
             await page.goto(origin + '/business/ads/create', { waitUntil: 'domcontentloaded' });
-            await page.locator('[data-campaign-create] button:visible').last().click();
             await expect(page).not.toHaveURL(editUrl);
             await expect(builder).toHaveAttribute('data-ad-visible-step', '1');
             await expect(builder.getByLabel('Campaign name', { exact: true })).toHaveValue('');
@@ -184,9 +197,19 @@ try {
             await expect(builder.locator('zulors-ad-preview [role="tabpanel"] img[src^="blob:"]:visible')).toBeVisible();
             await section(2).getByRole('button', { name: 'Continue' }).click();
             await expect(section(3)).toBeVisible();
+            const other = await context.newPage();
+            await other.goto(origin + '/business/ads?type=draft');
+            await expect(other.getByText('Fresh campaign with image', { exact: true })).toHaveCount(0);
+            await builder.getByRole('button', { name: 'Save Draft', exact: true }).click();
+            await expect(page).toHaveURL(/\/business\/ads\/\d+\/edit/);
+            await expect(builder.getByRole('status').filter({ hasText: 'Saved ·' })).toBeVisible();
+            await page.reload();
+            await expect(section(3)).toBeVisible();
+            await expect(builder.locator('zulors-ad-preview img:visible').first()).toBeVisible();
+            await other.close();
         }
         assert.deepEqual(errors, []);
-        console.log(width + 'px: inline validation, Continue during autosave, immediate preview, draft resume and submission passed');
+        console.log(width + 'px: local navigation, manual saves, popup, resume and submission passed');
         await context.close();
     }
 } catch (error) {

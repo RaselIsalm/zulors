@@ -75,7 +75,7 @@ class AdsController extends Controller
 
     public function create()
     {
-        return view('business::ads.create');
+        return response()->view('business::ads.create')->header('Cache-Control', 'private, no-store');
     }
 
     public function storeDraft(Request $request)

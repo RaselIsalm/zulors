@@ -22,8 +22,8 @@
     x-on:livewire-upload-start="uploading = true; failed = false; progress = 0; $dispatch('ad-fallback-progress', { field: @js($field), uploading: true })"
     x-on:livewire-upload-progress="progress = $event.detail.progress"
     x-on:livewire-upload-finish="uploading = false; $dispatch('ad-fallback-progress', { field: @js($field), uploading: false })"
-    x-on:livewire-upload-error="uploading = false; failed = true; $dispatch('ad-fallback-progress', { field: @js($field), uploading: false }); $dispatch('ad-fallback-preview', { field: @js($field), file: null })"
-    x-on:livewire-upload-cancel="uploading = false; $dispatch('ad-fallback-progress', { field: @js($field), uploading: false }); $dispatch('ad-fallback-preview', { field: @js($field), file: null })">
+    x-on:livewire-upload-error="uploading = false; failed = true; $dispatch('ad-fallback-progress', { field: @js($field), uploading: false, failed: true }); $dispatch('ad-fallback-preview', { field: @js($field), file: null })"
+    x-on:livewire-upload-cancel="uploading = false; $dispatch('ad-fallback-progress', { field: @js($field), uploading: false, failed: true }); $dispatch('ad-fallback-preview', { field: @js($field), file: null })">
     <label for="ad-file-{{ $field }}" class="ad-field-label"><x-ads.icon name="upload-01" type="line" /><span x-text="videoMode ? @js(__('business/ads.form.upload_video')) : @js(__('business/ads.form.upload_image'))">{{ __('business/ads.form.' . ($video ? 'upload_video' : 'upload_image')) }}</span></label>
     <p class="ad-help" id="ad-file-{{ $field }}-help"><span x-cloak x-show="videoMode">{{ __('business/ads.form.video_helper', ['seconds' => config('ads.ad.validation.video.max_duration_seconds'), 'size' => config('ads.ad.validation.video.max') / 1024]) }}</span>
         <span x-cloak x-show="!videoMode">{{ __('business/ads.builder.image_help', ['size' => config('ads.ad.validation.creative.max') / 1024]) }}</span></p>

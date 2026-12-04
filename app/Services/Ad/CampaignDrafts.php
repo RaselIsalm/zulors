@@ -22,11 +22,11 @@ class CampaignDrafts
         'daily_budget', 'duration_days', 'billing_policy_version', 'country_code', 'renew_once',
     ];
 
-    public function duplicate(int $ownerId, int $sourceId, string $token, ?array $draftValues = null, array $assets = [], bool $removeMain = false, bool $removeReels = false): Ad
+    public function duplicate(int $ownerId, int $sourceId, string $token, ?array $draftValues = null, array $assets = [], bool $removeMain = false, bool $removeReels = false, ?string $editor = null, ?string $stagedUpload = null): Ad
     {
         $files = [];
         try {
-            return DB::transaction(function () use ($ownerId, $sourceId, $token, $draftValues, $assets, $removeMain, $removeReels, &$files) {
+            return DB::transaction(function () use ($ownerId, $sourceId, $token, $draftValues, $assets, $removeMain, $removeReels, $editor, $stagedUpload, &$files) {
                 $owner = User::query()->lockForUpdate()->findOrFail($ownerId);
                 $source = $owner->advertising()->campaigns()->lockForUpdate()->findOrFail($sourceId);
                 $existing = $owner->advertising()->where('creation_token', $token)->first();
@@ -51,11 +51,13 @@ class CampaignDrafts
                     $copy->update(['builder_payload' => $payload]);
                 }
 
-                $transfer = app(AdCreativeTransfer::class)->current($source, lock: true);
-                $readyAsset = $transfer?->status === 'ready' ? $transfer->items->first()?->output : null;
+                $transfer = app(AdCreativeTransfer::class);
+                if ($editor && $stagedUpload) $transfer->attach($copy, $editor, $stagedUpload);
+                $sourceUpload = $stagedUpload ? null : $transfer->current($source, lock: true);
+                $readyAsset = $sourceUpload?->status === 'ready' ? $sourceUpload->items->first()?->output : null;
                 $creative = data_get($copy->builder_payload, 'form.source_type', $copy->source_type) === 'creative';
                 $type = data_get($copy->builder_payload, 'form.media_type', $copy->type);
-                $copiedMain = false;
+                $copiedMain = (bool) $stagedUpload;
                 if (isset($assets['main'])) {
                     $copy->media()->create($assets['main']);
                     $copiedMain = true;

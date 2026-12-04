@@ -17,7 +17,7 @@
         </div>
     @endif
         <div class="ad-footer-buttons" x-show="!reviewReady">
-            <button type="button" class="ad-button" x-on:click="act('editStep', 5)"><x-ads.icon name="arrow-left" type="solid" />{{ __('business/ads.builder.back') }}</button>
-            <button type="button" class="ad-button ad-primary" x-on:click="act('requestConfirmation')" x-bind:disabled="Boolean(pendingAction || creativeTransfer.published || (creativeTransfer.submitted && !['failed', 'cancelled'].includes(creativeTransfer.status)))" x-bind:aria-busy="pendingAction === 'requestConfirmation'" x-bind:data-show-progress="slowAction && pendingAction === 'requestConfirmation'" data-ad-review-action><span class="ad-icon" aria-hidden="true"><x-ui-icon name="send-01" type="line" /></span>{{ $revisionId ? __('business/ads.review.submit_updates') : ($upsertType === 'create' ? __('business/ads.review.submit') : __('business/ads.builder.save_changes')) }}</button>
+            <button type="button" class="ad-button" x-on:click="back()"><x-ads.icon name="arrow-left" type="solid" />{{ __('business/ads.builder.back') }}</button>
+            <button type="button" class="ad-button ad-primary" x-on:click="act('requestConfirmation')" x-bind:disabled="Boolean(pendingAction || saving || conflict || uploadNeedsPage || creativeTransfer.published || (creativeTransfer.submitted && !['failed', 'cancelled'].includes(creativeTransfer.status)))" x-bind:aria-busy="pendingAction === 'requestConfirmation'" x-bind:data-show-progress="slowAction && pendingAction === 'requestConfirmation'" data-ad-review-action><span class="ad-icon" aria-hidden="true"><x-ui-icon name="send-01" type="line" /></span>{{ $revisionId ? __('business/ads.review.submit_updates') : ($upsertType === 'create' ? __('business/ads.review.submit') : __('business/ads.builder.save_changes')) }}</button>
         </div>
 </footer>

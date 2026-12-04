@@ -110,10 +110,10 @@ class AdBuilderPersistence
         return hash('sha256', json_encode([$attributes, $ad->media()->orderBy('id')->pluck('id')->all()]));
     }
 
-    public function save(Ad $ad, array $values, string $version, array $assets, bool $removeMain, bool $removeReels, ?string $uploadId = null, ?string $expectedUploadId = null, bool $draft = false, bool $revisionSubmit = false): Ad
+    public function save(Ad $ad, array $values, string $version, array $assets, bool $removeMain, bool $removeReels, ?string $uploadId = null, ?string $expectedUploadId = null, bool $draft = false, bool $revisionSubmit = false, ?string $editor = null): Ad
     {
         $obsolete = [];
-        $saved = DB::transaction(function () use ($ad, $values, $version, $assets, $removeMain, $removeReels, $uploadId, $expectedUploadId, $draft, $revisionSubmit, &$obsolete) {
+        $saved = DB::transaction(function () use ($ad, $values, $version, $assets, $removeMain, $removeReels, $uploadId, $expectedUploadId, $draft, $revisionSubmit, $editor, &$obsolete) {
             $current = Ad::query()->where('user_id', me()->id)->lockForUpdate()->findOrFail($ad->id);
             if ($current->status === AdStatus::DRAFT) {
                 abort_unless(config('ads.campaign_draft_writes_enabled'), 503);
@@ -148,6 +148,19 @@ class AdBuilderPersistence
             if ($current->status !== AdStatus::DRAFT && array_key_exists('total_budget', $values)
                 && (float) $values['total_budget'] !== (float) $current->total_budget) {
                 throw ValidationException::withMessages(['formData.total_budget' => __('business/ads.form.budget_edit')]);
+            }
+            if ($editor && $current->status === AdStatus::DRAFT) {
+                $form = $draft ? ($values['builder_payload']['form'] ?? []) : $values;
+                $selected = ($form['source_type'] ?? null) === 'creative' ? $expectedUploadId : null;
+                if ($selected && $selected !== $current->creative_upload_id) {
+                    $type = $form[$draft ? 'media_type' : 'type'] ?? null;
+                    $candidate = app(AdCreativeTransfer::class)->selected($current, $editor, $selected, lock: true);
+                    if ($candidate?->items->first()?->type !== $type) {
+                        throw ValidationException::withMessages(['creative' => __('business/ads.builder.creative_changed')]);
+                    }
+                }
+                app(AdCreativeTransfer::class)->attach($current, $editor, $selected);
+                $expectedUploadId = $selected;
             }
             if ((($values['status'] ?? null) === AdStatus::PUBLISHED || $revisionSubmit) && $values['source_type'] === 'creative'
                 && $current->creative_upload_id !== $expectedUploadId) {

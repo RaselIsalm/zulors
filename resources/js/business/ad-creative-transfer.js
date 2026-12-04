@@ -3,7 +3,7 @@ import { transferItem } from '../spa/kernel/services/media/publications/transfer
 const retryable = error => [0, 408, 429, 500, 502, 503, 504].includes(error.status ?? 0);
 
 window.addEventListener('alpine:init', () => {
-    Alpine.data('adCreativeTransfer', ({ uploadEndpoint, maxVideo, maxImage, maxDuration }) => {
+    Alpine.data('adCreativeTransfer', ({ uploadEndpoint, stagingEndpoint, maxVideo, maxImage, maxDuration }) => {
         let file;
         let controller;
         let previewUrl = '';
@@ -14,6 +14,7 @@ window.addEventListener('alpine:init', () => {
         let mutation = Promise.resolve();
         let conflict = false;
         let selectionRequest;
+        let stagedClient;
 
         return {
             upload: {},
@@ -33,7 +34,7 @@ window.addEventListener('alpine:init', () => {
 
             async init() {
                 try {
-                    const state = await this.api();
+                    const state = this.$root.dataset.uploadEndpoint ? await this.api() : {};
                     if (!alive) return;
                     this.apply(state);
                     this.poll();
@@ -53,10 +54,13 @@ window.addEventListener('alpine:init', () => {
                 if (previewUrl) URL.revokeObjectURL(previewUrl);
             },
 
-            async api(action = '', data = null, signal) {
+            async api(action = '', data = null, signal, client = stagedClient) {
+                const base = client ? stagingEndpoint : (this.$root.dataset.uploadEndpoint || uploadEndpoint);
+                const url = new URL(action ? `${base}/${action}` : base, window.location.origin);
+                if (client) url.searchParams.set('client_uid', client);
                 let response;
                 try {
-                    response = await fetch(action ? `${uploadEndpoint}/${action}` : uploadEndpoint, {
+                    response = await fetch(url, {
                         method: data ? 'POST' : 'GET', credentials: 'same-origin',
                         signal: signal ?? AbortSignal.timeout?.(15000),
                         cache: 'no-store',
@@ -77,6 +81,7 @@ window.addEventListener('alpine:init', () => {
                 server = state;
                 this.upload = state;
                 if (state.published || this.$wire.directCreativeId !== (state.id ?? null)) {
+                    if (this.$wire.directCreativeId !== (state.id ?? null)) this.$wire.$set('formData.media_presentation', null, false);
                     this.$wire.$set('directCreativeId', state.id ?? null, false);
                 }
                 this.notify();
@@ -191,6 +196,18 @@ window.addEventListener('alpine:init', () => {
                         const request = selectionRequest;
                         if (request.file_identity && server.status === 'uploading'
                             && server.file_identity === request.file_identity && server.type === request.type) return server;
+                        if (stagingEndpoint) {
+                            let state;
+                            try {
+                                state = await this.api('start', request, undefined, request.client_uid);
+                            } catch (error) {
+                                state = await this.api('', null, undefined, request.client_uid).catch(() => null);
+                                if (!state?.id) throw error;
+                            }
+                            if (!alive || sequence !== revision) return null;
+                            stagedClient = request.client_uid;
+                            return state;
+                        }
                         const expected = server.id ?? null;
                         try {
                             server = await this.api('start', { ...request, replaces: expected });
@@ -283,13 +300,14 @@ window.addEventListener('alpine:init', () => {
                 this.phase = 'uploading';
                 this.notify();
                 const { signal } = controller;
+                const client = stagedClient;
                 const id = this.upload.id;
                 for (let attempt = 0; attempt < 3; attempt++) {
                     try {
-                        const { upload, generation, completed_parts, status } = await this.api('resume', { id }, signal);
+                        const { upload, generation, completed_parts, status } = await this.api('resume', { id }, signal, client);
                         let state;
                         if (status === 'processed' || status === 'processing') {
-                            state = await this.api('', null, signal);
+                            state = await this.api('', null, signal, client);
                         } else {
                             const parts = upload ? await transferItem({ upload, completed_parts, file, signal,
                                 concurrency: upload.upload_concurrency, onProgress: progress => {
@@ -298,7 +316,7 @@ window.addEventListener('alpine:init', () => {
                                         this.notify();
                                     }
                                 } }) : [];
-                            state = await this.api('complete', { id, generation, parts }, signal);
+                            state = await this.api('complete', { id, generation, parts }, signal, client);
                         }
                         if (revision !== sequence || !alive) return;
                         if (state.id !== id && !state.published) throw new Error('conflict');
@@ -361,6 +379,14 @@ window.addEventListener('alpine:init', () => {
                 this.$wire.$set('directCreativeId', null, false);
                 this.notify();
                 this.$nextTick(() => this.$refs.file?.focus({ preventScroll: true }));
+                if (stagingEndpoint) {
+                    stagedClient = null;
+                    server = {};
+                    this.phase = '';
+                    this.$wire.$set('formData.media_presentation', null, false);
+                    this.notify();
+                    return;
+                }
                 let failure = '';
                 try {
                     await this.queueMutation(async () => {

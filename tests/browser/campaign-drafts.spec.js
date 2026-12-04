@@ -6,7 +6,7 @@ const password = process.env.CAMPAIGN_E2E_PASSWORD;
 const configured = !!(base && login && password && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(base).hostname));
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
-    test(`campaigns autosave and resume at ${viewport.width}px`, async ({ page }) => {
+    test(`campaigns save manually and resume at ${viewport.width}px`, async ({ page }) => {
         test.skip(!configured, 'Configure a local testing instance and a synthetic advertiser.');
 
         await page.setViewportSize(viewport);
@@ -17,19 +17,18 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         await page.locator('form button[type="submit"]').click();
         await expect(page).not.toHaveURL(/\/auth\/login/);
         await page.goto(new URL('/business/ads/create', base).href);
-        await page.locator('[data-campaign-create] button:visible').last().click();
-        await expect(page).toHaveURL(/\/business\/ads\/\d+\/edit/);
-        const firstUrl = page.url();
-        const name = `Autosave ${Date.now()}`;
+        const name = `Manual draft ${Date.now()}`;
 
         await page.getByLabel('Campaign name').fill(name);
         await page.locator('input[name="formData.title"]').fill('Independent campaign');
+        await page.getByRole('button', { name: 'Save Draft', exact: true }).click();
         await expect(page.locator('.campaign-save-bar [role="status"]')).toContainText('Saved ·');
+        const firstUrl = page.url();
         await page.reload();
         await expect(page.getByLabel('Campaign name')).toHaveValue(name);
 
-        await page.locator('[data-campaign-create] button:visible').first().click();
-        await expect(page).toHaveURL(/\/business\/ads\/\d+\/edit/);
+        await page.locator('[data-campaign-create]:visible').first().click();
+        await expect(page).toHaveURL(/\/business\/ads\/create/);
         await expect(page).not.toHaveURL(firstUrl);
         await expect(page.getByLabel('Campaign name')).toHaveValue('');
 
@@ -40,6 +39,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         await expect(page.locator('input[name="formData.title"]')).toHaveValue('Independent campaign');
         await page.locator('[data-ad-step="1"] button[type="submit"]').click();
         await expect(page.locator('[data-ad-builder]')).toHaveAttribute('data-ad-visible-step', '2');
+        await page.getByRole('button', { name: 'Save Draft', exact: true }).click();
+        await expect(page.locator('.campaign-save-bar [role="status"]')).toContainText('Saved ·');
         await page.reload();
         await expect(page.locator('[data-ad-builder]')).toHaveAttribute('data-ad-visible-step', '2');
 

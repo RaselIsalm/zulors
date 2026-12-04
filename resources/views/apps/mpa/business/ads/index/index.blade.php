@@ -43,6 +43,16 @@
                         $draft = $ad->status === \App\Enums\Ad\AdStatus::DRAFT;
                         $edit = route('business.ads.edit', $ad->id);
                         $show = $draft ? $edit : route('business.ads.show', $ad->id);
+                        $objective = data_get($ad->builder_payload, 'form.objective', $ad->objective);
+                        $icon = match ($objective) {
+                            'traffic' => 'cursor-02',
+                            'message' => 'message-chat-circle',
+                            'booking' => 'calendar-01',
+                            'offer' => 'tag-03',
+                            'awareness' => 'eye',
+                            default => 'announcement-03',
+                        };
+                        $thumbnail = $ad->preview_image_url;
                         $uploadStatus = $ad->creativePublication?->status;
                         $status = match (true) {
                             in_array($uploadStatus, ['failed', 'cancelled'], true) => __('Upload needs attention'),
@@ -63,7 +73,13 @@
                     @endphp
                     <div class="campaign-row" role="row">
                         <div role="cell" class="campaign-label">
-                            <img src="{{ $ad->preview_image_url }}" alt="" width="40" height="40" loading="lazy">
+                            <span class="campaign-art" aria-hidden="true">
+                                @if($thumbnail !== asset(config('ads.ad.default_preview')))
+                                    <img src="{{ $thumbnail }}" alt="" width="44" height="44" loading="lazy">
+                                @else
+                                    <x-ui-icon :name="$icon" type="line" />
+                                @endif
+                            </span>
                             <div><a href="{{ $show }}" class="font-semibold">{{ $ad->campaign_label }}</a><small>#{{ $ad->id }}</small></div>
                         </div>
                         <div role="cell">
@@ -81,33 +97,61 @@
                                 {{ $ad->created_at->getFormatted() }}
                             @endif
                         </div>
-                        <div role="cell" class="campaign-actions">
+                        <div role="cell" class="campaign-actions" x-data="{ panel: 'actions' }">
                             <a href="{{ $edit }}" class="ad-button campaign-continue">{{ $draft ? __('Continue') : __('Edit') }}</a>
-                            <details>
-                                <summary class="ad-button" aria-label="{{ __('More actions') }}">⋯</summary>
-                                <form method="POST" action="{{ route('business.ads.duplicate', $ad) }}">
-                                    @csrf
-                                    <input type="hidden" name="creation_token" value="{{ Illuminate\Support\Str::uuid() }}">
-                                    <button type="submit" class="ad-button">{{ __('Duplicate') }}</button>
-                                </form>
-                                @if($draft)
-                                    <form method="POST" action="{{ route('business.ads.drafts.rename', $ad) }}">
-                                        @csrf
-                                        <label class="sr-only" for="campaign-name-{{ $ad->id }}">{{ __('Campaign name') }}</label>
-                                        <input class="ad-button" id="campaign-name-{{ $ad->id }}" name="campaign_name"
-                                            value="{{ $ad->campaign_name }}" placeholder="{{ __('Campaign name') }}" maxlength="120">
-                                        <button type="submit" class="ad-button">{{ __('Rename') }}</button>
-                                    </form>
-                                    <button type="button" class="ad-button campaign-delete"
-                                        x-on:click="$store.confirmModal.open({
-                                            title: @js(__('Delete campaign draft?')),
-                                            desc: @js(__('Delete draft :name? This action cannot be undone.', ['name' => $ad->campaign_label])),
-                                            formAction: @js(route('business.ads.destroy', $ad)),
-                                            cancelButtonText: @js(__('labels.cancel_button')),
-                                            confirmButtonText: @js(__('labels.delete_button'))
-                                        })">{{ __('Delete') }}</button>
-                                @endif
-                            </details>
+                            <button type="button" class="ad-button campaign-more" x-ref="trigger" aria-haspopup="dialog"
+                                aria-controls="campaign-actions-{{ $ad->id }}" aria-label="{{ __('More actions for :campaign', ['campaign' => $ad->campaign_label]) }}"
+                                x-on:click="panel = 'actions'; $refs.dialog.showModal()"><span aria-hidden="true">⋯</span></button>
+                            <dialog class="campaign-dialog" id="campaign-actions-{{ $ad->id }}" x-ref="dialog"
+                                aria-labelledby="campaign-actions-title-{{ $ad->id }}"
+                                x-on:click.self="$refs.dialog.close()" x-on:close="$refs.trigger.focus({ preventScroll: true })">
+                                <div class="campaign-dialog-panel">
+                                    <header class="campaign-dialog-header">
+                                        <span class="campaign-art" aria-hidden="true"><x-ui-icon :name="$icon" type="line" /></span>
+                                        <button type="button" class="campaign-dialog-close" x-ref="close" x-on:click="$refs.dialog.close()"
+                                            aria-label="{{ __('labels.close') }}" autofocus><span aria-hidden="true">×</span></button>
+                                    </header>
+                                    <h2 id="campaign-actions-title-{{ $ad->id }}">{{ $ad->campaign_label }}</h2>
+                                    <div class="campaign-dialog-options" x-show="panel === 'actions'">
+                                        <form method="POST" action="{{ route('business.ads.duplicate', $ad) }}">
+                                            @csrf
+                                            <input type="hidden" name="creation_token" value="{{ Illuminate\Support\Str::uuid() }}">
+                                            <button type="submit" class="campaign-option"><x-ui-icon name="copy-06" type="line" />{{ __('Duplicate') }}</button>
+                                        </form>
+                                        @if($draft)
+                                            <button type="button" class="campaign-option" x-on:click="panel = 'rename'; $nextTick(() => $refs.name.focus())">
+                                                <x-ui-icon name="edit-03" type="line" />{{ __('Rename') }}
+                                            </button>
+                                            <button type="button" class="campaign-option campaign-delete"
+                                                x-on:click="panel = 'delete'; $nextTick(() => $refs.cancelDelete.focus())">
+                                                <x-ui-icon name="trash-04" type="line" />{{ __('Delete') }}
+                                            </button>
+                                        @endif
+                                    </div>
+                                    @if($draft)
+                                        <form class="campaign-dialog-form" method="POST" action="{{ route('business.ads.drafts.rename', $ad) }}"
+                                            x-cloak x-show="panel === 'rename'">
+                                            @csrf
+                                            <label for="campaign-name-{{ $ad->id }}">{{ __('Campaign name') }}</label>
+                                            <input class="ad-button" id="campaign-name-{{ $ad->id }}" name="campaign_name" x-ref="name"
+                                                value="{{ $ad->campaign_name ?: $ad->campaign_label }}" maxlength="120">
+                                            <div class="campaign-dialog-footer">
+                                                <button type="button" class="ad-button" x-on:click="panel = 'actions'; $refs.close.focus()">{{ __('labels.cancel_button') }}</button>
+                                                <button type="submit" class="ad-button">{{ __('Rename') }}</button>
+                                            </div>
+                                        </form>
+                                        <form class="campaign-dialog-form" method="POST" action="{{ route('business.ads.destroy', $ad) }}"
+                                            x-cloak x-show="panel === 'delete'">
+                                            @csrf
+                                            <p>{{ __('Delete this campaign draft? This action cannot be undone.') }}</p>
+                                            <div class="campaign-dialog-footer">
+                                                <button type="button" class="ad-button" x-ref="cancelDelete" x-on:click="panel = 'actions'; $refs.close.focus()">{{ __('labels.cancel_button') }}</button>
+                                                <button type="submit" class="ad-button campaign-delete">{{ __('labels.delete_button') }}</button>
+                                            </div>
+                                        </form>
+                                    @endif
+                                </div>
+                            </dialog>
                         </div>
                     </div>
                 @endforeach

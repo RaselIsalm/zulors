@@ -71,25 +71,31 @@ final class ProcessAdCreative implements ShouldQueue
                 ? $this->video($input, $folder, $prefix, $disk, $upload->profile)
                 : $this->image($input, $prefix, $disk);
 
-            $attached = DB::transaction(function () use ($upload, $item, $asset, $transfer) {
-                $ad = Ad::query()->lockForUpdate()->find(data_get($upload->payload, 'ad_id'));
-                $current = MediaPublication::query()->lockForUpdate()->find($upload->id);
-                $currentItem = $current?->items()->first();
-                if (! $ad || $ad->status !== AdStatus::DRAFT || $ad->creative_upload_id !== $upload->id
-                    || $current?->status !== 'processing' || $currentItem?->generation !== $this->generation) {
-                    return false;
-                }
-                $currentItem->update(['output' => $asset + ['type' => $item->type, 'status' => MediaStatus::PROCESSED->value],
-                    'status' => 'processed', 'progress' => 100]);
-                $current->update(['status' => 'ready', 'error' => null, 'expires_at' => now()->addDays(30)]);
-                if ($ad->creative_submitted_at && $ad->source_type === 'creative' && $ad->type === $item->type) {
-                    $transfer->submitReady($ad, $current);
-                } else {
-                    CleanupPublication::dispatch($current->id)->afterCommit();
-                }
+            do {
+                $adId = data_get($upload->fresh()?->payload, 'ad_id');
+                $attached = DB::transaction(function () use ($upload, $item, $asset, $transfer, $adId) {
+                    $ad = $adId ? Ad::query()->lockForUpdate()->find($adId) : null;
+                    $current = MediaPublication::query()->lockForUpdate()->find($upload->id);
+                    $currentItem = $current?->items()->first();
+                    if ($current?->status !== 'processing' || $currentItem?->generation !== $this->generation) return false;
 
-                return true;
-            });
+                    // Attachment can happen while encoding. Reacquire the campaign lock first.
+                    if (data_get($current->payload, 'ad_id') !== $adId) return null;
+                    if ($adId ? ($ad?->status !== AdStatus::DRAFT || $ad->creative_upload_id !== $upload->id)
+                        : ! data_get($current->payload, 'editor')) return false;
+
+                    $currentItem->update(['output' => $asset + ['type' => $item->type, 'status' => MediaStatus::PROCESSED->value],
+                        'status' => 'processed', 'progress' => 100]);
+                    $current->update(['status' => 'ready', 'error' => null, 'expires_at' => $ad ? now()->addDays(30) : now()->addDay()]);
+                    if ($ad?->creative_submitted_at && $ad->source_type === 'creative' && $ad->type === $item->type) {
+                        $transfer->submitReady($ad, $current);
+                    } else {
+                        CleanupPublication::dispatch($current->id)->afterCommit();
+                    }
+
+                    return true;
+                }, 3);
+            } while ($attached === null);
         } catch (\InvalidArgumentException $error) {
             $this->markFailed($error->getMessage());
         } finally {

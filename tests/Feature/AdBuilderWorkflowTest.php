@@ -71,6 +71,65 @@ class AdBuilderWorkflowTest extends TestCase
             ->call('nextStep')->assertHasErrors('formData.title')->assertSet('currentStep', 1);
     }
 
+    public function test_new_manual_editor_keeps_settings_and_creative_unsaved_until_an_explicit_save(): void
+    {
+        $this->actingAs($this->owner)->get(route('business.ads.create'))->assertOk()->assertSee('Save Draft');
+        $component = Livewire::actingAs($this->owner)->test(Upsert::class, ['upsertType' => 'create', 'manual' => true])
+            ->set('formData.title', 'Unsaved setup')
+            ->call('nextStep')->assertSet('currentStep', 2);
+        $this->assertSame(1, $this->owner->advertising()->count());
+
+        Queue::fake();
+        config(['media.publications.enabled' => true]);
+        $this->mock(R2DirectUploadService::class)->shouldReceive('isConfigured')->andReturnTrue();
+        $editor = $component->get('editorToken');
+        $client = (string) Str::uuid();
+        $endpoint = route('business.ads.creative.staging', $editor);
+        $upload = $this->postJson($endpoint.'/start', [
+            'client_uid' => $client, 'type' => 'image', 'name' => 'creative.png',
+            'mime' => 'image/png', 'size' => 120,
+        ])->assertOk()->json('id');
+        $this->assertNull(MediaPublication::findOrFail($upload)->payload['ad_id'] ?? null);
+        $this->assertSame(1, $this->owner->advertising()->count());
+
+        $this->actingAs(AdBuilderFixtures::createUser('unrelated-campaign-owner'))
+            ->getJson($endpoint.'?client_uid='.$client)->assertOk()->assertJsonPath('id', null);
+        $this->actingAs($this->owner);
+        $state = ['name' => 'Manual draft', 'form' => $component->get('formData'), 'topics' => [], 'upload' => $upload];
+        $mutation = (string) Str::uuid();
+        $component->call('saveManualDraft', 2, 1, '', $mutation, $state)->assertHasNoErrors();
+        $fresh = $this->owner->advertising()->where('creation_token', $editor)->firstOrFail();
+        $this->assertSame($upload, $fresh->creative_upload_id);
+        $this->assertSame($fresh->id, MediaPublication::findOrFail($upload)->payload['ad_id']);
+        $this->assertSame('Manual draft', $fresh->campaign_name);
+        $this->assertSame(2, (int) $fresh->current_step);
+        $component->call('saveManualDraft', 2, 1, '', $mutation, $state)->assertHasNoErrors();
+        $this->assertSame(2, $this->owner->advertising()->count());
+
+        $reloaded = Livewire::actingAs($this->owner)->test(Upsert::class, ['adData' => $fresh, 'upsertType' => 'create', 'manual' => true]);
+        $reloaded->set('directCreativeId', null);
+        $this->assertSame($upload, $fresh->fresh()->creative_upload_id, 'Removing from the editor must leave the saved selection intact.');
+        $reloaded->call('saveManualDraft', 2, 1, $reloaded->get('savedVersion'), (string) Str::uuid(),
+            array_replace($state, ['upload' => null]))->assertHasNoErrors();
+        $this->assertNull($fresh->fresh()->creative_upload_id);
+        $this->assertSame('cancelled', MediaPublication::findOrFail($upload)->status);
+    }
+
+    public function test_new_campaign_can_submit_without_creating_a_draft_on_review(): void
+    {
+        $post = $this->owner->posts()->create([
+            'type' => 'text', 'status' => 'active', 'title' => 'Published post', 'content' => 'Test campaign content',
+        ]);
+        $component = Livewire::actingAs($this->owner)->test(Upsert::class, ['upsertType' => 'create', 'manual' => true])
+            ->set('formData.source_type', 'post')->set('formData.source_post_id', $post->id)
+            ->set('formData.cta_type', 'NO_BUTTON')->set('formData.total_budget', 20);
+        $component->call('prepareReview', null)->assertHasNoErrors()->assertSet('confirming', true);
+        $this->assertSame(1, $this->owner->advertising()->count());
+        $component->call('confirmSave')->assertHasNoErrors()->assertRedirect(route('business.ads.index'));
+        $campaign = $this->owner->advertising()->where('source_post_id', $post->id)->firstOrFail();
+        $this->assertSame(AdStatus::PUBLISHED, $campaign->status);
+    }
+
     public function test_draft_patch_merges_fields_and_rejects_stale_or_foreign_writes(): void
     {
         $builder = app(AdBuilderPersistence::class);

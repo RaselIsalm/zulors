@@ -1,5 +1,6 @@
 <div class="ad-upload" x-data="adCreativeTransfer($el.dataset)" wire:key="ad-direct-creative"
-    data-upload-endpoint="{{ route('business.ads.creative.status', $adData->id) }}"
+    data-upload-endpoint="{{ $adData->exists ? route('business.ads.creative.status', $adData) : '' }}"
+    data-staging-endpoint="{{ $editorToken ? route('business.ads.creative.staging', $editorToken) : '' }}"
     data-max-video="{{ config('media.uploads.video.max_bytes') }}"
     data-max-image="{{ \App\Services\Ad\AdCreativeTransfer::imageLimit() }}"
     data-max-duration="{{ config('ads.ad.validation.video.max_duration_seconds', 30) }}">
@@ -18,7 +19,7 @@
     </p>
     <input id="ad-file-creative" data-ad-direct-file x-ref="file" type="file" x-on:change="choose($el)"
         x-bind:disabled="loadingSelection || Boolean(upload.published)"
-        x-bind:accept="'video/*,.mp4,.webm,.mov,.avi,.mpeg,.mkv'"
+        x-bind:accept="selectedType === 'video' ? 'video/*,.mp4,.webm,.mov,.avi,.mpeg,.mkv' : 'image/jpeg,image/png,image/webp'"
         aria-describedby="ad-file-creative-help">
     <div class="ad-upload-local-preview" x-cloak x-show="preview && previewType === selectedType">
         <template x-if="visibleStep === 2 && preview && previewType === 'video'"><video x-bind:src="preview" controls playsinline preload="metadata"></video></template>

@@ -24,7 +24,7 @@
 
         <style>[x-cloak] { display: none !important; }</style>
 
-        <link rel="stylesheet" href="{{ asset('assets/business-campaigns.css') }}?v=4">
+        <link rel="stylesheet" href="{{ asset('assets/business-campaigns.css') }}?v=5">
 
         <script src="{{ asset('assets/business-campaign-schedule.js') }}?v=1"></script>
 
