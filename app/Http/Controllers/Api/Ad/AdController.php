@@ -69,7 +69,7 @@ class AdController extends Controller
         return $this->responseSuccess(['data' => [
             ...$card,
             'advertiser' => $ad->user?->name,
-            'description' => html_entity_decode(strip_tags((string) ($ad->primary_text ?: $ad->display_content))),
+            'description' => html_entity_decode(strip_tags((string) $ad->display_content)),
             'video_url' => $ad->display_media_type === 'video' ? $ad->display_media_url : null,
         ]]);
     }

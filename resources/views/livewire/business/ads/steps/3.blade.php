@@ -4,12 +4,6 @@
 </x-form.text-input>
 </div>
 <p class="ad-help" x-show="$wire.formData.source_type === 'post'" x-cloak>{{ __('business/ads.builder.post_content_help') }}</p>
-<x-form.text-input labelIcon="edit-03" labelIconType="line" name="formData.headline" wire:model="formData.headline" labelText="{{ __('business/ads.builder.headline_override') }}" inputType="text" maxlength="180">
- <x-slot:feedbackInfo>{{ __('business/ads.builder.headline_help') }}</x-slot:feedbackInfo>
-</x-form.text-input>
-<x-form.text-input labelIcon="file-02" labelIconType="line" name="formData.primary_text" wire:model="formData.primary_text" labelText="{{ __('business/ads.builder.caption_override') }}" :asText="true" maxlength="5000">
- <x-slot:feedbackInfo>{{ __('business/ads.builder.caption_help') }}</x-slot:feedbackInfo>
-</x-form.text-input>
 <x-ads.picker field="cta_type" :value="$formData['cta_type']" :label="__('business/ads.form.cta')" icon="cursor-02"
     :options="__('business/ads.builder.ctas')" :live="false"
     :icons="['NO_BUTTON' => 'slash-octagon', 'LEARN_MORE' => 'book-open-01', 'VISIT_WEBSITE' => 'arrow-up-right',

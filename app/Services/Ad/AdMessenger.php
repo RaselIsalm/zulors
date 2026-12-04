@@ -50,8 +50,8 @@ class AdMessenger
             'source' => $ad->isPostSourced() ? 'post' : 'ad',
             'source_post_id' => $ad->source_post_id,
             'media_id' => $ad->displayMedia()?->id,
-            'title' => $text($ad->headline ?: $ad->display_title, 180),
-            'description' => $text($ad->primary_text ?: $ad->display_content, 240),
+            'title' => $text($ad->display_title, 180),
+            'description' => $text($ad->display_content, 240),
             'greeting' => $ad->message_greeting,
         ];
     }
@@ -63,10 +63,11 @@ class AdMessenger
             && $ad->source_post_id === $card['source_post_id'];
         $media = $visible ? $ad->displayMedia() : null;
         $thumbnail = $media && $media->id === $card['media_id'] ? $ad->display_thumbnail_url : null;
+        $displayCard = $visible ? $this->card($ad) : $card;
 
         return [
-            'title' => $card['title'],
-            'description' => $card['description'],
+            'title' => $displayCard['title'],
+            'description' => $displayCard['description'],
             'greeting' => $card['greeting'],
             'source' => $card['source'],
             'thumbnail_url' => $thumbnail,

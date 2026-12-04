@@ -117,8 +117,6 @@ class Upsert extends Component
             'target_category' => $this->adData->target_category,
             'media_type' => $this->adData->type ?: MediaType::IMAGE->value,
             'title' => $this->adData->title,
-            'headline' => $this->adData->headline,
-            'primary_text' => $this->adData->primary_text,
             'content' => $this->adData->content,
             'cta_text' => $ctaType === 'NO_BUTTON'
                 ? $noButton
@@ -137,14 +135,16 @@ class Upsert extends Component
             'renew_once' => (bool) $this->adData->renew_once,
         ];
 
-        foreach (['title', 'headline', 'content', 'primary_text', 'cta_text'] as $field) {
+        foreach (['title', 'content', 'cta_text'] as $field) {
             $this->formData[$field] = html_entity_decode((string) $this->formData[$field], ENT_QUOTES, 'UTF-8');
         }
         if ($this->adData->status === AdStatus::DRAFT && ! $this->adData->total_budget) $this->formData['total_budget'] = null;
         $this->targetTopicChips = $this->normalizeTopicList($this->adData->target_topics ?: []);
         if ($this->adData->status === AdStatus::DRAFT && $this->adData->builder_payload) {
             $payload = $this->adData->builder_payload;
-            $this->formData = array_replace($this->formData, $payload['form']);
+            $savedForm = $payload['form'] ?? [];
+            unset($savedForm['headline'], $savedForm['primary_text']);
+            $this->formData = array_replace($this->formData, $savedForm);
             $this->targetTopicChips = $payload['topics'];
             $this->currentStep = (int) $this->adData->current_step;
             $this->completedStep = (int) $this->adData->completed_step;
@@ -389,7 +389,9 @@ class Upsert extends Component
             if (! $this->editorToken) {
                 $this->directCreativeId = $ad->creative_upload_id;
                 $this->campaignName = $ad->campaign_name ?? '';
-                $this->formData = array_replace($this->formData, $ad->builder_payload['form'] ?? []);
+                $savedForm = $ad->builder_payload['form'] ?? [];
+                unset($savedForm['headline'], $savedForm['primary_text']);
+                $this->formData = array_replace($this->formData, $savedForm);
                 $this->targetTopicChips = $ad->builder_payload['topics'] ?? $this->targetTopicChips;
             }
             $this->refreshAdMedia();
@@ -610,8 +612,6 @@ class Upsert extends Component
             'formData.end_at' => array_filter(['nullable', 'date_format:Y-m-d\\TH:i', filled($this->formData['start_at'] ?? null) ? 'after_or_equal:formData.start_at' : null]),
             'formData.frequency_cap' => ['nullable', 'integer', 'min:1', 'max:100'],
             'formData.target_category' => ['nullable', 'string', 'max:120'],
-            'formData.headline' => ['nullable', 'string', 'max:180'],
-            'formData.primary_text' => ['nullable', 'string', 'max:5000'],
             'formData.cta_text' => [
                 'required',
                 'string',
@@ -990,12 +990,8 @@ class Upsert extends Component
             'frequency_cap' => $this->formData['frequency_cap'] ?: null,
             'target_category' => filled($this->formData['target_category'] ?? null) ? trim($this->formData['target_category']) : null,
             'title' => e($sourceType === 'post' ? $this->postPreviewTitle($sourcePost) : $this->formData['title']),
-            'headline' => filled($this->formData['headline'] ?? null)
-                ? e($this->formData['headline'])
-                : null,
-            'primary_text' => filled($this->formData['primary_text'] ?? null)
-                ? e($this->formData['primary_text'])
-                : null,
+            'headline' => null,
+            'primary_text' => null,
             'content' => e($sourceType === 'post' ? $sourcePost?->content : $this->formData['content']),
             'cta_text' => e($isNoButton ? $noButton : $this->formData['cta_text']),
             'message_greeting' => ! $isNoButton && $destinationType === 'zulors_message'
@@ -1424,8 +1420,8 @@ class Upsert extends Component
             'source_post_id' => $post?->id,
             'source_content' => html_entity_decode((string) $content, ENT_QUOTES, 'UTF-8'),
             'destination_type' => $previewAd->destination_type,
-            'headline' => $this->formData['headline'] ?: $title,
-            'primary_text' => $this->formData['primary_text'] ?: html_entity_decode((string) $content, ENT_QUOTES, 'UTF-8'),
+            'headline' => $title,
+            'primary_text' => html_entity_decode((string) $content, ENT_QUOTES, 'UTF-8'),
             'cta_type' => $this->formData['cta_type'],
             'cta_text' => $this->formData['cta_text'],
             'cta_icon' => AdDestinationResolver::icon($previewAd->destination_type),

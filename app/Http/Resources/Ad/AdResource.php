@@ -47,9 +47,9 @@ class AdResource extends JsonResource
             'campaign_id' => $this->id,
             'creative_id' => $this->id,
             'title' => $this->display_title,
-            'headline' => $this->headline ?: $this->display_title,
-            'primary_text' => $this->primary_text ?: $this->display_content,
-            'content' => $this->primary_text ?: $this->display_content,
+            'headline' => $this->display_title,
+            'primary_text' => $this->display_content,
+            'content' => $this->display_content,
             // Deliberately never expose the advertiser's destination URL to clients.
             'target_url' => null,
             'click_url' => $ctaEnabled ? url("{$clickPath}?placement={$placement}" . ($this->delivery_id ? '&delivery_id=' . urlencode($this->delivery_id) : '')) : null,

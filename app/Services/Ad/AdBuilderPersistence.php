@@ -18,7 +18,7 @@ class AdBuilderPersistence
     public const STEP_FIELDS = [
         1 => ['source_type', 'objective', 'placement_flags', 'title'],
         2 => ['source_post_id', 'media_type', 'media_presentation'],
-        3 => ['content', 'headline', 'primary_text', 'cta_type', 'cta_text', 'destination_type', 'target_url', 'cta_message', 'message_greeting'],
+        3 => ['content', 'cta_type', 'cta_text', 'destination_type', 'target_url', 'cta_message', 'message_greeting'],
         4 => ['total_budget', 'price_per_view', 'target_category', 'target_topics', 'daily_budget', 'duration_days'],
         5 => ['start_at', 'end_at', 'frequency_cap', 'schedule_mode', 'start_date', 'start_time', 'renew_once'],
     ];
@@ -39,11 +39,15 @@ class AdBuilderPersistence
                 throw ValidationException::withMessages(['save' => __('business/ads.builder.conflict')]);
             }
 
-            $form = $this->validateDraftPatch($patch['form'], $current);
+            $incomingForm = $patch['form'];
+            unset($incomingForm['headline'], $incomingForm['primary_text']);
+            $form = $this->validateDraftPatch($incomingForm, $current);
+            $savedForm = $payload['form'] ?? [];
+            unset($savedForm['headline'], $savedForm['primary_text']);
             $topics = $patch['topics'] ?? $payload['topics'] ?? $current->target_topics ?? [];
             $values = [
                 'builder_payload' => [
-                    'form' => array_replace($payload['form'] ?? [], $form),
+                    'form' => array_replace($savedForm, $form),
                     'topics' => array_values(array_unique(array_filter(array_map('trim', $topics)))),
                     'last_mutation' => $patch['mutation'],
                 ],
@@ -77,8 +81,6 @@ class AdBuilderPersistence
             'form.media_presentation.reels.approved' => ['boolean'],
             'form.title' => ['nullable', 'string', 'max:'.$constraints['title']['max']],
             'form.content' => ['nullable', 'string', 'max:'.$constraints['content']['max']],
-            'form.headline' => ['nullable', 'string', 'max:180'],
-            'form.primary_text' => ['nullable', 'string', 'max:5000'],
             'form.cta_type' => [Rule::in(array_keys(__('business/ads.builder.ctas')))],
             'form.destination_type' => [Rule::in(['external_url', 'internal_post', 'profile', 'message', 'product', 'offer', 'booking', 'phone', 'whatsapp',
                 ...((config('ads.messenger_enabled') || $ad->destination_type === 'zulors_message') ? ['zulors_message'] : [])])],
