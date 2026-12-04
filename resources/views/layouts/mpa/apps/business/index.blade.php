@@ -24,6 +24,10 @@
 
         <style>[x-cloak] { display: none !important; }</style>
 
+        @if(request()->routeIs('business.ads.*'))
+            <link rel="stylesheet" href="{{ asset('assets/business-campaigns.css') }}?v=3">
+        @endif
+
         @stack('styles')
 
         @stack('scripts')
