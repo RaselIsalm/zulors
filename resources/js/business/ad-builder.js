@@ -62,7 +62,8 @@ window.addEventListener('alpine:init', () => {
             this.version = this.$wire.savedVersion;
             this.activeStep = this.$wire.currentStep;
             this.completed = this.$wire.completedStep;
-            this.saved = this.observed = this.state();
+            this.saved = this.state();
+            this.observeChanges();
             this.lastSaved = this.$root.dataset.savedAt || null;
             this.replaceStepHistory();
             this.previewMedia = window.matchMedia('(min-width: 1024px)');
@@ -182,15 +183,14 @@ window.addEventListener('alpine:init', () => {
         },
 
         observeChanges() {
-            if (!this.observed) return;
-            const state = this.state();
-            if (!sameValue(state.form, this.observed.form) || !sameValue(state.topics, this.observed.topics)) {
+            const state = JSON.parse(JSON.stringify({ form: this.$wire.formData, topics: this.$wire.targetTopicChips ?? [] }));
+            if (this.observed && (!sameValue(state.form, this.observed.form) || !sameValue(state.topics, this.observed.topics))) {
                 const edited = Object.entries(settings.steps).find(([, fields]) =>
                     fields.some(field => !sameValue(state.form[field], this.observed.form[field])));
                 if (edited) this.completed = Math.min(this.completed, Number(edited[0]) - 1);
                 if (!sameValue(state.topics, this.observed.topics)) this.completed = Math.min(this.completed, 3);
             }
-            this.observed = this.state();
+            this.observed = state;
         },
 
         missingField(step) {
@@ -285,7 +285,6 @@ window.addEventListener('alpine:init', () => {
 
         navigate(action, step = null, history = true) {
             if (this.creativeTransfer.published || this.pendingAction === 'confirmSave') return;
-            this.observeChanges();
             const origin = this.visibleStep;
             if (action === 'nextStep') {
                 if (origin >= 6) return;
@@ -493,7 +492,7 @@ window.addEventListener('alpine:init', () => {
                 media_presentation: form.media_presentation,
             };
             if (!sameValue(this.previewAsset, preview)) this.previewAsset = preview;
-            if (element.liveData !== this.previewAsset) element.liveData = this.previewAsset;
+            element.liveData = preview;
         },
 
         focusStep(errors = false, field = '') {

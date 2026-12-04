@@ -57,7 +57,7 @@
         data-saved-at="{{ $adData->last_edited_at?->toISOString() }}"
         data-draft-exit-url="{{ $revisionId ? route('business.ads.show', $adData->campaignRevision->ad_id) : route('business.ads.index', ['type' => 'draft']) }}"
     @endif
-    x-effect="observeChanges(); livePreview()"
+    x-effect="observeChanges()"
     x-on:ad-preview-source="livePreview()"
     x-on:popstate.window="restoreStep($event)"
     x-on:ad-native-back="back()"
@@ -156,14 +156,14 @@
                             @include('livewire.business.ads.steps.' . $number)
                             <div class="ad-step-actions">
                                 @if($number > 1)<button type="button" class="ad-button" x-on:click="back()"><x-ads.icon name="arrow-left" type="solid" />{{ __('business/ads.builder.back') }}</button>@endif
-                                <button type="submit" class="ad-button ad-primary" x-bind:disabled="Boolean(missingField(visibleStep))">{{ __('business/ads.builder.' . ($number === 5 ? 'review' : 'continue')) }}<span class="ad-icon" aria-hidden="true"><x-ui-icon name="chevron-right" type="line" /></span></button>
+                                <button type="submit" class="ad-button ad-primary" x-bind:disabled="Boolean(missingField({{ $number }}))">{{ __('business/ads.builder.' . ($number === 5 ? 'review' : 'continue')) }}<span class="ad-icon" aria-hidden="true"><x-ui-icon name="chevron-right" type="line" /></span></button>
                             </div>
                         </div>
                     </section>
                     @endif
                 @endforeach
             </div>
-            <details class="ad-review-panel ad-review-preview" :open="visibleStep === 6 || previewDesktop"
+            <details class="ad-review-panel ad-review-preview" :open="visibleStep === 6 || previewDesktop" x-effect="livePreview()"
                 x-on:toggle="if (visibleStep === 6) $el.open = true">
                 <summary class="ad-field-label">{{ __('Ad preview') }}</summary>
                 <x-ads.preview :data="$previewData" :placements="$formData['placement_flags']" :advertiser="$adData->user" remember-placement />

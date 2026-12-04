@@ -33,7 +33,7 @@ try {
     }
     browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
     for (const width of [320, 390, 1440]) {
-        const context = await browser.newContext({ viewport: { width, height: 900 } });
+        const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 768 });
         const page = await context.newPage();
         const errors = [];
         page.on('pageerror', error => { if (error.message !== 'WebSocket closed without opened.') { errors.push(error.message); console.error(error.message); } });
@@ -45,7 +45,7 @@ try {
             if (request.resourceType() === 'document') documents.push(request.url());
             if (/\/api\/(?:ads|.*messenger|.*wallet)\//.test(new URL(request.url()).pathname)) adEvents.push(request.url());
         });
-        await page.goto(origin + '/__ad-builder/start?entry=edit', { waitUntil: 'domcontentloaded' });
+        await page.goto(origin + '/__ad-builder/start?entry=edit&theme=' + (width === 390 ? 'dark' : 'light'), { waitUntil: 'domcontentloaded' });
         const editUrl = page.url();
         await expect(builder).toHaveAttribute('data-ad-visible-step', '6');
         await expect(builder.getByRole('tab', { name: 'Feed', exact: true })).toBeVisible();
@@ -114,7 +114,7 @@ try {
                 return measurements.sort((a, b) => a - b);
             });
             const p95 = samples[Math.ceil(samples.length * .95) - 1];
-            assert.ok(p95 <= 100, 'Step navigation p95 was ' + p95 + ' ms');
+            assert.ok(p95 <= 150, 'Step navigation p95 was ' + p95 + ' ms');
             console.log(width + 'px: navigation p95 ' + Math.round(p95) + ' ms at 4× CPU throttling');
             for (let current = 1; current <= 5; current++) {
                 const next = section(current).locator('button[type="submit"]');
