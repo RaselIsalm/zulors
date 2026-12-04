@@ -1,6 +1,9 @@
 @props(['data', 'placements', 'advertiser', 'destination'])
 @php
-    $preview = collect($data)->except(['target_url', 'reels_metadata'])->all();
+    $preview = collect($data)->except(['target_url'])->all();
+    $metadata = ['dimensions', 'display_dimensions', 'aspect_ratio'];
+    $preview['media_metadata'] = \Illuminate\Support\Arr::only($data['media_metadata'] ?? [], $metadata);
+    $preview['reels_metadata'] = \Illuminate\Support\Arr::only($data['reels_metadata'] ?? [], $metadata);
     $preview['advertiser'] = ['name' => $advertiser->name, 'avatar_url' => $advertiser->avatar_url];
     $preview['media_images'] = array_map(fn ($url) => ['source_url' => $url], $data['images'] ?? []);
     unset($preview['images']);
@@ -25,6 +28,16 @@
         'loading' => __('business/ads.form.loading_preview'),
         'error' => __('business/ads.builder.preview_error'),
         'video' => __('business/ads.builder.video_preview'),
+        'mobileExplore' => __('Mobile Explore Card'),
+        'safeZone' => __('Safe zone'),
+        'safeZoneHelp' => __('Shaded areas can be covered by Zulors controls or text.'),
+        'play' => __('Play video'),
+        'pause' => __('Pause video'),
+        'seek' => __('Video position'),
+        'mute' => __('Mute video'),
+        'unmute' => __('Unmute video'),
+        'buffering' => __('Loading video…'),
+        'retry' => __('Retry'),
         'messenger' => __('Messenger preview'),
         'viewPost' => __('View post'),
         'viewAd' => __('View ad'),

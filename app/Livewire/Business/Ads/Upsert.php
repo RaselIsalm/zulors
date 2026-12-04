@@ -500,6 +500,14 @@ class Upsert extends Component
             'selectedSourcePost' => $selectedPost,
             'selectedBoostPost' => $selectedPost ? $this->boostPostSummary($selectedPost) : null,
             'fixedBudget' => $fixedBudget,
+            'reviewBudget' => ! $fixedBudget && $this->currentStep === 6 && $this->reviewFingerprint
+                ? app(\App\Services\Ad\CampaignReviewBudget::class)->summarize(
+                    $this->adData,
+                    $this->upsertType === 'edit' ? $this->adData : null,
+                    $this->formData,
+                    $this->scheduleDate('start_at'),
+                    $this->scheduleDate('end_at'),
+                ) : null,
             'dailyViewHistory' => $fixedBudget && $budgetReached
                 ? app(BangladeshAdBudget::class)->historicalRange($this->formData['objective'], $this->formData['placement_flags'] ?? []) : null,
             'fixedRateCents' => $this->fixedRateCents(),

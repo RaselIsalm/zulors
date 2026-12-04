@@ -35,7 +35,9 @@
     <h3 class="ad-field-label">{{ __('business/ads.builder.crop_title') }}</h3>
     <p class="ad-help">{{ __('business/ads.builder.crop_help') }}</p>
     <div class="ad-preview ad-preview-media ad-reels-crop" style="max-width:280px">
-        <video src="{{ $previewData['reels_media_url'] }}" controls muted playsinline preload="metadata" :style="{ objectPosition: x + '% ' + y + '%' }"></video>
+        <template x-if="visibleStep === 2">
+            <video src="{{ $previewData['reels_media_url'] }}" controls muted playsinline preload="metadata" :style="{ objectPosition: x + '% ' + y + '%' }"></video>
+        </template>
     </div>
     <label class="ad-field-label" for="reels-crop-x">{{ __('business/ads.builder.crop_horizontal') }}</label>
     <input id="reels-crop-x" type="range" min="0" max="100" x-model="x" @change="$wire.setReelsCrop(Number(x), Number(y))">

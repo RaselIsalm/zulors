@@ -1,0 +1,53 @@
+<?php
+
+namespace App\Services\Ad;
+
+use App\Enums\Ad\AdApproval;
+use App\Models\Ad;
+use Illuminate\Support\Carbon;
+
+class CampaignReviewBudget
+{
+    public function __construct(private AdRewardService $rewards) {}
+
+    public function summarize(Ad $campaign, ?Ad $existing, array $form, ?Carbon $start, ?Carbon $end): array
+    {
+        $total = $this->minorUnits($form['total_budget']);
+        $bid = $this->minorUnits($form['price_per_view']);
+        $remaining = max(0, $total - $this->minorUnits($existing?->spent_budget));
+        $timezone = config('app.timezone', 'UTC');
+        $minutes = $start && $end ? max(0, (int) $start->diffInMinutes($end, false)) : null;
+        $funding = 'sufficient';
+        $shortfall = 0;
+
+        if ($existing && $remaining === 0) {
+            $funding = 'exhausted';
+        } elseif ($existing?->pause_reason === 'reward_unavailable') {
+            $funding = 'reward_unavailable';
+        } elseif ($existing?->pause_reason === 'insufficient_funds'
+            || (! $existing?->funding_metadata && $existing?->approval !== AdApproval::APPROVED)) {
+            $balance = $this->rewards->getWalletSummary($campaign->user)['balance']['raw'];
+            $shortfall = max(0, $remaining - $this->minorUnits($balance));
+            $funding = $shortfall > 0 ? 'shortfall' : 'available';
+        }
+
+        return [
+            'total' => $total / 100,
+            'remaining' => $existing ? $remaining / 100 : null,
+            'bid' => $bid / 100,
+            'max_views' => $bid > 0 ? intdiv($remaining + $bid - 1, $bid) : null,
+            'daily_average' => $minutes >= 1440 ? round($total * 1440 / $minutes) / 100 : null,
+            'duration_minutes' => $minutes,
+            'start' => $start?->copy()->setTimezone($timezone)->format('M j, Y · H:i T'),
+            'end' => $end?->copy()->setTimezone($timezone)->format('M j, Y · H:i T'),
+            'timezone' => $timezone,
+            'funding' => $funding,
+            'shortfall' => $shortfall / 100,
+        ];
+    }
+
+    private function minorUnits(mixed $amount): int
+    {
+        return (int) round((float) $amount * 100);
+    }
+}

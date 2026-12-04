@@ -78,13 +78,12 @@
                     <section class="ad-section" data-ad-step="{{ $number }}"
                         data-saved-creative="{{ $number === 2 && ! $removeMain ? $adMedia->first()?->type->value : '' }}"
                         x-bind:class="{ 'is-current': visibleStep === {{ $number }} }"
-                        x-show="visibleStep === {{ $number }} || visibleStep === 6"
+                        x-show="visibleStep === {{ $number }}"
                         @if(!in_array($currentStep, [$number, 6], true)) style="display:none" @endif
                         wire:key="ad-step-{{ $number }}">
                         <div class="ad-section-heading">
                             <x-ads.icon :name="$step['icon']" type="line" class="ad-section-icon" />
                             <div><h2 tabindex="-1">{{ $number === 5 && $fixedBudget ? __('business/ads.schedule.title') : $step['title'] }}</h2><p>{{ $fixedBudget && $number === 5 ? __('business/ads.schedule.intro') : ($number === 4 && $fixedBudget ? 'Set your daily budget and choose an audience in Bangladesh.' : $step['help']) }}</p></div>
-                            <button type="button" class="ad-button ad-edit" x-cloak x-show="visibleStep === 6" x-on:click="act('editStep', {{ $number }})" aria-label="{{ __('business/ads.builder.edit_section', ['section' => $step['title']]) }}"><span class="ad-icon" aria-hidden="true"><x-ui-icon name="edit-03" type="line" /></span>{{ __('business/ads.builder.edit') }}</button>
                         </div>
                         <div x-show="visibleStep === {{ $number }}" @if($currentStep !== $number) style="display:none" @endif class="ad-section-body">
                             @include('livewire.business.ads.steps.' . $number)
@@ -102,55 +101,24 @@
                                 </button>
                             </div>
                         </div>
-                        @if($currentStep === 6)
-                        <p class="ad-step-summary" x-show="visibleStep === 6">
-                            @switch($number)
-                                @case(1) {{ $formData['title'] ?: __('business/ads.form.boost_post') }} · {{ __('business/ads.form.objectives.' . $formData['objective']) }} @break
-                                @case(2) {{ $formData['source_type'] === 'post' ? ($selectedSourcePost?->title ?: str($selectedSourcePost?->content)->limit(100)) : __('labels.' . $formData['media_type']) }} @break
-                                @case(3) {{ $adData->headline ?: $formData['title'] }} · {{ $formData['cta_text'] }} @break
-                                @case(4) @if($fixedBudget) USD {{ $formData['daily_budget'] }} per day · {{ $formData['duration_days'] }} days @else {{ __('business/ads.form.budget') }}: {{ $formData['total_budget'] }} · {{ __('business/ads.form.price_per_view') }}: {{ $formData['price_per_view'] }} @endif @break
-                                @case(5) @if($fixedBudget) {{ $formData['schedule_mode'] === 'scheduled' ? $formData['start_date'] . ' ' . $formData['start_time'] : __('business/ads.schedule.automatic') }} · Asia/Dhaka @else {{ $formData['start_at'] ?: __('business/ads.builder.after_approval') }} → {{ $formData['end_at'] ?: __('business/ads.builder.no_end') }} ({{ config('app.timezone', 'UTC') }}) @endif @break
-                            @endswitch
-                        </p>
-                        @endif
                     </section>
                     @endif
                 @endforeach
-                @if($currentStep === 6 && $reviewFingerprint && $fixedBudget)
+                @if($currentStep === 6 && $reviewFingerprint)
+                    @include('livewire.business.ads.steps.review-rows')
                     <div class="ad-review-summary" x-show="visibleStep === 6">
-                        <div x-data="adSchedule">@include('livewire.business.ads.steps.schedule-summary')</div>
-                        @include('livewire.business.ads.steps.budget-summary')
+                        @if($fixedBudget)
+                            <div x-data="adSchedule">@include('livewire.business.ads.steps.schedule-summary')</div>
+                            @include('livewire.business.ads.steps.budget-summary')
+                        @else
+                            @include('livewire.business.ads.steps.review-budget')
+                        @endif
                     </div>
+                    @include('livewire.business.ads.steps.review-submit')
                 @endif
             </div>
 
         </div>
-        @if($currentStep === 6 && $reviewFingerprint)
-            <footer class="ad-action-footer" x-show="visibleStep === 6">
-                <div><p class="ad-help">{{ __('business/ads.builder.' . ($upsertType === 'create' ? 'approval_help' : 'edit_help')) }}</p><a class="ad-policy-link" href="{{ asset(config('ads.document_links.advertising_guide')) }}" target="_blank" rel="noopener">{{ __('business/ads.form.tos_agreement_link') }}</a></div>
-                @if($confirming)
-                    <div class="ad-confirmation" tabindex="-1" role="group" aria-labelledby="ad-confirmation-title">
-                        <div class="ad-section-heading">
-                            <x-ads.icon name="check-circle" type="line" class="ad-section-icon" />
-                            <div>
-                                <h2 id="ad-confirmation-title">{{ __('business/ads.builder.confirm_title') }}</h2>
-                                <p>{{ __('business/ads.builder.confirm_help') }}</p>
-                            </div>
-                        </div>
-                        <div class="ad-footer-buttons">
-                            <button type="button" class="ad-button" x-on:click="act('cancelConfirmation')" x-bind:disabled="Boolean(pendingAction)" x-bind:aria-busy="pendingAction === 'cancelConfirmation'" x-bind:data-show-progress="slowAction && pendingAction === 'cancelConfirmation'"><x-ads.icon name="x-close" type="line" />{{ __('business/ads.form.cancel_button') }}</button>
-                            <button type="button" class="ad-button ad-primary" x-on:click="act('confirmSave')" x-bind:disabled="Boolean(pendingAction)" x-bind:aria-busy="pendingAction === 'confirmSave'" x-bind:data-show-progress="slowAction && pendingAction === 'confirmSave'"><span class="ad-icon" aria-hidden="true"><x-ads.icon name="send-01" type="line" /></span>{{ __('business/ads.builder.' . ($upsertType === 'create' ? 'confirm_publish' : 'confirm_save')) }}</button>
-                        </div>
-                    </div>
-                @else
-                    <div class="ad-footer-buttons">
-                        <button type="button" class="ad-button" x-on:click="act('editStep', 5)"><x-ads.icon name="arrow-left" type="solid" />{{ __('business/ads.builder.back') }}</button>
-                        @if($upsertType === 'create')<button type="button" class="ad-button" x-on:click="act('saveDraft')" x-bind:aria-busy="pendingAction === 'saveDraft'" x-bind:data-show-progress="slowAction && pendingAction === 'saveDraft'" x-bind:disabled="Boolean(pendingAction)"><span class="ad-icon" aria-hidden="true"><x-ui-icon name="save-01" type="line" /></span>{{ __('business/ads.builder.save_draft') }}</button>@endif
-                        <button type="button" class="ad-button ad-primary" x-on:click="act('requestConfirmation')" x-bind:disabled="Boolean(pendingAction || creativeTransfer.published || (creativeTransfer.submitted && !['failed', 'cancelled'].includes(creativeTransfer.status)))" x-bind:aria-busy="pendingAction === 'requestConfirmation'" x-bind:data-show-progress="slowAction && pendingAction === 'requestConfirmation'" data-ad-review-action><span class="ad-icon" aria-hidden="true"><x-ui-icon name="send-01" type="line" /></span>{{ __('business/ads.builder.' . ($upsertType === 'create' ? 'publish' : 'save_changes')) }}</button>
-                    </div>
-                @endif
-            </footer>
-        @endif
     </form>
     <p x-show="slowAction && (pendingAction !== 'nextStep' || stepIsBusy(visibleStep))" x-cloak class="sr-only" role="status">{{ __('business/ads.builder.working') }}</p>
 </div>

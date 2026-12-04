@@ -1,3 +1,5 @@
+const selectedPlacements = new WeakMap();
+
 window.addEventListener('alpine:init', () => {
     Alpine.data('adPlacementPreview', (ad, placements, labels) => {
         let dispose;
@@ -11,7 +13,12 @@ window.addEventListener('alpine:init', () => {
                     const { mountPlacementPreview } = await import('./mount-ad-placement-preview.js');
                     if (destroyed) return;
 
-                    dispose = mountPlacementPreview(this.$refs.stage, { ad, placements, labels });
+                    const builder = this.$el.closest('[data-ad-builder]');
+                    dispose = mountPlacementPreview(this.$refs.stage, {
+                        ad, placements, labels,
+                        initialPlacement: selectedPlacements.get(builder),
+                        remember: placement => { if (builder) selectedPlacements.set(builder, placement); },
+                    });
                     this.mounted = true;
                 } catch (error) {
                     if (destroyed) return;

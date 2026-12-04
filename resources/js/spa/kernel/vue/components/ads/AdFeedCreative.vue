@@ -15,6 +15,7 @@
             <p v-bind:class="expanded ? 'whitespace-pre-line' : 'line-clamp-3 whitespace-pre-line'">{{ caption }}</p>
             <button v-if="caption.length > 150" type="button" class="font-semibold text-lab-sc" v-on:click="expanded = !expanded">{{ expanded ? 'See less' : 'See more' }}</button>
         </div>
+        <slot name="media">
         <div v-if="adData.media_images?.length > 1" class="cursor-pointer overflow-hidden rounded-2xl" :class="{ 'ad-photo-gallery': preview }" data-ad-gallery>
             <PostContentImageLayout :post-media="adData.media_images" is-selectable
                 @select="index => $emit('open-images', adData.media_images.map(image => image.source_url), index)" />
@@ -24,6 +25,7 @@
             <img v-else class="relative size-full object-contain" v-bind:src="mediaUrl" :srcset="adData.media_srcset || undefined" sizes="(max-width: 640px) 100vw, 640px" v-bind:alt="adData.headline || adData.title" @load="readDimensions($event.target)" @error="mediaError = true">
             <p v-if="preview && mediaError" class="ad-media-error" role="status">{{ mediaErrorLabel }}</p>
         </div>
+        </slot>
         <AdFeedAttachment v-bind:adData="adData" :preview="preview" @preview-message="$emit('preview-message')"></AdFeedAttachment>
         <div v-if="!preview" class="flex items-center gap-5 px-4 py-3 text-sm text-lab-sc">
             <button type="button" v-on:click="engage('like')" v-bind:class="{ 'text-brand-900': viewer.liked }" class="inline-flex items-center gap-1.5"><SvgIcon name="heart-rounded" type="line" classes="size-5"></SvgIcon><span>{{ counts.likes || 0 }}</span></button>

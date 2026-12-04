@@ -182,6 +182,18 @@ class AdBuilderWorkflowTest extends TestCase
         $this->assertSame(AdApproval::PENDING, $this->ad->fresh()->approval);
     }
 
+    public function test_legacy_review_shows_spend_and_view_capacity_without_allocating_wallet_funds(): void
+    {
+        config(['ads.bangladesh.builder_enabled' => false, 'app.timezone' => 'UTC']);
+        $component = $this->validBuilder()->set('formData.total_budget', 20.01)
+            ->set('formData.start_at', '2030-06-08T12:00')->set('formData.end_at', '2030-06-10T12:00');
+
+        $this->review($component)->assertSee('Maximum campaign spend')->assertSee('Estimated daily average')
+            ->assertSee('10.01')->assertSee('401')->assertSee('More funds needed');
+        $this->assertSame(0, \App\Models\WalletTransaction::query()->count());
+        $this->assertNull($this->ad->fresh()->funding_metadata);
+    }
+
     public function test_changing_reviewed_data_invalidates_review_and_confirmation(): void
     {
         $component = $this->validBuilder();

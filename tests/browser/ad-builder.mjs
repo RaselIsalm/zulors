@@ -57,6 +57,11 @@ async function next(page) {
 }
 async function review(page) { for (let i = 0; i < 5; i++) await next(page); await page.locator('.ad-preview-card').waitFor(); }
 async function bounds(page, width) {
+  const play = page.locator('.ad-preview-card').getByRole('button', { name: 'Play video', exact: true });
+  const video = page.locator('.ad-preview-card video');
+  if (await video.count() && await video.getAttribute('src') === null) {
+    await play.click();
+  }
   await page.waitForFunction(() => {
     const media = document.querySelector('.ad-preview-media img, .ad-preview-media video');
     return media && (media.tagName === 'VIDEO' ? media.readyState >= 1 : media.naturalWidth > 0);
@@ -68,7 +73,7 @@ async function bounds(page, width) {
     const rect = card?.getBoundingClientRect();
     const footerTop = footer?.getBoundingClientRect().top;
     return { overflow: document.documentElement.scrollWidth - innerWidth, width: rect?.width, height: rect?.height, viewport: innerHeight,
-      footerBelow: footerTop >= document.querySelector('.ad-review-layout').getBoundingClientRect().bottom,
+      footerBelow: footerTop >= document.querySelector('.ad-review-summary').getBoundingClientRect().bottom,
       mediaFit: media ? getComputedStyle(media).objectFit : null, footerPosition: footer ? getComputedStyle(footer).position : null,
       broken: media?.tagName === 'IMG' ? !media.complete || !media.naturalWidth : false };
   });
@@ -388,20 +393,29 @@ try {
     ]);
     for (let step = 2; step < 6; step++) await next(preview);
     await expect(preview.locator('.ad-sections .ad-review-summary aside.ad-budget-summary')).toBeVisible();
-    const placements = preview.getByRole('group', { name: 'Preview placement' });
+    const placements = preview.getByRole('tablist', { name: 'Preview placement' });
     const card = preview.locator('.ad-preview-card');
     await card.getByRole('button', { name: 'Send Message' }).click();
     const messenger = preview.getByRole('dialog', { name: 'Messenger preview' });
     await expect(messenger).toContainText('Ask about the offer.');
     await preview.keyboard.press('Escape');
-    await placements.getByRole('button', { name: 'Reels' }).click();
+    const feedTab = placements.getByRole('tab', { name: 'Feed' });
+    const reelTab = placements.getByRole('tab', { name: 'Reels' });
+    await feedTab.focus();
+    await preview.keyboard.press('ArrowRight');
+    await expect(reelTab).toBeFocused();
+    await expect(feedTab).toHaveAttribute('aria-selected', 'true');
+    await preview.keyboard.press('Enter');
     await expect(card).toHaveAttribute('data-placement', 'reels');
     const reel = card.locator('.ad-preview-reel');
     const rect = await reel.boundingBox();
     assert.ok(Math.abs(rect.width / rect.height - 9 / 16) < .02);
-    await reel.locator('video').evaluate(video => video.play());
+    await card.getByRole('button', { name: 'Safe zone' }).click();
+    await expect(reel).toHaveClass(/has-safe-zone/);
+    await expect(reel.locator('video')).not.toHaveAttribute('src', /.+/);
+    await card.getByRole('button', { name: 'Play video', exact: true }).click();
     await preview.waitForFunction(() => document.querySelector('.ad-preview-reel video')?.currentTime > 0);
-    await placements.getByRole('button', { name: 'Sidebar' }).click();
+    await placements.getByRole('tab', { name: 'Mobile Explore Card' }).click();
     await expect(card).toHaveAttribute('data-placement', 'sidebar');
     await expect(card.locator('video')).toHaveCount(1);
     assert.deepEqual(adRequests, [], 'Preview never sends ad or Messenger events');
@@ -476,8 +490,8 @@ try {
   await next(page);
   await next(page);
   await expect(page.locator('.ad-preview-card .ad-photo-gallery img')).toHaveCount(2);
-  await page.getByRole('button', { name: 'Publish', exact: true }).click();
-  await page.getByRole('button', { name: 'Confirm & Publish', exact: true }).click();
+  await page.getByRole('button', { name: 'Submit for review', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm submission', exact: true }).click();
   await page.waitForURL('**/business/ads');
   await page.getByText('Campaign submitted for review. Delivery starts after approval and available funding.', { exact: true }).waitFor();
   console.log('PASS validation, draft reload, upload, review, confirmation and publish');
@@ -488,7 +502,7 @@ try {
     await start(p, `kind=${kind}`); await review(p); await bounds(p, 1440);
     if (kind !== 'video') {
       const card = p.locator('.ad-preview-card');
-      await p.getByRole('group', { name: 'Preview placement' }).getByRole('button', { name: 'Sidebar' }).click();
+      await p.getByRole('tablist', { name: 'Preview placement' }).getByRole('tab', { name: 'Sidebar' }).click();
       await expect(card).toHaveAttribute('data-placement', 'sidebar');
       assert.ok((await card.boundingBox()).width <= 300, 'Sidebar uses a narrower card');
       const sidebarPhoto = card.locator('.ad-preview-media img');
@@ -501,7 +515,7 @@ try {
     if (kind === 'video') {
       await p.locator('.ad-preview-media video').evaluate(async video => { await video.play(); });
       await p.waitForFunction(() => document.querySelector('.ad-preview-media video')?.currentTime > 0);
-      await p.getByRole('group', { name: 'Preview placement' }).getByRole('button', { name: 'Sidebar' }).click();
+      await p.getByRole('tablist', { name: 'Preview placement' }).getByRole('tab', { name: 'Sidebar' }).click();
     }
     await p.screenshot({ path: path.join(screenshots, `${kind}.png`), fullPage: true });
     await p.close();

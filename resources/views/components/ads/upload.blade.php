@@ -68,7 +68,9 @@
                 <div x-show="!videoMode"><x-ads.image-layout :images="$images" removable /></div>
             @elseif($video && ($firstFile || $media?->type->isVideo()))
                 <div class="ad-upload-local-preview" x-show="videoMode">
-                    <video src="{{ $firstFile ? $firstFile->temporaryUrl() : $media->source_url }}" controls muted playsinline preload="metadata"></video>
+                    <template x-if="visibleStep === 2">
+                        <video src="{{ $firstFile ? $firstFile->temporaryUrl() : $media->source_url }}" controls muted playsinline preload="metadata"></video>
+                    </template>
                 </div>
             @endif
             <div class="ad-upload-summary" x-show="@js((bool) $images) ? !videoMode : videoMode">
