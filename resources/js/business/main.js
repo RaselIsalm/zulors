@@ -3,6 +3,7 @@ import '../alpinejs/confirm.modal.js';
 import '../alpinejs/components/code.js';
 import './ad-post-picker.js';
 import './ad-builder.js';
+import './ad-preview.js';
 import './ad-creative-transfer.js';
 
 import {
@@ -553,7 +554,17 @@ function cancelActiveBusinessNavigation(exceptPath = '') {
 	}
 }
 
+function isCampaignList(path) {
+    return /^\/business\/ads\/?(?:[?#]|$)/.test(path);
+}
+
+function bypassBusinessPageCache(path) {
+    if (isCampaignList(path)) return false;
+    return /^\/business\/ads(?:[/?#]|$)/.test(path);
+}
+
 function prefetchBusinessPage(path) {
+    if (bypassBusinessPageCache(path)) return;
 	const key = getBusinessCacheKey(path);
 	if(businessPageCache.hasFresh(key) || pendingBusinessPageRequests.has(key)) return;
 
@@ -741,7 +752,7 @@ async function navigateBusinessShell(path, {
 
 	const sequence = ++businessNavigationSequence;
 	cancelActiveBusinessNavigation(key);
-	const cached = businessPageCache.get(key);
+	const cached = bypassBusinessPageCache(key) ? null : businessPageCache.get(key);
 	const label = cached?.page.label || getBusinessPageLabel(path, document, preferredLabel);
 
 	if(cached) {
@@ -762,7 +773,7 @@ async function navigateBusinessShell(path, {
 			return;
 		}
 
-		if(!cached.fresh && !cached.oneShot) {
+		if((!cached.fresh || isCampaignList(key)) && !cached.oneShot) {
 			void revalidateBusinessPage(key, sequence);
 		}
 		return;
@@ -774,7 +785,7 @@ async function navigateBusinessShell(path, {
 		const page = await requestBusinessPage(key, { priority: true });
 		if(sequence !== businessNavigationSequence) return;
 
-		if(!isBusinessOneShotPath(key)) {
+		if(!isBusinessOneShotPath(key) && !bypassBusinessPageCache(key)) {
 			businessPageCache.set(key, page);
 		}
 		else {
@@ -807,7 +818,8 @@ async function revalidateBusinessPage(path, sequence) {
 		const page = await requestBusinessPage(path, { priority: true });
 		businessPageCache.set(path, page);
 
-		if(sequence !== businessNavigationSequence || getBusinessCacheKey(`${location.pathname}${location.search}`) !== path || businessFormHasUnsavedChanges()) {
+		if(sequence !== businessNavigationSequence || getBusinessCacheKey(`${location.pathname}${location.search}`) !== path || businessFormHasUnsavedChanges()
+            || (isCampaignList(path) && document.querySelector('.campaign-actions details[open], .campaign-search :focus'))) {
 			return;
 		}
 
@@ -835,7 +847,7 @@ function initBusinessShellNavigation() {
 		const region = document.querySelector('[data-business-refresh-region]');
 		if(region) captureBusinessFormBaseline(region);
 	});
-	if(initialPage && !isBusinessOneShotPath(initialPath)) {
+	if(initialPage && !isBusinessOneShotPath(initialPath) && !bypassBusinessPageCache(initialPath)) {
 		businessPageCache.set(getBusinessCacheKey(initialPath), initialPage);
 	}
 
@@ -888,6 +900,8 @@ function initBusinessShellNavigation() {
 	});
 
 	window.addEventListener('popstate', event => {
+		const builder = document.querySelector('[data-ad-builder]');
+		if (builder && event.state?.campaignId === builder.dataset.campaignId) return;
 		const path = `${window.location.pathname}${window.location.search}${window.location.hash}`;
 		const targetIndex = Number.isInteger(event.state?.businessPageIndex)
 			? event.state.businessPageIndex
@@ -915,11 +929,24 @@ function initBusinessShellNavigation() {
 		});
 	});
 
-	window.addEventListener('scroll', saveBusinessScrollPosition, { passive: true });
+	document.addEventListener('submit', event => {
+        if (event.target.closest?.('.business-ads-page, [data-campaign-create], [data-ad-discard]')) {
+            businessPageCache.clear();
+        }
+    }, true);
+    window.addEventListener('ad-builder-saved', () => businessPageCache.clear());
+    window.addEventListener('pageshow', event => {
+        if (event.persisted && isCampaignList(location.pathname)) {
+            businessPageCache.clear();
+            void revalidateBusinessPage(getBusinessCacheKey(location.pathname + location.search), businessNavigationSequence);
+        }
+    });
+
+    window.addEventListener('scroll', saveBusinessScrollPosition, { passive: true });
 	window.addEventListener('business:content-refreshed', () => {
 		const path = `${window.location.pathname}${window.location.search}${window.location.hash}`;
 		const page = captureCurrentBusinessPage(path);
-		if(page && !isBusinessOneShotPath(path)) businessPageCache.set(getBusinessCacheKey(path), page);
+		if(page && !isBusinessOneShotPath(path) && !bypassBusinessPageCache(path)) businessPageCache.set(getBusinessCacheKey(path), page);
 	});
 
 	scheduleBusinessPrefetch(
@@ -934,6 +961,22 @@ function initBusinessShellNavigation() {
 function initBusinessNativeBridge() {
 	const root = document.documentElement;
 	const uiBridge = window.ZulorsBusinessBridge || {};
+	const nativeBack = window.ZulorsNativeBack;
+	window.ZulorsNativeBack = {
+		handle() {
+			const builder = document.querySelector('[data-ad-builder]');
+			const dialog = [...(builder?.querySelectorAll('dialog[open]') ?? [])].at(-1);
+			if (dialog) {
+				dialog.close();
+				return true;
+			}
+			if (Number(builder?.dataset.adVisibleStep) > 1) {
+				builder.dispatchEvent(new CustomEvent('ad-native-back'));
+				return true;
+			}
+			return Boolean(nativeBack?.handle());
+		},
+	};
 
 	const syncInsets = () => {
 		const safeTop = window.innerHeight > 0 ? 'max(env(safe-area-inset-top, 0px), var(--zulors-android-safe-top, 0px))' : '0px';

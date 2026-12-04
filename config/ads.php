@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'campaign_draft_writes_enabled' => env('ADS_CAMPAIGN_DRAFT_WRITES_ENABLED', true),
+    'campaign_revisions_enabled' => env('ADS_CAMPAIGN_REVISIONS_ENABLED', true),
+	'messenger_enabled' => env('ADS_MESSENGER_ENABLED', false),
 	'name' => env('ADS_NAME', 'ZulorsAds'),
 	'document_links' => [
 		'advertising_guide' => 'documents/advertising-guide.pdf',
@@ -64,6 +67,17 @@ return [
 		'image_height' => 500
 	],
 	'default_approval' => env('ADS_DEFAULT_APPROVAL', true),
+    'bangladesh' => [
+        'builder_enabled' => env('ADS_BD_BUILDER_ENABLED', false),
+        'renewal_controls_enabled' => env('ADS_BD_RENEWAL_CONTROLS_ENABLED', false),
+        'renewal_enabled' => env('ADS_BD_RENEWAL_ENABLED', false),
+        'delivery_enabled' => env('ADS_BD_DELIVERY_ENABLED', false),
+        'trusted_country_proxies' => array_values(array_filter(array_map('trim', explode(',', env('ADS_BD_TRUSTED_COUNTRY_PROXIES', ''))))),
+        'rate' => env('ADS_BD_FIXED_RATE', '0.01'),
+        'min_daily' => 5,
+        'max_daily' => 10000,
+        'max_days' => 90,
+    ],
 	'price_per_view' => env('ADS_PRICE_PER_VIEW', 0.01),
 	'price_per_view_limits' => [
 		'min' => env('ADS_MIN_PRICE_PER_VIEW', 0.01),

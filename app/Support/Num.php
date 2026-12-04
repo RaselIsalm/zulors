@@ -18,7 +18,7 @@ class Num
 
 	public static function currency($number = 0, $in = null)
 	{
-		$in = $in ?? config('app.default_currency');
+		$in = ($in ?? config('app.default_currency')) ?: 'USD';
 
 		if(! extension_loaded('intl')) {
 			return self::currencyWithoutIntl($number, $in);

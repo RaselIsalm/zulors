@@ -32,13 +32,13 @@ final class AdCreativeTransfer
     }
 
     /** The caller holds the ad row lock and has verified the current upload. */
-    public function submitReady(Ad $ad, MediaPublication $upload): void
+    public function submitReady(Ad $ad, MediaPublication $upload, bool $publish = true): void
     {
         $asset = $upload->items->first()->output;
         $obsolete = $ad->media()->get();
         $ad->media()->create($asset);
         $ad->update([
-            'status' => AdStatus::PUBLISHED,
+            'status' => $publish ? AdStatus::PUBLISHED : AdStatus::DRAFT,
             'creative_upload_id' => null,
             'creative_submitted_at' => null,
             'reels_media_id' => null,

@@ -84,7 +84,7 @@ window.addEventListener('alpine:init', () => {
 
             notify() {
                 this.$dispatch('ad-creative-state', { ...this.upload, initialized: !this.loadingSelection,
-                    phase: this.phase, progress: this.progress, error: this.error });
+                    phase: this.phase, progress: this.progress, error: this.error, preview: this.preview, previewType: this.previewType });
             },
 
             queueMutation(task) {

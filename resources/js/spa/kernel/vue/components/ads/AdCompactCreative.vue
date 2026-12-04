@@ -1,0 +1,31 @@
+<template>
+    <div :class="desktop ? 'overflow-hidden rounded-2xl border border-bord-pr shadow-xs transition-shadow hover:shadow-md' : ''">
+        <div class="relative overflow-hidden">
+            <slot name="media" />
+            <span class="absolute top-3 left-3 rounded-full bg-black/40 px-2.5 py-1.5 text-xs leading-none text-white">
+                {{ adLabel }} · Sponsored
+            </span>
+        </div>
+        <div class="p-4">
+            <h4 class="mb-1 break-words text-par-l font-semibold text-lab-pr">{{ desktop ? adData.title : (adData.headline || adData.title) }}</h4>
+            <p v-if="caption" class="mb-2 break-words text-par-s text-lab-sc">{{ caption }}</p>
+            <AdPlacementCta v-if="adData.cta_enabled && (preview || adData.click_url)" class="w-full"
+                :ad-data="adData" :preview="preview" :visual-only="!preview" :fallback-label="desktop ? 'Learn more' : ''"
+                @activate="$emit('activate', $event)" />
+        </div>
+    </div>
+</template>
+
+<script setup>
+import { computed } from 'vue';
+import AdPlacementCta from './AdPlacementCta.vue';
+
+const props = defineProps({
+    adData: { type: Object, required: true },
+    desktop: Boolean,
+    preview: Boolean,
+    adLabel: { type: String, default: 'Ad' },
+});
+defineEmits(['activate']);
+const caption = computed(() => props.desktop ? props.adData.content : (props.adData.primary_text || props.adData.content));
+</script>

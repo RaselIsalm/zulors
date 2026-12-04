@@ -6,14 +6,16 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use App\Http\Resources\User\User\UserPreviewResource;
 use App\Http\Resources\User\Timeline\TimelineResource;
+use App\Services\Ad\AdImageGallery;
 use App\Services\Ad\AdDestinationResolver;
+use App\Services\Ad\AdMessenger;
 use App\Services\Relations\FollowService;
 
 class AdResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
-        $sourceType = $this->source_type ?: 'creative';
+        $sourceType = $this->reviewed_post_snapshot ? 'creative' : ($this->source_type ?: 'creative');
         $destination = app(AdDestinationResolver::class)->resolve($this->resource);
         $legacyCtaType = blank($this->cta_type) && filled($this->target_url) && filled($this->cta_text)
             ? 'VISIT_WEBSITE'
@@ -21,7 +23,9 @@ class AdResource extends JsonResource
         $placement = in_array($request->query('placement'), ['feed', 'reels', 'sidebar'], true)
             ? $request->query('placement')
             : 'sidebar';
-        $ctaEnabled = $legacyCtaType !== 'NO_BUTTON' && filled($destination);
+        $nativeMessage = $this->destination_type === AdMessenger::DESTINATION;
+        $ctaEnabled = $legacyCtaType !== 'NO_BUTTON' && ($nativeMessage ? AdMessenger::enabled() : filled($destination));
+        $clickPath = $nativeMessage ? "/ads/{$this->id}/message" : "/api/ads/click/{$this->id}";
         $viewer = $request->user();
         $advertiser = $this->user;
         $follow = ['following' => false, 'requested' => false, 'can_follow' => false];
@@ -33,13 +37,7 @@ class AdResource extends JsonResource
                 'can_follow' => $followService->canFollow(),
             ];
         }
-        $ctaIcon = match ($this->destination_type) {
-            'whatsapp' => 'whatsapp',
-            'phone' => 'phone',
-            'message' => 'message-circle-02',
-            'profile', 'internal_post' => 'arrow-up-right',
-            default => 'arrow-up-right',
-        };
+        $ctaIcon = AdDestinationResolver::icon($this->destination_type);
         $useReelsAsset = $placement === 'reels' && $this->reels_media_id && $this->reelsMedia;
         $placementMedia = $useReelsAsset ? $this->reelsMedia : $this->displayMedia();
         $placementSourceType = $useReelsAsset ? 'asset' : ($sourceType === 'post' ? 'post' : 'asset');
@@ -54,7 +52,7 @@ class AdResource extends JsonResource
             'content' => $this->primary_text ?: $this->display_content,
             // Deliberately never expose the advertiser's destination URL to clients.
             'target_url' => null,
-            'click_url' => $ctaEnabled ? url("/api/ads/click/{$this->id}?placement={$placement}" . ($this->delivery_id ? '&delivery_id=' . urlencode($this->delivery_id) : '')) : null,
+            'click_url' => $ctaEnabled ? url("{$clickPath}?placement={$placement}" . ($this->delivery_id ? '&delivery_id=' . urlencode($this->delivery_id) : '')) : null,
             'delivery_id' => $this->delivery_id,
             'selection_lane' => $this->selection_lane,
             'model_version' => $this->selection_model_version,
@@ -73,6 +71,7 @@ class AdResource extends JsonResource
                 'source_post' => $placementSourceType === 'post' && $this->sourcePost
                     ? TimelineResource::make($this->sourcePost)
                     : null,
+                'metadata' => $placementMedia?->metadata ?? [],
                 'media_type' => $placementMedia?->type->value ?: $this->type,
                 'media_url' => $placementMedia?->source_url,
                 'video_url' => $placementMedia?->type->isVideo() ? $placementMedia->source_url : null,
@@ -82,9 +81,15 @@ class AdResource extends JsonResource
             'objective' => $this->objective,
             'placement_flags' => $this->placement_flags ?: ['sidebar'],
             'placement' => $placement,
+            'media_presentation' => $this->media_presentation,
             'cta_type' => $legacyCtaType,
             'destination_type' => $this->destination_type ?: 'external_url',
+            'media_srcset' => \App\Services\Ad\AdImageVariants::srcset($this->displayMedia()?->metadata ?? [], $this->display_media_url),
+            'media_metadata' => $this->displayMedia()?->metadata ?? [],
             'media_type' => $this->display_media_type,
+            'media_items' => $placement === 'feed' && $this->reviewed_post_snapshot && $this->displayMedia()?->type->isImage()
+                ? AdImageGallery::presentation($this->media->where('id', '!=', $this->reels_media_id))
+                : [],
             'media_url' => $this->display_media_url,
             'video_url' => $this->display_media_type === 'video' ? $this->display_media_url : null,
             'thumbnail_url' => $this->display_thumbnail_url,

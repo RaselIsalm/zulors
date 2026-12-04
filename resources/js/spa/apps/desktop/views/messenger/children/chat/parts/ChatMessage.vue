@@ -49,7 +49,10 @@
                         </div>
                     </template>
 
-					<template v-if="hasLinkSnapshot && isNotDeleted && isSharedMedia">
+					<AdMessageCard v-if="isNotDeleted && messageData.relations?.ad_context"
+                        :card="messageData.relations.ad_context" class="my-1" />
+
+                    <template v-if="hasLinkSnapshot && isNotDeleted && isSharedMedia">
 						<div class="mt-1 w-full">
 							<SharedMediaCard v-bind:snapshot="messageData.relations.link_snapshot"></SharedMediaCard>
 						</div>
@@ -190,6 +193,7 @@
     import ChatMediaCard from '@/kernel/vue/components/chat/ChatMediaCard.vue';
     import PendingVideoMessage from '@/kernel/vue/components/players/PendingVideoMessage.vue';
     import { jumpToChatMediaReply } from '@/kernel/services/media/chat-media-presentation.js';
+    import AdMessageCard from '@/kernel/vue/components/ads/AdMessageCard.vue';
     import SharedMediaCard from '@/kernel/vue/components/chat/SharedMediaCard.vue';
 
 	export default defineComponent({
@@ -382,6 +386,7 @@
 			};
 		},
 		components: {
+            AdMessageCard,
 			AvatarSmall: AvatarSmall,
 			DropdownMenu: DropdownMenu,
 			DropdownMenuItem: DropdownMenuItem,

@@ -1,6 +1,19 @@
 @extends('businessLayout::index')
 
 @section('pageContent')
+    @php
+        $pendingUpdate = $adData->revisions()->where('state', 'submitted')->exists();
+        $workingUpdate = $adData->revisions()->where('state', 'draft')->exists();
+        $lastUpdate = $adData->revisions()->latest('id')->first();
+    @endphp
+    @if($pendingUpdate || $workingUpdate || $lastUpdate?->state === 'rejected')
+        <p role="status" class="ad-notice">
+            @if($pendingUpdate) {{ __('Update in review') }} @endif
+            @if($workingUpdate) {{ __('Unpublished changes') }} @endif
+            @if($lastUpdate?->state === 'rejected') {{ __('Update rejected') }}: {{ $lastUpdate->rejection_reason }} @endif
+        </p>
+    @endif
+
     <x-page-title titleText=" {{ __('business/ads.show_title') }}"></x-page-title>
     <div x-data="alpineComponent">
         <x-sided-content>
@@ -87,6 +100,14 @@
             </div>
             <div class="mb-8">
                 <x-entity.title title="Campaign analytics"></x-entity.title>
+                <form method="GET" action="{{ route('business.ads.show', $adData) }}" class="campaign-save-bar mb-4">
+                    <label>{{ __('From') }} <input type="date" name="from" value="{{ $analyticsRange['from'] ?? '' }}" class="ad-button" required></label>
+                    <label>{{ __('To') }} <input type="date" name="to" value="{{ $analyticsRange['to'] ?? '' }}" class="ad-button" required></label>
+                    <button type="submit" class="ad-button">{{ __('Apply dates') }}</button>
+                    @if(!empty($analyticsRange['from']))
+                        <a class="ad-button" href="{{ route('business.ads.show', $adData) }}">{{ __('All time') }}</a>
+                    @endif
+                </form>
                 <x-line-table.table>
                     <x-line-table.row>
                         <x-slot:labelText>Unique reach</x-slot:labelText>
@@ -100,6 +121,16 @@
                         <x-slot:labelText>CTA clicks</x-slot:labelText>
                         <x-slot:labelValue>{{ $adAnalytics['cta_clicks'] }}</x-slot:labelValue>
                     </x-line-table.row>
+                    @if($adData->destination_type === 'zulors_message' || $adAnalytics['chat_opens'])
+                        <x-line-table.row>
+                            <x-slot:labelText>{{ __('Chat opened') }}</x-slot:labelText>
+                            <x-slot:labelValue>{{ $adAnalytics['chat_opens'] }}</x-slot:labelValue>
+                        </x-line-table.row>
+                        <x-line-table.row>
+                            <x-slot:labelText>{{ __('First ad message') }}</x-slot:labelText>
+                            <x-slot:labelValue>{{ $adAnalytics['first_ad_messages'] }}</x-slot:labelValue>
+                        </x-line-table.row>
+                    @endif
                     @foreach($adAnalytics['placements'] as $placement => $stats)
                         <x-line-table.row>
                             <x-slot:labelText>{{ ucfirst($placement) }} performance</x-slot:labelText>

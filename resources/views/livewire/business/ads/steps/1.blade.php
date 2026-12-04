@@ -3,7 +3,7 @@
     <div class="ad-options">
         @foreach(['creative' => 'create_new_ad', 'post' => 'boost_post'] as $value => $label)
             @php($selected = $formData['source_type'] === $value)
-            <button type="button" class="ad-choice" x-on:click="$wire.$set('formData.source_type', @js($value), false)" x-bind:aria-pressed="String($wire.formData.source_type === @js($value))" aria-pressed="{{ $selected ? 'true' : 'false' }}">
+            <button type="button" class="ad-choice" x-on:click="setSource(@js($value))" x-bind:aria-pressed="String($wire.formData.source_type === @js($value))" aria-pressed="{{ $selected ? 'true' : 'false' }}">
                 <x-ads.icon :name="$value === 'creative' ? 'image-05' : 'announcement-03'" type="line" class="ad-choice-icon" />
                 <span class="ad-choice-text">{{ __('business/ads.form.' . $label) }}<small>{{ __('business/ads.form.' . $label . '_helper') }}</small></span>
                 <x-ads.icon name="check-circle" type="line" class="ad-choice-check" />

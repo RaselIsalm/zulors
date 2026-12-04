@@ -29,6 +29,11 @@ class ReconcileMediaPublications extends Command
                 });
         })
             ->where(fn($q) => $q->where('expires_at', '<=', now())->orWhere('status', '!=', 'failed'))
+            ->whereNot(function ($q) {
+                $q->where('kind', 'ad_creative')->where('status', 'ready')
+                    ->whereExists(fn ($ads) => $ads->selectRaw('1')->from('ads')
+                        ->whereColumn('ads.creative_upload_id', 'media_publications.id')->where('ads.status', 'draft'));
+            })
             ->oldest('updated_at')->limit(max(1, min(200, (int) $this->option('limit'))))->get();
         foreach($publications as $publication) {
             DB::transaction(function () use ($publication) {

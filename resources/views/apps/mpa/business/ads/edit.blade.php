@@ -6,7 +6,7 @@
 
         @livewire('business.ads.upsert', [
             'adData' => $adData,
-            'upsertType' => 'edit'
+            'upsertType' => $adData->status === \App\Enums\Ad\AdStatus::DRAFT ? 'create' : 'edit'
         ])
     </div>
 @endsection

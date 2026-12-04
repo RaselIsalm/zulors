@@ -1,0 +1,52 @@
+const placementsByBuilder = new WeakMap();
+let previewModule;
+
+class ZulorsAdPreview extends HTMLElement {
+    static observedAttributes = ['data-preview'];
+
+    set liveData(data) {
+        const signature = JSON.stringify(data);
+        if (signature === this.liveSignature) return;
+        this.liveSignature = signature;
+        this.currentData = data;
+        this.preview?.update(data);
+    }
+
+    async connectedCallback() {
+        try {
+            previewModule ??= import('./ad-preview/mount.js');
+            const { mountAdPreview } = await previewModule;
+            if (!this.isConnected || this.preview) return;
+
+            const builder = this.closest('[data-ad-builder]');
+            const remember = this.hasAttribute('data-remember-placement') && builder;
+            this.preview = mountAdPreview(
+                this.querySelector('[data-ad-preview-mount]'),
+                this.currentData ?? JSON.parse(this.dataset.preview),
+                JSON.parse(this.dataset.labels),
+                remember ? placementsByBuilder.get(builder) : null,
+                remember ? placement => placementsByBuilder.set(builder, placement) : () => {},
+            );
+        } catch (error) {
+            const status = this.querySelector('[role="status"]');
+            if (status) status.textContent = JSON.parse(this.dataset.labels).error;
+            console.error(error);
+        }
+    }
+
+    attributeChangedCallback(name, previous, value) {
+        if (!value || previous === value) return;
+        if (this.closest('[data-ad-builder]')) {
+            queueMicrotask(() => this.dispatchEvent(new CustomEvent('ad-preview-source', { bubbles: true })));
+        } else {
+            this.preview?.update(JSON.parse(value));
+        }
+    }
+
+    disconnectedCallback() {
+        this.preview?.destroy();
+        this.preview = null;
+    }
+}
+
+customElements.define('zulors-ad-preview', ZulorsAdPreview);

@@ -6,6 +6,16 @@ use App\Models\Ad;
 
 class AdDestinationResolver
 {
+    public static function icon(?string $destination): string
+    {
+        return match ($destination) {
+            'whatsapp' => 'whatsapp',
+            'phone' => 'phone',
+            'message', AdMessenger::DESTINATION => 'message-circle-02',
+            default => 'arrow-up-right',
+        };
+    }
+
     public function resolve(Ad $ad): ?string
     {
         if($ad->cta_type === 'NO_BUTTON') {
@@ -13,6 +23,7 @@ class AdDestinationResolver
         }
 
         return match($ad->destination_type) {
+            AdMessenger::DESTINATION => null,
             'message' => $ad->target_url,
             'phone' => filled($ad->user?->phone) ? 'tel:' . preg_replace('/[^0-9+]/', '', $ad->user->phone) : $ad->target_url,
             'whatsapp' => $this->whatsappUrl($ad),

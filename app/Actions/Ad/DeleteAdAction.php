@@ -2,26 +2,27 @@
 
 namespace App\Actions\Ad;
 
-use App\Models\Ad;
 use App\Actions\Media\DeleteMediaAction;
+use App\Models\Ad;
+use App\Services\Ad\CampaignRevisions;
+use Illuminate\Support\Facades\DB;
 
 class DeleteAdAction
 {
-	private $adData;
+    public function __construct(private Ad $adData) {}
 
-	public function __construct(Ad $adData)
-	{
-		$this->adData = $adData;
-	}
-	
-	public function execute()
-	{
-		(new RefundUnusedAdBudgetAction($this->adData))->execute();
+    public function execute(): void
+    {
+        DB::transaction(function () {
+            $ad = Ad::query()->lockForUpdate()->findOrFail($this->adData->id);
+            (new RefundUnusedAdBudgetAction($ad))->execute();
+            app(CampaignRevisions::class)->purge($ad->id);
 
-		$this->adData->media->each(function ($mediaItem) {
-			(new DeleteMediaAction($mediaItem))->execute();
-		});
-
-		$this->adData->delete();
-	}
+            foreach ($ad->media as $media) {
+                $media->deleteQuietly();
+                DB::afterCommit(fn () => (new DeleteMediaAction($media))->execute());
+            }
+            $ad->delete();
+        });
+    }
 }

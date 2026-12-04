@@ -116,7 +116,7 @@
 			});
 
 			const mediaFrameStyle = computed(() => ({
-				aspectRatio: props.sponsoredFeed ? '1 / 1' : String(mediaAspectRatio.value)
+				aspectRatio: String(mediaAspectRatio.value)
 			}));
 
 			return {

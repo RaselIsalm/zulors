@@ -32,8 +32,13 @@
                 data-business-tab="campaign"
                 iconName="chart-01"
                 iconType="solar"
-                :current="route_is('business.ads.*')"
+                :current="route_is('business.ads.*') && request('type') !== 'draft'"
             text="{{ __('business/labels.campaign') }}"/>
+            <a class="campaign-sidebar-drafts block py-2 text-sm text-lab-sc"
+                href="{{ route('business.ads.index', ['type' => 'draft']) }}"
+                @if(route_is('business.ads.index') && request('type') === 'draft') aria-current="page" @endif>
+                {{ __('Saved Drafts') }} ({{ request()->attributes->get('campaignDraftCount') ?? me()->advertising()->campaigns()->savedDrafts()->count() }})
+            </a>
 
             <x-sidebar.navlist-item
                 href="{{ route('business.market.index') }}"

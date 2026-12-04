@@ -20,6 +20,8 @@ Route::get('/click/{adId}', [App\Http\Controllers\Api\Ad\AdController::class, 'c
 Route::post('/event/{adId}', [App\Http\Controllers\Api\Ad\AdController::class, 'event'])->where('adId', '\d+');
 Route::post('/deliveries/{deliveryId}/viewable', [App\Http\Controllers\Api\Ad\AdController::class, 'viewable'])->whereUuid('deliveryId');
 Route::middleware('auth:sanctum')->group(function () {
+    Route::post('/{adId}/message-entry', [App\Http\Controllers\Api\User\Chat\ChatController::class, 'launchAdChat'])->whereNumber('adId');
+    Route::get('/{adId}/details', [App\Http\Controllers\Api\Ad\AdController::class, 'details'])->whereNumber('adId');
     Route::get('/engagements/{adId}', [App\Http\Controllers\Api\Ad\AdController::class, 'engagements'])->where('adId', '\d+');
     Route::post('/engage/{adId}', [App\Http\Controllers\Api\Ad\AdController::class, 'engage'])->where('adId', '\d+');
 });

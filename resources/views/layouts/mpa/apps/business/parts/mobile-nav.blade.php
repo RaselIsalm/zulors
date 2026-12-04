@@ -1,7 +1,7 @@
 @php
     $createAction = null;
 
-    if(route_is('business.ads.*') && ! route_is('business.ads.create')) {
+    if(route_is('business.ads.*') && ! request()->routeIs('business.ads.create', 'business.ads.index')) {
         $createAction = [
             'href' => route('business.ads.create'),
             'label' => __('business/ads.create_title')
@@ -54,7 +54,9 @@
         </a>
 
         <div class="flex shrink-0 items-center gap-2">
-            @if($createAction)
+            @if($createAction && route_is('business.ads.*'))
+                @include('business::ads.parts.create-draft', ['class' => 'business-mobile-icon-btn', 'iconOnly' => true])
+            @elseif($createAction)
                 <a href="{{ $createAction['href'] }}" class="business-mobile-icon-btn" aria-label="{{ $createAction['label'] }}" data-business-create-action>
                     <x-ui-icon name="plus" type="solid"></x-ui-icon>
                 </a>

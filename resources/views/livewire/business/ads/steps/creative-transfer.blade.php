@@ -21,7 +21,7 @@
         x-bind:accept="selectedType === 'video' ? 'video/*,.mp4,.webm,.mov,.avi,.mpeg,.mkv' : 'image/jpeg,image/png,image/webp'"
         aria-describedby="ad-file-creative-help">
     <div class="ad-upload-local-preview" x-cloak x-show="preview && previewType === selectedType">
-        <template x-if="preview && previewType === 'video'"><video x-bind:src="preview" controls playsinline preload="metadata"></video></template>
+        <template x-if="visibleStep === 2 && preview && previewType === 'video'"><video x-bind:src="preview" controls playsinline preload="metadata"></video></template>
         <template x-if="preview && previewType === 'image'"><img x-bind:src="preview" alt="{{ __('business/ads.builder.creative_preview') }}"></template>
     </div>
     <div x-cloak x-show="hasSelection || (localSelection && previewType === selectedType)" class="ad-upload-summary">

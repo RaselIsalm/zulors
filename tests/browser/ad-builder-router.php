@@ -38,7 +38,9 @@ $loginRoute = Illuminate\Support\Facades\Route::middleware('web')->get('/__ad-bu
         'source_path' => $kind === 'video' ? 'vertical.mp4' : "$kind.png",
         'mime' => $kind === 'video' ? 'video/mp4' : 'image/png',
     ]);
-    return redirect('/business/ads/create');
+    return request('entry') === 'edit'
+        ? redirect()->route('business.ads.edit', $ad)
+        : redirect()->route('business.ads.create');
 });
 // Put fixture routes ahead of the application's GET catch-all.
 $router = $app['router'];

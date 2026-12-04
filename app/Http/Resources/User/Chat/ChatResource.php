@@ -88,6 +88,7 @@ class ChatResource extends JsonResource
             }
             else {
                 $chatItem['last_message'] = $this->getLastMessagePreview();
+                $chatItem['last_ad_title'] = $this->lastMessage->ad_context['title'] ?? null;
             }
         }
 
@@ -98,6 +99,9 @@ class ChatResource extends JsonResource
     {
         if(! empty($this->lastMessage->content)) {
             $preview = $this->lastMessage->content;
+        }
+        elseif ($title = $this->lastMessage->ad_context['title'] ?? null) {
+            $preview = e($title);
         }
         else {
             $preview = match($this->lastMessage->type->value) {

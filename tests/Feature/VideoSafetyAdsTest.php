@@ -620,6 +620,15 @@ class VideoSafetyAdsTest extends TestCase
                     && $analytics['placements']['reels']['watch_seconds'] === 3.0
                     && $analytics['placements']['reels']['ctr'] === 33.33;
             });
+
+        $ad->events()->create([
+            'campaign_id' => $ad->id, 'event_type' => 'video_start', 'placement' => 'reels',
+            'created_at' => now()->subDays(2),
+        ]);
+        $today = now()->toDateString();
+        $this->get(route('business.ads.show', ['adId' => $ad->id, 'from' => $today, 'to' => $today]))
+            ->assertOk()
+            ->assertViewHas('adAnalytics', fn (array $analytics) => $analytics['placements']['reels']['video_views'] === 1);
     }
 
     public function test_no_button_ad_has_no_resolvable_destination(): void
@@ -991,6 +1000,7 @@ class VideoSafetyAdsTest extends TestCase
             ->set('formData.destination_type', 'external_url')
             ->set('formData.objective', 'offer')
             ->set('formData.placement_flags', ['feed', 'reels'])
+            ->call('setReelsCrop', 50, 50, true)
             ->assertDontSee('Reels video (optional)')
             ->set('formData.frequency_cap', 2)
             ->set('formData.target_url', 'https://example.com/offer')

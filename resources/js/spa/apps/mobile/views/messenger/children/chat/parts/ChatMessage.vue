@@ -10,7 +10,10 @@
 						<div class="overflow-hidden flex-1 w-fit min-w-3/12"
 						v-bind:class="[isMediaOnlyMessage ? 'rounded-2xl bg-transparent p-0' : 'rounded-xl p-1', !isMediaOnlyMessage && isSender ? 'bg-brand-900 text-white rounded-br-md' : '', !isMediaOnlyMessage && !isSender ? 'bg-fill-qt border border-bord-pr rounded-bl-md' : '', hasMedia || hasLinkSnapshot || isLocationMessage ? 'max-w-[78vw] sm:max-w-96' : 'max-w-[78vw] sm:max-w-80']">
 
-							<template v-if="hasLinkSnapshot && isNotDeleted && isSharedMedia">
+							<AdMessageCard v-if="isNotDeleted && messageData.relations?.ad_context"
+                                :card="messageData.relations.ad_context" class="my-1" />
+
+                            <template v-if="hasLinkSnapshot && isNotDeleted && isSharedMedia">
 								<div class="w-full mb-1">
 									<SharedMediaCard v-bind:snapshot="messageData.relations.link_snapshot"></SharedMediaCard>
 								</div>
@@ -158,6 +161,7 @@
     import ChatMediaCard from '@/kernel/vue/components/chat/ChatMediaCard.vue';
     import PendingVideoMessage from '@/kernel/vue/components/players/PendingVideoMessage.vue';
     import { jumpToChatMediaReply } from '@/kernel/services/media/chat-media-presentation.js';
+    import AdMessageCard from '@/kernel/vue/components/ads/AdMessageCard.vue';
     import SharedMediaCard from '@/kernel/vue/components/chat/SharedMediaCard.vue';
 
 	export default defineComponent({
@@ -317,6 +321,7 @@
 			};
 		},
 		components: {
+            AdMessageCard,
 			Avatar2ExtraSmall: Avatar2ExtraSmall,
 			PrimaryIconButton: PrimaryIconButton,
 			LongPressContextMenu: LongPressContextMenu,

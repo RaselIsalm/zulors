@@ -83,7 +83,7 @@ class Login extends Component
 
                 event(new UserLoggedInEvent(me()));
 
-                return redirect()->route('user.desktop.index');
+                return redirect()->intended(route('user.desktop.index'));
             }
             else{
                 $this->addError('authCreds.login', __('auth.failed'));

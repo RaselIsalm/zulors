@@ -26,6 +26,10 @@
             @vite('resources/css/business/main.css')
         @endif
 
+        <link rel="stylesheet" href="{{ asset('assets/business-campaigns.css') }}?v=4">
+
+        <script src="{{ asset('assets/business-campaign-schedule.js') }}?v=1"></script>
+
         @stack('styles')
 
         @stack('scripts')

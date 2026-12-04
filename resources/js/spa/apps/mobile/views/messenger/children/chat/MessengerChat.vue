@@ -43,7 +43,9 @@
 		</div>
 		<div class="chat-input-footer shrink-0">
             <ChatEditorLock v-if="isEditorBlocked"></ChatEditorLock>
-			<ChatEditor v-else-if="canRenderEditor" v-on:typing="handleMessageTyping"></ChatEditor>
+			<AdMessageComposer v-else-if="canRenderEditor && adMessageEntry" :key="adMessageEntry.adId" :entry="adMessageEntry"
+                @dismiss="dismissAdMessage" @sent="receiveAdMessage" />
+            <ChatEditor v-else-if="canRenderEditor" v-on:typing="handleMessageTyping"></ChatEditor>
 			<div v-else class="relative z-20 pb-3 px-4 pt-3"></div>
 		</div>
 	</div>
@@ -117,7 +119,9 @@
 <script>
 	import { defineComponent, reactive, ref, computed, onMounted, nextTick, onUnmounted, watch } from 'vue';
 
-	import { useRoute, useRouter } from 'vue-router';
+	import AdMessageComposer from '@/kernel/vue/components/ads/AdMessageComposer.vue';
+    import { getAdMessageEntry } from '@/kernel/services/ads/messenger.js';
+    import { useRoute, useRouter } from 'vue-router';
 	import { colibriSounds } from '@/kernel/services/sounds/index.js';
 	import { useChatStore } from '@M/store/chats/chat.store.js';
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
@@ -141,6 +145,26 @@
 	export default defineComponent({
 		setup: function() {
 			const route = useRoute();
+            const dismissedAd = ref(null);
+            const adMessageEntry = computed(() => {
+                const adId = route.query.from_ad;
+                const chatId = route.params.chat_id;
+                return adId && dismissedAd.value !== `${chatId}:${adId}` ? getAdMessageEntry(chatId, adId) : null;
+            });
+            const dismissAdMessage = () => {
+                dismissedAd.value = `${route.params.chat_id}:${route.query.from_ad}`;
+                const query = { ...route.query };
+                delete query.from_ad;
+                router.replace({ name: route.name, params: route.params, query });
+            };
+            const receiveAdMessage = (message) => {
+                if (message.chat_uuid !== route.params.chat_id) return;
+                chatStore.upsertMessage(message);
+                dismissAdMessage();
+            };
+            watch(() => route.query.from_ad, (adId) => {
+                if (adId) dismissedAd.value = null;
+            });
 			const router = useRouter();
 			const messagesHistoryContainer = ref(null);
 			const authStore = useAuthStore();
@@ -777,7 +801,8 @@
 				hasChatData: hasChatData,
 				isEditorBlocked: isEditorBlocked,
 				canRenderEditor: canRenderEditor,
-				retryChat: () => loadChat(route.params.chat_id),
+				adMessageEntry, dismissAdMessage, receiveAdMessage,
+                retryChat: () => loadChat(route.params.chat_id),
 				openStory: openStory,
 				showDateSeparator: showDateSeparator,
 				isCompacted: isCompacted,
@@ -855,6 +880,7 @@
 			};
 		},
 		components: {
+            AdMessageComposer,
 			ChatMessage: ChatMessage,
 			ChatDateSeparator: ChatDateSeparator,
 			ChatHeader: ChatHeader,

@@ -15,10 +15,17 @@ class Ad extends Model
 
     protected $casts = [
         'status' => AdStatus::class,
+        'builder_payload' => 'array',
+        'reviewed_post_snapshot' => 'boolean',
+        'last_edited_at' => 'datetime',
         'approval' => AdApproval::class,
         'target_topics' => 'array',
         'placement_flags' => 'array',
+        'media_presentation' => 'array',
         'funding_metadata' => 'array',
+        'renew_once' => 'boolean',
+        'renewal_at' => 'datetime',
+        'renewal_warned_at' => 'datetime',
         'start_at' => 'datetime',
         'end_at' => 'datetime',
         'creative_submitted_at' => 'datetime',
@@ -27,6 +34,52 @@ class Ad extends Model
         'last_show_at' => ModelTimestampCast::class,
         'last_charge_at' => ModelTimestampCast::class
     ];
+
+    public function getCampaignLabelAttribute(): string
+    {
+        if (filled($this->campaign_name)) {
+            return $this->campaign_name;
+        }
+
+        if ($this->status !== AdStatus::DRAFT && filled($this->title)) {
+            return html_entity_decode($this->title, ENT_QUOTES, 'UTF-8');
+        }
+
+        return $this->generatedCampaignName(data_get($this->builder_payload, 'form.objective') ?: ($this->objective ?: 'traffic'));
+    }
+
+    public function generatedCampaignName(string $objective): string
+    {
+        return __('business/ads.form.objectives.'.$objective).' '.__('Campaign').' — '
+            .\Illuminate\Support\Carbon::parse($this->getRawOriginal('created_at'))->setTimezone(config('app.timezone', 'UTC'))->format('d M Y');
+    }
+
+    public function creativePublication()
+    {
+        return $this->belongsTo(MediaPublication::class, 'creative_upload_id');
+    }
+
+    public function scopeSavedDrafts($query)
+    {
+        return $query->where('status', AdStatus::DRAFT)->where(fn ($drafts) => $drafts
+            ->whereNull('creative_submitted_at')
+            ->orWhereDoesntHave('creativePublication', fn ($uploads) => $uploads->whereIn('status', ['uploading', 'processing', 'ready'])));
+    }
+
+    public function campaignRevision()
+    {
+        return $this->hasOne(AdRevision::class, 'draft_ad_id');
+    }
+
+    public function revisions()
+    {
+        return $this->hasMany(AdRevision::class);
+    }
+
+    public function scopeCampaigns($query)
+    {
+        return $query->whereDoesntHave('campaignRevision');
+    }
 
     public function scopeApproved($query)
     {
@@ -95,12 +148,12 @@ class Ad extends Model
 
     public function getDisplayTitleAttribute(): ?string
     {
-        return $this->title ?: $this->sourcePost?->title;
+        return $this->reviewed_post_snapshot ? $this->title : ($this->title ?: $this->sourcePost?->title);
     }
 
     public function getDisplayContentAttribute(): ?string
     {
-        return $this->content ?: $this->sourcePost?->content;
+        return $this->reviewed_post_snapshot ? $this->content : ($this->content ?: $this->sourcePost?->content);
     }
 
     public function getDisplayMediaTypeAttribute(): ?string
@@ -135,7 +188,7 @@ class Ad extends Model
             return false;
         }
 
-        if($post->type->isTextified()) {
+        if($this->reviewed_post_snapshot ? $this->type === 'text' : $post->type->isTextified()) {
             return true;
         }
 
@@ -171,7 +224,7 @@ class Ad extends Model
 
     public function displayMedia(): ?Media
     {
-        if($this->isPostSourced()) {
+        if($this->isPostSourced() && ! $this->reviewed_post_snapshot) {
             return $this->sourcePost?->media?->first();
         }
 

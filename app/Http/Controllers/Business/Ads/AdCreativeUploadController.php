@@ -47,7 +47,7 @@ final class AdCreativeUploadController extends Controller
         }
         $state = DB::transaction(function () use ($adId, $file, $request) {
             $ad = $this->owned($adId, true);
-            abort_unless($ad->status === AdStatus::DRAFT, 409);
+            abort_unless($ad->status === AdStatus::DRAFT && ! $ad->creative_submitted_at, 409);
             $replaces = $file['replaces'] ?? null;
             unset($file['replaces']);
             $current = $this->transfer->current($ad);
@@ -111,7 +111,7 @@ final class AdCreativeUploadController extends Controller
         $id = $request->validate(['id' => ['required', 'uuid']])['id'];
         $state = DB::transaction(function () use ($id, $adId) {
             $ad = $this->owned($adId, true);
-            abort_unless($ad->status === AdStatus::DRAFT, 409);
+            abort_unless($ad->status === AdStatus::DRAFT && ! $ad->creative_submitted_at, 409);
             abort_unless($ad->creative_upload_id === $id || $ad->creative_upload_id === null, 409);
             if ($ad->creative_upload_id === $id) $this->transfer->cancel($ad);
 
@@ -123,7 +123,12 @@ final class AdCreativeUploadController extends Controller
 
     private function owned(int $adId, bool $lock = false): Ad
     {
-        return Ad::where('user_id', me()->id)->when($lock, fn ($query) => $query->lockForUpdate())->findOrFail($adId);
+        $ad = Ad::where('user_id', me()->id)->when($lock, fn ($query) => $query->lockForUpdate())->findOrFail($adId);
+        if ($ad->campaignRevision) {
+            abort_unless(config('ads.campaign_revisions_enabled') && $ad->campaignRevision->state === 'draft', 409);
+        }
+
+        return $ad;
     }
 
     private function checkedUpload(Request $request, Ad $ad)

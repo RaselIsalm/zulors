@@ -42,6 +42,8 @@ use App\Http\Resources\User\Overview\UserOverviewResource;
 use App\Http\Resources\User\Timeline\ReactionCollection;
 use App\Http\Resources\User\User\UserPreviewResource;
 use App\Models\Chat;
+use App\Services\Ad\AdMessenger;
+use App\Services\Ad\TargetedAdService;
 use App\Models\ChatInvite;
 use App\Models\HiddenChat;
 use App\Models\JobListing;
@@ -759,6 +761,149 @@ class ChatController extends Controller
             ]);
         }
 
+    }
+
+    public function launchAdChat(int $adId, Request $request, AdMessenger $messenger, TargetedAdService $ads)
+    {
+        $data = $request->validate([
+            'placement' => ['required', 'in:feed,reels,sidebar'],
+            'delivery_id' => ['nullable', 'uuid'],
+            'refresh_chat_id' => ['required_with:refresh_context', 'nullable', 'uuid'],
+            'refresh_context' => ['nullable', 'string', 'max:3000'],
+        ]);
+        abort_unless(User::active()->whereKey(me()->id)->exists(), 403);
+        $viewerId = (int) me()->id;
+        $placement = $data['placement'];
+        $request->query->set('placement', $placement);
+        $refresh = isset($data['refresh_context'])
+            ? $messenger->readContext($data['refresh_context'], $viewerId, $data['refresh_chat_id'])
+            : null;
+
+        if ($refresh) {
+            abort_unless($refresh['ad_id'] === $adId && $refresh['placement'] === $placement, 403);
+        }
+
+        $ad = $messenger->campaign($adId, $placement);
+        $advertiser = User::active()->excludeSelf()->find($ad->user_id);
+        if (! $advertiser || ! $this->canStartDirectChat($advertiser)) {
+            return $this->responseDirectChatNotAllowedError();
+        }
+
+        if ($refresh) {
+            abort_unless($refresh['recipient_id'] === $ad->user_id, 403);
+            $chatId = $refresh['chat_id'];
+        } else {
+            $chatId = DB::transaction(function () use ($ad, $ads, $messenger, $request, $viewerId) {
+                $chat = $this->initiateChat($ad->user_id);
+                $messenger->recordOpen($ad->id, $viewerId);
+                $deliveryId = $request->input('delivery_id');
+                if ($deliveryId && ! \App\Models\AdDelivery::query()->where([
+                    'delivery_id' => $deliveryId,
+                    'ad_id' => $ad->id,
+                    'viewer_key' => $ads->fingerprint($request, me()),
+                ])->exists()) {
+                    // A guest delivery cannot be linked to the authenticated viewer after sign-in.
+                    $request->merge(['delivery_id' => null]);
+                }
+                $ads->recordClick($ad, $request);
+                $ads->recordEvent($ad, $request->merge(['event_type' => 'cta_click']));
+
+                return $chat->chat_id;
+            }, 3);
+        }
+
+        return $this->responseSuccess(['data' => [
+            'chat_id' => $chatId,
+            'context' => $messenger->issueContext($ad, $viewerId, $chatId, $placement),
+            'card' => $messenger->displayCard($messenger->card($ad), me(), $ad),
+        ]]);
+    }
+
+    public function sendAdMessage(Request $request, AdMessenger $messenger)
+    {
+        $data = $request->validate([
+            'chat_id' => ['required', 'uuid'],
+            'client_uid' => ['required', 'uuid'],
+            'ad_context' => ['required', 'string', 'max:3000'],
+            'content' => ['nullable', 'string', 'max:' . config('chat.message.validation.content.max')],
+        ]);
+        $viewerId = (int) me()->id;
+        abort_unless(User::active()->whereKey($viewerId)->exists(), 403);
+        $context = $messenger->readContext($data['ad_context'], $viewerId, $data['chat_id']);
+        $content = trim($data['content'] ?? '');
+        $clientUid = $data['client_uid'];
+        $hash = hash('sha256', json_encode([
+            'ad_id' => $context['ad_id'],
+            'recipient_id' => $context['recipient_id'],
+            'content' => $content,
+        ], JSON_THROW_ON_ERROR));
+
+        [$message, $created] = DB::transaction(function () use ($data, $context, $viewerId, $content, $clientUid, $hash, $messenger) {
+            $chat = Chat::participatedChats()->where('chat_id', $data['chat_id'])->lockForUpdate()->firstOrFail();
+            $recipient = $chat->participants()->where('user_id', $context['recipient_id'])->first();
+            abort_unless($chat->type->isDirect() && $recipient && $recipient->user_id !== $viewerId, 403);
+            $existing = $this->findIdempotentMessage($chat->id, $viewerId, $clientUid);
+            if ($existing) {
+                return [hash_equals((string) $existing->client_payload_hash, $hash) ? $existing : null, false];
+            }
+
+            $retryKey = ['chat_id' => $chat->id, 'viewer_id' => $viewerId, 'client_uid' => $clientUid];
+            $retry = DB::table('ad_messenger_send_retries')->where($retryKey)->first();
+            if ($retry) {
+                abort_unless(hash_equals($retry->payload_hash, $hash), 409, __('A new client_uid is required for a different message.'));
+                return [$chat->messages()->findOrFail($retry->message_id), false];
+            }
+
+            abort_if($context['expires'] <= now()->timestamp, 410, __('Refresh the ad card to continue.'));
+            $ad = $messenger->campaign($context['ad_id'], $context['placement']);
+            $advertiser = User::active()->find($context['recipient_id']);
+            abort_unless($advertiser && $ad->user_id === $advertiser->id && $this->canStartDirectChat($advertiser), 403,
+                __('This user does not accept direct messages.'));
+
+            $attribution = $messenger->attribution($ad->id, $viewerId);
+            $firstMessageId = $attribution->lockForUpdate()->first()?->first_message_id;
+            $previous = $firstMessageId ? $chat->messages()->find($firstMessageId) : null;
+            if ($previous && $content === '') {
+                DB::table('ad_messenger_send_retries')->insert([
+                    ...$retryKey, 'payload_hash' => $hash, 'message_id' => $previous->id,
+                ]);
+                return [$previous, false];
+            }
+
+            $card = $previous?->ad_context ?: $messenger->card($ad);
+            $card['reference_only'] = (bool) $previous;
+            $participant = $chat->participants()->where('user_id', $viewerId)->firstOrFail();
+            $message = $chat->messages()->create([
+                'user_id' => $viewerId,
+                'participant_id' => $participant->id,
+                'chat_uuid' => $chat->chat_id,
+                'content' => e($content),
+                'text_language' => $content === '' ? '' : detect_text_language($content),
+                'client_uid' => $clientUid,
+                'client_payload_hash' => $hash,
+                'ad_context' => $card,
+            ]);
+
+            if (! $firstMessageId || ! $previous) {
+                $messenger->attribution($ad->id, $viewerId)->update(['first_message_id' => $message->id]);
+            }
+
+            $participant->update(['last_read_message_id' => $message->id, 'last_read_at' => now()]);
+            $this->touchChatAfterMessage($chat);
+
+            return [$message, true];
+        }, 3);
+
+        if (! $message) {
+            return $this->idempotencyConflictResponse();
+        }
+
+        $message = $this->loadMessageRealtimeRelations($message);
+        if ($created) {
+            $this->notifyChatParticipants($message, $message->chat->participants()->whereNot('user_id', $viewerId)->with('user')->get());
+        }
+
+        return $this->responseSuccess(['data' => MessageResource::make($message)]);
     }
 
     public function getSearchBootstrap()
@@ -2200,39 +2345,35 @@ class ChatController extends Controller
 
     private function initiateChat(int $userId)
     {
-        $chatData = Chat::where('type', ChatType::DIRECT);
-        $participantIds = [me()->id, $userId];
+        return DB::transaction(function () use ($userId) {
+            $viewerId = (int) me()->id;
+            $participantIds = [$viewerId, $userId];
+            User::query()->whereKey($participantIds)->orderBy('id')->lockForUpdate()->get(['id']);
 
-        foreach ($participantIds as $id) {
-            $chatData->whereHas('participants', function ($query) use ($id) {
-                $query->where('user_id', $id);
-            });
-        }
+            $query = Chat::where('type', ChatType::DIRECT);
+            foreach ($participantIds as $id) {
+                $query->whereHas('participants', fn ($participants) => $participants->where('user_id', $id));
+            }
 
-        $chatData = $chatData->first();
+            $chat = $query->orderByRaw('CASE WHEN last_activity IS NULL THEN 1 ELSE 0 END')
+                ->orderByDesc('last_activity')->orderByDesc('id')->first();
 
-        if($chatData) {
-            // Starting a chat with someone whose conversation was hidden
-            // should reopen that same conversation. Otherwise the create
-            // endpoint returns an ID that getChatData rejects as hidden.
-            HiddenChat::where('chat_id', $chatData->id)
-                ->where('user_id', me()->id)
-                ->delete();
-        }
-        else {
-            $chatData = Chat::create([
+            if ($chat) {
+                HiddenChat::where('chat_id', $chat->id)->where('user_id', $viewerId)->delete();
+                return $chat;
+            }
+
+            $chat = Chat::create([
                 'chat_id' => Str::uuid(),
                 'type' => ChatType::DIRECT,
                 'created_at' => now(),
-                'last_activity' => null
+                'last_activity' => null,
             ]);
+            $chat->addParticipant($viewerId);
+            $chat->addParticipant($userId);
 
-
-            $chatData->addParticipant(me()->id);
-            $chatData->addParticipant($userId);
-        }
-
-        return $chatData;
+            return $chat;
+        }, 3);
     }
 
     private function getSearchRecents(int $limit = 8): array
@@ -2372,7 +2513,7 @@ class ChatController extends Controller
 
     private function canStartDirectChat(User $userData): bool
     {
-        if($userData->permitSettings->direct_messages->nobody()) {
+        if($userData->permitSettings?->direct_messages?->nobody()) {
             return false;
         }
 

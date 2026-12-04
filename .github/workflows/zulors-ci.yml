@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - testing
   workflow_dispatch:
     inputs:
       deploy_live:
@@ -98,13 +99,46 @@ jobs:
           php artisan comments:backfill-thread-roots --chunk=500
 
       - name: Run PHP test suite
-        run: php -d memory_limit=512M vendor/bin/phpunit
+        run: |
+          export AD_TEST_FFMPEG="$(command -v ffmpeg)"
+          export AD_TEST_FFPROBE="$(command -v ffprobe)"
+          php -d memory_limit=512M vendor/bin/phpunit
+
+      - name: Check campaign accounting under concurrent MySQL requests
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_DATABASE: zulors_campaign_qa
+          DB_USERNAME: campaign_qa
+        run: |
+          export DB_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$DB_PASSWORD"
+          campaign_db="$(docker run --detach --rm --publish 127.0.0.1::3306 \
+            --env MYSQL_RANDOM_ROOT_PASSWORD=yes --env MYSQL_DATABASE="$DB_DATABASE" \
+            --env MYSQL_USER="$DB_USERNAME" --env MYSQL_PASSWORD="$DB_PASSWORD" mysql:8.4)"
+          trap 'docker stop "$campaign_db" >/dev/null' EXIT
+          export DB_PORT="$(docker port "$campaign_db" 3306/tcp | cut -d: -f2)"
+          for attempt in $(seq 1 60); do
+            if docker exec "$campaign_db" mysqladmin ping --protocol=tcp --host=127.0.0.1 --silent 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          php artisan migrate --force
+          php tests/Support/campaign-mysql-concurrency.php
 
       - name: Run JavaScript unit checks
         run: npm run test:ws
 
       - name: Laravel boot check
         run: php artisan about
+
+      - name: Install Chromium for browser checks
+        run: npx playwright install --with-deps chromium
+
+      - name: Run isolated campaign workflow checks
+        run: npm run test:campaign
 
       - name: Check isolated Messenger staging test configuration
         id: messenger_staging
@@ -122,10 +156,6 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "Isolated Messenger staging secrets are not configured; browser tests are skipped."
           fi
-
-      - name: Install Chromium for staging Messenger checks
-        if: steps.messenger_staging.outputs.ready == 'true'
-        run: npx playwright install --with-deps chromium
 
       - name: Run staging Messenger browser checks
         if: steps.messenger_staging.outputs.ready == 'true'

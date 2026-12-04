@@ -33,6 +33,10 @@ class AdCreativeReplacementTest extends TestCase
         $first = $this->postJson($endpoint.'/start', $file)->assertOk()
             ->assertJsonPath('client_uid', $file['client_uid'])->json('id');
         $ad->update(['creative_submitted_at' => now()]);
+        $this->postJson($endpoint.'/remove', ['id' => $first])->assertConflict();
+        \Livewire\Livewire::actingAs($owner)->test(\App\Livewire\Business\Ads\Upsert::class, [
+            'adData' => $ad->fresh(), 'upsertType' => 'create',
+        ])->call('cancelSubmission')->assertHasNoErrors();
         $version = app(AdBuilderPersistence::class)->version($ad->fresh());
 
         $this->postJson($endpoint.'/remove', ['id' => $first])->assertOk()

@@ -70,6 +70,21 @@ Route::middleware('sided.layout')->group(function() {
 Route::post('/jobs/{jobId}/delete', [App\Http\Controllers\Business\Job\JobController::class, 'destroy'])
     ->name('business.jobs.destroy')->where('jobId', '\d+');
 
+Route::post('/ads/drafts', [App\Http\Controllers\Business\Ads\AdsController::class, 'storeDraft'])
+    ->name('business.ads.drafts.store');
+
+Route::patch('/ads/{adId}/draft', [App\Http\Controllers\Business\Ads\AdsController::class, 'updateDraft'])
+    ->name('business.ads.drafts.update')->whereNumber('adId')->middleware('throttle:120,1');
+
+Route::post('/ads/{adId}/revisions', [App\Http\Controllers\Business\Ads\AdsController::class, 'startRevision'])
+    ->name('business.ads.revisions.start')->whereNumber('adId');
+
+Route::post('/ads/{adId}/rename', [App\Http\Controllers\Business\Ads\AdsController::class, 'renameDraft'])
+    ->name('business.ads.drafts.rename')->whereNumber('adId');
+
+Route::post('/ads/{adId}/duplicate', [App\Http\Controllers\Business\Ads\AdsController::class, 'duplicate'])
+    ->name('business.ads.duplicate')->whereNumber('adId');
+
 Route::post('/ads/{adId}/delete', [App\Http\Controllers\Business\Ads\AdsController::class, 'destroy'])
     ->name('business.ads.destroy')->where('adId', '\d+');
 

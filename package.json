@@ -12,7 +12,8 @@
         "build": "npm-run-all build:vite build:dark-desktop build:dark-mobile build:dark-auth build:dark-business build:dark-admin",
         "build:dark": "npm-run-all build:dark-desktop build:dark-mobile build:dark-auth build:dark-business build:dark-admin",
         "test:ws": "node --test tests/node/*.test.mjs",
-        "test:e2e": "playwright test"
+        "test:e2e": "playwright test",
+        "test:campaign": "node tests/browser/campaign-flow.mjs"
     },
     "dependencies": {
         "@cesdk/cesdk-js": "^1.82.0",

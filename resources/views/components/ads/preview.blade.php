@@ -1,47 +1,33 @@
-@props(['data', 'placements', 'advertiser'])
+@props(['data', 'placements', 'advertiser', 'rememberPlacement' => false])
 @php
-    $initialPlacement = in_array('feed', $placements) ? 'feed' : $placements[0];
+    $preview = $data + [
+        'advertiser' => ['name' => $advertiser->name, 'avatar_url' => $advertiser->avatar_url],
+    ];
+    $preview['placements'] = array_values(array_unique($placements));
+    $labels = \Illuminate\Support\Arr::only(__('business/ads.review'), [
+        'mobile_explore', 'safe_zone', 'safe_zone_help', 'play', 'pause', 'seek', 'mute', 'unmute',
+        'buffering', 'retry', 'close', 'messenger', 'destination', 'gallery', 'open_image',
+        'previous_image', 'next_image', 'empty_preview',
+    ]) + [
+        'feed' => __('business/ads.form.feed'),
+        'reels' => __('business/ads.form.reels'),
+        'sidebar' => __('business/ads.form.sidebar'),
+        'placement' => __('business/ads.builder.placement_preview'),
+        'only' => __('business/ads.builder.preview_only'),
+        'error' => __('business/ads.builder.preview_error'),
+        'video' => __('business/ads.builder.video_preview'),
+        'see_more' => __('business/ads.builder.see_more'),
+        'see_less' => __('business/ads.builder.see_less'),
+        'ad' => __('api/labels.ad'),
+        'chat.ad_messenger.attribution' => __('api/chat.ad_messenger.attribution'),
+        'chat.ad_messenger.greeting' => __('api/chat.ad_messenger.greeting'),
+        'chat.ad_messenger.view_ad' => __('api/chat.ad_messenger.view_ad'),
+        'chat.ad_messenger.view_post' => __('api/chat.ad_messenger.view_post'),
+    ];
 @endphp
-<div class="ad-preview" x-data="{ placement: @js($initialPlacement), expanded: false }" x-effect="placement; $nextTick(() => $el.querySelectorAll('video').forEach(video => video.pause()))">
-    <p class="ad-field-label" id="ad-preview-placement"><x-ads.icon name="grid-01" type="line" />{{ __('business/ads.builder.placement_preview') }}</p>
-    <div class="ad-preview-placements" role="group" aria-labelledby="ad-preview-placement">
-        @foreach($placements as $placement)
-            <button type="button" class="ad-button ad-preview-placement"
-                aria-pressed="{{ $initialPlacement === $placement ? 'true' : 'false' }}"
-                x-bind:aria-pressed="String(placement === @js($placement))" x-on:click="placement = @js($placement)">
-                {{ __('business/ads.form.' . $placement) }}
-            </button>
-        @endforeach
-    </div>
-    <article class="ad-preview-card" aria-label="{{ __('business/ads.preview.title') }}">
-        <header class="ad-preview-profile"><img src="{{ $advertiser->avatar_url }}" alt="" width="40" height="40"><div><strong>{{ $advertiser->name }}</strong><small>{{ __('api/labels.ad') }} · <span x-text="placement"></span></small></div></header>
-        <div class="ad-preview-caption"><p x-bind:class="expanded ? '' : 'ad-caption-clamp'">{{ $data['primary_text'] }}</p>
-            @if(mb_strlen($data['primary_text']) > 120)<button type="button" x-on:click="expanded = !expanded" x-bind:aria-expanded="expanded" x-text="expanded ? @js(__('business/ads.builder.see_less')) : @js(__('business/ads.builder.see_more'))"></button>@endif
-        </div>
-        @foreach(['main', 'reels'] as $variant)
-            @php
-                $url = $data[$variant === 'reels' ? 'reels_media_url' : 'media_url'];
-                $type = $data[$variant === 'reels' ? 'reels_media_type' : 'media_type'];
-                $poster = $data[$variant === 'reels' ? 'reels_thumbnail_url' : 'thumbnail_url'];
-            @endphp
-            @if($url)
-            <template x-if="{{ $variant === 'reels' ? 'placement === \'reels\'' : 'placement !== \'reels\'' }}">
-                <div class="ad-preview-media" x-data="{ ready: false, error: false }">
-                    <div class="ad-media-skeleton" x-show="!ready && !error" role="status">{{ __('business/ads.form.loading_preview') }}</div>
-                    @if($type === 'video')
-                        <video src="{{ $url }}" @if($poster) poster="{{ $poster }}" @endif controls muted playsinline preload="metadata" x-on:loadedmetadata="ready = true" x-on:error="error = true" aria-label="{{ __('business/ads.builder.video_preview') }}"></video>
-                    @else
-                        <img src="{{ $url }}" alt="{{ $data['headline'] }}" x-on:load="ready = true" x-on:error="error = true">
-                    @endif
-                    <p x-cloak x-show="error" class="ad-media-error" role="alert">{{ __('business/ads.builder.preview_error') }}</p>
-                </div>
-            </template>
-            @endif
-        @endforeach
-        @if($data['cta_enabled'])<div class="ad-preview-cta"><div><strong>{{ $data['headline'] }}</strong>@if($data['target_url'])<small>{{ $data['target_url'] }}</small>@endif</div><span class="ad-preview-button">{{ $data['cta_text'] }}</span></div>@endif
-        <div class="ad-preview-engagement" aria-label="{{ __('business/ads.builder.preview_only') }}">
-            @foreach(['thumbs-up' => 'like', 'message-chat-circle' => 'comment', 'share-01' => 'share', 'bookmark' => 'save'] as $icon => $label)<span><span class="ad-icon" aria-hidden="true"><x-ui-icon :name="$icon" type="line" /></span>{{ __('business/ads.builder.' . $label) }}</span>@endforeach
-        </div>
-    </article>
-    <p class="ad-help">{{ __('business/ads.builder.preview_only') }}</p>
-</div>
+<zulors-ad-preview class="ad-preview" data-preview="{{ json_encode($preview, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) }}"
+    data-labels="{{ json_encode($labels, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) }}" @if($rememberPlacement) data-remember-placement @endif>
+    <div wire:ignore data-ad-preview-mount><div class="ad-preview-card" aria-busy="true">
+        <p class="ad-help p-4" role="status">{{ __('business/ads.form.loading_preview') }}</p>
+    </div></div>
+</zulors-ad-preview>

@@ -10,6 +10,9 @@ use Livewire\Component;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Renderless;
 use App\Services\Ad\AdCreativeUpload;
+use App\Services\Ad\AdImageGallery;
+use App\Services\Ad\CampaignReviewBudget;
+use App\Services\Ad\CampaignRevisions;
 use App\Services\Ad\AdCreativeTransfer;
 use App\Services\Ad\AdBuilderPersistence;
 use App\Services\Ad\AdDestinationResolver;
@@ -25,6 +28,9 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use App\Services\Timeline\TopicExtractionService;
 use App\Services\Ad\AdUrlNormalizer;
+use App\Services\Ad\AdInterestCatalog;
+use App\Services\Ad\AdRewardService;
+use App\Services\Ad\BangladeshAdBudget;
 
 class Upsert extends Component
 {
@@ -35,6 +41,8 @@ class Upsert extends Component
     #[Locked]
     public string $upsertType;
     public $formData = [];
+    public string $campaignName = '';
+    #[Locked] public ?int $revisionId = null;
     public $creative = null;
     public $reelsCreative = null;
     public ?string $directCreativeId = null;
@@ -45,11 +53,13 @@ class Upsert extends Component
     #[Locked] public int $currentStep = 1;
     #[Locked] public int $completedStep = 0;
     #[Locked] public string $reviewFingerprint = '';
+    #[Locked] public ?string $submissionToken = null;
     #[Locked] public string $savedVersion = '';
     #[Locked] public bool $removeMain = false;
     #[Locked] public bool $removeReels = false;
     #[Locked] public bool $confirming = false;
     public string $savedMessage = '';
+    #[Locked] public string $scheduleClock = '';
 
     public function hydrate(): void
     {
@@ -65,6 +75,11 @@ class Upsert extends Component
     {
         $this->authorizeOwner();
         $this->adData = $this->adData->fresh();
+        $this->revisionId = $this->adData->campaignRevision?->id;
+        if ($this->revisionId) {
+            abort_unless(config('ads.campaign_revisions_enabled') && $this->adData->campaignRevision->state === 'draft', 404);
+        }
+        $this->campaignName = $this->adData->campaign_name ?? '';
         $this->directCreativeId = $this->adData->creative_upload_id;
         $this->savedVersion = app(AdBuilderPersistence::class)->version($this->adData);
         $this->refreshAdMedia();
@@ -73,8 +88,10 @@ class Upsert extends Component
             ? (filled($this->adData->target_url) ? 'VISIT_WEBSITE' : 'NO_BUTTON')
             : 'SEND_MESSAGE');
         $noButton = __('business/ads.form.cta_presets.no_button');
+        $savedStart = $this->adData->start_at?->copy()->setTimezone($this->scheduleTimezone());
 
         $this->formData = [
+            'media_presentation' => $this->adData->media_presentation,
             'source_type' => $sourceType,
             'source_post_id' => $this->adData->source_post_id,
             'objective' => $this->adData->objective ?: 'traffic',
@@ -94,10 +111,17 @@ class Upsert extends Component
                 ? $noButton
                 : ($this->adData->cta_text ?: __('business/ads.form.cta_presets.send_message')),
             'cta_message' => $this->adData->cta_message,
+            'message_greeting' => $this->adData->message_greeting,
             'total_budget' => $this->adData->total_budget,
             'price_per_view' => $this->adData->price_per_view ?: config('ads.price_per_view'),
             'target_topics' => $this->adData->target_topics_text,
             'target_url' => $ctaType === 'NO_BUTTON' ? null : $this->adData->target_url,
+            'schedule_mode' => $savedStart ? 'scheduled' : 'automatic',
+            'start_date' => $savedStart?->format('Y-m-d'),
+            'start_time' => $savedStart?->format('H:i'),
+            'daily_budget' => $this->adData->daily_budget,
+            'duration_days' => $this->adData->duration_days ?? 7,
+            'renew_once' => (bool) $this->adData->renew_once,
         ];
 
         foreach (['title', 'headline', 'content', 'primary_text', 'cta_text'] as $field) {
@@ -105,9 +129,59 @@ class Upsert extends Component
         }
         if ($this->adData->status === AdStatus::DRAFT && ! $this->adData->total_budget) $this->formData['total_budget'] = null;
         $this->targetTopicChips = $this->normalizeTopicList($this->adData->target_topics ?: []);
+        if ($this->adData->status === AdStatus::DRAFT && $this->adData->builder_payload) {
+            $payload = $this->adData->builder_payload;
+            $this->formData = array_replace($this->formData, $payload['form']);
+            $this->targetTopicChips = $payload['topics'];
+            $this->currentStep = (int) $this->adData->current_step;
+            $this->completedStep = (int) $this->adData->completed_step;
+
+            if ($this->currentStep === 6 && ! $this->adData->creative_submitted_at) {
+                try {
+                    $this->validateBuilder();
+                    $this->reviewFingerprint = $this->fingerprint();
+                } catch (ValidationException $error) {
+                    $this->setErrorBag(new \Illuminate\Support\MessageBag($error->errors()));
+                }
+            }
+        }
+        if ($this->adData->status === AdStatus::DRAFT && ! $this->adData->builder_payload
+            && $this->adData->source_type && ! $this->revisionId && ! $this->adData->creative_submitted_at) {
+            $this->restoreLegacyProgress();
+        }
         if ($this->adData->creative_submitted_at) {
             $this->currentStep = 2;
             $this->completedStep = 1;
+        }
+        if ($this->usesBangladeshBudget()) {
+            $this->targetTopicChips = array_slice(array_values(array_unique(array_intersect(
+                array_map(AdInterestCatalog::canonical(...), $this->targetTopicChips), array_keys(AdInterestCatalog::TOPICS),
+            ))), 0, AdInterestCatalog::MAX_SELECTED);
+            if (! in_array($this->formData['target_category'], AdInterestCatalog::CATEGORY_KEYS, true)) {
+                $this->formData['target_category'] = null;
+            }
+        }
+    }
+
+    private function restoreLegacyProgress(): void
+    {
+        foreach ($this->stepFields() as $step => $fields) {
+            try {
+                $this->validateBuilder($step);
+                $this->completedStep = $step;
+            } catch (ValidationException) {
+                $this->currentStep = $step;
+
+                return;
+            }
+        }
+
+        try {
+            $this->validateBuilder();
+            $this->currentStep = 6;
+            $this->reviewFingerprint = $this->fingerprint();
+        } catch (ValidationException) {
+            // The validator positions the editor at the first step that needs attention.
         }
     }
 
@@ -125,18 +199,21 @@ class Upsert extends Component
 
     public function updatedDirectCreativeId(): void
     {
+        $this->formData['media_presentation'] = null;
         $this->invalidateReview(2);
         $this->resetValidation('creative');
     }
 
     public function updatedCreative(): void
     {
+        $this->formData['media_presentation'] = null;
         $this->invalidateReview(2);
         $this->validateUpload('creative');
     }
 
     public function updatedReelsCreative(): void
     {
+        $this->formData['media_presentation'] = null;
         $this->invalidateReview(2);
         $this->validateUpload('reelsCreative');
     }
@@ -170,6 +247,7 @@ class Upsert extends Component
     private function invalidateReview(int $step = 1): void
     {
         $this->reviewFingerprint = '';
+        $this->submissionToken = null;
         $this->confirming = false;
         $this->savedMessage = '';
         $this->completedStep = min($this->completedStep, $step - 1);
@@ -178,17 +256,30 @@ class Upsert extends Component
 
     private function stepFields(): array
     {
-        return [
-            1 => ['source_type', 'objective', 'placement_flags', 'title'],
-            2 => ['source_post_id', 'media_type'],
-            3 => ['content', 'headline', 'primary_text', 'cta_type', 'cta_text', 'destination_type', 'target_url', 'cta_message'],
-            4 => ['total_budget', 'price_per_view', 'target_category', 'target_topics'],
-            5 => ['start_at', 'end_at', 'frequency_cap'],
-        ];
+        return AdBuilderPersistence::STEP_FIELDS;
+    }
+
+    public function setReelsCrop(float $x, float $y, bool $approved = false): void
+    {
+        $this->authorizeOwner();
+        if ($approved && $this->directCreative() && $this->directCreative()->status !== 'ready') {
+            throw ValidationException::withMessages(['formData.media_presentation' => __('business/ads.builder.crop_required')]);
+        }
+        $this->formData['media_presentation'] = ['reels' => [
+            'x' => max(0, min(100, $x)), 'y' => max(0, min(100, $y)), 'approved' => $approved,
+        ]];
+        $this->invalidateReview(2);
     }
 
     public function updatedFormData($value, $key): void
     {
+        if (in_array($key, ['source_type', 'source_post_id', 'media_type'], true)) $this->formData['media_presentation'] = null;
+        if (in_array($key, ['media_presentation.reels.x', 'media_presentation.reels.y'], true)) $this->formData['media_presentation']['reels']['approved'] = false;
+        if ($key === 'destination_type' && $value === 'zulors_message') {
+            $this->formData['target_url'] = null;
+            $this->formData['cta_type'] = 'SEND_MESSAGE';
+            $this->formData['cta_text'] = __('business/ads.builder.ctas.SEND_MESSAGE');
+        }
         if ($key === 'cta_type') {
             $labels = __('business/ads.builder.ctas');
             $this->formData['cta_text'] = $labels[$value] ?? '';
@@ -205,9 +296,22 @@ class Upsert extends Component
 
     public function editStep(int $step): void
     {
-        if ($step >= 1 && $step <= min(5, $this->completedStep + 1)) {
+        if ($step >= 1 && $step <= min(6, $this->completedStep + 1)) {
+            if ($step === 6) {
+                $this->validateBuilder();
+                $this->reviewFingerprint = $this->fingerprint();
+            }
+            $previous = $this->currentStep;
             $this->currentStep = $step;
             $this->confirming = false;
+            if ($this->upsertType === 'create' && ! $this->adData->creative_submitted_at) {
+                try {
+                    if ($this->saveDraft() !== true) $this->currentStep = $previous;
+                } catch (ValidationException $error) {
+                    $this->currentStep = $previous;
+                    throw $error;
+                }
+            }
             $this->dispatch('ad-step-focus');
         }
     }
@@ -215,6 +319,8 @@ class Upsert extends Component
     public function nextStep(): void
     {
         if ($this->currentStep >= 6) { $this->requestConfirmation(); return; }
+        $previous = $this->currentStep;
+        $previousCompleted = $this->completedStep;
         $this->validateBuilder($this->currentStep);
         $this->completedStep = max($this->completedStep, $this->currentStep);
         if ($this->currentStep === 5) {
@@ -222,6 +328,19 @@ class Upsert extends Component
             $this->reviewFingerprint = $this->fingerprint();
         }
         $this->currentStep = min(6, $this->currentStep + 1);
+        if ($this->upsertType === 'create') {
+            try {
+                if ($this->saveDraft() !== true) {
+                    $this->currentStep = $previous;
+                    $this->completedStep = $previousCompleted;
+                    return;
+                }
+            } catch (ValidationException $error) {
+                $this->currentStep = $previous;
+                $this->completedStep = $previousCompleted;
+                throw $error;
+            }
+        }
         $this->dispatch('ad-step-focus');
     }
 
@@ -236,9 +355,46 @@ class Upsert extends Component
         $this->dispatch('ad-confirmation-focus');
     }
 
+    public function prepareReview(?string $version = null): void
+    {
+        $this->authorizeOwner();
+        if ($this->upsertType === 'create') {
+            $ad = $this->adData->fresh();
+            $saved = app(AdBuilderPersistence::class)->version($ad);
+            if ($ad->status !== AdStatus::DRAFT || $ad->creative_submitted_at
+                || ($ad->campaignRevision && $ad->campaignRevision->state !== 'draft')
+                || ! hash_equals($saved, $version ?? '')) {
+                throw ValidationException::withMessages(['save' => __('business/ads.builder.conflict')]);
+            }
+
+            $this->adData = $ad;
+            $this->savedVersion = $saved;
+            $this->directCreativeId = $ad->creative_upload_id;
+            $this->campaignName = $ad->campaign_name ?? '';
+            $this->formData = array_replace($this->formData, $ad->builder_payload['form'] ?? []);
+            $this->targetTopicChips = $ad->builder_payload['topics'] ?? $this->targetTopicChips;
+            $this->refreshAdMedia();
+        }
+
+        $this->validateBuilder();
+        if (! $this->usesBangladeshBudget() && $this->upsertType === 'create' && $this->scheduleDate('end_at')?->isPast()) {
+            $this->currentStep = 5;
+            $this->dispatch('ad-validation-focus');
+            throw ValidationException::withMessages(['formData.end_at' => __('Choose an end date in the future.')]);
+        }
+
+        $this->currentStep = 6;
+        $this->completedStep = 5;
+        $this->reviewFingerprint = $this->fingerprint();
+        $this->submissionToken = (string) \Illuminate\Support\Str::uuid();
+        $this->confirming = true;
+        $this->dispatch('ad-confirmation-focus');
+    }
+
     public function cancelConfirmation(): void
     {
         $this->confirming = false;
+        $this->submissionToken = null;
         $this->dispatch('ad-confirmation-cancelled');
     }
 
@@ -248,12 +404,32 @@ class Upsert extends Component
             $this->addError('save', __('business/ads.builder.review_again'));
             return;
         }
-        return $this->persistForm(false);
+        if ($redirect = $this->existingSubmission()) return $redirect;
+
+        try {
+            return $this->persistForm();
+        } catch (ValidationException $error) {
+            if ($redirect = $this->existingSubmission()) return $redirect;
+            throw $error;
+        }
+    }
+
+    private function existingSubmission()
+    {
+        if (! $this->submissionToken || $this->upsertType !== 'create') return null;
+
+        $ad = $this->adData->fresh();
+        if (data_get($ad?->builder_payload, 'submission_receipt') !== $this->submissionToken) return null;
+
+        if ($this->revisionId && $ad->campaignRevision) return redirect()->route('business.ads.show', $ad->campaignRevision->ad_id);
+
+        return redirect()->route($ad->creative_submitted_at ? 'business.ads.edit' : 'business.ads.index',
+            $ad->creative_submitted_at ? [$ad] : []);
     }
 
     private function fingerprint(): string
     {
-        return hash('sha256', json_encode([$this->formData, $this->targetTopicChips,
+        return hash('sha256', json_encode([$this->campaignName, $this->formData, $this->targetTopicChips,
             $this->creative?->getFilename(), $this->reelsCreative?->getFilename(), $this->directCreativeId, $this->removeMain, $this->removeReels]));
     }
 
@@ -262,7 +438,8 @@ class Upsert extends Component
         $this->resetValidation();
         try {
             if (($step === null || $step === 3) && filled($this->formData['target_url'] ?? null)
-                && ($this->formData['cta_type'] ?? '') !== 'NO_BUTTON') {
+                && ($this->formData['cta_type'] ?? '') !== 'NO_BUTTON'
+                && ($this->formData['destination_type'] ?? '') !== 'zulors_message') {
                 try { $this->formData['target_url'] = app(AdUrlNormalizer::class)->normalize($this->formData['target_url']); }
                 catch (\InvalidArgumentException $e) { throw ValidationException::withMessages(['formData.target_url' => $e->getMessage()]); }
             }
@@ -272,13 +449,17 @@ class Upsert extends Component
                 $rules = array_filter($rules, fn($key) => in_array((str_starts_with($key, 'targetTopicChips') ? 'target_topics' : (explode('.', $key)[1] ?? '')), $fields, true), ARRAY_FILTER_USE_KEY);
             }
             $this->validate($rules, attributes: collect($this->formData)->mapWithKeys(fn($value, $key) => ['formData.' . $key => str_replace('_', ' ', $key)])->all());
-            if ($step === null || $step === 5) {
+            if (($step === null || $step === 5) && ! $this->usesBangladeshBudget()) {
                 foreach (['start_at', 'end_at'] as $field) {
                     $date = $this->scheduleDate($field);
                     if ($date && $date->setTimezone(config('app.timezone', 'UTC'))->format('Y-m-d\\TH:i') !== $this->formData[$field]) {
                         throw ValidationException::withMessages(['formData.' . $field => __('business/ads.builder.invalid_schedule_time')]);
                     }
                 }
+            }
+            if (($step === null || $step === 5) && $this->usesBangladeshBudget() && $this->isNewCampaign()
+                && $this->plannedStart()?->lte(now())) {
+                throw ValidationException::withMessages(['formData.start_date' => __('business/ads.schedule.future_start')]);
             }
             if ($step === null || $step === 2) {
                 $this->validateUpload('creative');
@@ -303,7 +484,7 @@ class Upsert extends Component
                     }
                 }
             }
-            if (($step === null || $step === 4) && $this->upsertType === 'edit'
+            if (($step === null || $step === 4) && ($this->upsertType === 'edit' || $this->revisionId)
                 && (float) $this->formData['total_budget'] !== (float) $this->adData->total_budget) {
                 throw ValidationException::withMessages(['formData.total_budget' => __('business/ads.form.budget_edit')]);
             }
@@ -312,6 +493,12 @@ class Upsert extends Component
                 && in_array('reels', $this->formData['placement_flags'] ?? [], true)) {
                 $placements = array_values(array_diff($this->formData['placement_flags'], ['reels']));
                 $this->formData['placement_flags'] = $placements ?: ['feed'];
+            }
+            if (! $draft && $step === null && in_array('reels', $this->formData['placement_flags'] ?? [], true)
+                && ($this->adData->status === AdStatus::DRAFT || data_get($this->formData, 'media_presentation.reels'))
+                && (! data_get($this->formData, 'media_presentation.reels.approved')
+                    || ($this->directCreative() && $this->directCreative()->status !== 'ready'))) {
+                throw ValidationException::withMessages(['formData.media_presentation' => __('business/ads.builder.crop_required')]);
             }
             if (! $draft && ($step === null || $step === 2) && ($this->formData['source_type'] ?? '') === 'post'
                 && in_array('reels', $this->formData['placement_flags'] ?? [], true)) {
@@ -344,10 +531,32 @@ class Upsert extends Component
             ? $this->selectedSourcePost()
             : null;
 
+        $fixedBudget = $this->usesBangladeshBudget();
+        $this->scheduleClock = now(BangladeshAdBudget::ZONE)->format('Y-m-d\TH:i');
+        $budgetBalance = $fixedBudget ? app(AdRewardService::class)->getWalletSummary($this->adData->user)['balance'] + [
+            'usd' => ($this->adData->user->wallet?->currency ?? config('app.default_currency')) === 'USD',
+        ] : null;
+        $schedule = $this->currentStep === 6 && $this->reviewFingerprint ? $this->billingFields() : [];
+        $form = $schedule ? array_replace($this->formData, $schedule) : $this->formData;
+
         return view('livewire.business.ads.upsert', [
             'selectedSourcePost' => $selectedPost,
             'selectedBoostPost' => $selectedPost ? $this->boostPostSummary($selectedPost) : null,
-            'previewData' => $this->currentStep === 6 && $this->reviewFingerprint ? $this->previewData() : [],
+            'previewData' => $this->previewData($selectedPost),
+            'fixedBudget' => $fixedBudget,
+            'fixedRateCents' => $this->fixedRateCents(),
+            'budgetBalance' => $budgetBalance,
+            'dailyViewHistory' => $fixedBudget && $this->currentStep === 6
+                ? app(BangladeshAdBudget::class)->historicalRange($this->formData['objective'], $this->formData['placement_flags'] ?? []) : null,
+            'reviewBudget' => $this->currentStep === 6 && $this->reviewFingerprint
+                ? app(CampaignReviewBudget::class)->summarize(
+                    $this->adData,
+                    $this->revisionId ? $this->adData->campaignRevision->ad
+                        : ($this->upsertType === 'edit' ? $this->adData : null),
+                    $form,
+                    $fixedBudget ? ($schedule['start_at'] ?? null) : $this->scheduleDate('start_at'),
+                    $fixedBudget ? ($schedule['end_at'] ?? null) : $this->scheduleDate('end_at'),
+                ) : null,
         ]);
     }
 
@@ -355,12 +564,17 @@ class Upsert extends Component
     {
         $noButton = __('business/ads.form.cta_presets.no_button');
         $rules = [
+            'formData.media_presentation' => ['nullable', 'array:reels'],
+            'formData.media_presentation.reels' => ['sometimes', 'array:x,y,approved'],
+            'formData.media_presentation.reels.x' => ['required_with:formData.media_presentation.reels', 'numeric', 'between:0,100'],
+            'formData.media_presentation.reels.y' => ['required_with:formData.media_presentation.reels', 'numeric', 'between:0,100'],
+            'formData.media_presentation.reels.approved' => ['sometimes', 'boolean'],
             'formData.source_type' => ['required', Rule::in(['creative', 'post'])],
             'formData.objective' => ['required', Rule::in(['traffic', 'message', 'booking', 'offer', 'awareness'])],
             'formData.placement_flags' => ['required', 'array', 'min:1'],
             'formData.placement_flags.*' => [Rule::in(['feed', 'reels', 'sidebar'])],
             'formData.cta_type' => ['required', Rule::in(['NO_BUTTON', 'ORDER_NOW', 'BOOK_NOW', 'GET_OFFER', 'SIGN_UP', 'SEND_MESSAGE', 'LEARN_MORE', 'VISIT_WEBSITE', 'CALL_NOW', 'WHATSAPP_MESSAGE'])],
-            'formData.destination_type' => ['required', Rule::in(['external_url', 'internal_post', 'profile', 'message', 'product', 'offer', 'booking', 'phone', 'whatsapp'])],
+            'formData.destination_type' => ['required', Rule::in(['external_url', 'internal_post', 'profile', 'message', ...((config('ads.messenger_enabled') || $this->adData->destination_type === 'zulors_message') ? ['zulors_message'] : []), 'product', 'offer', 'booking', 'phone', 'whatsapp'])],
             'formData.start_at' => ['nullable', 'date_format:Y-m-d\\TH:i'],
             'formData.end_at' => array_filter(['nullable', 'date_format:Y-m-d\\TH:i', filled($this->formData['start_at'] ?? null) ? 'after_or_equal:formData.start_at' : null]),
             'formData.frequency_cap' => ['nullable', 'integer', 'min:1', 'max:100'],
@@ -373,6 +587,7 @@ class Upsert extends Component
                 XRule::join('max', config('ads.ad.validation.cta_text.max'))
             ],
             'formData.cta_message' => ['nullable', 'string', 'max:500'],
+            'formData.message_greeting' => ['nullable', 'string', 'max:250'],
             'formData.total_budget' => [
                 'required',
                 'numeric',
@@ -394,7 +609,7 @@ class Upsert extends Component
         $hasAdvertiserPhone = filled($this->adData->user?->phone);
         $hasSourcePost = ($this->formData['source_type'] ?? 'creative') === 'post'
             && filled($this->formData['source_post_id'] ?? null);
-        $derivedDestination = $destinationType === 'profile'
+        $derivedDestination = in_array($destinationType, ['profile', 'zulors_message'], true)
             || ($destinationType === 'internal_post' && $hasSourcePost)
             || in_array($destinationType, ['phone', 'whatsapp'], true) && $hasAdvertiserPhone;
 
@@ -423,6 +638,24 @@ class Upsert extends Component
             ];
         }
 
+        if ($this->usesBangladeshBudget()) {
+            unset($rules['formData.total_budget'], $rules['formData.price_per_view'], $rules['formData.end_at'], $rules['formData.start_at'], $rules['formData.target_topics']);
+            if ($this->isNewCampaign()) {
+                $rules['formData.daily_budget'] = ['required', 'numeric', 'decimal:0,2',
+                    'min:'.max(config('ads.bangladesh.min_daily'), $this->fixedRateCents() / 100), 'max:'.config('ads.bangladesh.max_daily')];
+                $rules['formData.duration_days'] = ['required', 'integer', 'between:1,'.config('ads.bangladesh.max_days')];
+                $rules['formData.schedule_mode'] = ['required', Rule::in(['automatic', 'scheduled'])];
+                $rules['formData.renew_once'] = ['sometimes', 'boolean'];
+                if (($this->formData['schedule_mode'] ?? null) === 'scheduled') {
+                    $rules['formData.start_date'] = ['required', 'date_format:Y-m-d'];
+                    $rules['formData.start_time'] = ['required', 'date_format:H:i'];
+                }
+            }
+            $rules['formData.target_category'] = ['nullable', Rule::in(AdInterestCatalog::CATEGORY_KEYS)];
+            $rules['targetTopicChips'] = ['array', 'max:'.AdInterestCatalog::MAX_SELECTED];
+            $rules['targetTopicChips.*'] = ['string', 'distinct', Rule::in(array_keys(AdInterestCatalog::TOPICS))];
+        }
+
         if ($draft) {
             foreach ($rules as $key => &$constraints) {
                 $constraints = array_map(fn($rule) => $rule === 'required' ? 'nullable' : $rule, $constraints);
@@ -433,10 +666,113 @@ class Upsert extends Component
         return $rules;
     }
 
-    public function saveDraft()
+    public function saveDraft(?int $step = null, ?int $completed = null, ?string $version = null)
     {
-        abort_unless($this->adData->fresh()->status === AdStatus::DRAFT, 403);
-        return $this->persistForm(true);
+        $this->authorizeOwner();
+        $this->resetValidation('save');
+
+        if ($step !== null && $completed !== null && $version !== null) {
+            abort_unless($step >= 1 && $step <= 6 && $completed >= 0 && $completed <= 5, 422);
+            $current = $this->adData->fresh();
+            if (! hash_equals(app(AdBuilderPersistence::class)->version($current), $version)) {
+                throw ValidationException::withMessages(['save' => __('business/ads.builder.conflict')]);
+            }
+            $this->savedVersion = $version;
+            $this->currentStep = min($step, $completed + 1);
+            $this->completedStep = $completed;
+        }
+
+        $saved = $this->writeBuilder($this->draftValues(), draft: true);
+        if (! $saved) return false;
+
+        if ($this->currentStep === 6 && $this->reviewFingerprint !== '') $this->reviewFingerprint = $this->fingerprint();
+        $this->savedMessage = __('business/ads.builder.draft_saved');
+        $this->dispatch('ad-builder-saved');
+
+        return true;
+    }
+
+    public function saveAsNewDraft(?int $step = null, ?int $completed = null)
+    {
+        $this->authorizeOwner();
+        abort_unless(config('ads.campaign_draft_writes_enabled'), 503);
+        abort_unless($this->upsertType === 'create', 409);
+        $values = $this->draftValues();
+        if ($step !== null && $completed !== null) {
+            abort_unless($step >= 1 && $step <= 6 && $completed >= 0 && $completed <= 5, 422);
+            $values['completed_step'] = $completed;
+            $values['current_step'] = min($step, $completed + 1);
+        }
+        $assets = $this->prepareDraftAssets($this->formData['source_type'] ?? 'creative', $this->formData['placement_flags'] ?? []);
+        try {
+            $new = app(\App\Services\Ad\CampaignDrafts::class)->duplicate(me()->id, $this->adData->id,
+                (string) \Illuminate\Support\Str::uuid(), $values, $assets, $this->removeMain, $this->removeReels);
+        } catch (Throwable $error) {
+            foreach ($assets as $asset) app(AdCreativeUpload::class)->discard($asset);
+            throw $error;
+        }
+        $this->dispatch('ad-builder-saved');
+
+        return $step === null ? redirect()->route('business.ads.edit', $new) : route('business.ads.edit', $new);
+    }
+
+    private function draftValues(): array
+    {
+        $fields = array_merge(...array_values($this->stepFields()));
+        $form = array_intersect_key($this->formData, array_flip($fields));
+        $rules = $this->getRules(draft: true);
+        foreach (['target_url', 'start_at', 'end_at', 'total_budget', 'price_per_view', 'frequency_cap', 'daily_budget', 'duration_days', 'start_date', 'start_time'] as $field) {
+            $rules['formData.'.$field] = ['nullable', 'max:2048', function ($key, $value, $fail) {
+                if (! is_string($value) && ! is_numeric($value)) $fail(__('validation.string', ['attribute' => $key]));
+            }];
+        }
+        $rules['formData.title'] = ['nullable', 'string', 'max:'.config('ads.ad.validation.title.max')];
+        $rules['formData.content'] = ['nullable', 'string', 'max:'.config('ads.ad.validation.content.max')];
+        $rules['formData.placement_flags'][] = 'max:3';
+        $rules['targetTopicChips'][] = 'max:30';
+        $rules['campaignName'] = ['string', 'max:120'];
+        $this->validate($rules);
+        $this->validateUpload('creative');
+        $this->validateUpload('reelsCreative');
+
+        return [
+            'campaign_name' => trim($this->campaignName) ?: null,
+            'builder_payload' => ['form' => $form, 'topics' => $this->normalizeTargetTopics()],
+            'current_step' => $this->currentStep,
+            'completed_step' => $this->completedStep,
+            'last_edited_at' => now(),
+        ];
+    }
+
+    public function cancelSubmission(): void
+    {
+        $this->authorizeOwner();
+        $this->adData = \Illuminate\Support\Facades\DB::transaction(function () {
+            $ad = Ad::where('user_id', me()->id)->where('status', AdStatus::DRAFT)
+                ->lockForUpdate()->findOrFail($this->adData->id);
+            if (! hash_equals($this->savedVersion, app(AdBuilderPersistence::class)->version($ad))) {
+                throw ValidationException::withMessages(['save' => __('business/ads.builder.conflict')]);
+            }
+            $payload = $ad->builder_payload;
+            if ($payload) unset($payload['submission_receipt']);
+            $ad->update(['creative_submitted_at' => null, 'builder_payload' => $payload]);
+
+            return $ad;
+        });
+        $this->savedVersion = app(AdBuilderPersistence::class)->version($this->adData);
+        $this->confirming = false;
+        $this->reviewFingerprint = '';
+        $this->savedMessage = '';
+        $this->dispatch('ad-submission-cancelled');
+    }
+
+    public function saveAndExit()
+    {
+        if ($this->saveDraft() === true) {
+            return $this->revisionId
+                ? redirect()->route('business.ads.show', $this->adData->campaignRevision->ad_id)
+                : redirect()->route('business.ads.index', ['type' => 'draft']);
+        }
     }
 
     private function scheduleDate(string $field): ?Carbon
@@ -447,10 +783,66 @@ class Upsert extends Component
             : null;
     }
 
-    private function persistForm(bool $draft)
+    private function isNewCampaign(): bool
+    {
+        return $this->upsertType === 'create' && ! $this->revisionId;
+    }
+
+    private function usesBangladeshBudget(): bool
+    {
+        return $this->adData->billing_policy_version === BangladeshAdBudget::VERSION
+            || ($this->isNewCampaign() && config('ads.bangladesh.builder_enabled'));
+    }
+
+    private function scheduleTimezone(): string
+    {
+        return $this->usesBangladeshBudget() ? BangladeshAdBudget::ZONE : config('app.timezone', 'UTC');
+    }
+
+    private function fixedRateCents(): int
+    {
+        return $this->adData->billing_policy_version === BangladeshAdBudget::VERSION
+            ? BangladeshAdBudget::cents($this->adData->price_per_view) : BangladeshAdBudget::rateCents();
+    }
+
+    private function plannedStart(): ?Carbon
+    {
+        if (($this->formData['schedule_mode'] ?? null) !== 'scheduled') return null;
+        return Carbon::createFromFormat('!Y-m-d H:i', $this->formData['start_date'].' '.$this->formData['start_time'],
+            BangladeshAdBudget::ZONE)->setTimezone(date_default_timezone_get());
+    }
+
+    private function billingFields(): array
+    {
+        if (! $this->usesBangladeshBudget()) return [];
+        $original = $this->revisionId ? $this->adData->campaignRevision->ad : $this->adData;
+        if (! $this->isNewCampaign()) {
+            return $original->only(['start_at', 'end_at', 'price_per_view', 'country_code', 'billing_policy_version',
+                'total_budget', 'daily_budget', 'duration_days', 'renew_once']);
+        }
+
+        $start = $this->plannedStart();
+        $days = (int) $this->formData['duration_days'];
+        $daily = BangladeshAdBudget::cents($this->formData['daily_budget']);
+        return [
+            'country_code' => 'BD', 'billing_policy_version' => BangladeshAdBudget::VERSION,
+            'start_at' => $start, 'end_at' => $start ? app(BangladeshAdBudget::class)->endAt($start, $days)->setTimezone(date_default_timezone_get()) : null,
+            'price_per_view' => $this->fixedRateCents() / 100, 'total_budget' => $daily * $days / 100,
+            'daily_budget' => $daily / 100, 'duration_days' => $days,
+            'renew_once' => config('ads.bangladesh.renewal_controls_enabled') && (bool) $this->formData['renew_once'],
+        ];
+    }
+
+    private function persistForm()
     {
         $this->authorizeOwner();
-        $this->validateBuilder(draft: $draft);
+        $this->validateBuilder();
+        if (! $this->usesBangladeshBudget() && $this->upsertType === 'create' && $this->scheduleDate('end_at')?->isPast()) {
+            $this->currentStep = 5;
+            $this->dispatch('ad-validation-focus');
+            throw ValidationException::withMessages(['formData.end_at' => __('Choose an end date in the future.')]);
+        }
+        $this->validate(['campaignName' => ['string', 'max:120']]);
         $noButton = __('business/ads.form.cta_presets.no_button');
         $isNoButton = ($this->formData['cta_type'] ?? '') === 'NO_BUTTON'
             || ($this->formData['cta_text'] ?? '') === $noButton;
@@ -458,7 +850,7 @@ class Upsert extends Component
         $hasAdvertiserPhone = filled($this->adData->user?->phone);
         $hasSourcePost = ($this->formData['source_type'] ?? 'creative') === 'post'
             && filled($this->formData['source_post_id'] ?? null);
-        $derivedDestination = $destinationType === 'profile'
+        $derivedDestination = in_array($destinationType, ['profile', 'zulors_message'], true)
             || ($destinationType === 'internal_post' && $hasSourcePost)
             || in_array($destinationType, ['phone', 'whatsapp'], true) && $hasAdvertiserPhone;
 
@@ -466,6 +858,11 @@ class Upsert extends Component
         $sourcePost = $sourceType === 'post' ? $this->selectedSourcePost() : null;
 
         $updateData = [
+            'campaign_name' => trim($this->campaignName) ?: ($this->upsertType === 'create'
+                ? $this->adData->generatedCampaignName($this->formData['objective'])
+                : $this->adData->campaign_name),
+            'last_edited_at' => now(),
+            'media_presentation' => $this->formData['media_presentation'] ?? null,
             'source_type' => $sourceType,
             'source_post_id' => $sourcePost?->id,
             'objective' => $this->formData['objective'],
@@ -474,8 +871,8 @@ class Upsert extends Component
                 ? 'NO_BUTTON'
                 : $this->formData['cta_type'],
             'destination_type' => $this->formData['destination_type'],
-            'start_at' => $this->scheduleDate('start_at'),
-            'end_at' => $this->scheduleDate('end_at'),
+            'start_at' => $this->usesBangladeshBudget() ? null : $this->scheduleDate('start_at'),
+            'end_at' => $this->usesBangladeshBudget() ? null : $this->scheduleDate('end_at'),
             'frequency_cap' => $this->formData['frequency_cap'] ?: null,
             'target_category' => filled($this->formData['target_category'] ?? null) ? trim($this->formData['target_category']) : null,
             'title' => e($sourceType === 'post' ? $this->postPreviewTitle($sourcePost) : $this->formData['title']),
@@ -487,6 +884,9 @@ class Upsert extends Component
                 : null,
             'content' => e($sourceType === 'post' ? $sourcePost?->content : $this->formData['content']),
             'cta_text' => e($isNoButton ? $noButton : $this->formData['cta_text']),
+            'message_greeting' => ! $isNoButton && $destinationType === 'zulors_message'
+                ? (blank($greeting = trim((string) ($this->formData['message_greeting'] ?? ''))) ? null : $greeting)
+                : null,
             'cta_message' => $isNoButton ? null : (trim((string) ($this->formData['cta_message'] ?? '')) ?: null),
             'price_per_view' => $this->formData['price_per_view'] ?: config('ads.price_per_view'),
             'target_topics' => $this->normalizeTargetTopics(),
@@ -496,10 +896,15 @@ class Upsert extends Component
 
         if($this->upsertType == 'create') {
             $updateData['approval'] = AdApproval::PENDING;
-            $updateData['status'] = $draft ? AdStatus::DRAFT : AdStatus::PUBLISHED;
+            $updateData['status'] = $this->revisionId ? AdStatus::DRAFT : AdStatus::PUBLISHED;
             $updateData['total_budget'] = $this->formData['total_budget'] ?: 0;
             $updateData['funding_metadata'] = null;
             $updateData['pause_reason'] = null;
+            if ($this->submissionToken) {
+                $updateData['builder_payload'] = array_replace($this->adData->builder_payload ?? [], [
+                    'submission_receipt' => $this->submissionToken,
+                ]);
+            }
         }
         else if($this->upsertType == 'edit') {
             // If the ad is rejected, set it to pending.
@@ -510,18 +915,40 @@ class Upsert extends Component
 
         }
 
+        $updateData = array_replace($updateData, $this->billingFields());
+        if ($this->revisionId) {
+            $revision = $this->adData->campaignRevision()->firstOrFail();
+            $submitted = app(CampaignRevisions::class)->submit($revision, me()->id,
+                fn () => $this->writeBuilder($updateData, revisionSubmit: true));
+
+            return $submitted ? redirect()->route('business.ads.show', $revision->ad_id) : false;
+        }
+
+        if (! $this->writeBuilder($updateData)) return false;
+        if ($this->adData->creative_submitted_at) {
+            $this->savedMessage = __('business/ads.builder.preparing_video');
+            $this->confirming = false;
+            $this->dispatch('ad-builder-saved');
+
+            return;
+        }
+        $this->savedMessage = __('business/ads.builder.' . ($this->upsertType === 'create' ? 'submitted' : 'changes_saved'));
+        $this->dispatch('ad-builder-saved');
+        session()->flash('flashMessage', ['type' => 'success', 'content' => $this->savedMessage]);
+        return redirect()->route('business.ads.index');
+    }
+
+    private function writeBuilder(array $updateData, bool $draft = false, bool $revisionSubmit = false): bool
+    {
+        $sourceType = $this->formData['source_type'] ?? 'creative';
+        $placements = $this->formData['placement_flags'] ?? [];
         $assets = [];
         $uploads = app(AdCreativeUpload::class);
         try {
-            if ($sourceType === 'creative' && $this->creative) {
-                $assets['main'] = $uploads->prepare($this->creative, $this->formData['media_type']);
-            }
-            if (in_array('reels', $updateData['placement_flags'], true) && $this->reelsCreative) {
-                $assets['reels'] = $uploads->prepare($this->reelsCreative, 'video', true);
-            }
+            $assets = $this->prepareDraftAssets($sourceType, $placements);
             $this->adData = app(AdBuilderPersistence::class)->save($this->adData, $updateData, $this->savedVersion, $assets,
-                $this->removeMain || $sourceType === 'post', $this->removeReels || ! in_array('reels', $updateData['placement_flags'], true),
-                $this->directCreative()?->id, $this->directCreativeId);
+                $this->removeMain || $sourceType === 'post', $this->removeReels || ! in_array('reels', $placements, true),
+                $this->directCreative()?->id, $this->directCreativeId, $draft, $revisionSubmit);
         } catch (Throwable $e) {
             foreach ($assets as $asset) $uploads->discard($asset);
             if ($e instanceof ValidationException) throw $e;
@@ -533,21 +960,26 @@ class Upsert extends Component
         $this->creative = $this->reelsCreative = null;
         $this->removeMain = $this->removeReels = false;
         $this->refreshAdMedia();
-        if (! $draft && $this->adData->creative_submitted_at) {
-            $this->savedMessage = __('business/ads.builder.preparing_video');
-            $this->confirming = false;
-            $this->dispatch('ad-builder-saved');
+        return true;
+    }
 
-            return;
+    private function prepareDraftAssets(string $sourceType, array $placements): array
+    {
+        $uploads = app(AdCreativeUpload::class);
+        $assets = [];
+        try {
+            if ($sourceType === 'creative' && $this->creative) {
+                $assets['main'] = $uploads->prepare($this->creative, $this->formData['media_type']);
+            }
+            if (in_array('reels', $placements, true) && $this->reelsCreative) {
+                $assets['reels'] = $uploads->prepare($this->reelsCreative, 'video', true);
+            }
+        } catch (Throwable $error) {
+            foreach ($assets as $asset) $uploads->discard($asset);
+            throw $error;
         }
-        $this->savedMessage = __('business/ads.builder.' . ($draft ? 'draft_saved' : ($this->upsertType === 'create' ? 'submitted' : 'changes_saved')));
-        $this->dispatch('ad-builder-saved');
-        if ($draft) {
-            if ($this->currentStep === 6) $this->reviewFingerprint = $this->fingerprint();
-            return;
-        }
-        session()->flash('flashMessage', ['type' => 'success', 'content' => $this->savedMessage]);
-        return redirect()->route('business.ads.index');
+
+        return $assets;
     }
 
     public function updatedFormDataSourceType($value): void
@@ -595,6 +1027,7 @@ class Upsert extends Component
 
         if ((int) ($this->formData['source_post_id'] ?? 0) !== $postId) {
             $this->invalidateReview(2);
+            $this->formData['media_presentation'] = null;
             $this->formData['source_post_id'] = $postId;
             $this->resetBoostPostCtaState();
         }
@@ -605,6 +1038,7 @@ class Upsert extends Component
     public function clearBoostPostSelection(): void
     {
         $this->invalidateReview(2);
+        $this->formData['media_presentation'] = null;
         $this->formData['source_post_id'] = null;
         $this->resetBoostPostCtaState();
         $this->resetValidation('formData.source_post_id');
@@ -709,6 +1143,7 @@ class Upsert extends Component
 
     public function deleteAdCreative(int $mediaId = 0): void
     {
+        $this->formData['media_presentation'] = null;
         $this->invalidateReview(2);
         $this->creative = null;
         $this->removeMain = true;
@@ -717,6 +1152,7 @@ class Upsert extends Component
 
     public function deleteReelsCreative(int $mediaId = 0): void
     {
+        $this->formData['media_presentation'] = null;
         $this->invalidateReview(2);
         $this->reelsCreative = null;
         $this->removeReels = true;
@@ -810,7 +1246,7 @@ class Upsert extends Component
             ->where('user_id', me()->id)
             ->where('status', PostStatus::ACTIVE)
             ->whereIn('type', $this->supportedBoostPostTypes())
-            ->with(['media', 'topics'])
+            ->with(['media' => fn ($media) => $media->orderBy('id'), 'topics'])
             ->first());
     }
 
@@ -845,34 +1281,52 @@ class Upsert extends Component
         return $media?->type->value ?: ($post?->type->value ?: MediaType::IMAGE->value);
     }
 
-    private function previewData(): array
+    private function previewData(?Post $post): array
     {
-        $post = ($this->formData['source_type'] ?? '') === 'post' ? $this->selectedSourcePost() : null;
         $media = $post ? $post->media->first() : ($this->removeMain ? null : $this->adMedia->first());
         $upload = $this->directCreative();
         if ($upload?->status === 'ready') $media = new \App\Models\Media($upload->items->first()->output);
-        $temporary = ! $post && $this->creative ? $this->creative : null;
+        $temporary = ! $post && $this->creative && ! $this->getErrorBag()->has('creative') ? $this->creative : null;
         $title = $post ? $this->postPreviewTitle($post) : ($this->formData['title'] ?? '');
         $content = $post ? $post->content : ($this->formData['content'] ?? '');
         $reels = $upload || $this->removeReels ? null : $this->adData->reelsMedia;
         $previewAd = clone $this->adData;
-        $previewAd->fill(collect($this->formData)->only(['cta_type', 'destination_type', 'target_url', 'cta_message'])->all());
+        $previewAd->fill(collect($this->formData)->only(['cta_type', 'destination_type', 'target_url', 'cta_message', 'message_greeting'])->all());
         $previewAd->setRelation('sourcePost', $post);
         $destination = app(AdDestinationResolver::class)->resolve($previewAd);
+        $nativeMessage = config('ads.messenger_enabled') && $previewAd->destination_type === 'zulors_message'
+            && $previewAd->cta_type !== 'NO_BUTTON';
+        $gallery = $post && $media?->type->isImage() ? AdImageGallery::presentation($post->media) : [];
+        $metadataKeys = ['dimensions', 'display_dimensions', 'aspect_ratio'];
+        $mediaType = $temporary ? $this->formData['media_type'] : ($media?->type->value ?: 'text');
+        $reelsType = $this->reelsCreative ? 'video' : ($reels?->type->value ?: $mediaType);
+        $defaultPoster = asset(config('ads.ad.default_preview'));
         return [
+            'media_presentation' => $this->formData['media_presentation'] ?? null,
+            'media_metadata' => \Illuminate\Support\Arr::only($media?->metadata ?? [], $metadataKeys),
+            'reels_metadata' => \Illuminate\Support\Arr::only(($reels ?: $media)?->metadata ?? [], $metadataKeys),
             'title' => $title,
+            'source_post_id' => $post?->id,
+            'source_content' => html_entity_decode((string) $content, ENT_QUOTES, 'UTF-8'),
+            'destination_type' => $previewAd->destination_type,
             'headline' => $this->formData['headline'] ?: $title,
             'primary_text' => $this->formData['primary_text'] ?: html_entity_decode((string) $content, ENT_QUOTES, 'UTF-8'),
             'cta_type' => $this->formData['cta_type'],
             'cta_text' => $this->formData['cta_text'],
+            'cta_icon' => AdDestinationResolver::icon($previewAd->destination_type),
             'target_url' => $destination,
-            'cta_enabled' => $this->formData['cta_type'] !== 'NO_BUTTON' && filled($destination),
-            'media_type' => $temporary ? $this->formData['media_type'] : ($media?->type->value ?: 'text'),
+            'cta_enabled' => $nativeMessage || ($this->formData['cta_type'] !== 'NO_BUTTON' && filled($destination)),
+            'native_message' => $nativeMessage,
+            'media_items' => $gallery,
+            'message_greeting' => $nativeMessage ? trim((string) ($this->formData['message_greeting'] ?? '')) : '',
+            'message_card_source' => $post ? 'post' : 'ad',
+            'media_type' => $mediaType,
             'media_url' => $temporary ? $temporary->temporaryUrl() : $media?->source_url,
-            'thumbnail_url' => $temporary ? null : $media?->thumbnail_url,
-            'reels_media_type' => $this->reelsCreative ? 'video' : ($reels?->type->value ?: ($media?->type->value ?: 'text')),
+            'thumbnail_url' => ($temporary ? null : $media?->thumbnail_url) ?: ($mediaType === 'video' ? $defaultPoster : null),
+            'reels_media_type' => $reelsType,
             'reels_media_url' => $this->reelsCreative ? $this->reelsCreative->temporaryUrl() : ($reels?->source_url ?: ($temporary ? $temporary->temporaryUrl() : $media?->source_url)),
-            'reels_thumbnail_url' => $this->reelsCreative ? null : ($reels?->thumbnail_url ?: $media?->thumbnail_url),
+            'reels_thumbnail_url' => ($this->reelsCreative ? null : ($reels ? $reels->thumbnail_url : $media?->thumbnail_url))
+                ?: ($reelsType === 'video' ? $defaultPoster : null),
         ];
     }
 

@@ -2,7 +2,6 @@
 	<div
 		v-bind:style="playerFrameStyle"
 	class="relative flex w-full justify-center cursor-pointer group bg-slate-950 overflow-hidden">
-		<img v-if="sponsoredFeed && thumbnailUrl" v-bind:src="thumbnailUrl" alt="" aria-hidden="true" class="pointer-events-none absolute inset-0 size-full scale-110 object-cover blur-2xl opacity-70">
 		<img
 			v-if="thumbnailUrl && !state.hasVisualFrame"
 			v-bind:src="thumbnailUrl"
@@ -239,7 +238,6 @@
 			const scrubSeekIntervalMs = 90;
 
 			const playerFrameStyle = computed(() => {
-                if(props.sponsoredFeed) return { aspectRatio: '1 / 1' };
 				return videoFrameAspectStyle({
 					...(props.metadata || {}),
 					...(state.presentationMetadata || {}),

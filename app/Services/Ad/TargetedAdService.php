@@ -9,6 +9,7 @@ use App\Models\AdImpression;
 use App\Models\User;
 use App\Services\Timeline\TopicExtractionService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class TargetedAdService
 {
@@ -16,6 +17,7 @@ class TargetedAdService
         private TopicExtractionService $topicExtractionService,
         private UserAdInterestService $interests,
         private AdTopicPolicy $topicPolicy,
+        private BangladeshAdBudget $bangladesh,
     ) {}
 
     public function selectForRequest(Request $request): ?Ad
@@ -29,11 +31,22 @@ class TargetedAdService
         $ads = Ad::query()->published()->approved()
             ->with([
                 'user', 'media', 'reelsMedia', 'sourcePost' => fn($q) => $q->timelineFormatPosts(),
-                'events' => fn($q) => $q->whereIn('event_type', ['completed_view', 'hide', 'report']),
+            ])
+            ->withCount([
+                'events as completed_views' => fn ($query) => $query->where('event_type', 'completed_view'),
+                'events as negative_feedback' => fn ($query) => $query->whereIn('event_type', ['hide', 'report']),
             ])
             ->when($sponsoredAdId > 0, fn($q) => $q->whereKey($sponsoredAdId))
             ->when($prevAdId > 0, fn($q) => $q->whereKeyNot($prevAdId))
-            ->whereColumn('spent_budget', '<', 'total_budget')->get()
+            ->whereColumn('spent_budget', '<', 'total_budget')->get();
+        $inBangladesh = $this->bangladesh->isBangladesh($request);
+        $budgetTime = now();
+        $fixedIds = $ads->where('billing_policy_version', BangladeshAdBudget::VERSION)->modelKeys();
+        $dailySpend = $fixedIds && $inBangladesh && config('ads.bangladesh.delivery_enabled') ? DB::table('ad_daily_spend')
+            ->where('day', $this->bangladesh->today($budgetTime))->whereIn('ad_id', $fixedIds)
+            ->pluck('spent_cents', 'ad_id') : [];
+        $ads = $ads->filter(fn (Ad $ad) => $ad->billing_policy_version !== BangladeshAdBudget::VERSION
+            || ($inBangladesh && $this->bangladesh->canCharge($ad, (int) ($dailySpend[$ad->id] ?? 0), $budgetTime)))
             ->filter(fn(Ad $ad) => $this->eligible($ad, $placement) && $this->underFrequencyCap($ad, $viewerKey));
 
         if($ads->isEmpty()) return null;
@@ -47,8 +60,8 @@ class TargetedAdService
         $laneHash = hexdec(substr(hash('sha256', $viewerKey . '|' . now()->format('Y-m-d-H-i')), 0, 7)) % 100;
         $lane = $holdout ? 'control' : ($laneHash < 80 ? 'relevance' : ($laneHash < 95 ? 'contextual' : 'exploration'));
 
-        $ranked = $ads->map(function(Ad $ad) use ($userScores, $context, $lane, $holdout) {
-            $score = $this->scoreAd($ad, $userScores, $context, $holdout);
+        $ranked = $ads->map(function(Ad $ad) use ($userScores, $context, $lane, $holdout, $dailySpend) {
+            $score = $this->scoreAd($ad, $userScores, $context, $holdout, (int) ($dailySpend[$ad->id] ?? 0));
             $ad->setAttribute('selection_lane', $lane);
             $ad->setAttribute('selection_model_version', $holdout ? 'control-v1' : 'rules-v1');
             $ad->setAttribute('selection_reasons', $this->reasonCodes($ad, $userScores, $context));
@@ -178,17 +191,34 @@ class TargetedAdService
         return collect($ad->target_topics ?: [])->map(fn($topic) => $this->topicPolicy->normalizeAllowed($topic))->filter()->values()->all();
     }
 
-    private function scoreAd(Ad $ad, array $userScores, array $context, bool $control): float
+    private function scoreAd(Ad $ad, array $userScores, array $context, bool $control, int $dailySpent): float
     {
+        if ($ad->billing_policy_version === BangladeshAdBudget::VERSION) {
+            $context = array_unique(array_map(AdInterestCatalog::canonical(...), $context));
+            $canonicalScores = [];
+            foreach ($userScores as $topic => $score) {
+                $key = AdInterestCatalog::canonical($topic);
+                $canonicalScores[$key] = ($canonicalScores[$key] ?? 0) + $score;
+            }
+            $userScores = $canonicalScores;
+        }
+
         $topics = $this->targetTopics($ad);
         $interest = 0.0;
         foreach($topics as $topic) $interest += max(-100, min(1000, (float) ($userScores[$topic] ?? 0)));
         $contextMatch = count(array_intersect($topics, $context));
         $ctr = (int) $ad->views_count > 0 ? (int) $ad->clicks_count / max(1, (int) $ad->views_count) : 0;
         $quality = min(250, $ctr * 1000 + log((int) $ad->clicks_count + 1) * 12);
-        $completedViews = $ad->events->where('event_type', 'completed_view')->count();
-        $negativeFeedback = $ad->events->whereIn('event_type', ['hide', 'report'])->count();
+        $completedViews = (int) $ad->completed_views;
+        $negativeFeedback = (int) $ad->negative_feedback;
         $quality += min(60, $completedViews * 2) - min(100, $negativeFeedback * 20);
+        if ($ad->billing_policy_version === BangladeshAdBudget::VERSION) {
+            $pacing = $this->bangladesh->pacingScore($ad, $dailySpent);
+            $category = $this->topicPolicy->normalizeAllowed($ad->target_category);
+            $categoryMatch = $category && (in_array($category, $context, true) || ($userScores[$category] ?? 0) > 0);
+            return min(80, $quality) + $pacing + min(150, max(0, $interest)) + min(180, $contextMatch * 90)
+                + ($categoryMatch ? 40 : 0);
+        }
         $pacing = min(120, max(0, (float) $ad->total_budget - (float) $ad->spent_budget));
         $bid = (float) $ad->price_per_view * 1000;
         return $control ? $quality + $pacing + $bid : $interest * 2.2 + $contextMatch * 400 + $quality + $pacing + $bid;

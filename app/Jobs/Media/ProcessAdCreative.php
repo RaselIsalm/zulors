@@ -140,20 +140,23 @@ final class ProcessAdCreative implements ShouldQueue
         $encoded = $folder.'/creative.mp4';
         $format = MediaEncodingProfile::x264($profile['video_crf'], $profile['video_preset'], $profile['audio_bitrate']);
         $source = $video->getFFMpeg()->open(storage_local_path($input));
-        $source->filters()->custom('scale=w=\'min(1920,iw)\':h=\'min(1920,ih)\':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1');
+        $source->filters()->custom('scale=w=\'min(1920,iw)\':h=\'min(1920,ih)\':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1');
         $source->save($format, storage_local_path($encoded));
         $thumbnail = app(VideoThumbnailService::class)->generateThumbnail($encoded);
         try {
             $this->store($disk, $prefix.'/creative.mp4', storage_local_path($encoded), 'video/mp4');
             $this->store($disk, $prefix.'/poster.jpeg', $thumbnail, 'image/jpeg');
             $dimensions = $video->getVideoDimensions($encoded);
+            if ($dimensions['width'] <= 0 || $dimensions['height'] <= 0) throw new \InvalidArgumentException('invalid_media');
 
             return [
                 'disk' => $disk, 'source_path' => $prefix.'/creative.mp4', 'mime' => 'video/mp4', 'extension' => 'mp4',
                 'size' => Storage::disk('local')->size($encoded), 'thumbnail_disk' => $disk,
                 'thumbnail_path' => $prefix.'/poster.jpeg', 'thumbnail_size' => filesize($thumbnail),
                 'metadata' => ['duration_seconds' => $seconds, 'duration' => parse_duration((int) $seconds),
-                    'dimensions' => $dimensions, 'playback_state' => 'ready'],
+                    'dimensions' => $dimensions, 'display_dimensions' => $dimensions,
+                    'aspect_ratio' => $dimensions['width'] / $dimensions['height'],
+                    'is_portrait' => $dimensions['width'] < $dimensions['height'], 'playback_state' => 'ready'],
             ];
         } finally {
             if (is_file($thumbnail)) unlink($thumbnail);
@@ -170,6 +173,7 @@ final class ProcessAdCreative implements ShouldQueue
         }
         $image = app(ImageUploadService::class)->load($path)->scaleDownToFit(1920, 1920);
         $metadata = $image->presentationMetadata();
+        $metadata['responsive_images'] = app(\App\Services\Ad\AdImageVariants::class)->create($path, $disk, $prefix, (int) $metadata['dimensions']['width']);
         $output = $image->setStorageDisk($disk)->setNamespace($prefix)->compress()->upload();
 
         return [

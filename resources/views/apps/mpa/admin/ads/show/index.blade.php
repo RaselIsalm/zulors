@@ -4,6 +4,31 @@
 <div x-data="alpineComponent">
     <x-page-title titleText=" {{ __('admin/ads.show_title') }}"></x-page-title>
 
+    @if($pendingUpdate)
+        <section class="my-6 space-y-4">
+            <h2 class="font-semibold">{{ __('Campaign update in review') }}</h2>
+            <div class="grid gap-4 md:grid-cols-2">
+                <div><h3>{{ __('Current version') }}</h3><x-entity.previews.ad :adData="$adData" /></div>
+                <div><h3>{{ __('Proposed version') }}</h3><x-entity.previews.ad :adData="$pendingUpdate->draft" /></div>
+            </div>
+            <dl>
+                @foreach(['campaign_name', 'headline', 'content', 'primary_text', 'cta_type', 'destination_type', 'target_url', 'objective', 'placement_flags', 'target_topics', 'target_category', 'frequency_cap', 'price_per_view', 'start_at', 'end_at'] as $field)
+                    @if($adData->getRawOriginal($field) !== $pendingUpdate->draft->getRawOriginal($field))
+                        <dt class="font-semibold">{{ __(str_replace('_', ' ', ucfirst($field))) }}</dt>
+                        <dd class="break-all">{{ $adData->getRawOriginal($field) ?? '—' }} → {{ $pendingUpdate->draft->getRawOriginal($field) ?? '—' }}</dd>
+                    @endif
+                @endforeach
+            </dl>
+            <form method="POST" action="{{ route('admin.ads.revisions.decide', [$adData->id, $pendingUpdate->id]) }}" class="space-y-2">
+                @csrf
+                <label class="block">{{ __('Rejection reason') }} <textarea name="reason" maxlength="1000"></textarea></label>
+                @foreach($errors->all() as $error)<p role="alert">{{ $error }}</p>@endforeach
+                <button class="font-semibold mr-4" name="decision" value="approve">{{ __('Approve update') }}</button>
+                <button class="font-semibold" name="decision" value="reject">{{ __('Reject update') }}</button>
+            </form>
+        </section>
+    @endif
+
 	<x-sided-content>
 		<x-slot:sideContent>
 			<x-entity.previews.ad :adData="$adData"></x-entity.previews.ad>

@@ -102,7 +102,7 @@ try {
   const choice = responsiveness.getByRole('button', { name: /Boost existing post/ });
   await choice.click();
   assert.equal(await choice.getAttribute('aria-pressed'), 'true');
-  assert.equal(await responsiveness.getByLabel('Campaign title *', { exact: true }).isVisible(), false);
+  assert.equal(await responsiveness.getByLabel('Ad headline *', { exact: true }).isVisible(), false);
   await responsiveness.getByRole('button', { name: /Create new ad/ }).click();
   await responsiveness.locator('#ad-picker-objective').click();
   await responsiveness.getByRole('dialog', { name: 'Objective' }).getByRole('button', { name: 'Messages' }).click();
@@ -277,11 +277,11 @@ try {
   await start(page, 'kind=empty');
   await page.getByRole('button', { name: 'Continue', exact: true }).filter({ visible: true }).click();
   await page.locator('.ad-error-summary').waitFor();
-  await page.getByLabel('Campaign title *').fill('Resumable campaign');
+  await page.getByLabel('Ad headline *').fill('Resumable campaign');
   await page.getByRole('button', { name: 'Save Draft', exact: true }).click();
   await page.getByText('Draft saved. You can return to this campaign later.', { exact: true }).waitFor();
   await page.reload();
-  assert.equal(await page.getByLabel('Campaign title *').inputValue(), 'Resumable campaign');
+  assert.equal(await page.getByLabel('Ad headline *').inputValue(), 'Resumable campaign');
   await next(page);
   await page.locator('#ad-file-creative').setInputFiles(path.join(scratch, 'public/portrait.png'));
   await page.getByText('portrait.png', { exact: true }).waitFor();

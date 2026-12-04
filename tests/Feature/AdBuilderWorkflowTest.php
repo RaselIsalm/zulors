@@ -8,6 +8,7 @@ use App\Livewire\Business\Ads\Upsert;
 use App\Models\{Ad, MediaPublication, User};
 use App\Jobs\Media\ProcessAdCreative;
 use App\Services\Ad\AdCreativeTransfer;
+use App\Services\Ad\AdBuilderPersistence;
 use App\Services\Media\Cloudflare\R2DirectUploadService;
 use App\Services\Media\Publication\MediaEncodingProfile;
 use App\Services\Ad\AdCreativeUpload;
@@ -63,11 +64,79 @@ class AdBuilderWorkflowTest extends TestCase
             ->set('formData.cta_type', 'NO_BUTTON')->set('formData.total_budget', 20)->set('formData.price_per_view', .05);
     }
 
-    public function test_initial_form_has_no_preview_or_publish_action_and_cannot_skip_steps(): void
+    public function test_initial_page_mounts_the_preview_and_cannot_skip_server_validation(): void
     {
-        $this->builder()->assertDontSeeHtml('class="ad-preview-card"')->assertDontSeeHtml('wire:click="requestConfirmation"')
+        $this->builder()->assertSeeHtml('data-ad-preview-mount')
             ->call('editStep', 5)->assertSet('currentStep', 1)
             ->call('nextStep')->assertHasErrors('formData.title')->assertSet('currentStep', 1);
+    }
+
+    public function test_draft_patch_merges_fields_and_rejects_stale_or_foreign_writes(): void
+    {
+        $builder = app(AdBuilderPersistence::class);
+        $this->actingAs($this->owner);
+        $url = route('business.ads.drafts.update', $this->ad);
+        $patch = ['version' => $builder->version($this->ad->fresh()), 'mutation' => (string) Str::uuid(), 'step' => 2,
+            'completed' => 1, 'name' => 'বাংলা campaign', 'form' => ['title' => 'First draft', 'placement_flags' => ['feed']]];
+
+        $saved = $this->patchJson($url, $patch)->assertOk()->json();
+        $this->patchJson($url, $patch)->assertOk()->assertJson($saved);
+        $this->patchJson($url, array_replace($patch, ['mutation' => (string) Str::uuid()]))
+            ->assertConflict()->assertJsonPath('code', 'draft_conflict');
+        $changes = ['version' => $saved['version'], 'mutation' => (string) Str::uuid(), 'step' => 3,
+            'completed' => 2, 'form' => ['content' => 'Second patch.']];
+        $this->patchJson($url, $changes)->assertOk();
+        $ad = $this->ad->fresh();
+        $this->assertSame('First draft', $ad->builder_payload['form']['title']);
+        $this->assertSame('Second patch.', $ad->builder_payload['form']['content']);
+        $this->assertSame('বাংলা campaign', $ad->campaign_name);
+        $this->assertSame(3, (int) $ad->current_step);
+        $this->assertNull($ad->funding_metadata);
+        $this->actingAs(AdBuilderFixtures::createUser('other-ads-owner'))->patchJson($url, $changes)->assertNotFound();
+    }
+
+    public function test_client_review_requires_the_acknowledged_draft_and_uses_its_content(): void
+    {
+        $this->existingMedia();
+        $component = $this->builder();
+        $this->actingAs($this->owner);
+        $builder = app(AdBuilderPersistence::class);
+        $version = $builder->version($this->ad->fresh());
+        $saved = $this->patchJson(route('business.ads.drafts.update', $this->ad), [
+            'version' => $version, 'mutation' => (string) Str::uuid(), 'step' => 6, 'completed' => 5,
+            'form' => ['title' => 'Saved headline', 'content' => 'Saved offer', 'total_budget' => '20',
+                'price_per_view' => '.05', 'cta_type' => 'NO_BUTTON', 'cta_text' => 'No button'],
+        ])->assertOk()->json('version');
+        $component->call('prepareReview', $version)->assertHasErrors('save')->assertSet('confirming', false);
+        $component->call('prepareReview', $saved)->assertHasNoErrors()->assertSet('confirming', true)
+            ->assertSet('formData.title', 'Saved headline')->call('confirmSave')->assertRedirect(route('business.ads.index'));
+        $this->assertSame(AdApproval::PENDING, $this->ad->fresh()->approval);
+    }
+
+    public function test_dhaka_schedule_and_daily_budget_round_trip_through_autosave_and_submission(): void
+    {
+        config(['ads.bangladesh.builder_enabled' => true, 'ads.bangladesh.renewal_controls_enabled' => true]);
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2030-04-10 12:00', 'Asia/Dhaka'));
+        $this->existingMedia();
+        $component = $this->builder();
+        $this->actingAs($this->owner);
+        $version = app(AdBuilderPersistence::class)->version($this->ad->fresh());
+        $saved = $this->patchJson(route('business.ads.drafts.update', $this->ad), [
+            'version' => $version, 'mutation' => (string) Str::uuid(), 'step' => 6, 'completed' => 5,
+            'form' => ['title' => 'Dhaka campaign', 'content' => 'Offer for the Dhaka campaign.',
+                'cta_type' => 'NO_BUTTON', 'cta_text' => 'No button', 'daily_budget' => '7.25', 'duration_days' => '2',
+                'schedule_mode' => 'scheduled', 'start_date' => '2030-04-11', 'start_time' => '14:30', 'renew_once' => true],
+        ])->assertOk()->json('version');
+        $component->call('prepareReview', $saved)->assertHasNoErrors()->assertSee('Asia/Dhaka')
+            ->call('confirmSave')->assertRedirect(route('business.ads.index'));
+
+        $ad = $this->ad->fresh();
+        $this->assertSame('BD', $ad->country_code);
+        $this->assertEquals(14.50, $ad->total_budget);
+        $this->assertSame('2030-04-11 14:30', $ad->start_at->copy()->setTimezone('Asia/Dhaka')->format('Y-m-d H:i'));
+        $this->assertSame('2030-04-13 00:00', $ad->end_at->copy()->setTimezone('Asia/Dhaka')->format('Y-m-d H:i'));
+        $this->assertTrue($ad->renew_once);
+        $this->assertNull($ad->funding_metadata);
     }
 
     public function test_incomplete_draft_round_trips_without_publishing(): void
@@ -99,19 +168,48 @@ class AdBuilderWorkflowTest extends TestCase
         $this->assertSame(AdStatus::DRAFT, $this->ad->fresh()->status);
     }
 
+    public function test_review_calculates_funding_and_partial_billable_view_without_allocating_funds(): void
+    {
+        config(['app.timezone' => 'America/New_York']);
+        $component = $this->validBuilder()->set('formData.total_budget', 20.01)
+            ->set('formData.start_at', '2030-06-08T12:00')->set('formData.end_at', '2030-06-10T12:00');
+        $this->review($component)
+            ->assertSee('Maximum campaign spend')
+            ->assertSee('Estimated daily average')
+            ->assertSee('10.01')
+            ->assertSee('401')
+            ->assertSee('at least 50% of the ad is visible')
+            ->assertSee('More funds needed')
+            ->assertSee('America/New_York');
+
+        $this->assertSame(0, \App\Models\WalletTransaction::query()->count());
+        $this->assertNull($this->ad->fresh()->funding_metadata);
+        $this->assertSame(AdStatus::DRAFT, $this->ad->fresh()->status);
+    }
+
+    public function test_open_schedule_does_not_display_a_daily_average(): void
+    {
+        $this->review($this->validBuilder())
+            ->assertSee('After approval and funding')->assertSee('No fixed end')
+            ->assertDontSeeHtml('<dt>Estimated daily average</dt>');
+    }
+
     public function test_end_only_schedule_is_valid_but_reversed_dates_are_not(): void
     {
         $component = $this->validBuilder()->set('formData.end_at', '2030-06-08T12:00')->call('saveDraft')->assertHasNoErrors();
-        $this->assertSame('2030-06-08 12:00', $this->ad->fresh()->end_at->format('Y-m-d H:i'));
-        $component->set('formData.start_at', '2030-06-09T12:00')->call('saveDraft')->assertHasErrors('formData.end_at');
+        $this->assertSame('2030-06-08T12:00', data_get($this->ad->fresh()->builder_payload, 'form.end_at'));
+        $component->set('formData.start_at', '2030-06-09T12:00')->call('saveDraft')->assertHasNoErrors();
+        for ($step = 1; $step <= 4; $step++) $component->call('nextStep')->assertHasNoErrors();
+        $component->call('nextStep')->assertHasErrors('formData.end_at');
     }
 
     public function test_schedule_wall_clock_round_trips_in_the_campaign_timezone(): void
     {
         config(['app.timezone' => 'America/New_York']);
-        $this->builder()->set('formData.start_at', '2030-06-08T12:00')->call('saveDraft')->assertHasNoErrors();
+        $this->validBuilder()->set('formData.start_at', '2030-06-08T12:00')->call('saveDraft')->assertHasNoErrors();
+        $restored = $this->builder()->assertSet('formData.start_at', '2030-06-08T12:00');
+        $this->review($restored)->call('confirmSave')->assertHasNoErrors();
         $this->assertSame('2030-06-08 16:00', $this->ad->fresh()->start_at->utc()->format('Y-m-d H:i'));
-        $this->builder()->assertSet('formData.start_at', '2030-06-08T12:00');
     }
 
     public function test_media_type_changes_and_removal_do_not_delete_saved_assets_until_save(): void
@@ -158,7 +256,130 @@ class AdBuilderWorkflowTest extends TestCase
         $second = $this->builder();
         $first->set('formData.title', 'First saved')->call('saveDraft')->assertHasNoErrors();
         $second->set('formData.title', 'Stale title')->call('saveDraft')->assertHasErrors('save');
-        $this->assertSame('First saved', $this->ad->fresh()->title);
+        $this->assertSame('First saved', data_get($this->ad->fresh()->builder_payload, 'form.title'));
+    }
+
+    public function test_campaign_creation_is_idempotent_and_drafts_resume_independently(): void
+    {
+        $this->actingAs($this->owner);
+        $firstToken = (string) Str::uuid();
+        $first = $this->post(route('business.ads.drafts.store'), ['creation_token' => $firstToken]);
+        $second = $this->post(route('business.ads.drafts.store'), ['creation_token' => (string) Str::uuid()]);
+        $this->assertNotSame($first->headers->get('Location'), $second->headers->get('Location'));
+        $this->post(route('business.ads.drafts.store'), ['creation_token' => $firstToken])
+            ->assertRedirect($first->headers->get('Location'));
+
+        $newAd = $this->owner->advertising()->where('creation_token', $firstToken)->firstOrFail();
+        Livewire::test(Upsert::class, ['adData' => $newAd, 'upsertType' => 'create'])
+            ->set('formData.title', 'Independent campaign')
+            ->call('nextStep')->assertSet('currentStep', 2)
+            ->set('formData.target_url', 'https://')
+            ->call('saveAndExit')->assertRedirect(route('business.ads.index', ['type' => 'draft']));
+
+        $this->assertNull($this->ad->fresh()->builder_payload);
+        Livewire::test(Upsert::class, ['adData' => $newAd->fresh(), 'upsertType' => 'create'])
+            ->assertSet('currentStep', 2)
+            ->assertSet('formData.title', 'Independent campaign')
+            ->assertSet('formData.target_url', 'https://');
+    }
+
+    public function test_draft_duplicate_has_independent_media_and_delete_does_not_touch_the_copy(): void
+    {
+        $this->existingMedia();
+        $service = app(\App\Services\Ad\CampaignDrafts::class);
+        $copy = $service->duplicate($this->owner->id, $this->ad->id, (string) Str::uuid());
+        $copiedPath = $copy->media()->firstOrFail()->source_path;
+        $this->assertNotSame('ads/original.jpg', $copiedPath);
+
+        $service->delete($this->owner->id, $this->ad->id);
+
+        Storage::disk('public')->assertExists($copiedPath);
+        $this->assertSame(AdStatus::DRAFT, $copy->fresh()->status);
+    }
+
+    public function test_a_revision_does_not_replace_live_content_until_admin_approval(): void
+    {
+        $this->existingMedia();
+        $this->ad->update([
+            'status' => AdStatus::PAUSED, 'approval' => AdApproval::APPROVED, 'total_budget' => 20,
+            'title' => 'Original headline', 'source_type' => 'creative', 'type' => 'image',
+            'content' => 'Original caption', 'cta_type' => 'NO_BUTTON', 'spent_budget' => 4,
+        ]);
+        $service = app(\App\Services\Ad\CampaignRevisions::class);
+        $draft = $service->start($this->owner->id, $this->ad->id);
+        $this->assertSame($draft->id, $service->start($this->owner->id, $this->ad->id)->id);
+        $component = Livewire::actingAs($this->owner)->test(Upsert::class, ['adData' => $draft, 'upsertType' => 'create'])
+            ->set('formData.title', 'Approved replacement');
+        $this->review($component)->call('confirmSave')->assertHasNoErrors()->assertRedirect();
+        $revision = $draft->campaignRevision()->firstOrFail();
+        $this->assertSame('submitted', $revision->state);
+        $this->assertSame('Original headline', $this->ad->fresh()->title);
+
+        $decisionUrl = route('admin.ads.revisions.decide', [$this->ad->id, $revision->id]);
+        $this->actingAs($this->owner)->post($decisionUrl, ['decision' => 'approve'])->assertRedirect(route('admin.auth.login'));
+        $admin = AdBuilderFixtures::createUser('campaign-admin');
+        $admin->update(['role' => \App\Enums\User\UserRole::ADMIN]);
+        $this->actingAs($admin)->post($decisionUrl, ['decision' => 'approve'])->assertRedirect();
+        $updated = $this->ad->fresh();
+        $this->assertSame('Approved replacement', $updated->title);
+        $this->assertSame(AdStatus::PAUSED, $updated->status);
+        $this->assertEquals(4, $updated->spent_budget);
+    }
+
+    public function test_boosted_image_gallery_preserves_the_reviewed_order_after_revision_approval(): void
+    {
+        $post = \App\Models\Post::withoutEvents(fn () => \App\Models\Post::create([
+            'user_id' => $this->owner->id, 'type' => 'image', 'status' => 'active',
+            'title' => 'Gallery campaign', 'content' => 'Two different images.',
+        ]));
+        foreach (['first' => 720, 'second' => 1280] as $name => $width) {
+            $path = "posts/{$name}.jpg";
+            Storage::disk('public')->put($path, $name);
+            $post->media()->create([
+                'source_path' => $path, 'type' => MediaType::IMAGE, 'status' => MediaStatus::PROCESSED,
+                'disk' => 'public', 'mime' => 'image/jpeg', 'extension' => 'jpg', 'size' => strlen($name),
+                'metadata' => ['dimensions' => ['width' => $width, 'height' => 720]],
+            ]);
+        }
+        $this->ad->update([
+            'status' => AdStatus::PUBLISHED, 'approval' => AdApproval::APPROVED,
+            'source_type' => 'post', 'source_post_id' => $post->id, 'type' => 'image',
+            'total_budget' => 20, 'title' => $post->title, 'content' => $post->content, 'cta_type' => 'NO_BUTTON',
+        ]);
+        $revisions = app(\App\Services\Ad\CampaignRevisions::class);
+        $draft = $revisions->start($this->owner->id, $this->ad->id);
+        $component = Livewire::actingAs($this->owner)->test(Upsert::class, ['adData' => $draft, 'upsertType' => 'create']);
+        $this->review($component)->assertSee('first.jpg')->assertSee('second.jpg')
+            ->call('confirmSave')->assertHasNoErrors();
+
+        $revisions->decide($this->ad->id, $draft->campaignRevision()->firstOrFail()->id, null);
+        $updated = $this->ad->fresh();
+        $request = \Illuminate\Http\Request::create('/?placement=feed');
+        $data = (new \App\Http\Resources\Ad\AdResource($updated))->toArray($request);
+        $this->assertSame([720, 1280], array_column(array_column(array_column($data['media_items'], 'metadata'), 'dimensions'), 'width'));
+        $this->assertSame(['first', 'second'], $updated->media()->orderBy('id')->get()
+            ->map(fn ($item) => Storage::disk('public')->get($item->source_path))->all());
+    }
+
+    public function test_rejected_update_leaves_delivery_fields_unchanged_and_can_be_reworked(): void
+    {
+        $this->ad->update([
+            'status' => AdStatus::PUBLISHED, 'approval' => AdApproval::APPROVED,
+            'total_budget' => 20, 'title' => 'Live headline',
+        ]);
+        $revisions = app(\App\Services\Ad\CampaignRevisions::class);
+        $draft = $revisions->start($this->owner->id, $this->ad->id);
+        $revision = $draft->campaignRevision;
+        $this->assertTrue($revisions->submit($revision, $this->owner->id,
+            fn () => $draft->update(['title' => 'Proposed headline'])));
+        $next = $revisions->start($this->owner->id, $this->ad->id);
+        $this->assertNotSame($draft->id, $next->id);
+        $this->assertSame('Proposed headline', $next->title);
+
+        $revisions->decide($this->ad->id, $revision->id, 'Please revise this headline.');
+        $this->assertSame('rejected', $revision->fresh()->state);
+        $this->assertSame('Live headline', $this->ad->fresh()->title);
+        $this->assertSame(AdStatus::PUBLISHED, $this->ad->fresh()->status);
     }
 
     public function test_other_users_cannot_mount_the_builder(): void
@@ -168,6 +389,7 @@ class AdBuilderWorkflowTest extends TestCase
 
     public function test_existing_ad_budget_is_immutable_and_paused_status_is_preserved(): void
     {
+        config(['ads.campaign_revisions_enabled' => false]);
         $this->ad->update(['status' => AdStatus::PAUSED, 'approval' => AdApproval::APPROVED, 'total_budget' => 20]);
         $component = $this->validBuilder('edit')->set('formData.total_budget', 30)->call('requestConfirmation')->assertHasErrors('formData.total_budget');
         $component->set('formData.total_budget', 20)->call('editStep', 1);
@@ -178,10 +400,8 @@ class AdBuilderWorkflowTest extends TestCase
     public function test_duplicate_publish_from_an_old_snapshot_does_not_reapply_changes(): void
     {
         $first = $this->validBuilder();
-        $second = $this->builder()->set('formData.title', 'Stale request')->set('formData.content', 'A caption')
-            ->set('formData.cta_type', 'NO_BUTTON')->set('formData.total_budget', 50);
         $this->review($first);
-        $this->review($second);
+        $second = $this->builder()->assertSet('currentStep', 6)->call('requestConfirmation')->assertSet('confirming', true);
         $first->call('confirmSave')->assertHasNoErrors();
         $second->call('confirmSave')->assertHasErrors('save');
         $this->assertEquals(20, $this->ad->fresh()->total_budget);
@@ -201,7 +421,7 @@ class AdBuilderWorkflowTest extends TestCase
         $this->assertSame(['feed'], $this->ad->fresh()->placement_flags);
     }
 
-    public function test_create_uses_one_video_for_reels_and_accepts_submission_during_transfer(): void
+    public function test_reels_submission_requires_approved_framing(): void
     {
         $upload = $this->upload('video', 'uploading');
         $builder = $this->builder()->assertDontSee('Reels video (optional)')
@@ -209,12 +429,22 @@ class AdBuilderWorkflowTest extends TestCase
             ->set('formData.content', 'An offer with a video.')
             ->set('formData.cta_type', 'NO_BUTTON')->set('formData.total_budget', 20)
             ->set('formData.media_type', 'video')->set('formData.placement_flags', ['feed', 'reels', 'sidebar']);
-        $this->review($builder)->call('confirmSave')->assertHasNoErrors();
-        $ad = $this->ad->fresh();
-        $this->assertSame(AdStatus::DRAFT, $ad->status);
-        $this->assertNotNull($ad->creative_submitted_at);
-        $this->assertSame($upload->id, $ad->creative_upload_id);
-        $this->assertFalse($ad->media()->exists());
+        for ($step = 1; $step <= 4; $step++) $builder->call('nextStep')->assertHasNoErrors();
+        $builder->call('nextStep')->assertHasErrors('formData.media_presentation');
+        $this->assertNull($this->ad->fresh()->creative_submitted_at);
+
+    }
+
+    public function test_crop_is_saved_and_changes_invalidate_approval(): void
+    {
+        $builder = $this->validBuilder();
+        $builder->call('setReelsCrop', 20, 70, true)
+            ->assertSet('formData.media_presentation.reels.approved', true)
+            ->call('saveDraft')->assertHasNoErrors();
+        $this->assertEquals(20, data_get($this->ad->fresh()->builder_payload, 'form.media_presentation.reels.x'));
+        $this->builder()->assertSet('formData.media_presentation.reels.approved', true)
+            ->call('setReelsCrop', 40, 70)->assertSet('formData.media_presentation.reels.approved', false)
+            ->set('formData.media_type', 'video')->assertSet('formData.media_presentation', null);
     }
 
     public function test_ready_image_finishes_pending_submission_and_transfers_media_once(): void
@@ -239,6 +469,22 @@ class AdBuilderWorkflowTest extends TestCase
         $this->assertSame('published', $upload->fresh()->status);
         $this->assertNull($ad->creative_upload_id);
         Storage::disk('public')->assertExists($ad->media()->sole()->source_path);
+    }
+
+    public function test_expiry_cleanup_preserves_ready_media_linked_to_a_saved_draft(): void
+    {
+        Queue::fake();
+        $upload = $this->upload('image', 'ready');
+        $upload->update(['expires_at' => now()->subDay()]);
+
+        $this->artisan('media:reconcile-publications')->assertSuccessful();
+        $this->assertSame('ready', $upload->fresh()->status);
+        $this->assertSame(AdStatus::DRAFT, $this->ad->fresh()->status);
+        $this->assertNull($this->ad->fresh()->creative_submitted_at);
+
+        $this->ad->update(['creative_upload_id' => null]);
+        $this->artisan('media:reconcile-publications')->assertSuccessful();
+        $this->assertSame('cancelled', $upload->fresh()->status);
     }
 
     public function test_creative_session_admits_one_gib_and_enforces_owner_and_duration(): void

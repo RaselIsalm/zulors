@@ -37,9 +37,7 @@ class AdCreativeUpload
         if ($data['seconds'] > config('ads.ad.validation.video.max_duration_seconds', 30)) {
             throw ValidationException::withMessages([$field => __('business/ads.form.video_duration_limit', ['seconds' => config('ads.ad.validation.video.max_duration_seconds', 30)])]);
         }
-        if ($reels && (empty($data['is_portrait']) || $data['aspect_ratio'] < 0.48 || $data['aspect_ratio'] > 0.68)) {
-            throw ValidationException::withMessages([$field => __('business/ads.builder.reels_ratio')]);
-        }
+
     }
 
     public function prepare(UploadedFile $file, string $type, bool $reels = false): array
