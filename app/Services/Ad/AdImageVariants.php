@@ -10,12 +10,17 @@ final class AdImageVariants
     public function create(string $path, string $disk, string $namespace, int $width): array
     {
         $variants = [];
-        foreach ([480, 960] as $target) {
-            if ($target >= $width) continue;
-            $image = app(ImageUploadService::class)->load($path)->scaleDownToFit($target, 1920);
-            $dimensions = $image->dimensions();
-            $output = $image->setStorageDisk($disk)->setNamespace($namespace)->compress()->upload();
-            $variants[] = ['disk' => $disk, 'path' => $output['image_path']] + $dimensions;
+        try {
+            foreach ([480, 960] as $target) {
+                if ($target >= $width) continue;
+                $image = app(ImageUploadService::class)->load($path)->scaleDownToFit($target, 1920);
+                $dimensions = $image->dimensions();
+                $output = $image->setStorageDisk($disk)->setNamespace($namespace)->compress()->upload();
+                $variants[] = ['disk' => $disk, 'path' => $output['image_path']] + $dimensions;
+            }
+        } catch (\Throwable $error) {
+            foreach ($variants as $variant) Storage::disk($variant['disk'])->delete($variant['path']);
+            throw $error;
         }
         return $variants;
     }

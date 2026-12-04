@@ -1006,7 +1006,8 @@ class VideoSafetyAdsTest extends TestCase
             ->set('formData.target_url', 'https://example.com/offer')
             ->set('formData.total_budget', 10)
             ->set('formData.price_per_view', 0.05)
-            ->call('nextStep')->call('nextStep')->call('nextStep')->call('nextStep')->call('nextStep')
+            ->call('nextStep')->call('setReelsCrop', 50, 50, true)
+            ->call('nextStep')->call('nextStep')->call('nextStep')->call('nextStep')
             ->call('requestConfirmation')->call('confirmSave')
             ->assertHasNoErrors()
             ->assertRedirect(route('business.ads.index'));

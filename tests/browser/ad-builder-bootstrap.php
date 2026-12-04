@@ -25,6 +25,7 @@ config([
     'session.partitioned' => false,
     'auth.defaults.guard' => 'web',
     'livewire.temporary_file_upload.disk' => 'local',
+    'ads.messenger_enabled' => true,
     'ffmpeg.ffmpeg_path' => getenv('AD_TEST_FFMPEG') ?: null,
     'ffmpeg.ffprobe_path' => getenv('AD_TEST_FFPROBE') ?: null,
 ]);

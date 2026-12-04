@@ -285,4 +285,13 @@ class AdsController extends Controller
 
         return redirect()->route('business.ads.show', $adId);
     }
+
+    public function disableRenewal(int $adId, \App\Services\Ad\BangladeshAdRenewal $renewal)
+    {
+        $ad = me()->advertising()->campaigns()->excludeDraft()->findOrFail($adId);
+        abort_unless($ad->billing_policy_version === \App\Services\Ad\BangladeshAdBudget::VERSION, 404);
+        $renewal->disable($ad);
+
+        return redirect()->route('business.ads.show', $ad);
+    }
 }

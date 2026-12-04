@@ -11,6 +11,11 @@
 @import "./ads.css";
 @import "./navigation.css";
 
+@source "../../views";
+@source "../../js/business";
+@source "../../js/mpa";
+@source "../../../app";
+
 @layer components {
     :root {
         --business-safe-top: max(env(safe-area-inset-top, 0px), var(--zulors-android-safe-top, 0px));

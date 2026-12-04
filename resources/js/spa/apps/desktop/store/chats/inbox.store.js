@@ -459,6 +459,7 @@ const useInboxStore = defineStore('chats_inbox', {
             }
 
             let chatData = this.chatsHistory[chatIndex];
+            if (messageData.relations?.ad_context && Number(chatData.last_message_id) > Number(messageData.id)) return true;
             let senderId = messageData.user_id ?? messageData.user?.id ?? messageData.relations?.sender?.id;
             let isSender = senderId == currentUserId;
             let isActiveChat = activeChatId == messageData.chat_uuid;

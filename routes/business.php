@@ -98,6 +98,9 @@ Route::prefix('/ads/{adId}/creative-upload')->whereNumber('adId')->middleware('t
 Route::post('/ads/{adId}/pause', [App\Http\Controllers\Business\Ads\AdsController::class, 'pause'])->name('business.ads.pause')
     ->where('adId', '\d+');
 
+Route::post('/ads/{adId}/disable-renewal', [App\Http\Controllers\Business\Ads\AdsController::class, 'disableRenewal'])
+    ->name('business.ads.disable-renewal')->whereNumber('adId');
+
 Route::post('/ads/{adId}/publish', [App\Http\Controllers\Business\Ads\AdsController::class, 'publish'])->name('business.ads.publish')
     ->where('adId', '\d+');
 

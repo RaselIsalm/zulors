@@ -100,7 +100,7 @@
 	                        name: 'wallet_index'
 	                    };
 	                }
-	                else if(['important.product-approved', 'important.product-rejected'].includes(props.notificationData.type)) {
+	                else if(['important.product-approved', 'important.product-rejected', 'important.ad-renewal-funds-low'].includes(props.notificationData.type)) {
 	                    return {
 	                        external_url: props.notificationData.entity.business_url
 	                    };

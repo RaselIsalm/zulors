@@ -26,12 +26,20 @@ $loginRoute = Illuminate\Support\Facades\Route::middleware('web')->get('/__ad-bu
         ]);
     }
     $kind = in_array(request('kind'), ['square', 'portrait', 'landscape', 'vertical', 'video', 'empty'], true) ? request('kind') : 'portrait';
+    $placementPreview = request()->boolean('placement_preview');
     $ad = $user->advertising()->create([
         'status' => 'draft', 'title' => $kind === 'empty' ? null : 'A clear offer from Zulors',
         'content' => $kind === 'empty' ? null : str_repeat('সুন্দর অভিজ্ঞতা — a useful offer for our community. ', 10),
         'cta_type' => 'NO_BUTTON', 'cta_text' => 'No Button', 'source_type' => 'creative',
         'type' => $kind === 'video' ? 'video' : 'image', 'total_budget' => $kind === 'empty' ? 0 : 20,
-        'price_per_view' => 0.05, 'placement_flags' => ['feed', 'sidebar'], 'objective' => 'awareness',
+        'price_per_view' => $placementPreview ? 0.01 : 0.05,
+        'placement_flags' => $placementPreview ? ['feed', 'reels', 'sidebar'] : ['feed', 'sidebar'], 'objective' => 'awareness',
+        ...($placementPreview ? [
+            'billing_policy_version' => App\Services\Ad\BangladeshAdBudget::VERSION,
+            'daily_budget' => 10, 'duration_days' => 2,
+            'cta_type' => 'SEND_MESSAGE', 'cta_text' => 'Send Message', 'destination_type' => 'zulors_message',
+            'message_greeting' => 'Ask about the offer.',
+        ] : []),
     ]);
     if ($kind !== 'empty') $ad->media()->create([
         'type' => $kind === 'video' ? 'video' : 'image', 'status' => 'processed', 'disk' => 'public',

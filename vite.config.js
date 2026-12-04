@@ -23,6 +23,7 @@ export default defineConfig({
 
                 // Business CSS/JS files
                 'resources/css/business/main.css',
+                'resources/css/business/dark/main.css',
                 'resources/js/business/main.js',
 
 

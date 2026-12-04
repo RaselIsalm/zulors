@@ -52,6 +52,8 @@ class AdCreativeUpload
                 $metadata = $image->presentationMetadata();
                 $output = $image->setStorageDisk($disk)->setNamespace(Filesystem::mediaNamespace('ads/creatives'))->compress()->upload();
                 $assets = ['disk' => $disk, 'source_path' => $output['image_path']];
+                $metadata['responsive_images'] = app(AdImageVariants::class)->create($file->getRealPath(), $disk, Filesystem::mediaNamespace('ads/creatives'), (int) $metadata['dimensions']['width']);
+                $assets['metadata'] = $metadata;
                 return $assets + [
                     'type' => MediaType::IMAGE, 'status' => MediaStatus::PROCESSED,
                     'extension' => $output['image_extension'], 'mime' => $output['image_mime'],
@@ -97,6 +99,10 @@ class AdCreativeUpload
 
     public function discard(array $asset): void
     {
+        foreach (data_get($asset, 'metadata.responsive_images', []) as $variant) {
+            try { Storage::disk($variant['disk'])->delete($variant['path']); }
+            catch (Throwable $e) { report($e); }
+        }
         foreach (['source' => 'disk', 'thumbnail' => 'thumbnail_disk'] as $prefix => $diskKey) {
             if (! empty($asset[$prefix . '_path']) && ! empty($asset[$diskKey])) {
                 try { Storage::disk($asset[$diskKey])->delete($asset[$prefix . '_path']); }

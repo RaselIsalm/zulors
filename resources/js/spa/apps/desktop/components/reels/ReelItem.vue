@@ -607,7 +607,7 @@
 					return `reel-stage--${stageOrientation.value}`;
 				}),
 				slideOrientationClass: computed(() => {
-					return `reel-desktop-slide--${stageOrientation.value}`;
+					return `reel-desktop-slide--${props.sponsoredAd?.media_presentation?.reels?.approved ? 'portrait' : stageOrientation.value}`;
 				}),
 				canPlayImmediately: canPlayImmediately,
 				isPlaybackBlocked: isPlaybackBlocked,

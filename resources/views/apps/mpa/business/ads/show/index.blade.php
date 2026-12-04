@@ -19,7 +19,41 @@
         <x-sided-content>
             <x-slot:sideContent>
                 <x-entity.previews.ad :adData="$adData"></x-entity.previews.ad>
-                @if($adData->status->isPaused())
+                @if($adData->billing_policy_version === \App\Services\Ad\BangladeshAdBudget::VERSION)
+                    @php($scheduleStatus = app(\App\Services\Ad\BangladeshAdBudget::class)->scheduleStatus($adData))
+                    <div class="mt-4 rounded-2xl border border-bord-pr px-5 py-4">
+                        <p>{{ __('business/ads.schedule.' . $scheduleStatus) }} · {{ __('business/ads.schedule.timezone') }}</p>
+                        @if($adData->start_at)
+                            <p class="text-par-s">{{ __('business/ads.schedule.start_date') }} {{ $adData->start_at->copy()->setTimezone('Asia/Dhaka')->format('M j, Y, H:i') }}</p>
+                        @endif
+                        @if($adData->end_at)
+                            <p class="text-par-s">{{ __('business/ads.schedule.end') }} {{ $adData->end_at->copy()->setTimezone('Asia/Dhaka')->format('M j, Y, H:i') }}</p>
+                        @endif
+                        @if($adData->renew_once || $adData->renewal_outcome)
+                            @php($renewalStatus = $adData->renewal_outcome ?? 'pending')
+                            <p class="mt-2 text-par-s">{{ __('business/ads.schedule.renewal_' . $renewalStatus) }}</p>
+                            @if(in_array($renewalStatus, ['pending', 'reserved'], true))
+                                @php($renewalStart = $adData->renewal_at ?? $adData->end_at)
+                                <p class="text-par-s">{{ __('business/ads.schedule.renew_budget') }} USD {{ number_format(\App\Services\Ad\BangladeshAdRenewal::periodCents($adData) / 100, 2) }}</p>
+                                @if($renewalStart)
+                                    <p class="text-par-s">{{ __('business/ads.schedule.renew_start') }} {{ $renewalStart->copy()->setTimezone('Asia/Dhaka')->format('M j, Y, H:i') }}</p>
+                                @endif
+                            @endif
+                            @if($renewalStatus === 'pending' && !$adData->end_at?->isPast())
+                                @if($adData->renewal_warned_at && $renewalStart?->isFuture())
+                                    <p class="text-par-s">{{ __('business/ads.schedule.renewal_balance_warning') }}</p>
+                                @endif
+                                <form class="mt-2" method="post" action="{{ route('business.ads.disable-renewal', $adData->id) }}">
+                                    @csrf
+                                    <button class="underline text-par-s" type="submit">{{ __('business/ads.schedule.stop_renewal') }}</button>
+                                </form>
+                            @endif
+                        @endif
+                        @if($adData->pause_reason === 'unsupported_currency')
+                            <p class="text-par-s">{{ __('business/ads.pause_reasons.unsupported_currency') }}</p>
+                        @endif
+                    </div>
+                @elseif($adData->status->isPaused())
                     <div class="mt-4">
                         <div class="bg-lime-50 border-lime-300 border rounded-2xl py-4 px-5">
                             <p class="text-lime-800 text-par-s font-normal">

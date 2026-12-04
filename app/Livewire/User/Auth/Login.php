@@ -83,6 +83,10 @@ class Login extends Component
 
                 event(new UserLoggedInEvent(me()));
 
+                if ($this->userData->requiresOnboarding()) {
+                    return redirect()->route('user.onboarding.index', 'profile');
+                }
+
                 return redirect()->intended(route('user.desktop.index'));
             }
             else{

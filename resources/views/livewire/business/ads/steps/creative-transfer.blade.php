@@ -18,7 +18,7 @@
     </p>
     <input id="ad-file-creative" data-ad-direct-file x-ref="file" type="file" x-on:change="choose($el)"
         x-bind:disabled="loadingSelection || Boolean(upload.published)"
-        x-bind:accept="selectedType === 'video' ? 'video/*,.mp4,.webm,.mov,.avi,.mpeg,.mkv' : 'image/jpeg,image/png,image/webp'"
+        x-bind:accept="'video/*,.mp4,.webm,.mov,.avi,.mpeg,.mkv'"
         aria-describedby="ad-file-creative-help">
     <div class="ad-upload-local-preview" x-cloak x-show="preview && previewType === selectedType">
         <template x-if="visibleStep === 2 && preview && previewType === 'video'"><video x-bind:src="preview" controls playsinline preload="metadata"></video></template>

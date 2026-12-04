@@ -9,7 +9,7 @@
         "build:dark-auth": "npx @tailwindcss/cli -i ./resources/css/spa/apps/desktop/dark/auth.css -o ./public/build/assets/desktop-auth-dark.css",
         "dev": "vite",
         "build:vite": "vite build",
-        "build": "npm-run-all build:vite build:dark-desktop build:dark-mobile build:dark-auth build:dark-business build:dark-admin",
+        "build": "npm-run-all build:vite build:dark-desktop build:dark-mobile build:dark-auth build:dark-admin",
         "build:dark": "npm-run-all build:dark-desktop build:dark-mobile build:dark-auth build:dark-business build:dark-admin",
         "test:ws": "node --test tests/node/*.test.mjs",
         "test:e2e": "playwright test",
