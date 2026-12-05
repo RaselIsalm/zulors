@@ -73,7 +73,9 @@ window.addEventListener('alpine:init', () => {
                     throw Object.assign(new Error('connection'), { status: 0 });
                 }
                 const body = await response.json().catch(() => ({}));
-                if (!response.ok) throw Object.assign(new Error(body.message ?? 'upload'), { status: response.status });
+                if (!response.ok) throw Object.assign(new Error(body.message ?? 'upload'), {
+                    status: response.status, code: body.code ?? '',
+                });
                 return body;
             },
 
@@ -243,6 +245,14 @@ window.addEventListener('alpine:init', () => {
                         file = selectionRequest = null;
                         this.error = 'conflict';
                         this.apply(latest);
+                    } else if (error.status === 429) {
+                        this.error = ({
+                            user_capacity_full: 'user_capacity_full',
+                            video_capacity_full: 'video_capacity_full',
+                            video_backlog: 'video_backlog',
+                            publishing_paused: 'publishing_paused',
+                            rate_limited: 'rate_limited',
+                        })[error.code] ?? 'rate_limited';
                     } else if (!current && error.status === 422) {
                         this.clearPreview();
                         file = selectionRequest = null;
@@ -369,24 +379,45 @@ window.addEventListener('alpine:init', () => {
             async remove() {
                 if (this.upload.published || this.phase === 'removing') return;
                 conflict = false;
+                const clientToCancel = selectionRequest?.client_uid ?? stagedClient;
                 const revision = this.resetTransfer();
                 this.attemptType = this.selectedType;
                 this.phase = 'removing';
                 this.error = '';
+                if (stagingEndpoint) {
+                    this.notify();
+                    try {
+                        await this.queueMutation(async () => {
+                            if (!clientToCancel) return;
+                            if (conflict) throw new Error('conflict');
+                            await this.api('remove', { client_uid: clientToCancel }, undefined, clientToCancel);
+                        });
+                        if (!alive || sequence !== revision) return;
+                        file = selectionRequest = null;
+                        stagedClient = null;
+                        server = {};
+                        this.clearPreview();
+                        this.upload = {};
+                        this.$wire.$set('directCreativeId', null, false);
+                        this.$wire.$set('formData.media_presentation', null, false);
+                        this.phase = '';
+                        this.notify();
+                        this.$nextTick(() => this.$refs.file?.focus({ preventScroll: true }));
+                    } catch (error) {
+                        if (!alive || sequence !== revision) return;
+                        this.phase = '';
+                        this.error = error.message === 'conflict' || error.status === 409 ? 'conflict' : 'remove_failed';
+                        this.notify();
+                    }
+                    return;
+                }
+
                 file = selectionRequest = null;
                 this.clearPreview();
                 this.upload = {};
                 this.$wire.$set('directCreativeId', null, false);
                 this.notify();
                 this.$nextTick(() => this.$refs.file?.focus({ preventScroll: true }));
-                if (stagingEndpoint) {
-                    stagedClient = null;
-                    server = {};
-                    this.phase = '';
-                    this.$wire.$set('formData.media_presentation', null, false);
-                    this.notify();
-                    return;
-                }
                 let failure = '';
                 try {
                     await this.queueMutation(async () => {

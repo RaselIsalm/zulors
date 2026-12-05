@@ -137,6 +137,14 @@ final class AdCreativeUploadController extends Controller
         return response()->json($state);
     }
 
+    public function removeStaged(Request $request, string $editor)
+    {
+        $clientUid = $request->validate(['client_uid' => ['required', 'uuid']])['client_uid'];
+        $this->publications->cancelStagedCreative($request->user(), $editor, $clientUid);
+
+        return response()->json(['cancelled' => true, 'client_uid' => $clientUid]);
+    }
+
     private function owned(int $adId, bool $lock = false): Ad
     {
         $ad = Ad::where('user_id', me()->id)->whereNull('draft_deleted_at')->when($lock, fn ($query) => $query->lockForUpdate())->findOrFail($adId);

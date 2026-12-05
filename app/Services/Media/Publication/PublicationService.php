@@ -2,6 +2,7 @@
 
 namespace App\Services\Media\Publication;
 
+use App\Exceptions\MediaAdmissionException;
 use App\Jobs\Media\CleanupPublication;
 use App\Jobs\Media\ProcessAdCreative;
 use App\Models\Chat;
@@ -17,7 +18,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class PublicationService
 {
@@ -40,7 +40,7 @@ class PublicationService
     {
         abort_unless($user->status === \App\Enums\User\UserStatus::ACTIVE, 403, 'Account is not active.');
         if(app(SafetyService::class)->isFrozen($user)) {
-            throw new HttpException(429, 'Publishing is temporarily paused for this account.', null, ['Retry-After' => '60']);
+            throw new MediaAdmissionException('publishing_paused', 'Publishing is temporarily paused for this account.');
         }
         if($payload['kind'] === 'chat') {
             $chat = Chat::where('chat_id', $payload['chat_id'])->whereHas('participants', fn($q) => $q->where('user_id', $user->id))->first();
@@ -76,6 +76,7 @@ class PublicationService
                 abort_unless($this->enabled($user), 503, 'Background publishing is unavailable.');
                 abort_unless($payload['kind'] === 'ad_creative' || in_array($payload['kind'], config('media.publications.kinds'), true), 503, 'This publication type is not enabled.');
                 $this->assertMayPublish($user, $payload);
+                $this->cancelPreviousStagedCreatives($user, $payload);
                 if($payload['kind'] === 'story') {
                     abort_if(($user->story?->activeFramesCount() ?? 0) >= (int) config('story.max_frames_per_story', 10), 422, 'Story frame limit reached.');
                 }
@@ -111,15 +112,46 @@ class PublicationService
     {
         $pending = MediaPublication::whereNotIn('status', ['published', 'cancelled'])->where('expires_at', '>', now());
         if($excludeId) $pending->whereKeyNot($excludeId);
-        $full = (clone $pending)->where('user_id', $user->id)->count() >= max(1, config('media.publications.per_user_limit'));
+        if((clone $pending)->where('user_id', $user->id)->count() >= max(1, config('media.publications.per_user_limit'))) {
+            throw new MediaAdmissionException('user_capacity_full', 'You have reached the active upload limit. Remove or finish another upload before starting a new one.');
+        }
         if($video) {
             $videos = (clone $pending)->where('has_video', true);
-            $full = $full || (clone $videos)->count() >= max(1, config('media.publications.video_limit'));
+            if((clone $videos)->count() >= max(1, config('media.publications.video_limit'))) {
+                throw new MediaAdmissionException('video_capacity_full', 'Video processing capacity is full. Try again after current videos finish.');
+            }
             $oldest = (clone $videos)->whereHas('items', fn($q) => $q->whereIn('status', ['uploaded', 'processing'])
                 ->where('queued_at', '<', now()->subSeconds(config('media.publications.max_queue_age_seconds'))))->exists();
-            $full = $full || $oldest;
+            if($oldest) {
+                throw new MediaAdmissionException('video_backlog', 'Video processing is backed up. Try again later.');
+            }
         }
-        if($full) throw new HttpException(429, 'Media processing is busy. Your publication can be retried shortly.', null, ['Retry-After' => '60']);
+    }
+
+    /**
+     * A campaign editor can have only one unattached creative selection at a time.
+     * Replacing it cancels its earlier staged publications without touching other editors.
+     */
+    private function cancelPreviousStagedCreatives(User $user, array $payload): void
+    {
+        if (($payload['kind'] ?? null) !== 'ad_creative' || empty($payload['editor'])) {
+            return;
+        }
+
+        $previous = MediaPublication::query()
+            ->where('user_id', $user->id)
+            ->where('kind', 'ad_creative')
+            ->where('payload->editor', $payload['editor'])
+            ->whereNull('payload->ad_id')
+            ->where('client_uid', '!=', $payload['client_uid'])
+            ->whereNotIn('status', ['published', 'cancelled'])
+            ->lockForUpdate()
+            ->get();
+
+        foreach ($previous as $publication) {
+            $publication->update(['status' => 'cancelled', 'error' => null]);
+            CleanupPublication::dispatch($publication->id)->afterCommit();
+        }
     }
 
     public function resume(MediaPublication $publication, string $itemId): array
@@ -238,6 +270,36 @@ class PublicationService
             $publication->update(['status' => 'cancelled', 'error' => null]);
             CleanupPublication::dispatch($publication->id)->afterCommit();
             return $publication->load('items');
+        });
+    }
+
+    public function cancelStagedCreative(User $user, string $editor, string $clientUid): ?MediaPublication
+    {
+        return Cache::lock('media-publications:admission', 15)->block(5, function () use ($user, $editor, $clientUid) {
+            return DB::transaction(function () use ($user, $editor, $clientUid) {
+                $publication = MediaPublication::query()
+                    ->where('user_id', $user->id)
+                    ->where('kind', 'ad_creative')
+                    ->where('payload->editor', $editor)
+                    ->where('client_uid', $clientUid)
+                    ->lockForUpdate()
+                    ->with('items')
+                    ->first();
+
+                if (! $publication) {
+                    return null;
+                }
+
+                abort_if(data_get($publication->payload, 'ad_id') !== null, 409, 'This creative is already attached to a campaign.');
+                abort_if($publication->status === 'published', 409, 'This creative has already been published.');
+
+                if ($publication->status !== 'cancelled') {
+                    $publication->update(['status' => 'cancelled', 'error' => null]);
+                    CleanupPublication::dispatch($publication->id)->afterCommit();
+                }
+
+                return $publication->fresh('items');
+            }, 3);
         });
     }
 

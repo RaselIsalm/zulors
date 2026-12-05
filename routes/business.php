@@ -115,6 +115,7 @@ Route::prefix('/ads/creative-staging/{adId}')->whereUuid('adId')->middleware('th
     foreach (['start', 'resume', 'complete', 'retry'] as $action) {
         Route::post('/'.$action, [\App\Http\Controllers\Business\Ads\AdCreativeUploadController::class, $action]);
     }
+    Route::post('/remove', [\App\Http\Controllers\Business\Ads\AdCreativeUploadController::class, 'removeStaged']);
 });
 
 Route::post('/ads/{adId}/pause', [App\Http\Controllers\Business\Ads\AdsController::class, 'pause'])->name('business.ads.pause')

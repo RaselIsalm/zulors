@@ -47,9 +47,16 @@
     <p x-cloak x-show="(selectedAttempt && error === 'invalid_media') || (hasSelection && upload.error === 'invalid_media')" class="ad-error" role="alert">{{ __('business/ads.builder.invalid_media') }}</p>
     <p x-cloak x-show="selectedAttempt && error === 'conflict'" class="ad-error" role="alert">{{ __('business/ads.builder.creative_changed') }}</p>
     <p x-cloak x-show="selectedAttempt && error === 'remove_failed'" class="ad-error" role="alert">{{ __('business/ads.builder.creative_remove_failed') }}</p>
-    <div x-cloak x-show="error === 'status_failed' || (selectedAttempt && ['connection', 'start_failed'].includes(error)) || (hasSelection && upload.error === 'processing_failed')">
+    <div x-cloak x-show="selectedAttempt && ['user_capacity_full', 'video_capacity_full', 'video_backlog', 'publishing_paused'].includes(error)">
+        <p x-show="error === 'user_capacity_full'" class="ad-error" role="alert">{{ __('business/ads.builder.user_capacity_full') }}</p>
+        <p x-show="error === 'video_capacity_full'" class="ad-error" role="alert">{{ __('business/ads.builder.video_capacity_full') }}</p>
+        <p x-show="error === 'video_backlog'" class="ad-error" role="alert">{{ __('business/ads.builder.video_backlog') }}</p>
+        <p x-show="error === 'publishing_paused'" class="ad-error" role="alert">{{ __('business/ads.builder.publishing_paused') }}</p>
+    </div>
+    <div x-cloak x-show="error === 'status_failed' || (selectedAttempt && ['connection', 'start_failed', 'rate_limited'].includes(error)) || (hasSelection && upload.error === 'processing_failed')">
         <p x-show="error === 'start_failed'" class="ad-error" role="alert">{{ __('business/ads.builder.creative_retry_selection') }}</p>
-        <p x-show="error !== 'start_failed'" class="ad-error" role="alert">{{ __('business/ads.builder.upload_error') }}</p>
+        <p x-show="error === 'rate_limited'" class="ad-error" role="alert">{{ __('business/ads.builder.rate_limited') }}</p>
+        <p x-show="error !== 'start_failed' && error !== 'rate_limited'" class="ad-error" role="alert">{{ __('business/ads.builder.upload_error') }}</p>
         <button type="button" class="ad-button" x-on:click="retry()" x-bind:disabled="Boolean(phase)">{{ __('business/ads.form.retry_posts') }}</button>
     </div>
     <x-ads.error field="creative" />
