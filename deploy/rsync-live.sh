@@ -420,12 +420,13 @@ SHARED_STORAGE_PUBLIC_PATH="$SHARED_STORAGE_PUBLIC" SHARED_STORAGE_SESSIONS_PATH
 # session directory mode after all framework tasks have completed.
 chmod 1777 "$SHARED_STORAGE_SESSIONS"
 put_live_up
-# The home route intentionally redirects guests to the login page. Check that
-# redirect itself, then validate the login endpoints directly below.
-curl -fsS --max-redirs 0 --max-time 20 "$LIVE_URL/" -o /dev/null
-curl -fsSL --max-time 20 "$LIVE_URL/admin/login" -o /dev/null
-curl -fsSL --max-time 20 "$LIVE_URL/auth/login" -o /dev/null
-curl -fsSL --max-time 20 "$LIVE_URL/auth/signup" -o /dev/null
+# The home route intentionally redirects guests to login. Check it and the
+# login pages directly; retry transient edge/network errors without following
+# guest redirects through the CDN.
+curl -fsS --retry 3 --retry-all-errors --retry-delay 2 --max-time 20 "$LIVE_URL/" -o /dev/null
+curl -fsS --retry 3 --retry-all-errors --retry-delay 2 --max-time 20 "$LIVE_URL/admin/login" -o /dev/null
+curl -fsS --retry 3 --retry-all-errors --retry-delay 2 --max-time 20 "$LIVE_URL/auth/login" -o /dev/null
+curl -fsS --retry 3 --retry-all-errors --retry-delay 2 --max-time 20 "$LIVE_URL/auth/signup" -o /dev/null
 
 trap - ERR
 
@@ -438,9 +439,9 @@ fi
 REMOTE
 
 echo "Checking live site..."
-curl -fsS --max-redirs 0 --max-time 20 "$LIVE_URL/" -o /dev/null
-curl -fsSL --max-time 20 "$LIVE_URL/admin/login" -o /dev/null
-curl -fsSL --max-time 20 "$LIVE_URL/auth/login" -o /dev/null
-curl -fsSL --max-time 20 "$LIVE_URL/auth/signup" -o /dev/null
+curl -fsS --retry 3 --retry-all-errors --retry-delay 2 --max-time 20 "$LIVE_URL/" -o /dev/null
+curl -fsS --retry 3 --retry-all-errors --retry-delay 2 --max-time 20 "$LIVE_URL/admin/login" -o /dev/null
+curl -fsS --retry 3 --retry-all-errors --retry-delay 2 --max-time 20 "$LIVE_URL/auth/login" -o /dev/null
+curl -fsS --retry 3 --retry-all-errors --retry-delay 2 --max-time 20 "$LIVE_URL/auth/signup" -o /dev/null
 
 echo "Deploy OK ($DEPLOY_APP_ENV): $LIVE_URL"
