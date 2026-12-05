@@ -380,11 +380,14 @@ window.addEventListener('alpine:init', () => {
                 if (this.upload.published || this.phase === 'removing') return;
                 conflict = false;
                 const clientToCancel = selectionRequest?.client_uid ?? stagedClient;
+                const attached = Boolean(this.$root.dataset.uploadEndpoint && this.upload.id
+                    && (!clientToCancel || this.upload.client_uid === clientToCancel));
+                const apiClient = attached ? null : stagedClient;
                 const revision = this.resetTransfer();
                 this.attemptType = this.selectedType;
                 this.phase = 'removing';
                 this.error = '';
-                if (stagingEndpoint) {
+                if (stagingEndpoint && !attached) {
                     this.notify();
                     try {
                         await this.queueMutation(async () => {
@@ -425,9 +428,9 @@ window.addEventListener('alpine:init', () => {
                         const expected = server.id;
                         if (!expected) return;
                         try {
-                            server = await this.api('remove', { id: expected });
+                            server = await this.api('remove', { id: expected }, undefined, apiClient);
                         } catch (error) {
-                            const latest = await this.api().catch(() => null);
+                            const latest = await this.api('', null, undefined, apiClient).catch(() => null);
                             if (latest) server = latest;
                             if (latest && !latest.id && !latest.published) return;
                             if (error.status === 409 || (latest && latest.id !== expected)) {
