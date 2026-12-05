@@ -868,14 +868,83 @@ function initBusinessShellNavigation() {
 	}
 
 	document.addEventListener('click', event => {
+		const trigger = event.target instanceof Element ? event.target.closest('[data-campaign-status-trigger]') : null;
+		if(trigger) {
+			const dialog = document.getElementById(trigger.getAttribute('aria-controls'));
+			if(!dialog) return;
+
+			event.preventDefault();
+			if(dialog.open) {
+				if(dialog.dataset.mode === 'popover') {
+					dialog.dataset.restoreFocus = 'false';
+					dialog.close();
+				}
+				return;
+			}
+
+			if(dialog.dataset.closeWired !== 'true') {
+				dialog.addEventListener('close', () => {
+					const currentTrigger = document.querySelector('[data-campaign-status-trigger][aria-controls="' + dialog.id + '"]');
+					currentTrigger?.setAttribute('aria-expanded', 'false');
+					if(dialog.dataset.restoreFocus !== 'false' && currentTrigger?.isConnected) {
+						currentTrigger.focus({ preventScroll: true });
+					}
+					dialog.dataset.restoreFocus = '';
+				});
+				dialog.dataset.closeWired = 'true';
+			}
+
+			const useSheet = window.matchMedia('(max-width: 680px)').matches;
+			dialog.dataset.mode = useSheet ? 'sheet' : 'popover';
+			dialog.dataset.restoreFocus = 'true';
+			trigger.setAttribute('aria-expanded', 'true');
+			if(useSheet) {
+				dialog.showModal();
+			}
+			else {
+				dialog.show();
+				dialog.querySelector('.campaign-status-radio:checked')?.focus({ preventScroll: true });
+			}
+			return;
+		}
+
+		const closeButton = event.target instanceof Element ? event.target.closest('[data-campaign-status-close]') : null;
+		if(closeButton) {
+			closeButton.closest('dialog[data-campaign-status-dialog]')?.close();
+			return;
+		}
+
+		const openDialog = document.querySelector('dialog[data-campaign-status-dialog][open]');
+		if(!openDialog) return;
+		if(openDialog.dataset.mode === 'sheet' && event.target === openDialog) {
+			openDialog.close();
+		}
+		else if(openDialog.dataset.mode === 'popover' && !openDialog.contains(event.target)) {
+			openDialog.dataset.restoreFocus = 'false';
+			openDialog.close();
+		}
+	});
+
+	document.addEventListener('change', event => {
+		const radio = event.target;
+		if(!(radio instanceof HTMLInputElement) || !radio.matches('[data-campaign-filter-radio]') || !radio.checked) return;
+		radio.form?.requestSubmit();
+	});
+
+	document.addEventListener('click', event => {
 		const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
 		if(!anchor) return;
 
 		const href = anchor.href;
-		const path = getBusinessNavigationTarget(href, window.location.origin);
+		let path = getBusinessNavigationTarget(href, window.location.origin);
 		const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
 		const nextUrl = path ? new URL(path, window.location.origin) : null;
 		const currentUrl = new URL(currentPath, window.location.origin);
+		if(path && nextUrl && isCampaignList(path) && isCampaignList(currentPath)
+			&& currentUrl.searchParams.has('q') && !nextUrl.searchParams.has('q')) {
+			nextUrl.searchParams.set('q', currentUrl.searchParams.get('q'));
+			path = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
+		}
 		const isSamePage = nextUrl && nextUrl.pathname === currentUrl.pathname && nextUrl.search === currentUrl.search;
 		if(!shouldInterceptBusinessClick(event, anchor)) return;
 
@@ -947,7 +1016,7 @@ function initBusinessShellNavigation() {
 	});
 
 	document.addEventListener('submit', event => {
-		const form = event.target.closest?.('form.campaign-search');
+		const form = event.target.closest?.('form.campaign-search, form[data-campaign-status-form]');
 		if(! form || event.defaultPrevented) return;
 		event.preventDefault();
 
@@ -956,9 +1025,22 @@ function initBusinessShellNavigation() {
 		for(const [key, value] of [...query.entries()]) {
 			if(!String(value).trim()) query.delete(key);
 		}
+		const isStatusFilter = form.matches('[data-campaign-status-form]');
+		if(isStatusFilter) {
+			const currentSearch = new URL(window.location.href).searchParams.get('q');
+			if(currentSearch !== null) query.set('q', currentSearch);
+		}
 		target.search = query.toString();
-		const label = form.querySelector('[name="q"]')?.value.trim() ? 'Campaign search' : 'Campaigns';
-		void navigateBusinessShell(`${target.pathname}${target.search}`, { preferredLabel: label, scrollTop: 0 });
+		const label = isStatusFilter
+			? (form.querySelector('[name="type"]:checked')?.dataset.label || 'Campaigns')
+			: (form.querySelector('[name="q"]')?.value.trim() ? 'Campaign search' : 'Campaigns');
+		const dialog = isStatusFilter ? form.closest('dialog[data-campaign-status-dialog]') : null;
+		if(dialog?.open) {
+			dialog.dataset.restoreFocus = 'false';
+			dialog.close();
+		}
+		const scrollTop = isStatusFilter ? window.scrollY : 0;
+		void navigateBusinessShell(`${target.pathname}${target.search}`, { preferredLabel: label, scrollTop });
 	});
 	document.addEventListener('submit', event => {
 		if (event.target.closest?.('[data-ad-discard]')) {

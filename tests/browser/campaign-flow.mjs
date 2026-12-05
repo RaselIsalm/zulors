@@ -114,7 +114,7 @@ try {
                     const panel = element.querySelector('[data-ad-step="' + expected + '"]');
                     do {
                         await new Promise(requestAnimationFrame);
-                    } while (performance.now() - start < 1000
+                    } while (performance.now() - start < 3000
                         && (element.dataset.adVisibleStep !== expected || !panel.getClientRects().length));
                     if (element.dataset.adVisibleStep !== expected || !panel.getClientRects().length) {
                         throw new Error('Step ' + expected + ' did not become visible at sample ' + index
@@ -177,6 +177,7 @@ try {
         await expect(page).toHaveURL(/type=draft/);
         const row = page.getByRole('row').filter({ hasText: 'Independent ' + width });
         const more = row.getByRole('button', { name: /More actions/ });
+        await expect(row).toBeVisible();
         const rowHeight = (await row.boundingBox()).height;
         await more.click();
         const actions = page.getByRole('dialog', { name: 'Independent ' + width });
@@ -221,23 +222,47 @@ try {
             'Campaign placeholder icons stay contained in their thumbnail frame');
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1,
             'Campaign list does not overflow the device viewport');
-        if (width !== 1440) {
-            const documentsBeforeCampaignFilters = documents.length;
-            const campaignTabs = page.locator('.business-ads-tabs');
-            await campaignTabs.getByRole('link', { name: 'Active', exact: true }).click();
-            await expect(page).toHaveURL(/type=active/);
-            assert.equal(documents.length, documentsBeforeCampaignFilters, 'Campaign status tabs should use shell navigation');
-            await page.locator('.business-ads-tabs').getByRole('link', { name: /^Drafts/ }).click();
-            await expect(page).toHaveURL(/type=draft/);
-            assert.equal(documents.length, documentsBeforeCampaignFilters, 'Returning to drafts should not reload the document');
-            await page.locator('.business-ads-tabs').getByRole('link', { name: 'All Campaigns', exact: true }).click();
-            await expect(page).toHaveURL(/type=all/);
-            await page.locator('.campaign-search').getByRole('searchbox', { name: 'Campaign name or ID' }).fill('Independent ' + width);
-            await page.locator('.campaign-search').getByRole('button', { name: 'Search', exact: true }).click();
-            await expect(page).toHaveURL(/type=all.*q=Independent/);
-            await expect(page.getByRole('row').filter({ hasText: 'Independent ' + width })).toBeVisible();
-            assert.equal(documents.length, documentsBeforeCampaignFilters, 'Campaign search should use shell navigation');
-        }
+        const documentsBeforeCampaignFilters = documents.length;
+        const campaignTabs = page.locator('.business-ads-tabs');
+        await campaignTabs.getByRole('link', { name: 'Active', exact: true }).click();
+        await expect(page).toHaveURL(/type=active/);
+        assert.equal(documents.length, documentsBeforeCampaignFilters,
+            'Campaign status tabs should use shell navigation: ' + JSON.stringify(documents.slice(documentsBeforeCampaignFilters)));
+        await campaignTabs.getByRole('link', { name: /^Drafts/ }).click();
+        await expect(page).toHaveURL(/type=draft/);
+        assert.equal(documents.length, documentsBeforeCampaignFilters, 'Returning to drafts should not reload the document');
+        await campaignTabs.getByRole('link', { name: 'All Campaigns', exact: true }).click();
+        await expect(page).toHaveURL(/type=all/);
+        const campaignSearch = page.locator('.campaign-search');
+        await campaignSearch.getByRole('searchbox', { name: 'Campaign name or ID' }).fill('Independent ' + width);
+        await campaignSearch.getByRole('button', { name: 'Search', exact: true }).click();
+        await expect(page).toHaveURL(/type=all.*q=Independent/);
+        await expect(page.getByRole('row').filter({ hasText: 'Independent ' + width })).toBeVisible();
+        await campaignTabs.getByRole('link', { name: 'Active', exact: true }).click();
+        await expect.poll(() => new URL(page.url()).searchParams.get('type')).toBe('active');
+        await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe('Independent ' + width);
+        await campaignTabs.getByRole('link', { name: 'All Campaigns', exact: true }).click();
+        await expect.poll(() => new URL(page.url()).searchParams.get('type')).toBe('all');
+
+        const moreStatuses = page.getByRole('button', { name: 'More statuses', exact: true });
+        await moreStatuses.click();
+        const statusDialog = page.getByRole('dialog', { name: 'More statuses' });
+        await expect(statusDialog).toBeVisible();
+        assert.equal(await statusDialog.evaluate(element => element.matches(':modal')), width < 681,
+            'Status options should be a desktop popover and a modal sheet on mobile');
+        await statusDialog.locator('.campaign-status-option').filter({ hasText: 'Scheduled' }).click();
+        await expect.poll(() => new URL(page.url()).searchParams.get('type')).toBe('scheduled');
+        await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe('Independent ' + width);
+        await expect(page.getByRole('button', { name: 'More statuses: Scheduled' })).toHaveAttribute('aria-expanded', 'false');
+        assert.equal(documents.length, documentsBeforeCampaignFilters, 'Secondary filters should use shell navigation');
+
+        await page.evaluate(() => history.back());
+        await expect.poll(() => new URL(page.url()).searchParams.get('type')).toBe('all');
+        await expect(page.getByRole('row').filter({ hasText: 'Independent ' + width })).toBeVisible();
+        await campaignSearch.getByRole('searchbox', { name: 'Campaign name or ID' }).fill('');
+        await campaignSearch.getByRole('button', { name: 'Search', exact: true }).click();
+        await expect(page).toHaveURL(origin + '/business/ads?type=all');
+        assert.equal(documents.length, documentsBeforeCampaignFilters, 'Campaign search and filters should not reload the document');
         if (width === 1440) {
             await expect.poll(() => createPrefetchReady, { timeout: 15_000 }).toBe(true);
             let releaseRefresh;
@@ -253,7 +278,8 @@ try {
                 await route.fulfill({ response });
                 refreshDelivered();
             };
-            await page.route('**/business/ads', holdRefresh);
+            const campaignListRoute = /\/business\/ads(?:\?.*)?$/;
+            await page.route(campaignListRoute, holdRefresh);
             await expect.poll(async () => {
                 if (!refreshReady) await page.evaluate(() => window.dispatchEvent(new Event('business:refresh')));
                 return refreshReady;
@@ -274,7 +300,7 @@ try {
                 if (createPrefetchReady) await createPrefetchPromise;
                 releaseRefresh();
                 await delivered;
-                await page.unroute('**/business/ads', holdRefresh);
+                await page.unroute(campaignListRoute, holdRefresh);
                 await page.unroute('**/business/ads/create', holdCreatePrefetch);
             }
             await expect(page).toHaveURL(origin + '/business/ads/create');

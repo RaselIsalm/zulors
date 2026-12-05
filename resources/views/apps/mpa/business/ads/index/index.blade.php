@@ -2,27 +2,93 @@
 
 @section('pageContent')
     <div class="business-ads-page">
+        @php
+            $searchQuery = request('q');
+            $currentSearch = is_string($searchQuery) ? $searchQuery : '';
+            $primaryFilters = [
+                'all' => ['label' => __('All Campaigns'), 'icon' => 'grid-01'],
+                'active' => ['label' => __('Active'), 'icon' => 'play'],
+                'draft' => ['label' => __('Drafts'), 'icon' => 'edit-03'],
+                'review' => ['label' => __('In Review'), 'icon' => 'flag-02'],
+                'archived' => ['label' => __('Archived'), 'icon' => 'file-attachment-05'],
+            ];
+            $moreFilters = [
+                'scheduled' => ['label' => __('Scheduled'), 'icon' => 'calendar-01'],
+                'paused' => ['label' => __('Paused'), 'icon' => 'toggle-03-left'],
+                'completed' => ['label' => __('Completed'), 'icon' => 'check-circle'],
+                'attention' => ['label' => __('Needs attention'), 'icon' => 'alert-triangle'],
+                'deleted' => ['label' => __('Recently deleted'), 'icon' => 'trash-04'],
+            ];
+            $selectedMoreFilter = $moreFilters[$type] ?? null;
+            $filterUrl = function (string $filter) use ($currentSearch) {
+                $query = ['type' => $filter];
+                if ($currentSearch !== '') $query['q'] = $currentSearch;
+                return route('business.ads.index', $query);
+            };
+        @endphp
+
         <div class="business-ads-header">
             <x-page-title :titleText="$type === 'draft' ? __('Saved Drafts') : __('Campaigns')" />
             @include('business::ads.parts.create-draft')
         </div>
 
         <p class="ad-notice" data-campaign-action-feedback role="status" @unless(session('campaign-action')) hidden @endunless>{{ session('campaign-action') }}</p>
-        <div class="business-ads-tabs">
-            <x-tabs.tabs>
-                @foreach(['all' => __('All Campaigns'), 'active' => __('Active'), 'draft' => __('Drafts').' ('.$draftCount.')', 'review' => __('In Review'), 'archived' => __('Archived')] as $tab => $label)
-                    <x-tabs.tab-item :active="$type === $tab" :href="route('business.ads.index', array_filter(['type' => $tab, 'q' => request()->string('q')->toString()]))" :textLabel="$label" />
+        <div class="business-ads-filterbar">
+            <nav class="business-ads-tabs" aria-label="{{ __('Campaign filters') }}">
+                @foreach($primaryFilters as $filter => $option)
+                    @php
+                        $activeFilter = $type === $filter;
+                    @endphp
+                    <a class="campaign-filter-tab{{ $activeFilter ? ' is-active' : '' }}" href="{{ $filterUrl($filter) }}"
+                        @if($activeFilter) aria-current="page" @endif>
+                        <x-ui-icon :name="$option['icon']" type="line" aria-hidden="true" />
+                        <span>{{ $filter === 'draft' ? $option['label'].' ('.$draftCount.')' : $option['label'] }}</span>
+                    </a>
                 @endforeach
-            </x-tabs.tabs>
+            </nav>
+
+            <div class="campaign-more-filter">
+                <button type="button" class="campaign-filter-more{{ $selectedMoreFilter ? ' is-active' : '' }}"
+                    aria-haspopup="dialog" aria-expanded="false" aria-controls="campaign-status-dialog"
+                    aria-label="{{ $selectedMoreFilter ? __('More statuses: :status', ['status' => $selectedMoreFilter['label']]) : __('More statuses') }}"
+                    data-campaign-status-trigger>
+                    <x-ui-icon :name="$selectedMoreFilter['icon'] ?? 'grid-01'" type="line" aria-hidden="true" />
+                    <span>{{ $selectedMoreFilter['label'] ?? __('More statuses') }}</span>
+                    <x-ui-icon name="chevron-right" type="line" aria-hidden="true" class="campaign-filter-chevron" />
+                </button>
+
+                <dialog id="campaign-status-dialog" class="campaign-status-dialog" aria-labelledby="campaign-status-title" data-campaign-status-dialog>
+                    <div class="campaign-status-panel">
+                        <header class="campaign-status-header">
+                            <h2 id="campaign-status-title">{{ __('More statuses') }}</h2>
+                            <button type="button" class="campaign-status-close" aria-label="{{ __('Close') }}" data-campaign-status-close>
+                                <x-ui-icon name="x-close" type="line" aria-hidden="true" />
+                            </button>
+                        </header>
+
+                        <form method="GET" action="{{ route('business.ads.index') }}" class="campaign-status-form" data-campaign-status-form>
+                            <input type="hidden" name="q" value="{{ $currentSearch }}">
+                            <fieldset>
+                                <legend class="sr-only">{{ __('Choose campaign status') }}</legend>
+                                @foreach($moreFilters as $filter => $option)
+                                    <label class="campaign-status-option{{ $type === $filter ? ' is-selected' : '' }}">
+                                        <input class="campaign-status-radio" type="radio" name="type" value="{{ $filter }}"
+                                            @checked($type === $filter) data-campaign-filter-radio data-label="{{ $option['label'] }}">
+                                        <x-ui-icon :name="$option['icon']" type="line" aria-hidden="true" />
+                                        <span>{{ $option['label'] }}</span>
+                                        <x-ui-icon name="check-circle" type="line" aria-hidden="true" class="campaign-status-check" />
+                                    </label>
+                                @endforeach
+                            </fieldset>
+                            <noscript><button type="submit" class="ad-button">{{ __('Apply filter') }}</button></noscript>
+                        </form>
+                    </div>
+                </dialog>
+            </div>
         </div>
 
         <form method="GET" action="{{ route('business.ads.index') }}" class="campaign-search">
-            <label class="sr-only" for="campaign-filter">{{ __('Filter campaigns') }}</label>
-            <select id="campaign-filter" name="type" class="ad-button">
-                @foreach(['all' => __('All Campaigns'), 'active' => __('Active'), 'draft' => __('Drafts'), 'review' => __('In Review'), 'archived' => __('Archived'), 'scheduled' => __('Scheduled'), 'paused' => __('Paused'), 'completed' => __('Completed'), 'attention' => __('Needs attention'), 'deleted' => __('Recently deleted')] as $filter => $label)
-                    <option value="{{ $filter }}" @selected($type === $filter)>{{ $label }}</option>
-                @endforeach
-            </select>
+            <input type="hidden" name="type" value="{{ $type }}">
             <input type="search" name="q" value="{{ is_string(request('q')) ? request('q') : '' }}" maxlength="120" aria-label="{{ __('Campaign name or ID') }}" placeholder="{{ __('Campaign name or ID') }}">
             <button type="submit" class="ad-button">{{ __('Search') }}</button>
         </form>
