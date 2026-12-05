@@ -179,7 +179,9 @@ try {
         }
 
         await builder.getByLabel('Campaign name', { exact: true }).fill('Independent ' + width);
-        await builder.getByRole('button', { name: 'Save & Exit', exact: true }).click();
+        const saveAndExit = builder.getByRole('button', { name: 'Save & Exit', exact: true });
+        await saveAndExit.evaluate(button => button.scrollIntoView({ block: 'center' }));
+        await saveAndExit.click();
         await expect(page).toHaveURL(/type=draft/);
         const row = page.getByRole('row').filter({ hasText: 'Independent ' + width });
         const more = row.getByRole('button', { name: /More actions/ });

@@ -72,8 +72,12 @@
                     <p class="ad-eyebrow" data-editor-step hidden></p>
                     <p role="status" data-editor-loading>{{ __('Loading campaign editor…') }}</p>
                     <p role="alert" data-editor-error hidden></p>
-                    <div class="campaign-editor-placeholders" data-editor-placeholders aria-hidden="true">
-                        <div></div><div></div><div></div>
+                    <div class="campaign-editor-placeholders" data-editor-placeholders>
+                        <p class="ad-field-label" data-create-placeholder>{{ __('Campaign name') }}</p>
+                        <div aria-hidden="true"></div>
+                        <p class="ad-field-label" data-create-placeholder>{{ __('business/ads.builder.steps.1.title') }}</p>
+                        <div aria-hidden="true"></div>
+                        <div aria-hidden="true"></div>
                     </div>
                     <div class="campaign-editor-pending-actions">
                         <button type="button" class="ad-button" data-editor-retry hidden>{{ __('Retry') }}</button>

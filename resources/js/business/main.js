@@ -417,6 +417,7 @@ function showCampaignEditorPending(path, label, entry, sequence, startedAt, scro
 	if(!region || !template) return null;
 
 	const pending = template.content.firstElementChild.cloneNode(true);
+	pending.dataset.editorKind = entry.kind;
 	const heading = pending.querySelector('[data-editor-heading]');
 	heading.textContent = (entry.kind === 'create' ? template.dataset.createTitle : template.dataset.editTitle) || label;
 	const step = entry.kind === 'create' ? template.dataset.firstStep : entry.step;
