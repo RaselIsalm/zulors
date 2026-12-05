@@ -12,12 +12,19 @@
         $workingUpdate = $adData->revisions()->where('state', 'draft')->exists();
         $lastUpdate = $adData->revisions()->latest('id')->first();
     @endphp
-    @if($pendingUpdate || $workingUpdate || $lastUpdate?->state === 'rejected')
-        <p role="status" class="ad-notice">
+    @if($pendingUpdate || $workingUpdate || $lastUpdate?->state === 'rejected' || $adData->approval->isRejected())
+        <div role="{{ $adData->approval->isRejected() ? 'alert' : 'status' }}" class="ad-notice">
             @if($pendingUpdate) {{ __('Update in review') }} @endif
             @if($workingUpdate) {{ __('Unpublished changes') }} @endif
             @if($lastUpdate?->state === 'rejected') {{ __('Update rejected') }}: {{ $lastUpdate->rejection_reason }} @endif
-        </p>
+            @if($adData->approval->isRejected())
+                <p class="font-semibold">{{ __('business/ads.rejected_campaign') }}</p>
+                @if(filled($adData->rejection_reason))
+                    <p>{{ __('business/ads.review_feedback') }}: {{ $adData->rejection_reason }}</p>
+                @endif
+                <a class="mt-2 inline-block underline" href="{{ route('business.ads.edit', $adData->id) }}">{{ __('business/ads.fix_and_resubmit') }}</a>
+            @endif
+        </div>
     @endif
 
     <x-page-title titleText=" {{ __('business/ads.show_title') }}"></x-page-title>

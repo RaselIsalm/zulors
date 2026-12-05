@@ -1058,6 +1058,7 @@ class Upsert extends Component
             // This is to allow the user to update the ad and resubmit it for approval.
             if($this->adData->approval->isRejected()) {
                 $updateData['approval'] = AdApproval::PENDING;
+                $updateData['rejection_reason'] = null;
             }
 
         }

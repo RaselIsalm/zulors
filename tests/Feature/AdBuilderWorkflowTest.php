@@ -78,6 +78,7 @@ class AdBuilderWorkflowTest extends TestCase
             'status' => AdStatus::PUBLISHED,
             'approval' => AdApproval::PENDING,
             'title' => 'Campaign awaiting review',
+            'total_budget' => 20,
         ]);
         $admin = AdBuilderFixtures::createUser('campaign-review-admin');
         $admin->update(['role' => UserRole::ADMIN]);
@@ -92,6 +93,17 @@ class AdBuilderWorkflowTest extends TestCase
         $this->assertSame(AdApproval::REJECTED, $this->ad->fresh()->approval);
         $this->assertSame(AdStatus::PAUSED, $this->ad->fresh()->status);
         $this->assertSame($reason, $this->ad->fresh()->rejection_reason);
+
+        $this->actingAs($this->owner)
+            ->get(route('business.ads.show', $this->ad))
+            ->assertOk()->assertSee(__('business/ads.rejected_campaign'))->assertSee($reason)->assertSee(__('business/ads.fix_and_resubmit'));
+        $this->get(route('business.ads.edit', $this->ad))
+            ->assertOk()->assertSee(__('business/ads.rejected_campaign'))->assertSee($reason);
+
+        $this->review($this->validBuilder('edit'))->call('confirmSave')->assertHasNoErrors()
+            ->assertRedirect(route('business.ads.index'));
+        $this->assertSame(AdApproval::PENDING, $this->ad->fresh()->approval);
+        $this->assertNull($this->ad->fresh()->rejection_reason);
     }
 
     public function test_new_manual_editor_keeps_settings_and_creative_unsaved_until_an_explicit_save(): void
