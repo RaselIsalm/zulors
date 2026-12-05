@@ -211,6 +211,7 @@ try {
         await expect(builder.getByRole('button', { name: 'Confirm submission' })).toBeVisible();
         await builder.getByRole('button', { name: 'Confirm submission' }).click();
         await expect(page).toHaveURL(origin + '/business/ads');
+        await expect.poll(() => page.evaluate(() => history.state?.businessShell)).toBe(true);
         const submittedCampaign = page.getByRole('row').filter({ hasText: 'Independent ' + width });
         await expect(submittedCampaign).toContainText('In Review');
         const campaignArtBounds = await submittedCampaign.locator('.campaign-label > .campaign-art').evaluate(art => {
