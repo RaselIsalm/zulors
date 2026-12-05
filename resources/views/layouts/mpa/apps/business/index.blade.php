@@ -24,7 +24,7 @@
 
         <style>[x-cloak] { display: none !important; }</style>
 
-        <link rel="stylesheet" href="{{ asset('assets/business-campaigns.css') }}?v=6">
+        <link rel="stylesheet" href="{{ asset('assets/business-campaigns.css') }}?v={{ filemtime(public_path('assets/business-campaigns.css')) }}">
 
         <script src="{{ asset('assets/business-campaign-schedule.js') }}?v=1"></script>
 
