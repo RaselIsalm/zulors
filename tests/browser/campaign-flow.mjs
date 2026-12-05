@@ -216,7 +216,7 @@ try {
             window.addEventListener('business:navigation-metric', event => window.campaignEntryMetrics.push(event.detail));
         });
         try {
-            await continueLink.click();
+            await continueLink.dblclick();
             await expect(page).toHaveURL(editUrl);
             const pending = page.locator('[data-campaign-editor-pending]');
             await expect(pending).toBeVisible();

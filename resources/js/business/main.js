@@ -193,22 +193,22 @@ function runBusinessPageScripts(page) {
 }
 
 function extractPageContent(region, { help = false } = {}) {
-	const contentNode = region.cloneNode(true);
-	const scripts = [...contentNode.querySelectorAll('script')]
+	const scriptNodes = [...region.querySelectorAll('script')];
+	const scripts = scriptNodes
 		.filter(script => !script.src && script.type !== 'application/ld+json')
 		.map(script => script.textContent)
 		.filter(source => source.trim() !== '');
 
-	contentNode.querySelectorAll('script').forEach(script => script.remove());
+	scriptNodes.forEach(script => script.remove());
 
 	if(help) {
 		return {
-			content: `<div class="business-help-content">${contentNode.innerHTML}</div>`,
+			content: `<div class="business-help-content">${region.innerHTML}</div>`,
 			scripts,
 		};
 	}
 
-	return { content: contentNode.innerHTML, scripts };
+	return { content: region.innerHTML, scripts };
 }
 
 function getPageChrome(documentToRead) {
@@ -268,7 +268,7 @@ function captureCurrentBusinessPage(path = `${window.location.pathname}${window.
 		return null;
 	}
 
-	const { content, scripts } = extractPageContent(region);
+	const { content, scripts } = extractPageContent(region.cloneNode(true));
 	const label = getBusinessPageLabel(path);
 
 	return {
@@ -819,9 +819,12 @@ function businessFormControlDiffersFromDefault(control) {
 }
 
 function captureBusinessFormBaseline(region) {
+	businessFormBaselines.clear();
+	businessFormBaselineReady = false;
+	if(region.querySelector('[data-ad-builder]')) return;
+
 	const nextBaselines = new Map();
 	const controls = region.querySelectorAll('input, textarea, select, [contenteditable="true"]');
-	businessFormBaselines.clear();
 	businessFormMediaBaseline = captureBusinessFormMediaState(region);
 
 	for(const control of controls) {
@@ -978,6 +981,7 @@ async function revalidateBusinessPage(path, sequence, { fresh = false } = {}) {
 
 function initBusinessShellNavigation() {
 	if(!document.querySelector('[data-business-refresh-region]')) return;
+	let clickedCampaignEditor = false;
 
 	businessPageTitleBase = document.title;
 	activeBusinessPagePathname = window.location.pathname;
@@ -993,6 +997,16 @@ function initBusinessShellNavigation() {
 	if(initialPage && !isBusinessOneShotPath(initialPath) && !bypassBusinessPageCache(initialPath)) {
 		businessPageCache.set(getBusinessCacheKey(initialPath), initialPage);
 	}
+
+	document.addEventListener('click', event => {
+		// After the layout moves, the next click of the same gesture can land on another control.
+		if(clickedCampaignEditor && event.detail > 1) {
+			event.preventDefault();
+			event.stopPropagation();
+			return;
+		}
+		clickedCampaignEditor = false;
+	}, true);
 
 	document.addEventListener('click', event => {
 		const trigger = event.target instanceof Element ? event.target.closest('[data-campaign-status-trigger]') : null;
@@ -1096,10 +1110,12 @@ function initBusinessShellNavigation() {
 		event.preventDefault();
 		const label = anchor.getAttribute('aria-label') || anchor.textContent.trim().replace(/\s+/g, ' ');
 		const campaignFilterScroll = isCampaignList(path) && isCampaignList(currentPath) ? window.scrollY : 0;
+		const editorEntry = campaignEditorEntry(path, anchor, currentPath);
+		clickedCampaignEditor = Boolean(editorEntry) && event.detail === 1;
 		void navigateBusinessShell(path, {
 			preferredLabel: label,
 			scrollTop: campaignFilterScroll,
-			editorEntry: campaignEditorEntry(path, anchor, currentPath),
+			editorEntry,
 		});
 	});
 
