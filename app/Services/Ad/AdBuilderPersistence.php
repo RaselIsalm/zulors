@@ -104,14 +104,15 @@ class AdBuilderPersistence
 
         return $validated['form'] ?? [];
     }
-    public function version(Ad $ad): string
+    public function version(Ad $ad, ?array $mediaIds = null): string
     {
         // Delivery counters can change while editing; only compare editable state.
         $attributes = collect($ad->getRawOriginal())->except([
             'updated_at', 'views_count', 'clicks_count', 'spent_budget', 'last_show_at', 'last_charge_at', 'funding_metadata',
             'creative_upload_id',
         ])->sortKeys()->all();
-        return hash('sha256', json_encode([$attributes, $ad->media()->orderBy('id')->pluck('id')->all()]));
+        $mediaIds ??= $ad->media()->orderBy('id')->pluck('id')->all();
+        return hash('sha256', json_encode([$attributes, $mediaIds]));
     }
 
     public function save(Ad $ad, array $values, string $version, array $assets, bool $removeMain, bool $removeReels, ?string $uploadId = null, ?string $expectedUploadId = null, bool $draft = false, bool $revisionSubmit = false, ?string $editor = null): Ad

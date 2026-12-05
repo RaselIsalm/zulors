@@ -72,6 +72,33 @@ class AdBuilderWorkflowTest extends TestCase
             ->call('nextStep')->assertHasErrors('formData.title')->assertSet('currentStep', 1);
     }
 
+    public function test_campaign_shell_returns_a_private_editor_fragment_and_keeps_direct_pages_working(): void
+    {
+        $this->existingMedia();
+        $this->ad->update(['campaign_name' => 'Saved campaign']);
+        $this->actingAs($this->owner);
+
+        foreach ([route('business.ads.create'), route('business.ads.edit', $this->ad)] as $url) {
+            $this->get($url)->assertOk()->assertSeeHtml('data-business-refresh-region')
+                ->assertSeeHtml('data-campaign-editor-pending')->assertDontSeeHtml('data-business-editor-shell');
+            $response = $this->get($url, ['X-Business-Shell' => '1'])->assertOk()
+                ->assertSeeHtml('data-business-editor-shell')->assertSeeHtml('data-ad-builder')
+                ->assertDontSeeHtml('data-campaign-editor-pending');
+            $this->assertContains('X-Business-Shell', $response->baseResponse->getVary());
+            $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+            $this->assertStringContainsString('editor-render;dur=', $response->headers->get('Server-Timing'));
+        }
+
+        $this->assertSame(1, $this->owner->advertising()->count());
+        $draft = $this->ad->fresh(['media']);
+        Livewire::actingAs($this->owner)->test(Upsert::class, [
+            'adData' => $draft, 'manual' => true, 'upsertType' => 'create', 'reuseLoadedCampaign' => true,
+        ])
+            ->assertSet('savedVersion', app(AdBuilderPersistence::class)->version($draft));
+        $this->actingAs(AdBuilderFixtures::createUser('different-editor-owner'))
+            ->get(route('business.ads.edit', $this->ad), ['X-Business-Shell' => '1'])->assertNotFound();
+    }
+
     public function test_admin_rejection_requires_and_records_a_reason(): void
     {
         $this->ad->update([

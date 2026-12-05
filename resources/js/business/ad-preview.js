@@ -12,7 +12,28 @@ class ZulorsAdPreview extends HTMLElement {
         this.preview?.update(data);
     }
 
-    async connectedCallback() {
+    connectedCallback() {
+        const panel = this.closest('details.ad-review-preview');
+        if (panel && !panel.open) {
+            this.openListener = () => {
+                if (!panel.open) return;
+                this.stopWaitingForPanel();
+                void this.mountPreview();
+            };
+            this.previewPanel = panel;
+            panel.addEventListener('toggle', this.openListener);
+            return;
+        }
+        void this.mountPreview();
+    }
+
+    stopWaitingForPanel() {
+        this.previewPanel?.removeEventListener('toggle', this.openListener);
+        this.previewPanel = null;
+        this.openListener = null;
+    }
+
+    async mountPreview() {
         try {
             previewModule ??= import('./ad-preview/mount.js');
             const { mountAdPreview } = await previewModule;
@@ -53,6 +74,7 @@ class ZulorsAdPreview extends HTMLElement {
     }
 
     disconnectedCallback() {
+        this.stopWaitingForPanel();
         this.preview?.destroy();
         this.preview = null;
     }

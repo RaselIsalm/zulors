@@ -60,6 +60,27 @@
 
             @include('businessLayout::parts.mobile-nav')
 
+            <template id="campaign-editor-pending"
+                data-create-title="{{ __('business/ads.create_title') }}"
+                data-edit-title="{{ __('business/ads.edit_title') }}"
+                data-missing="{{ __('This campaign is no longer available.') }}"
+                data-failed="{{ __('The campaign editor could not load. Try again.') }}">
+                <div class="business-ad-page campaign-editor-pending" data-campaign-editor-pending>
+                    <h1 class="ad-page-title" tabindex="-1" data-editor-heading></h1>
+                    <p class="campaign-editor-pending-name" data-editor-name hidden></p>
+                    <p data-editor-step hidden></p>
+                    <p role="status" data-editor-loading>{{ __('Loading campaign editor…') }}</p>
+                    <p role="alert" data-editor-error hidden></p>
+                    <div class="campaign-editor-placeholders" data-editor-placeholders aria-hidden="true">
+                        <div></div><div></div><div></div>
+                    </div>
+                    <div class="campaign-editor-pending-actions">
+                        <button type="button" class="ad-button" data-editor-retry hidden>{{ __('Retry') }}</button>
+                        <a class="ad-button" data-editor-return href="{{ route('business.ads.index', ['type' => 'draft']) }}">{{ __('Back to campaigns') }}</a>
+                    </div>
+                </div>
+            </template>
+
             <div class="business-content-shell" data-business-refresh-region>
                 <x-messages.primary></x-messages.primary>
 

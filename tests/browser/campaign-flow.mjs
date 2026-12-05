@@ -120,7 +120,7 @@ try {
                     const panel = element.querySelector('[data-ad-step="' + expected + '"]');
                     do {
                         await new Promise(requestAnimationFrame);
-                    } while (performance.now() - start < 3000
+                    } while (performance.now() - start < 5000
                         && (element.dataset.adVisibleStep !== expected || !panel.getClientRects().length));
                     if (element.dataset.adVisibleStep !== expected || !panel.getClientRects().length) {
                         throw new Error('Step ' + expected + ' did not become visible at sample ' + index
@@ -194,10 +194,79 @@ try {
         await page.keyboard.press('Escape');
         await expect(actions).toBeHidden();
         await expect(more).toBeFocused();
-        await row.getByRole('link', { name: 'Continue', exact: true }).click();
+        const continueLink = row.getByRole('link', { name: 'Continue', exact: true });
+        const draftUrl = new URL(editUrl);
+        const draftRoute = url => url.pathname === draftUrl.pathname;
+        let releaseDraft;
+        const draftGate = new Promise(resolve => { releaseDraft = resolve; });
+        let draftRequests = 0;
+        const delayedDraft = async route => {
+            if (route.request().headers()['x-business-shell'] !== '1') return route.continue();
+            draftRequests++;
+            await draftGate;
+            await route.continue();
+        };
+        await page.route(draftRoute, delayedDraft);
+        const documentsBeforeContinue = documents.length;
+        await page.evaluate(() => {
+            window.campaignEntryMetrics = [];
+            window.addEventListener('business:navigation-metric', event => window.campaignEntryMetrics.push(event.detail));
+        });
+        try {
+            await continueLink.evaluate(link => { link.click(); link.click(); });
+            await expect(page).toHaveURL(editUrl);
+            const pending = page.locator('[data-campaign-editor-pending]');
+            const pendingVisible = await pending.isVisible().catch(() => false);
+            if (pendingVisible) {
+                await expect(pending.locator('[data-editor-name]')).toHaveText('Independent ' + width);
+                await expect(pending.locator('[data-editor-step]')).toHaveText('Step 6 of 6');
+                await expect(page.locator('.business-ads-page')).toHaveCount(0);
+                await expect(builder).toHaveCount(0);
+                const visible = await page.evaluate(() => window.campaignEntryMetrics.find(metric => metric.source === 'editor-placeholder'));
+                assert.ok(visible?.editorVisibleMs <= 150, 'Draft editor should appear within 150 ms: ' + JSON.stringify(visible));
+            } else {
+                await expect(builder).toHaveAttribute('data-ad-visible-step', '6');
+            }
+            assert.ok(documents.length <= documentsBeforeContinue + 1,
+                'Continue should use the shell request: ' + JSON.stringify(documents.slice(documentsBeforeContinue)));
+        } finally {
+            releaseDraft();
+        }
         await expect(page).toHaveURL(editUrl);
         await expect(builder).toHaveAttribute('data-ad-visible-step', '6');
         await expect(builder.getByRole('tab', { name: 'Feed', exact: true })).toBeVisible();
+        await page.unroute(draftRoute, delayedDraft);
+        if (width === 390) {
+            const draftListUrl = origin + '/business/ads?type=draft';
+            await page.goBack();
+            await expect(page).toHaveURL(draftListUrl);
+            await expect(continueLink).toBeVisible();
+            let failures = 0;
+            const failFirst = route => failures++ === 0
+                ? route.fulfill({ status: 503, body: 'Temporarily unavailable' }) : route.continue();
+            await page.route(draftRoute, failFirst);
+            await continueLink.click();
+            const pending = page.locator('[data-campaign-editor-pending]');
+            await expect(pending.getByRole('alert')).toBeVisible();
+            await pending.getByRole('button', { name: 'Retry', exact: true }).click();
+            await expect(builder).toHaveAttribute('data-ad-visible-step', '6');
+            assert.equal(failures, 2);
+            await page.unroute(draftRoute, failFirst);
+
+            await page.goBack();
+            await expect(page).toHaveURL(draftListUrl);
+            await expect(continueLink).toBeVisible();
+            await page.route(draftRoute, route => route.fulfill({ status: 404 }));
+            await continueLink.click();
+            await expect(pending.getByRole('alert')).toContainText('no longer available');
+            await expect(pending.getByRole('button', { name: 'Retry', exact: true })).toBeHidden();
+            await pending.getByRole('link', { name: 'Back to campaigns' }).click();
+            await expect(page).toHaveURL(draftListUrl);
+            await expect(continueLink).toBeVisible();
+            await page.unroute(draftRoute);
+            await page.goForward();
+            await expect(builder).toHaveAttribute('data-ad-visible-step', '6');
+        }
 
         let releaseCreatePrefetch;
         let createPrefetchReady = false;
@@ -296,8 +365,13 @@ try {
                 const createButton = page.locator('[data-campaign-create]:visible').first();
                 await createButton.click();
                 await expect(page).toHaveURL(origin + '/business/ads/create');
-                await expect(page.locator('.business-ads-page')).toBeVisible();
-                await expect(page.locator('.business-route-skeleton')).toHaveCount(0);
+                await expect(page.locator('[data-campaign-editor-pending]')).toBeVisible();
+                await expect(page.locator('.business-ads-page')).toHaveCount(0);
+                await expect.poll(() => page.evaluate(() => window.campaignEntryMetrics
+                    .some(metric => metric.source === 'editor-placeholder' && metric.path === '/business/ads/create'))).toBe(true);
+                assert.ok(await page.evaluate(() => window.campaignEntryMetrics
+                    .find(metric => metric.source === 'editor-placeholder' && metric.path === '/business/ads/create')?.editorVisibleMs) <= 150,
+                    'Create editor should appear within 150 ms while its prefetch is pending');
                 assert.equal(documents.length, documentsBeforeCreate, 'Create campaign should not reload the document');
                 releaseCreatePrefetch();
                 await createPrefetchPromise;

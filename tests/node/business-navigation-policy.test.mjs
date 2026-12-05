@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   BusinessPageCache,
   canPrefetchBusinessPage,
+  getCampaignEditorKind,
   getBusinessNavigationTarget,
   isBusinessUnsavedFormPath,
   isOneShotBusinessPath,
@@ -29,6 +30,14 @@ test('campaign navigation prefetches lists and a blank create form, but never a 
   assert.equal(canPrefetchBusinessPage('/business/ads/42/edit'), false);
   assert.equal(canPrefetchBusinessPage('/business/ads/42/show'), false);
   assert.equal(canPrefetchBusinessPage('/business/market/create'), true);
+});
+
+test('only campaign editor routes receive the immediate editor layout', () => {
+  assert.equal(getCampaignEditorKind('/business/ads/create'), 'create');
+  assert.equal(getCampaignEditorKind('/business/ads/42/edit'), 'edit');
+  assert.equal(getCampaignEditorKind('/business/ads/42/show'), null);
+  assert.equal(getCampaignEditorKind('/business/ads'), null);
+  assert.equal(getCampaignEditorKind('/business/jobs/create'), null);
 });
 
 test('campaign create prefetch is ordered ahead of ordinary navigation targets', () => {

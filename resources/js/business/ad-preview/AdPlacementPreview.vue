@@ -40,7 +40,7 @@
                 <div v-else-if="item === 'stories'" class="ad-reel-preview-frame" :class="{ 'has-safe-zone': safeZone }">
                     <AdPreviewVideo v-if="data.media_type === 'video' && data.media_url" :key="data.media_url"
                         ref="players" :source="data.media_url" :poster="data.thumbnail_url" :metadata="data.media_metadata" :labels="labels" reel />
-                    <img v-else-if="data.media_url" :src="data.media_url" :alt="data.headline" class="size-full object-cover">
+                    <img v-else-if="data.media_url" :src="data.media_url" :alt="data.headline" class="size-full object-cover" decoding="async">
                     <p v-else class="ad-reel-preview-placeholder">{{ labels.empty_preview }}</p>
                     <AdReelOverlay :ad-data="data" preview @activate="openDestination" />
                 </div>
@@ -48,7 +48,7 @@
                     <template #media>
                         <AdPreviewVideo v-if="data.media_type === 'video' && data.media_url" :key="data.media_url" ref="players"
                             :source="data.media_url" :poster="data.thumbnail_url" :metadata="data.media_metadata" :labels="labels" />
-                        <img v-else-if="data.media_url" :src="data.media_url" :alt="data.headline" class="w-full">
+                        <img v-else-if="data.media_url" :src="data.media_url" :alt="data.headline" class="w-full" decoding="async">
                         <div v-else class="ad-compact-placeholder"></div>
                     </template>
                 </AdCompactCreative>

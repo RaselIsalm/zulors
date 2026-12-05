@@ -190,7 +190,12 @@
                                     <button type="submit" class="ad-button">{{ __('Restore') }}</button>
                                 </form>
                             @else
-                            <a href="{{ $draft || $ad->approval->isRejected() ? $edit : $show }}" class="ad-button campaign-continue">{{ $draft ? __('Continue') : ($ad->approval->isRejected() ? __('Fix & resubmit') : __('View results')) }}</a>
+                            <a href="{{ $draft || $ad->approval->isRejected() ? $edit : $show }}" class="ad-button campaign-continue"
+                                @if($draft) data-campaign-name="{{ $ad->campaign_label }}"
+                                    @unless($ad->creative_submitted_at)
+                                        data-campaign-step="{{ __('business/ads.builder.step_of', ['step' => $ad->current_step, 'total' => 6]) }}"
+                                    @endunless
+                                @endif>{{ $draft ? __('Continue') : ($ad->approval->isRejected() ? __('Fix & resubmit') : __('View results')) }}</a>
                             <button type="button" class="ad-button campaign-more" x-ref="trigger" aria-haspopup="dialog"
                                 aria-controls="campaign-actions-{{ $ad->id }}" aria-label="{{ __('More actions for :campaign', ['campaign' => $ad->campaign_label]) }}"
                                 x-on:click="panel = 'actions'; $refs.dialog.showModal()"><span aria-hidden="true">⋯</span></button>

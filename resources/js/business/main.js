@@ -13,6 +13,7 @@ import {
 	isOneShotBusinessPath,
 	shouldInterceptBusinessClick,
 	canPrefetchBusinessPage,
+	getCampaignEditorKind,
 	prioritizeBusinessPrefetchTargets,
 } from './navigation-policy.js';
 import { afterBusinessLivewireInitialization, hasBusinessFormChanges } from './unsaved-form.js';
@@ -32,6 +33,14 @@ let businessApexChartsPromise = null;
 const businessFormBaselines = new Map();
 let businessFormMediaBaseline = '';
 let businessFormBaselineReady = false;
+
+class BusinessPageError extends Error {
+	constructor(message, status, redirect = null) {
+		super(message);
+		this.status = status;
+		this.redirect = redirect;
+	}
+}
 
 function getBusinessCacheKey(path) {
 	const targetUrl = new URL(path, window.location.origin);
@@ -233,16 +242,22 @@ function parseBusinessPage(html, path, preferredLabel = '') {
 	}
 
 	const isHelp = Boolean(helpRegion && !businessRegion);
+	const editorShell = parsedDocument.body.hasAttribute('data-business-editor-shell');
 	const { content, scripts } = extractPageContent(region, { help: isHelp });
-	const label = getBusinessPageLabel(path, parsedDocument, preferredLabel);
+	const label = editorShell
+		? businessRegion.querySelector('h1')?.textContent.trim()
+		: getBusinessPageLabel(path, parsedDocument, preferredLabel);
 
 	return {
 		kind: isHelp ? 'help' : 'business',
 		content,
 		scripts,
-		label,
+		label: label || getBusinessPageLabel(path, parsedDocument, preferredLabel),
 		title: parsedDocument.title || businessPageTitleBase,
-		chrome: isHelp ? null : getPageChrome(parsedDocument),
+		chrome: isHelp || editorShell ? null : getPageChrome(parsedDocument),
+		editorShell,
+		editorMobileCreate: editorShell ? parsedDocument.querySelector('[data-editor-mobile-create]')?.innerHTML : null,
+		path,
 		autoRefresh: isHelp ? 'off' : (parsedDocument.body.dataset.businessAutoRefresh || 'off'),
 	};
 }
@@ -310,6 +325,14 @@ function updateBusinessChrome(page, path) {
 		replaceShellElement('main > aside', page.chrome.sidebar);
 		replaceShellElement('.business-mobile', page.chrome.mobile);
 	}
+	else if(page.editorShell) {
+		document.querySelectorAll('.business-mobile-topbar [data-business-create-action], .business-mobile-topbar [data-campaign-create]')
+			.forEach(element => element.remove());
+		if(page.editorMobileCreate) {
+			document.querySelector('.business-mobile-topbar .business-mobile-avatar')
+				?.insertAdjacentHTML('beforebegin', page.editorMobileCreate);
+		}
+	}
 	else {
 		document.querySelectorAll('[data-business-create-action]').forEach(element => element.remove());
 	}
@@ -323,7 +346,7 @@ function updateBusinessChrome(page, path) {
 	setBusinessDocumentTitle(page.label, page.title);
 }
 
-function applyBusinessShellPage(page, path, { scrollTop = 0, metric = null } = {}) {
+function applyBusinessShellPage(page, path, { scrollTop = 0, metric = null, focusEditor = false } = {}) {
 	const region = document.querySelector('[data-business-refresh-region]');
 
 	if(! region) {
@@ -351,6 +374,7 @@ function applyBusinessShellPage(page, path, { scrollTop = 0, metric = null } = {
 		window.Alpine.initTree(region);
 	}
 	captureBusinessFormBaseline(region);
+	if(focusEditor) region.querySelector('.ad-page-title')?.focus({ preventScroll: true });
 
 	window.dispatchEvent(new CustomEvent('business:shell-updated', {
 		detail: { path, kind: page.kind },
@@ -359,12 +383,75 @@ function applyBusinessShellPage(page, path, { scrollTop = 0, metric = null } = {
 	window.scrollTo({ top: scrollTop, behavior: 'auto' });
 	window.requestAnimationFrame(() => {
 		if(metric) {
-			dispatchBusinessNavigationMetric({ ...metric, renderMs: performance.now() - metric.renderStartedAt });
+			const paintedAt = performance.now();
+			dispatchBusinessNavigationMetric({
+				...metric,
+				renderMs: paintedAt - metric.renderStartedAt,
+				...(metric.editorStartedAt === undefined ? {} : { editorReadyMs: paintedAt - metric.editorStartedAt }),
+			});
 		}
 		prefetchContextualBusinessPage(path);
 	});
 
 	return true;
+}
+
+function campaignEditorEntry(path, anchor, currentPath) {
+	const kind = getCampaignEditorKind(new URL(path, window.location.origin).pathname);
+	if(!kind) return null;
+	return {
+		kind,
+		name: anchor?.dataset.campaignName,
+		step: anchor?.dataset.campaignStep,
+		back: currentPath && isCampaignList(currentPath) ? currentPath : '/business/ads?type=draft',
+		returnViaHistory: Boolean(anchor && currentPath && isCampaignList(currentPath)),
+	};
+}
+
+function showCampaignEditorPending(path, label, entry, sequence, startedAt, scrollTop) {
+	const region = document.querySelector('[data-business-refresh-region]');
+	const template = document.getElementById('campaign-editor-pending');
+	if(!region || !template) return null;
+
+	const pending = template.content.firstElementChild.cloneNode(true);
+	const heading = pending.querySelector('[data-editor-heading]');
+	heading.textContent = (entry.kind === 'create' ? template.dataset.createTitle : template.dataset.editTitle) || label;
+	for(const [selector, value] of [['[data-editor-name]', entry.name], ['[data-editor-step]', entry.step]]) {
+		const field = pending.querySelector(selector);
+		field.textContent = value || '';
+		field.hidden = !value;
+	}
+	pending.querySelector('[data-editor-return]').href = entry.back;
+
+	showBusinessNavigationPending(path, heading.textContent);
+	region.replaceChildren(pending);
+	// The visible status can be announced while its placeholders are loading.
+	region.removeAttribute('aria-busy');
+	heading.focus({ preventScroll: true });
+	window.scrollTo({ top: scrollTop, behavior: 'auto' });
+	requestAnimationFrame(() => {
+		if(sequence === businessNavigationSequence && pending.isConnected) {
+			dispatchBusinessNavigationMetric({
+				path, source: 'editor-placeholder', editorVisibleMs: performance.now() - startedAt,
+			});
+		}
+	});
+	return pending;
+}
+
+function showCampaignEditorError(pending, error, path, entry) {
+	const template = document.getElementById('campaign-editor-pending');
+	const missing = [403, 404, 410].includes(error.status);
+	document.body.removeAttribute('data-business-nav-pending');
+	pending.closest('[data-business-refresh-region]')?.classList.remove('business-route-pending');
+	pending.querySelector('[data-editor-loading]').hidden = true;
+	pending.querySelector('[data-editor-placeholders]').hidden = true;
+	const message = pending.querySelector('[data-editor-error]');
+	message.textContent = missing ? template.dataset.missing : template.dataset.failed;
+	message.hidden = false;
+	const retry = pending.querySelector('[data-editor-retry]');
+	retry.hidden = missing;
+	retry.onclick = () => void navigateBusinessShell(path, { historyMode: 'retry', editorEntry: entry });
 }
 
 function dispatchBusinessNavigationMetric(detail) {
@@ -432,11 +519,15 @@ function startBusinessPageRequest(job, { prefetch = false } = {}) {
 	}
 
 	const requestStartedAt = performance.now();
+	const timeout = getCampaignEditorKind(job.key.split('?')[0])
+		? window.setTimeout(() => job.controller.abort(new Error('Campaign editor request timed out.')), 20_000)
+		: null;
 
 	fetch(job.path, {
 		cache: 'no-store',
 		credentials: 'same-origin',
 		signal: job.controller.signal,
+		priority: job.navigationPriority || job.key === '/business/ads/create' ? 'high' : 'low',
 		headers: {
 			'Accept': 'text/html',
 			'X-Requested-With': 'XMLHttpRequest',
@@ -446,23 +537,29 @@ function startBusinessPageRequest(job, { prefetch = false } = {}) {
 		.then(async response => {
 			const responseReceivedAt = performance.now();
 			const finalTarget = getBusinessNavigationTarget(response.url, window.location.origin);
+			const finalUrl = new URL(response.url || job.path, window.location.origin);
+			const loginRedirect = finalUrl.origin === window.location.origin && /^\/auth\//.test(finalUrl.pathname)
+				? finalUrl.href : null;
 
 			if(! response.ok || ! finalTarget) {
-				throw new Error(`Business route request returned ${response.status}.`);
+				throw new BusinessPageError(`Business route request returned ${response.status}.`, response.status, loginRedirect);
 			}
 
 			const html = await response.text();
 			const page = parseBusinessPage(html, finalTarget);
 
 			if(! page) {
-				throw new Error('The route response does not contain a supported app page.');
+				throw new BusinessPageError('The route response does not contain a supported app page.', response.status, finalUrl.href);
 			}
 
 			page.requestMs = responseReceivedAt - requestStartedAt;
+			page.downloadMs = performance.now() - responseReceivedAt;
+			page.serverTiming = response.headers.get('Server-Timing');
 			return page;
 		})
 		.then(job.resolve, job.reject)
 		.finally(() => {
+			window.clearTimeout(timeout);
 			if(job.prefetch) activeBusinessPrefetches = Math.max(0, activeBusinessPrefetches - 1);
 			if(activeBusinessNavigationRequest === job) activeBusinessNavigationRequest = null;
 			if(pendingBusinessPageRequests.get(job.key) === job) pendingBusinessPageRequests.delete(job.key);
@@ -471,6 +568,7 @@ function startBusinessPageRequest(job, { prefetch = false } = {}) {
 }
 
 function drainBusinessPrefetchQueue() {
+	if(activeBusinessNavigationRequest && getCampaignEditorKind(activeBusinessNavigationRequest.key.split('?')[0])) return;
 	while(activeBusinessPrefetches < BUSINESS_PREFETCH_LIMIT && businessPrefetchQueue.length) {
 		const job = businessPrefetchQueue.shift();
 		if(pendingBusinessPageRequests.get(job.key) === job) {
@@ -638,13 +736,19 @@ function showBusinessShellFallback(href) {
 	window.location.assign(href);
 }
 
-function setBusinessHistoryEntry(path, index, scrollTop = 0, replace = false) {
+function setBusinessHistoryEntry(path, index, scrollTop = 0, replace = false, editorEntry = null) {
 	const state = {
 		...(history.state || {}),
 		businessShell: true,
 		businessPageIndex: index,
 		businessScrollTop: scrollTop,
+		campaignEditorEntry: editorEntry,
 	};
+	if(!replace || editorEntry) {
+		delete state.campaignId;
+		delete state.campaignStep;
+		delete state.previousCampaignStep;
+	}
 
 	if(replace) history.replaceState(state, '', path);
 	else history.pushState(state, '', path);
@@ -746,18 +850,18 @@ async function navigateBusinessShell(path, {
 	historyState = null,
 	preferredLabel = '',
 	scrollTop = 0,
+	editorEntry = null,
 } = {}) {
 	const navigationStartedAt = performance.now();
 	const key = getBusinessCacheKey(path);
 	const currentKey = getBusinessCacheKey(`${window.location.pathname}${window.location.search}`);
-	if(key === currentKey && historyMode !== 'pop') {
-		if(historyMode === 'pop') window.scrollTo({ top: scrollTop, behavior: 'auto' });
-		return;
-	}
+	if(key === currentKey && historyMode === 'push') return;
+
+	const editor = editorEntry || historyState?.campaignEditorEntry || campaignEditorEntry(path, null, currentKey);
 
 	if(historyMode === 'push') {
 		saveBusinessScrollPosition();
-		setBusinessHistoryEntry(path, businessHistoryIndex + 1);
+		setBusinessHistoryEntry(path, businessHistoryIndex + 1, 0, false, editor);
 	}
 	else if(historyMode === 'pop' && historyState) {
 		businessHistoryIndex = Number.isInteger(historyState.businessPageIndex)
@@ -774,12 +878,14 @@ async function navigateBusinessShell(path, {
 		const renderStartedAt = performance.now();
 		const applied = applyBusinessShellPage(cached.page, path, {
 			scrollTop,
+			focusEditor: Boolean(editor),
 			metric: {
 				path: key,
 				source: cached.oneShot ? 'prefetch' : (cached.fresh ? 'cache' : 'stale-cache'),
 				requestMs: 0,
 				clickToRenderMs: renderStartedAt - navigationStartedAt,
 				renderStartedAt,
+				...(editor ? { editorStartedAt: navigationStartedAt } : {}),
 			},
 		});
 
@@ -794,7 +900,8 @@ async function navigateBusinessShell(path, {
 		return;
 	}
 
-	showBusinessNavigationPending(path, label);
+	const pending = editor ? showCampaignEditorPending(path, label, editor, sequence, navigationStartedAt, scrollTop) : null;
+	if(!pending) showBusinessNavigationPending(path, label);
 
 	try {
 		const page = await requestBusinessPage(key, { priority: true });
@@ -808,14 +915,20 @@ async function navigateBusinessShell(path, {
 		}
 
 		const renderStartedAt = performance.now();
-		const applied = applyBusinessShellPage(page, path, {
+		const finalPath = editor && page.path !== key ? page.path : path;
+		if(finalPath !== path) setBusinessHistoryEntry(finalPath, businessHistoryIndex, scrollTop, true, editor);
+		const applied = applyBusinessShellPage(page, finalPath, {
 			scrollTop,
+			focusEditor: Boolean(editor),
 			metric: {
 				path: key,
 				source: 'network',
 				requestMs: page.requestMs,
+				downloadMs: page.downloadMs,
+				serverTiming: page.serverTiming,
 				clickToRenderMs: renderStartedAt - navigationStartedAt,
 				renderStartedAt,
+				...(editor ? { editorStartedAt: navigationStartedAt } : {}),
 			},
 		});
 
@@ -823,6 +936,14 @@ async function navigateBusinessShell(path, {
 	}
 	catch(error) {
 		if(sequence !== businessNavigationSequence || error?.name === 'AbortError') return;
+		if(error.redirect || [401, 419].includes(error.status)) {
+			showBusinessShellFallback(error.redirect || path);
+			return;
+		}
+		if(pending?.isConnected) {
+			showCampaignEditorError(pending, error, path, editor);
+			return;
+		}
 		console.warn('Business shell navigation failed; using a full page request.', error);
 		showBusinessShellFallback(path);
 	}
@@ -934,6 +1055,12 @@ function initBusinessShellNavigation() {
 	document.addEventListener('click', event => {
 		const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
 		if(!anchor) return;
+		if(anchor.matches('[data-editor-return]') && history.state?.campaignEditorEntry?.returnViaHistory
+			&& shouldInterceptBusinessClick(event, anchor)) {
+			event.preventDefault();
+			history.back();
+			return;
+		}
 
 		const href = anchor.href;
 		let path = getBusinessNavigationTarget(href, window.location.origin);
@@ -963,7 +1090,11 @@ function initBusinessShellNavigation() {
 		event.preventDefault();
 		const label = anchor.getAttribute('aria-label') || anchor.textContent.trim().replace(/\s+/g, ' ');
 		const campaignFilterScroll = isCampaignList(path) && isCampaignList(currentPath) ? window.scrollY : 0;
-		void navigateBusinessShell(path, { preferredLabel: label, scrollTop: campaignFilterScroll });
+		void navigateBusinessShell(path, {
+			preferredLabel: label,
+			scrollTop: campaignFilterScroll,
+			editorEntry: campaignEditorEntry(path, anchor, currentPath),
+		});
 	});
 
 	document.addEventListener('mouseover', event => {

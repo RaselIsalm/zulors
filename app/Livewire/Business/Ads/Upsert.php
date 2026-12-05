@@ -82,21 +82,26 @@ class Upsert extends Component
         abort_unless(auth()->check() && (int) $this->adData->user_id === (int) me()->id, 403);
     }
 
-    public function mount(?Ad $adData = null, bool $manual = false)
+    public function mount(?Ad $adData = null, bool $manual = false, bool $reuseLoadedCampaign = false)
     {
         $this->adData = $adData ?? $this->emptyCampaign();
         $this->authorizeOwner();
         $resume = ! $adData?->exists ? request()->string('draft_session')->toString() : '';
         $this->editorToken = $manual ? (Str::isUuid($resume) ? $resume : (string) Str::uuid()) : null;
-        if ($this->adData->exists) $this->adData = $this->adData->fresh();
+        if ($this->adData->exists && ! $reuseLoadedCampaign) $this->adData = $this->adData->fresh();
         $this->revisionId = $this->adData->campaignRevision?->id;
         if ($this->revisionId) {
             abort_unless(config('ads.campaign_revisions_enabled') && $this->adData->campaignRevision->state === 'draft', 404);
         }
         $this->campaignName = $this->adData->campaign_name ?? '';
         $this->directCreativeId = $this->adData->creative_upload_id;
-        $this->savedVersion = ($this->adData->exists ? app(AdBuilderPersistence::class)->version($this->adData) : '');
-        $this->refreshAdMedia();
+        $media = $this->adData->exists
+            ? $this->adData->loadMissing('media')->media
+            : new \Illuminate\Database\Eloquent\Collection();
+        $this->savedVersion = $this->adData->exists
+            ? app(AdBuilderPersistence::class)->version($this->adData, $media->pluck('id')->sort()->values()->all())
+            : '';
+        $this->adMedia = $this->mainMedia($media);
         $sourceType = $this->adData->source_type ?: 'creative';
         $ctaType = $this->adData->cta_type ?: ($sourceType === 'post'
             ? (filled($this->adData->target_url) ? 'VISIT_WEBSITE' : 'NO_BUTTON')
@@ -591,6 +596,7 @@ class Upsert extends Component
         $selectedPost = ($this->formData['source_type'] ?? '') === 'post'
             ? $this->selectedSourcePost()
             : null;
+        $selectedProduct = $this->selectedProduct();
 
         $fixedBudget = $this->usesBangladeshBudget();
         $this->scheduleClock = now(BangladeshAdBudget::ZONE)->format('Y-m-d\TH:i');
@@ -601,10 +607,10 @@ class Upsert extends Component
         $form = $schedule ? array_replace($this->formData, $schedule) : $this->formData;
 
         return view('livewire.business.ads.upsert', [
-            'selectedProduct' => $this->selectedProduct(),
+            'selectedProduct' => $selectedProduct,
             'selectedSourcePost' => $selectedPost,
             'selectedBoostPost' => $selectedPost ? $this->boostPostSummary($selectedPost) : null,
-            'previewData' => $this->previewData($selectedPost),
+            'previewData' => $this->previewData($selectedPost, $selectedProduct),
             'fixedBudget' => $fixedBudget,
             'fixedRateCents' => $this->fixedRateCents(),
             'budgetBalance' => $budgetBalance,
@@ -1489,12 +1495,11 @@ class Upsert extends Component
         return $product?->media->first(fn ($media) => $media->type->isImage() && $media->status->isProcessed());
     }
 
-    private function previewData(?Post $post): array
+    private function previewData(?Post $post, ?\App\Models\Product $product): array
     {
         $media = $post ? $post->media->first() : ($this->removeMain ? null : $this->adMedia->first());
         $upload = $this->directCreative();
         if ($upload?->status === 'ready') $media = new \App\Models\Media($upload->items->first()->output);
-        $product = $this->selectedProduct();
         if ($product) $media = $this->productMedia($product);
         $temporary = ! $post && $this->creative && ! $this->getErrorBag()->has('creative') ? $this->creative : null;
         $title = $post ? $this->postPreviewTitle($post) : ($this->formData['title'] ?? '');
@@ -1548,7 +1553,12 @@ class Upsert extends Component
 
         if (! $this->adData->exists) return new \Illuminate\Database\Eloquent\Collection();
 
-        return $this->adData->media()->get()
+        return $this->mainMedia($this->adData->media()->get());
+    }
+
+    private function mainMedia(\Illuminate\Database\Eloquent\Collection $media): \Illuminate\Database\Eloquent\Collection
+    {
+        return $media
             ->reject(fn($mediaItem) => (int) $mediaItem->id === (int) $this->adData->reels_media_id)
             ->values();
     }

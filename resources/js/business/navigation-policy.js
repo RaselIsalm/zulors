@@ -49,6 +49,12 @@ export function isOneShotBusinessPath(pathname) {
 	return /^\/business\/(?:(?:market|jobs|ads)\/(?:create|\d+\/edit)|wallet\/cashouts\/new|settings\/edit)\/?$/.test(pathname);
 }
 
+export function getCampaignEditorKind(pathname) {
+	if(/^\/business\/ads\/create\/?$/.test(pathname)) return 'create';
+	if(/^\/business\/ads\/\d+\/edit\/?$/.test(pathname)) return 'edit';
+	return null;
+}
+
 export function canPrefetchBusinessPage(path) {
 	let url;
 	try {

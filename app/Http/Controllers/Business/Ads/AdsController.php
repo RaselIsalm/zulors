@@ -108,13 +108,14 @@ class AdsController extends Controller
 
     public function create(Request $request)
     {
+        $startedAt = hrtime(true);
         $token = $request->string('draft_session')->toString();
         if (\Illuminate\Support\Str::isUuid($token)) {
             $draft = me()->advertising()->savedDrafts()->where('creation_token', $token)->first();
             if ($draft) return redirect()->route('business.ads.edit', $draft);
         }
 
-        return response()->view('business::ads.create')->header('Cache-Control', 'private, no-store');
+        return $this->editorResponse($request, 'business::ads.create', [], $startedAt);
     }
 
     public function storeDraft(Request $request)
@@ -133,8 +134,9 @@ class AdsController extends Controller
         return redirect()->route('business.ads.edit', $ad);
     }
 
-    public function edit($adId)
+    public function edit(Request $request, $adId)
     {
+        $startedAt = hrtime(true);
         $adData = me()->advertising()->whereNull('draft_deleted_at')->with(['media', 'campaignRevision'])->findOrFail($adId);
         if ($adData->campaignRevision) {
             abort_unless(config('ads.campaign_revisions_enabled') && $adData->campaignRevision->state === 'draft', 404);
@@ -148,7 +150,20 @@ class AdsController extends Controller
             return response()->view('business::ads.revise', compact('adData', 'lastUpdate'))->header('Cache-Control', 'private, no-store');
         }
 
-        return response()->view('business::ads.edit', compact('adData'))->header('Cache-Control', 'private, no-store');
+        return $this->editorResponse($request, 'business::ads.edit', compact('adData'), $startedAt);
+    }
+
+    private function editorResponse(Request $request, string $view, array $data, int $startedAt)
+    {
+        $editorShell = $request->headers->get('X-Business-Shell') === '1';
+        $renderStartedAt = hrtime(true);
+        $response = response()->view($view, $data + compact('editorShell'));
+        $response->setVary('X-Business-Shell', false);
+        $elapsed = static fn (int $from, int $to) => (int) round(($to - $from) / 1_000_000);
+
+        return $response->header('Cache-Control', 'private, no-store')
+            ->header('Server-Timing', sprintf('editor-load;dur=%d, editor-render;dur=%d',
+                $elapsed($startedAt, $renderStartedAt), $elapsed($renderStartedAt, hrtime(true))));
     }
 
     public function updateDraft(Request $request, int $adId, \App\Services\Ad\AdBuilderPersistence $builder)

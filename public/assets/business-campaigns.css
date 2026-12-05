@@ -14,6 +14,33 @@
     --campaign-border: #536077;
     --campaign-primary: #5141d8;
 }
+
+.campaign-editor-pending {
+    color: var(--campaign-text);
+    overflow-wrap: anywhere;
+}
+.campaign-editor-pending :is([data-editor-step], [data-editor-loading]) { color: var(--campaign-muted); }
+.campaign-editor-pending-name { margin-top: 12px; font-weight: 600; }
+.campaign-editor-placeholders {
+    max-width: 700px;
+    margin-block: 16px;
+    padding: 16px;
+    border: 1px solid var(--campaign-border);
+    border-radius: 12px;
+    background: var(--campaign-surface);
+}
+.campaign-editor-placeholders div {
+    height: 44px;
+    border-radius: 8px;
+    background: var(--campaign-border);
+    opacity: .35;
+}
+.campaign-editor-placeholders div + div { margin-top: 12px; }
+.campaign-editor-placeholders div:first-child { width: 45%; }
+.campaign-editor-pending-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.campaign-editor-pending-actions .ad-button { min-height: 44px; }
+.campaign-editor-pending [hidden] { display: none !important; }
+
 .business-ads-page .campaign-table,
 .business-ads-page .campaign-search {
     color: var(--campaign-text);
