@@ -110,14 +110,19 @@ class AdController extends Controller
 
     public function reject(int $adId, Request $request)
     {
-        DB::transaction(function () use ($adId, $request) {
+        $request->merge(['reason' => trim((string) $request->input('reason', ''))]);
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'max:1000'],
+        ]);
+
+        DB::transaction(function () use ($adId, $data) {
             $adData = Ad::excludeDraft()->lockForUpdate()->findOrFail($adId);
             if ($adData->approval->isRejected()) return;
             abort_unless($adData->approval === AdApproval::PENDING, 409);
             $adData->update([
                 'approval' => AdApproval::REJECTED,
                 'status' => AdStatus::PAUSED,
-                'rejection_reason' => $request->string('reason')->trim()->limit(1000)->value() ?: null,
+                'rejection_reason' => trim((string) $data['reason']),
             ]);
             $adData->recordCampaignActivity('rejected', $adData->rejection_reason);
         }, 3);

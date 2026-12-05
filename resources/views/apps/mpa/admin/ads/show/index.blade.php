@@ -291,7 +291,9 @@
 						title: "{{ __('admin/prompt.reject_ad.title') }}",
 						desc: "{{ __('admin/prompt.reject_ad.description') }}",
 						formAction: "{{ route('admin.ads.reject', $adData->id) }}",
-						confirmButtonText: "{{ __('admin/prompt.reject_ad.confirm_btn_text') }}"
+						confirmButtonText: "{{ __('admin/prompt.reject_ad.confirm_btn_text') }}",
+						reasonRequired: true,
+						reasonLabel: "{{ __('Rejection reason') }}"
 					});
 				},
 

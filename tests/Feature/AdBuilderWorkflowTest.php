@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\Ad\{AdApproval, AdStatus};
+use App\Enums\User\UserRole;
 use App\Enums\Media\{MediaStatus, MediaType};
 use App\Livewire\Business\Ads\Upsert;
 use App\Models\{Ad, MediaPublication, User};
@@ -69,6 +70,28 @@ class AdBuilderWorkflowTest extends TestCase
         $this->builder()->assertSeeHtml('data-ad-preview-mount')
             ->call('editStep', 5)->assertSet('currentStep', 1)
             ->call('nextStep')->assertHasErrors('formData.title')->assertSet('currentStep', 1);
+    }
+
+    public function test_admin_rejection_requires_and_records_a_reason(): void
+    {
+        $this->ad->update([
+            'status' => AdStatus::PUBLISHED,
+            'approval' => AdApproval::PENDING,
+            'title' => 'Campaign awaiting review',
+        ]);
+        $admin = AdBuilderFixtures::createUser('campaign-review-admin');
+        $admin->update(['role' => UserRole::ADMIN]);
+
+        $rejectUrl = route('admin.ads.reject', $this->ad);
+        $this->actingAs($admin)->post($rejectUrl, ['reason' => " \t\n"])->assertSessionHasErrors('reason');
+        $this->assertSame(AdApproval::PENDING, $this->ad->fresh()->approval);
+
+        $reason = 'The landing page does not match the advertised offer.';
+        $this->actingAs($admin)->post($rejectUrl, ['reason' => "  {$reason}  "])->assertRedirect();
+
+        $this->assertSame(AdApproval::REJECTED, $this->ad->fresh()->approval);
+        $this->assertSame(AdStatus::PAUSED, $this->ad->fresh()->status);
+        $this->assertSame($reason, $this->ad->fresh()->rejection_reason);
     }
 
     public function test_new_manual_editor_keeps_settings_and_creative_unsaved_until_an_explicit_save(): void

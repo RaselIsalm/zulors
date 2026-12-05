@@ -4,6 +4,14 @@
 			<form x-bind:action="$store.confirmModal.formAction" x-on:submit="isSubmitting = true" method="POST">
 				@csrf
 				@method('POST')
+				<template x-if="$store.confirmModal.content.reasonRequired">
+					<div class="px-6 pt-5">
+						<label class="block text-left text-par-m font-medium text-lab-pr" x-text="$store.confirmModal.content.reasonLabel"></label>
+						<textarea name="reason" maxlength="1000" required rows="3" x-model="$store.confirmModal.reason"
+							class="mt-2 block w-full rounded-xl border border-bord-pr bg-input-pr p-3 text-par-m text-lab-pr outline-hidden focus:border-brand-900"
+							aria-label="{{ __('Rejection reason') }}"></textarea>
+					</div>
+				</template>
 
 				<div class="px-8 text-center py-7">
 					<h4 x-html="$store.confirmModal.content.title" class="text-title-2 text-lab-pr2 font-semibold mb-1"></h4>

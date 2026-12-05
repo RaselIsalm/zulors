@@ -7,13 +7,19 @@ document.addEventListener('alpine:init', () => {
 			title: '',
 			desc: '',
 			cancelButtonText: null,
-			confirmButtonText: null
+			confirmButtonText: null,
+			reasonRequired: false,
+			reasonLabel: ''
 		},
+		reason: '',
 		open: function(options) {
 			this.isOpen = true;
 			this.content.title = options.title;
 			this.content.desc = options.desc;
 			this.formAction = options.formAction;
+			this.content.reasonRequired = options.reasonRequired === true;
+			this.content.reasonLabel = options.reasonLabel || '';
+			this.reason = '';
 
 			if(options.cancelButtonText) {
 				this.content.cancelButtonText = options.cancelButtonText;
