@@ -118,6 +118,7 @@ RSYNC_EXCLUDES=(
 	--exclude='storage/logs/'
 	--exclude='storage/framework/down'
 	--exclude='storage/framework/cache/'
+	--exclude='storage/framework/testing/'
 	--exclude='storage/framework/sessions/'
 	--exclude='storage/framework/views/'
 	--exclude='bootstrap/cache/*.php'
