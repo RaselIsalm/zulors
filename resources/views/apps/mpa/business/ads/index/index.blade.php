@@ -80,13 +80,13 @@
                     @endphp
                     <div class="campaign-row" role="row" data-campaign-row="{{ $ad->id }}">
                         <div role="cell" class="campaign-label">
-                            <span class="campaign-art" aria-hidden="true" style="display:grid;width:44px;height:44px;flex:0 0 44px;place-items:center;overflow:hidden">
-                                <span style="display:grid;grid-area:1/1;width:20px;height:20px">
-                                    <x-ui-icon :name="$icon" type="line" />
+                            <span class="campaign-art" aria-hidden="true" style="display:grid;width:44px;height:44px;min-width:44px;min-height:44px;flex:0 0 44px;place-items:center;overflow:hidden">
+                                <span style="display:grid;grid-area:1/1;width:20px;height:20px;min-width:20px;min-height:20px">
+                                    <x-ui-icon :name="$icon" type="line" style="display:block;width:20px;height:20px;min-width:20px;min-height:20px;max-width:20px;max-height:20px" />
                                 </span>
                                 @if($thumbnail)
                                     <img src="{{ $thumbnail }}" alt="" width="44" height="44" loading="lazy" decoding="async"
-                                        style="grid-area:1/1" onerror="this.hidden = true">
+                                        style="grid-area:1/1;width:44px;height:44px;min-width:44px;min-height:44px;object-fit:cover" onerror="this.hidden = true">
                                 @endif
                             </span>
                             <div>

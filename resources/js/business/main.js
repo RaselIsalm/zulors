@@ -13,6 +13,7 @@ import {
 	isOneShotBusinessPath,
 	shouldInterceptBusinessClick,
 	canPrefetchBusinessPage,
+	prioritizeBusinessPrefetchTargets,
 } from './navigation-policy.js';
 import { afterBusinessLivewireInitialization, hasBusinessFormChanges } from './unsaved-form.js';
 
@@ -478,7 +479,7 @@ function drainBusinessPrefetchQueue() {
 	}
 }
 
-function requestBusinessPage(path, { priority = false, fresh = false } = {}) {
+function requestBusinessPage(path, { priority = false, prefetchPriority = false, fresh = false } = {}) {
 	const key = getBusinessCacheKey(path);
 	let job = fresh ? null : pendingBusinessPageRequests.get(key);
 
@@ -499,6 +500,12 @@ function requestBusinessPage(path, { priority = false, fresh = false } = {}) {
 			else {
 				activeBusinessNavigationRequest = job;
 			}
+		}
+		else if(prefetchPriority && job.queued) {
+			removeQueuedPrefetch(job);
+			businessPrefetchQueue.unshift(job);
+			job.queued = true;
+			drainBusinessPrefetchQueue();
 		}
 
 		return job.promise;
@@ -525,6 +532,11 @@ function requestBusinessPage(path, { priority = false, fresh = false } = {}) {
 
 	if(priority) {
 		startBusinessPageRequest(job);
+	}
+	else if(prefetchPriority) {
+		job.queued = true;
+		businessPrefetchQueue.unshift(job);
+		drainBusinessPrefetchQueue();
 	}
 	else {
 		job.queued = true;
@@ -554,12 +566,17 @@ function bypassBusinessPageCache(path) {
     return !canPrefetchBusinessPage(path);
 }
 
-function prefetchBusinessPage(path) {
+function prefetchBusinessPage(path, { priority = false } = {}) {
     if (bypassBusinessPageCache(path)) return;
 	const key = getBusinessCacheKey(path);
-	if(businessPageCache.hasFresh(key) || pendingBusinessPageRequests.has(key)) return;
+	if(businessPageCache.hasFresh(key)) return;
+	const pending = pendingBusinessPageRequests.get(key);
+	if(pending) {
+		if(priority && pending.queued) requestBusinessPage(key, { prefetchPriority: true });
+		return;
+	}
 
-	requestBusinessPage(key)
+	requestBusinessPage(key, { prefetchPriority: priority })
 		.then(page => {
 			businessPageCache.set(key, page, { oneShot: isBusinessOneShotPath(key) });
 			if(page.kind === 'business' && page.scripts?.some(script => script.includes('new ApexCharts'))) {
@@ -569,12 +586,14 @@ function prefetchBusinessPage(path) {
 		.catch(() => {});
 }
 
-function scheduleBusinessPrefetch(paths) {
+function scheduleBusinessPrefetch(paths, { priorityPaths = [] } = {}) {
 	if(navigator.onLine === false || navigator.connection?.saveData) return;
 	const connectionType = navigator.connection?.effectiveType;
 	if(connectionType === 'slow-2g' || connectionType === '2g') return;
 
-	const prefetch = () => paths.forEach(path => prefetchBusinessPage(path));
+	const priority = new Set(priorityPaths);
+	const orderedPaths = prioritizeBusinessPrefetchTargets(paths, priorityPaths);
+	const prefetch = () => orderedPaths.forEach(path => prefetchBusinessPage(path, { priority: priority.has(path) }));
 	if(typeof window.requestIdleCallback === 'function') {
 		window.requestIdleCallback(prefetch, { timeout: 1200 });
 	}
@@ -590,7 +609,9 @@ function prefetchBusinessTargets(selector, tabNames = null) {
 		.map(anchor => getBusinessNavigationTarget(anchor.getAttribute('href'), window.location.origin))
 		.filter(Boolean);
 
-	scheduleBusinessPrefetch([...new Set(paths)]);
+	const uniquePaths = [...new Set(paths)];
+	const priorityPaths = uniquePaths.filter(path => new URL(path, window.location.origin).pathname === '/business/ads/create');
+	scheduleBusinessPrefetch(uniquePaths, { priorityPaths });
 }
 
 function prefetchContextualBusinessPage(path) {

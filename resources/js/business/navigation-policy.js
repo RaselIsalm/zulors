@@ -1,5 +1,6 @@
 export const BUSINESS_PAGE_CACHE_TTL = 15_000;
 export const BUSINESS_PAGE_CACHE_STALE_TTL = 120_000;
+export const BUSINESS_ONE_SHOT_PAGE_CACHE_TTL = 60_000;
 
 export function isBusinessShellPathname(pathname) {
 	return pathname === '/business'
@@ -64,6 +65,11 @@ export function canPrefetchBusinessPage(path) {
 	return isBusinessShellPathname(url.pathname);
 }
 
+export function prioritizeBusinessPrefetchTargets(paths, priorityPaths = []) {
+	const priority = new Set(priorityPaths);
+	return [...new Set(paths)].sort((left, right) => Number(priority.has(right)) - Number(priority.has(left)));
+}
+
 export function isBusinessUnsavedFormPath(pathname) {
 	return /^\/business\/(?:(?:market|jobs)\/(?:create|\d+\/edit)|ads\/(?:create|\d+\/edit)|wallet\/cashouts\/new|settings\/edit)\/?$/.test(pathname);
 }
@@ -73,10 +79,12 @@ export class BusinessPageCache {
 		maxEntries = 10,
 		freshTtl = BUSINESS_PAGE_CACHE_TTL,
 		staleTtl = BUSINESS_PAGE_CACHE_STALE_TTL,
+		oneShotTtl = BUSINESS_ONE_SHOT_PAGE_CACHE_TTL,
 	} = {}) {
 		this.maxEntries = maxEntries;
 		this.freshTtl = freshTtl;
 		this.staleTtl = staleTtl;
+		this.oneShotTtl = oneShotTtl;
 		this.entries = new Map();
 	}
 
@@ -89,7 +97,7 @@ export class BusinessPageCache {
 
 		const age = now - entry.savedAt;
 
-		if(age > (entry.oneShot ? this.freshTtl : this.staleTtl)) {
+		if(age > (entry.oneShot ? this.oneShotTtl : this.staleTtl)) {
 			this.delete(key);
 			return null;
 		}
@@ -118,14 +126,14 @@ export class BusinessPageCache {
 		}
 
 		const age = now - entry.savedAt;
-		const maxAge = entry.oneShot ? this.freshTtl : this.staleTtl;
+		const maxAge = entry.oneShot ? this.oneShotTtl : this.staleTtl;
 
 		if(age > maxAge) {
 			this.delete(key);
 			return false;
 		}
 
-		return age <= this.freshTtl;
+		return entry.oneShot ? age <= maxAge : age <= this.freshTtl;
 	}
 
 	set(key, page, { oneShot = false, now = Date.now() } = {}) {

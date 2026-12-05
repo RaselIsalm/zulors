@@ -210,7 +210,17 @@ try {
         await expect(builder.getByRole('button', { name: 'Confirm submission' })).toBeVisible();
         await builder.getByRole('button', { name: 'Confirm submission' }).click();
         await expect(page).toHaveURL(origin + '/business/ads');
-        await expect(page.getByRole('row').filter({ hasText: 'Independent ' + width })).toContainText('In Review');
+        const submittedCampaign = page.getByRole('row').filter({ hasText: 'Independent ' + width });
+        await expect(submittedCampaign).toContainText('In Review');
+        const campaignArtBounds = await submittedCampaign.locator('.campaign-label > .campaign-art').evaluate(art => {
+            const icon = art.querySelector('svg')?.getBoundingClientRect();
+            const box = art.getBoundingClientRect();
+            return { width: box.width, height: box.height, iconWidth: icon?.width, iconHeight: icon?.height };
+        });
+        assert.deepEqual(campaignArtBounds, { width: 44, height: 44, iconWidth: 20, iconHeight: 20 },
+            'Campaign placeholder icons stay contained in their thumbnail frame');
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1,
+            'Campaign list does not overflow the device viewport');
         if (width !== 1440) {
             const documentsBeforeCampaignFilters = documents.length;
             const campaignTabs = page.locator('.business-ads-tabs');

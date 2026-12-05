@@ -7,6 +7,7 @@ import {
   getBusinessNavigationTarget,
   isBusinessUnsavedFormPath,
   isOneShotBusinessPath,
+  prioritizeBusinessPrefetchTargets,
   shouldInterceptBusinessClick,
 } from '../../resources/js/business/navigation-policy.js';
 
@@ -28,6 +29,19 @@ test('campaign navigation prefetches lists and a blank create form, but never a 
   assert.equal(canPrefetchBusinessPage('/business/ads/42/edit'), false);
   assert.equal(canPrefetchBusinessPage('/business/ads/42/show'), false);
   assert.equal(canPrefetchBusinessPage('/business/market/create'), true);
+});
+
+test('campaign create prefetch is ordered ahead of ordinary navigation targets', () => {
+  assert.deepEqual(prioritizeBusinessPrefetchTargets([
+    '/business/ads?type=active',
+    '/business/ads/create',
+    '/business/ads?type=draft',
+    '/business/ads/create',
+  ], ['/business/ads/create']), [
+    '/business/ads/create',
+    '/business/ads?type=active',
+    '/business/ads?type=draft',
+  ]);
 });
 
 test('business navigation leaves modified, download, external-target and non-primary clicks to the browser', () => {
@@ -68,6 +82,20 @@ test('create and edit forms are one-use cache entries while read pages can be st
   assert.equal(cache.get('/business/market', 600), null);
   assert.equal(cache.get('/business/market/create', 50).page.content, 'form');
   assert.equal(cache.get('/business/market/create', 50), null);
+});
+
+test('one-use campaign forms remain available long enough for an intentional click', () => {
+  const cache = new BusinessPageCache({ freshTtl: 10, oneShotTtl: 50 });
+  cache.set('/business/ads/create', { content: 'form' }, { oneShot: true, now: 0 });
+
+  assert.equal(cache.hasFresh('/business/ads/create', 25), true);
+  assert.deepEqual(cache.get('/business/ads/create', 25), {
+    page: { content: 'form' }, fresh: false, oneShot: true,
+  });
+  assert.equal(cache.get('/business/ads/create', 26), null);
+
+  cache.set('/business/ads/create', { content: 'expired' }, { oneShot: true, now: 0 });
+  assert.equal(cache.hasFresh('/business/ads/create', 51), false);
 });
 
 test('unsaved-form confirmation covers every business create and edit form route', () => {
