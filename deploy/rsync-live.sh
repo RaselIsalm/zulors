@@ -8,6 +8,10 @@ LIVE_PORT="${LIVE_PORT:-22}"
 LIVE_PATH="${LIVE_PATH:-/var/www/zulors/data/www/zulors.com}"
 LIVE_SSH_KEY="${LIVE_SSH_KEY:-$HOME/.ssh/zulors_live_deploy}"
 LIVE_URL="${LIVE_URL:-https://zulors.com}"
+LIVE_URL_HOST="${LIVE_URL#*://}"
+LIVE_URL_HOST="${LIVE_URL_HOST%%/*}"
+LIVE_URL_HOST="${LIVE_URL_HOST%%:*}"
+HEALTH_CHECK_CONNECT_ARGS=(--connect-to "${LIVE_URL_HOST}:443:${LIVE_HOST}:443")
 DEPLOY_APP_ENV="${DEPLOY_APP_ENV:-production}"
 SHARED_STORAGE_PUBLIC="${SHARED_STORAGE_PUBLIC:-${LIVE_PATH}.shared/storage/app/public}"
 SHARED_STORAGE_PRIVATE="${SHARED_STORAGE_PRIVATE:-${LIVE_PATH}.shared/storage/app/private}"
@@ -207,7 +211,7 @@ ssh "${SSH_OPTS[@]}" "${LIVE_USER}@${LIVE_HOST}" "set -e && \
 	php artisan about --only=environment --no-ansi >/dev/null"
 
 echo "Promoting staged release to live..."
-ssh "${SSH_OPTS[@]}" "${LIVE_USER}@${LIVE_HOST}" "bash -s" -- "$LIVE_PATH" "$REMOTE_RELEASE" "$REMOTE_BACKUP" "$LIVE_URL" "$SHARED_STORAGE_PUBLIC" "$SHARED_STORAGE_PRIVATE" "$SHARED_STORAGE_SESSIONS" "$DEPLOY_LOCK_WAIT_SECONDS" <<'REMOTE'
+ssh "${SSH_OPTS[@]}" "${LIVE_USER}@${LIVE_HOST}" "bash -s" -- "$LIVE_PATH" "$REMOTE_RELEASE" "$REMOTE_BACKUP" "$LIVE_URL" "$SHARED_STORAGE_PUBLIC" "$SHARED_STORAGE_PRIVATE" "$SHARED_STORAGE_SESSIONS" "$DEPLOY_LOCK_WAIT_SECONDS" "$LIVE_HOST" <<'REMOTE'
 set -euo pipefail
 
 LIVE_PATH="$1"
@@ -218,6 +222,11 @@ SHARED_STORAGE_PUBLIC="$5"
 SHARED_STORAGE_PRIVATE="$6"
 SHARED_STORAGE_SESSIONS="$7"
 DEPLOY_LOCK_WAIT_SECONDS="$8"
+LIVE_HOST="$9"
+LIVE_URL_HOST="${LIVE_URL#*://}"
+LIVE_URL_HOST="${LIVE_URL_HOST%%/*}"
+LIVE_URL_HOST="${LIVE_URL_HOST%%:*}"
+HEALTH_CHECK_CONNECT_ARGS=(--connect-to "${LIVE_URL_HOST}:443:${LIVE_HOST}:443")
 
 exec 9>"${LIVE_PATH}.deploy.lock"
 echo "Waiting for any active live deployment to finish (up to ${DEPLOY_LOCK_WAIT_SECONDS}s)..."
@@ -371,7 +380,13 @@ restore_live() {
 	echo "Promotion failed. Restoring previous live copy..."
 
 	if [ -d "$REMOTE_BACKUP" ]; then
-		rm -rf "$LIVE_PATH"
+		if [ -e "$LIVE_PATH" ] || [ -L "$LIVE_PATH" ]; then
+			failed_release="${REMOTE_RELEASE}.failed"
+			if [ -e "$failed_release" ] || [ -L "$failed_release" ]; then
+				failed_release="${failed_release}-$(date +%s)"
+			fi
+			mv "$LIVE_PATH" "$failed_release"
+		fi
 		mv "$REMOTE_BACKUP" "$LIVE_PATH"
 		attach_shared_public_storage "$LIVE_PATH"
 		attach_shared_private_storage "$LIVE_PATH"
@@ -420,13 +435,12 @@ SHARED_STORAGE_PUBLIC_PATH="$SHARED_STORAGE_PUBLIC" SHARED_STORAGE_SESSIONS_PATH
 # session directory mode after all framework tasks have completed.
 chmod 1777 "$SHARED_STORAGE_SESSIONS"
 put_live_up
-# The home route intentionally redirects guests to login. Check it and the
-# login pages directly; retry transient edge/network errors without following
-# guest redirects through the CDN.
-curl -fsS --retry 3 --retry-all-errors --retry-delay 2 --max-time 20 "$LIVE_URL/" -o /dev/null
-curl -fsS --retry 3 --retry-all-errors --retry-delay 2 --max-time 20 "$LIVE_URL/admin/login" -o /dev/null
-curl -fsS --retry 3 --retry-all-errors --retry-delay 2 --max-time 20 "$LIVE_URL/auth/login" -o /dev/null
-curl -fsS --retry 3 --retry-all-errors --retry-delay 2 --max-time 20 "$LIVE_URL/auth/signup" -o /dev/null
+# Check the application origin directly so edge bot rules do not reject this
+# server-to-server health check. Keep the public host for TLS and routing.
+curl "${HEALTH_CHECK_CONNECT_ARGS[@]}" -fsS --max-redirs 0 --max-time 20 "$LIVE_URL/" -o /dev/null
+curl "${HEALTH_CHECK_CONNECT_ARGS[@]}" -fsS --max-time 20 "$LIVE_URL/admin/login" -o /dev/null
+curl "${HEALTH_CHECK_CONNECT_ARGS[@]}" -fsS --max-time 20 "$LIVE_URL/auth/login" -o /dev/null
+curl "${HEALTH_CHECK_CONNECT_ARGS[@]}" -fsS --max-time 20 "$LIVE_URL/auth/signup" -o /dev/null
 
 trap - ERR
 
@@ -439,9 +453,9 @@ fi
 REMOTE
 
 echo "Checking live site..."
-curl -fsS --retry 3 --retry-all-errors --retry-delay 2 --max-time 20 "$LIVE_URL/" -o /dev/null
-curl -fsS --retry 3 --retry-all-errors --retry-delay 2 --max-time 20 "$LIVE_URL/admin/login" -o /dev/null
-curl -fsS --retry 3 --retry-all-errors --retry-delay 2 --max-time 20 "$LIVE_URL/auth/login" -o /dev/null
-curl -fsS --retry 3 --retry-all-errors --retry-delay 2 --max-time 20 "$LIVE_URL/auth/signup" -o /dev/null
+curl "${HEALTH_CHECK_CONNECT_ARGS[@]}" -fsS --max-redirs 0 --max-time 20 "$LIVE_URL/" -o /dev/null
+curl "${HEALTH_CHECK_CONNECT_ARGS[@]}" -fsS --max-time 20 "$LIVE_URL/admin/login" -o /dev/null
+curl "${HEALTH_CHECK_CONNECT_ARGS[@]}" -fsS --max-time 20 "$LIVE_URL/auth/login" -o /dev/null
+curl "${HEALTH_CHECK_CONNECT_ARGS[@]}" -fsS --max-time 20 "$LIVE_URL/auth/signup" -o /dev/null
 
 echo "Deploy OK ($DEPLOY_APP_ENV): $LIVE_URL"
