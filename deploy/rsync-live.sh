@@ -8,6 +8,7 @@ LIVE_PORT="${LIVE_PORT:-22}"
 LIVE_PATH="${LIVE_PATH:-/var/www/zulors/data/www/zulors.com}"
 LIVE_SSH_KEY="${LIVE_SSH_KEY:-$HOME/.ssh/zulors_live_deploy}"
 LIVE_URL="${LIVE_URL:-https://zulors.com}"
+DEPLOY_APP_ENV="${DEPLOY_APP_ENV:-production}"
 SHARED_STORAGE_PUBLIC="${SHARED_STORAGE_PUBLIC:-${LIVE_PATH}.shared/storage/app/public}"
 SHARED_STORAGE_PRIVATE="${SHARED_STORAGE_PRIVATE:-${LIVE_PATH}.shared/storage/app/private}"
 SHARED_STORAGE_SESSIONS="${SHARED_STORAGE_SESSIONS:-${LIVE_PATH}.shared/storage/framework/sessions}"
@@ -32,6 +33,27 @@ case "$DEPLOY_PREBUILT_ASSETS" in
 		;;
 esac
 
+case "$DEPLOY_APP_ENV" in
+	production)
+		if [ "$LIVE_URL" = "https://testing.zulors.com" ] || [ "$LIVE_PATH" = "/var/www/zulors/data/www/testing.zulors.com" ]; then
+			echo "Testing host/path requires DEPLOY_APP_ENV=staging." >&2
+			exit 1
+		fi
+		;;
+	staging)
+		if [ "$LIVE_HOST" != "5.189.168.13" ] || [ "$LIVE_USER" != "zulors" ] \
+			|| [ "$LIVE_PATH" != "/var/www/zulors/data/www/testing.zulors.com" ] \
+			|| [ "$LIVE_URL" != "https://testing.zulors.com" ]; then
+			echo "Staging deployment is restricted to the verified testing.zulors.com host and webroot." >&2
+			exit 1
+		fi
+		;;
+	*)
+		echo "Unsupported DEPLOY_APP_ENV: $DEPLOY_APP_ENV. Use production or staging." >&2
+		exit 1
+		;;
+esac
+
 if [ ! -f "$LIVE_SSH_KEY" ]; then
 	echo "Missing SSH key: $LIVE_SSH_KEY"
 	echo "Set LIVE_SSH_KEY or create the deploy key first."
@@ -41,7 +63,7 @@ fi
 mkdir -p "$SSH_CONTROL_DIR"
 chmod 700 "$SSH_CONTROL_DIR"
 
-echo "Running local deployment preflight..."
+echo "Running local $DEPLOY_APP_ENV deployment preflight..."
 git -C "$ROOT_DIR" diff --check
 if [ "${ALLOW_DIRTY_DEPLOY:-0}" != "1" ] && [ -n "$(git -C "$ROOT_DIR" status --porcelain --untracked-files=normal)" ]; then
 	echo "Live deployment refused: the workspace has uncommitted changes."
@@ -175,7 +197,7 @@ fi
 ssh "${SSH_OPTS[@]}" "${LIVE_USER}@${LIVE_HOST}" "set -e && \
 	cp '$LIVE_PATH/.env' '$REMOTE_RELEASE/.env' && \
 	cd '$REMOTE_RELEASE' && \
-	grep -q '^APP_ENV=production' .env && \
+	grep -q '^APP_ENV=${DEPLOY_APP_ENV}' .env && \
 	grep -q '^APP_KEY=' .env && \
 	INSTALL_DEPS='$((1 - DEPLOY_PREBUILT_ASSETS))' BUILD_ASSETS='$((1 - DEPLOY_PREBUILT_ASSETS))' RUN_MIGRATIONS=0 RESTART_HORIZON=0 SHARED_STORAGE_PUBLIC_PATH='$SHARED_STORAGE_PUBLIC' SHARED_STORAGE_SESSIONS_PATH='$SHARED_STORAGE_SESSIONS' bash deploy/live-deploy.sh && \
 	php artisan config:clear >/dev/null && \
@@ -419,4 +441,4 @@ curl -fsSL --max-time 20 "$LIVE_URL/admin/login" -o /dev/null
 curl -fsSL --max-time 20 "$LIVE_URL/auth/login" -o /dev/null
 curl -fsSL --max-time 20 "$LIVE_URL/auth/signup" -o /dev/null
 
-echo "Live deploy OK: $LIVE_URL"
+echo "Deploy OK ($DEPLOY_APP_ENV): $LIVE_URL"

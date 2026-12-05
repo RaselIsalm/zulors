@@ -46,6 +46,10 @@ The SSH user must be allowed to write to `LIVE_PATH` and run the deployment comm
 
 This workflow deploys the Laravel/Vue website. Android Play releases are separate: a native app change needs a signed AAB build and Play Console upload as described in [the Android release guide](../android/LocalAndroidPreview/PLAY_RELEASE_GUIDE_BN.md). A website-only change served by the web app reaches the webview when that site deploys.
 
+## Testing host deployment
+
+The verified `testing.zulors.com` host uses `APP_ENV=staging` and a separate webroot/shared-storage path. After pushing the `testing` branch and passing local checks, deploy only that host with `DEPLOY_APP_ENV=staging` and `DEPLOY_PREBUILT_ASSETS=1` using `deploy/rsync-live.sh`. Staging mode is locked to the verified testing URL and webroot; it refuses other hosts and paths. The default remains production mode, and the production deployment workflow still accepts only `main`.
+
 ## Live Media Storage Lock
 
 Uploaded user files must live outside disposable release folders. The live deploy script stores public uploads in:
