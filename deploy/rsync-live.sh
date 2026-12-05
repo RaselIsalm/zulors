@@ -127,6 +127,7 @@ RSYNC_EXCLUDES=(
 	--exclude='*.keystore'
 	--exclude='.env'
 	--exclude='.env.*'
+	--exclude='/.htaccess'
 	--exclude='auth.json'
 	--exclude='node_modules/'
 	--exclude='vendor/'
@@ -183,7 +184,8 @@ echo "Preparing remote release ${REMOTE_RELEASE}"
 		fi && \
 		chmod 755 '$REMOTE_RELEASE' && \
 		test -f '$LIVE_PATH/.env' && \
-		cp '$LIVE_PATH/.env' '$REMOTE_RELEASE/.env'"
+		cp '$LIVE_PATH/.env' '$REMOTE_RELEASE/.env' && \
+		if [ -f '$LIVE_PATH/.htaccess' ]; then cp -p '$LIVE_PATH/.htaccess' '$REMOTE_RELEASE/.htaccess'; fi"
 
 echo "Syncing source to staged release..."
 rsync -az --delete \
@@ -368,7 +370,10 @@ put_live_down() {
 put_live_up() {
 	if [ "$deployment_down" = "1" ]; then
 		cd "$LIVE_PATH"
-		php artisan up --no-ansi || true
+		if ! php artisan up --no-ansi; then
+			echo "Artisan could not clear maintenance mode; removing the file-based maintenance marker."
+			rm -f storage/framework/down
+		fi
 		deployment_down=0
 	fi
 }
@@ -391,8 +396,10 @@ restore_live() {
 		attach_shared_public_storage "$LIVE_PATH"
 		attach_shared_private_storage "$LIVE_PATH"
 		attach_shared_sessions_storage "$LIVE_PATH"
-		cd "$LIVE_PATH"
-		SHARED_STORAGE_PUBLIC_PATH="$SHARED_STORAGE_PUBLIC" SHARED_STORAGE_SESSIONS_PATH="$SHARED_STORAGE_SESSIONS" INSTALL_DEPS=0 BUILD_ASSETS=0 RUN_MIGRATIONS=0 bash deploy/live-deploy.sh || true
+		# Restoring an already-prepared release needs only its maintenance marker
+		# cleared. Re-running the old release's deployment script can apply
+		# release-specific setup that is incompatible with the current staging env.
+		deployment_down=1
 	fi
 
 	put_live_up
