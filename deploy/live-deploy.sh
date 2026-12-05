@@ -235,6 +235,8 @@ else
 	echo "Skipping asset build."
 fi
 
+php deploy/check-frontend-build.php
+
 echo "Running PHP syntax and route preflight..."
 find app bootstrap config database routes public -type f -name '*.php' -print0 \
 	| xargs -0 -n1 php -l >/dev/null

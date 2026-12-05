@@ -1,0 +1,63 @@
+<?php
+
+$build = $argv[1] ?? dirname(__DIR__).'/public/build';
+
+try {
+    $manifestContents = @file_get_contents($build.'/manifest.json');
+    if ($manifestContents === false) {
+        throw new RuntimeException('Vite manifest is missing.');
+    }
+
+    $manifest = json_decode($manifestContents, true, 512, JSON_THROW_ON_ERROR);
+    if (! $manifest) {
+        throw new RuntimeException('Vite manifest is empty.');
+    }
+
+    foreach ($manifest as $entry) {
+        foreach (array_merge([$entry['file']], $entry['css'] ?? [], $entry['assets'] ?? []) as $asset) {
+            if (str_starts_with($asset, '/') || str_contains($asset, '..') || ! is_file($build.'/'.$asset)) {
+                throw new RuntimeException("Invalid or missing build asset {$asset}.");
+            }
+        }
+    }
+
+    $layoutEntries = [
+        'resources/css/spa/apps/desktop/main.css',
+        'resources/css/spa/apps/desktop/dark/main.css',
+        'resources/css/spa/apps/desktop/auth.css',
+        'resources/css/spa/apps/mobile/main.css',
+        'resources/css/spa/apps/mobile/dark/main.css',
+        'resources/css/business/main.css',
+        'resources/css/business/dark/main.css',
+        'resources/css/admin/main.css',
+        'resources/css/document/main.css',
+    ];
+    $layoutAssets = ['assets/desktop-auth-dark.css', 'assets/admin-main-dark.css'];
+    foreach ($layoutEntries as $entry) {
+        $layoutAssets[] = $manifest[$entry]['file'] ?? throw new RuntimeException("Missing CSS entry {$entry}.");
+    }
+
+    // Tailwind can emit valid CSS with only base styles when its source files are ignored.
+    $requiredRules = [
+        'fixed' => 'position:\s*fixed',
+        'hidden' => 'display:\s*none',
+        'flex' => 'display:\s*flex',
+        'grid' => 'display:\s*grid',
+    ];
+    foreach ($layoutAssets as $asset) {
+        $css = @file_get_contents($build.'/'.$asset);
+        if ($css === false) {
+            throw new RuntimeException("Missing stylesheet {$asset}.");
+        }
+        foreach ($requiredRules as $class => $declaration) {
+            if (! preg_match('/\.'.preg_quote($class, '/').'\s*\{\s*'.$declaration.'\b/', $css)) {
+                throw new RuntimeException("Stylesheet {$asset} is missing the .{$class} utility. Rebuild from a checkout where Tailwind can scan the application sources.");
+            }
+        }
+    }
+} catch (Throwable $error) {
+    fwrite(STDERR, 'Frontend build validation failed: '.$error->getMessage().PHP_EOL);
+    exit(1);
+}
+
+echo 'Frontend build manifest and layout CSS passed validation.', PHP_EOL;

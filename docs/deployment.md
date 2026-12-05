@@ -50,6 +50,8 @@ This workflow deploys the Laravel/Vue website. Android Play releases are separat
 
 The verified `testing.zulors.com` host uses `APP_ENV=staging` and a separate webroot/shared-storage path. After pushing the `testing` branch and passing local checks, deploy only that host with `DEPLOY_APP_ENV=staging` and `DEPLOY_PREBUILT_ASSETS=1` using `deploy/rsync-live.sh`. Staging mode is locked to the verified testing URL and webroot; it refuses other hosts and paths. Production-only media rollout settings are not applied to staging; the staging preflight checks its own HTTPS media host and separate R2 buckets. The default remains production mode, and the production deployment workflow still accepts only `main`.
 
+Build frontend assets from a checkout whose sources are visible to Tailwind. A snapshot inside a Git-ignored directory can produce a manifest and valid CSS while omitting layout utilities. `php deploy/check-frontend-build.php` checks the manifest assets and generated layout rules in CI and before deployment.
+
 The staging Apache document root relies on its server-managed root `.htaccess` to route requests into `public/` and proxy `/app` to Reverb. The deploy script copies this file from the current release and protects it from `rsync --delete`; keep it in place on the server. If promotion health checks fail, rollback restores the previous prepared release and clears its maintenance marker without rerunning release setup.
 
 ## Live Media Storage Lock

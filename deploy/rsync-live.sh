@@ -82,11 +82,7 @@ else
 fi
 
 if [ "$DEPLOY_PREBUILT_ASSETS" = "1" ]; then
-	if [ ! -f "$ROOT_DIR/public/build/manifest.json" ]; then
-		echo "Prebuilt asset deployment requires public/build/manifest.json." >&2
-		exit 1
-	fi
-	php -r '$m = json_decode(file_get_contents($argv[1]), true, 512, JSON_THROW_ON_ERROR); if (!$m) exit(1); foreach ($m as $entry) foreach (array_merge([$entry["file"]], $entry["css"] ?? [], $entry["assets"] ?? []) as $file) { if (str_contains($file, "..") || !is_file(dirname($argv[1])."/".$file)) exit(1); }' "$ROOT_DIR/public/build/manifest.json"
+	php "$ROOT_DIR/deploy/check-frontend-build.php"
 fi
 
 SSH_OPTS=(

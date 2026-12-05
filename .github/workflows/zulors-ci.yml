@@ -87,6 +87,7 @@ jobs:
         run: |
           npm run build
           rm -f public/hot
+          php deploy/check-frontend-build.php
 
       - name: PHP syntax and route preflight
         run: |
