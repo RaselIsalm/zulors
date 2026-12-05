@@ -198,7 +198,11 @@ normalize_permissions() {
 }
 
 ensure_php_dependencies
-php deploy/configure-media-pipeline.php
+if grep -q '^APP_ENV=production$' .env; then
+	php deploy/configure-media-pipeline.php
+else
+	echo "Skipping production-only media rollout configuration for $(grep -m1 '^APP_ENV=' .env | cut -d= -f2-) release."
+fi
 validate_runtime_config
 
 mkdir -p bootstrap/cache storage/app storage/frontend storage/framework/cache storage/framework/sessions storage/framework/views storage/logs
