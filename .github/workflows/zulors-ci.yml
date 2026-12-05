@@ -137,6 +137,15 @@ jobs:
       - name: Install Chromium for browser checks
         run: npx playwright install --with-deps chromium
 
+      # PHP 8.3's built-in server crashes when opening the campaign fixture on
+      # the runner. Keep the preceding PHP checks on the minimum supported version.
+      - name: Setup PHP 8.5 for the campaign browser fixture
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: bcmath, ctype, curl, dom, fileinfo, filter, gd, intl, json, mbstring, openssl, pdo, pdo_sqlite, tokenizer, xml, zip
+          coverage: none
+
       - name: Run isolated campaign workflow checks
         env:
           CAMPAIGN_PERFORMANCE_LIMIT_MS: 150
