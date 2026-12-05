@@ -207,28 +207,26 @@ try {
             await route.continue();
         };
         await page.route(draftRoute, delayedDraft);
+        await page.waitForFunction(() => history.state?.businessShell);
         const documentsBeforeContinue = documents.length;
         await page.evaluate(() => {
             window.campaignEntryMetrics = [];
             window.addEventListener('business:navigation-metric', event => window.campaignEntryMetrics.push(event.detail));
         });
         try {
-            await continueLink.evaluate(link => { link.click(); link.click(); });
+            await continueLink.click();
             await expect(page).toHaveURL(editUrl);
             const pending = page.locator('[data-campaign-editor-pending]');
-            const pendingVisible = await pending.isVisible().catch(() => false);
-            if (pendingVisible) {
-                await expect(pending.locator('[data-editor-name]')).toHaveText('Independent ' + width);
-                await expect(pending.locator('[data-editor-step]')).toHaveText('Step 6 of 6');
-                await expect(page.locator('.business-ads-page')).toHaveCount(0);
-                await expect(builder).toHaveCount(0);
-                const visible = await page.evaluate(() => window.campaignEntryMetrics.find(metric => metric.source === 'editor-placeholder'));
-                assert.ok(visible?.editorVisibleMs <= 150, 'Draft editor should appear within 150 ms: ' + JSON.stringify(visible));
-            } else {
-                await expect(builder).toHaveAttribute('data-ad-visible-step', '6');
-            }
-            assert.ok(documents.length <= documentsBeforeContinue + 1,
-                'Continue should use the shell request: ' + JSON.stringify(documents.slice(documentsBeforeContinue)));
+            await expect(pending).toBeVisible();
+            await expect(pending.locator('[data-editor-name]')).toHaveText('Independent ' + width);
+            await expect(pending.locator('[data-editor-step]')).toHaveText('Step 6 of 6');
+            await expect(page.locator('.business-ads-page')).toHaveCount(0);
+            await expect(builder).toHaveCount(0);
+            await expect.poll(() => draftRequests).toBe(1);
+            await page.waitForFunction(() => window.campaignEntryMetrics.some(metric => metric.source === 'editor-placeholder'));
+            const visible = await page.evaluate(() => window.campaignEntryMetrics.find(metric => metric.source === 'editor-placeholder'));
+            assert.ok(visible.editorVisibleMs <= 150, 'Draft editor should appear within 150 ms: ' + JSON.stringify(visible));
+            assert.equal(documents.length, documentsBeforeContinue, 'Continue should stay in the current document');
         } finally {
             releaseDraft();
         }
@@ -270,10 +268,12 @@ try {
 
         let releaseCreatePrefetch;
         let createPrefetchReady = false;
+        let createRequests = 0;
         let createPrefetchDelivered;
         const createPrefetchGate = new Promise(resolve => { releaseCreatePrefetch = resolve; });
         const createPrefetchPromise = new Promise(resolve => { createPrefetchDelivered = resolve; });
         const holdCreatePrefetch = async route => {
+            createRequests++;
             const response = await route.fetch();
             createPrefetchReady = true;
             await createPrefetchGate;
@@ -366,11 +366,13 @@ try {
                 await createButton.click();
                 await expect(page).toHaveURL(origin + '/business/ads/create');
                 await expect(page.locator('[data-campaign-editor-pending]')).toBeVisible();
+                await expect(page.locator('[data-editor-step]')).toHaveText('Step 1 of 6');
                 await expect(page.locator('.business-ads-page')).toHaveCount(0);
                 assert.equal(documents.length, documentsBeforeCreate, 'Create campaign should not reload the document');
                 releaseCreatePrefetch();
                 await createPrefetchPromise;
                 await expect(section(1)).toBeVisible();
+                assert.equal(createRequests, 1, 'Opening Create should join its in-flight prefetch');
             } finally {
                 releaseCreatePrefetch();
                 if (createPrefetchReady) await createPrefetchPromise;

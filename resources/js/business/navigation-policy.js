@@ -71,11 +71,6 @@ export function canPrefetchBusinessPage(path) {
 	return isBusinessShellPathname(url.pathname);
 }
 
-export function prioritizeBusinessPrefetchTargets(paths, priorityPaths = []) {
-	const priority = new Set(priorityPaths);
-	return [...new Set(paths)].sort((left, right) => Number(priority.has(right)) - Number(priority.has(left)));
-}
-
 export function isBusinessUnsavedFormPath(pathname) {
 	return /^\/business\/(?:(?:market|jobs)\/(?:create|\d+\/edit)|ads\/(?:create|\d+\/edit)|wallet\/cashouts\/new|settings\/edit)\/?$/.test(pathname);
 }

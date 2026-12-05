@@ -174,7 +174,7 @@
                     @endif
                 @endforeach
             </div>
-            <details class="ad-review-panel ad-review-preview" :open="visibleStep === 6 || previewDesktop" x-effect="livePreview()"
+            <details class="ad-review-panel ad-review-preview" :open="visibleStep === 6 || (visibleStep > 1 && previewDesktop)" x-effect="livePreview()"
                 x-on:toggle="if (visibleStep === 6) $el.open = true">
                 <summary class="ad-field-label">{{ __('Ad preview') }}</summary>
                 <x-ads.preview :data="$previewData" :placements="$formData['placement_flags']" :advertiser="$adData->user" remember-placement />

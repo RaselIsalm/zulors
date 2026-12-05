@@ -14,7 +14,6 @@ import {
 	shouldInterceptBusinessClick,
 	canPrefetchBusinessPage,
 	getCampaignEditorKind,
-	prioritizeBusinessPrefetchTargets,
 } from './navigation-policy.js';
 import { afterBusinessLivewireInitialization, hasBusinessFormChanges } from './unsaved-form.js';
 
@@ -381,13 +380,17 @@ function applyBusinessShellPage(page, path, { scrollTop = 0, metric = null, focu
 	}));
 
 	window.scrollTo({ top: scrollTop, behavior: 'auto' });
+	const sequence = businessNavigationSequence;
 	window.requestAnimationFrame(() => {
+		if(sequence !== businessNavigationSequence) return;
 		if(metric) {
 			const paintedAt = performance.now();
+			const editorReadyMs = metric.editorStartedAt === undefined ? undefined : paintedAt - metric.editorStartedAt;
 			dispatchBusinessNavigationMetric({
 				...metric,
 				renderMs: paintedAt - metric.renderStartedAt,
-				...(metric.editorStartedAt === undefined ? {} : { editorReadyMs: paintedAt - metric.editorStartedAt }),
+				...(editorReadyMs === undefined ? {} : { editorReadyMs }),
+				...(focusEditor && !metric.editorHadPlaceholder ? { editorVisibleMs: editorReadyMs } : {}),
 			});
 		}
 		prefetchContextualBusinessPage(path);
@@ -416,7 +419,8 @@ function showCampaignEditorPending(path, label, entry, sequence, startedAt, scro
 	const pending = template.content.firstElementChild.cloneNode(true);
 	const heading = pending.querySelector('[data-editor-heading]');
 	heading.textContent = (entry.kind === 'create' ? template.dataset.createTitle : template.dataset.editTitle) || label;
-	for(const [selector, value] of [['[data-editor-name]', entry.name], ['[data-editor-step]', entry.step]]) {
+	const step = entry.kind === 'create' ? template.dataset.firstStep : entry.step;
+	for(const [selector, value] of [['[data-editor-name]', entry.name], ['[data-editor-step]', step]]) {
 		const field = pending.querySelector(selector);
 		field.textContent = value || '';
 		field.hidden = !value;
@@ -546,6 +550,7 @@ function startBusinessPageRequest(job, { prefetch = false } = {}) {
 			}
 
 			const html = await response.text();
+			const parseStartedAt = performance.now();
 			const page = parseBusinessPage(html, finalTarget);
 
 			if(! page) {
@@ -553,7 +558,8 @@ function startBusinessPageRequest(job, { prefetch = false } = {}) {
 			}
 
 			page.requestMs = responseReceivedAt - requestStartedAt;
-			page.downloadMs = performance.now() - responseReceivedAt;
+			page.downloadMs = parseStartedAt - responseReceivedAt;
+			page.parseMs = performance.now() - parseStartedAt;
 			page.serverTiming = response.headers.get('Server-Timing');
 			return page;
 		})
@@ -601,9 +607,7 @@ function requestBusinessPage(path, { priority = false, prefetchPriority = false,
 		}
 		else if(prefetchPriority && job.queued) {
 			removeQueuedPrefetch(job);
-			businessPrefetchQueue.unshift(job);
-			job.queued = true;
-			drainBusinessPrefetchQueue();
+			startBusinessPageRequest(job, { prefetch: true });
 		}
 
 		return job.promise;
@@ -632,9 +636,7 @@ function requestBusinessPage(path, { priority = false, prefetchPriority = false,
 		startBusinessPageRequest(job);
 	}
 	else if(prefetchPriority) {
-		job.queued = true;
-		businessPrefetchQueue.unshift(job);
-		drainBusinessPrefetchQueue();
+		startBusinessPageRequest(job, { prefetch: true });
 	}
 	else {
 		job.queued = true;
@@ -684,14 +686,12 @@ function prefetchBusinessPage(path, { priority = false } = {}) {
 		.catch(() => {});
 }
 
-function scheduleBusinessPrefetch(paths, { priorityPaths = [] } = {}) {
+function scheduleBusinessPrefetch(paths) {
 	if(navigator.onLine === false || navigator.connection?.saveData) return;
 	const connectionType = navigator.connection?.effectiveType;
 	if(connectionType === 'slow-2g' || connectionType === '2g') return;
 
-	const priority = new Set(priorityPaths);
-	const orderedPaths = prioritizeBusinessPrefetchTargets(paths, priorityPaths);
-	const prefetch = () => orderedPaths.forEach(path => prefetchBusinessPage(path, { priority: priority.has(path) }));
+	const prefetch = () => new Set(paths).forEach(path => prefetchBusinessPage(path));
 	if(typeof window.requestIdleCallback === 'function') {
 		window.requestIdleCallback(prefetch, { timeout: 1200 });
 	}
@@ -707,17 +707,21 @@ function prefetchBusinessTargets(selector, tabNames = null) {
 		.map(anchor => getBusinessNavigationTarget(anchor.getAttribute('href'), window.location.origin))
 		.filter(Boolean);
 
-	const uniquePaths = [...new Set(paths)];
-	const priorityPaths = uniquePaths.filter(path => new URL(path, window.location.origin).pathname === '/business/ads/create');
-	scheduleBusinessPrefetch(uniquePaths, { priorityPaths });
+	scheduleBusinessPrefetch(paths);
 }
 
 function prefetchContextualBusinessPage(path) {
 	const pathname = new URL(path, window.location.origin).pathname;
 	let selector = null;
 
+	if(isCampaignList(path) && navigator.onLine !== false && !navigator.connection?.saveData) {
+		const create = document.querySelector('a[data-campaign-create]');
+		const target = create && getBusinessNavigationTarget(create.href, window.location.origin);
+		if(target) prefetchBusinessPage(target, { priority: true });
+	}
+
 	if(pathname === '/business' || pathname === '/business/' || pathname === '/business/ads' || pathname === '/business/ads/' || pathname.startsWith('/business/ads/')) {
-		selector = 'a[data-business-tab="campaign"], .campaign-sidebar-drafts, .business-ads-tabs a, a[data-campaign-create]';
+		selector = 'a[data-business-tab="campaign"], .campaign-sidebar-drafts, .business-ads-tabs a';
     }
     else if(pathname.startsWith('/business/market/') && !pathname.endsWith('/create')) {
 		selector = 'a[data-business-create-action][href*="/business/market/create"], .business-mobile-topbar a[data-business-create-action]';
@@ -925,10 +929,11 @@ async function navigateBusinessShell(path, {
 				source: 'network',
 				requestMs: page.requestMs,
 				downloadMs: page.downloadMs,
+				parseMs: page.parseMs,
 				serverTiming: page.serverTiming,
 				clickToRenderMs: renderStartedAt - navigationStartedAt,
 				renderStartedAt,
-				...(editor ? { editorStartedAt: navigationStartedAt } : {}),
+				...(editor ? { editorStartedAt: navigationStartedAt, editorHadPlaceholder: Boolean(pending) } : {}),
 			},
 		});
 

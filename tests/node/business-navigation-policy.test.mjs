@@ -8,7 +8,6 @@ import {
   getBusinessNavigationTarget,
   isBusinessUnsavedFormPath,
   isOneShotBusinessPath,
-  prioritizeBusinessPrefetchTargets,
   shouldInterceptBusinessClick,
 } from '../../resources/js/business/navigation-policy.js';
 
@@ -38,19 +37,6 @@ test('only campaign editor routes receive the immediate editor layout', () => {
   assert.equal(getCampaignEditorKind('/business/ads/42/show'), null);
   assert.equal(getCampaignEditorKind('/business/ads'), null);
   assert.equal(getCampaignEditorKind('/business/jobs/create'), null);
-});
-
-test('campaign create prefetch is ordered ahead of ordinary navigation targets', () => {
-  assert.deepEqual(prioritizeBusinessPrefetchTargets([
-    '/business/ads?type=active',
-    '/business/ads/create',
-    '/business/ads?type=draft',
-    '/business/ads/create',
-  ], ['/business/ads/create']), [
-    '/business/ads/create',
-    '/business/ads?type=active',
-    '/business/ads?type=draft',
-  ]);
 });
 
 test('business navigation leaves modified, download, external-target and non-primary clicks to the browser', () => {

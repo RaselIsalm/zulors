@@ -138,6 +138,7 @@ class AdsController extends Controller
     {
         $startedAt = hrtime(true);
         $adData = me()->advertising()->whereNull('draft_deleted_at')->with(['media', 'campaignRevision'])->findOrFail($adId);
+        $adData->setRelation('user', me());
         if ($adData->campaignRevision) {
             abort_unless(config('ads.campaign_revisions_enabled') && $adData->campaignRevision->state === 'draft', 404);
         } elseif (config('ads.campaign_revisions_enabled') && $adData->approval === AdApproval::APPROVED

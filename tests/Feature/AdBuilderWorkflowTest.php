@@ -16,6 +16,7 @@ use App\Services\Ad\AdCreativeUpload;
 use App\Services\Filesystem\RoundRobin\RoundRobinService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -81,9 +82,17 @@ class AdBuilderWorkflowTest extends TestCase
         foreach ([route('business.ads.create'), route('business.ads.edit', $this->ad)] as $url) {
             $this->get($url)->assertOk()->assertSeeHtml('data-business-refresh-region')
                 ->assertSeeHtml('data-campaign-editor-pending')->assertDontSeeHtml('data-business-editor-shell');
-            $response = $this->get($url, ['X-Business-Shell' => '1'])->assertOk()
-                ->assertSeeHtml('data-business-editor-shell')->assertSeeHtml('data-ad-builder')
-                ->assertDontSeeHtml('data-campaign-editor-pending');
+            DB::enableQueryLog();
+            try {
+                $response = $this->get($url, ['X-Business-Shell' => '1'])->assertOk()
+                    ->assertSeeHtml('data-business-editor-shell')->assertSeeHtml('data-ad-builder')
+                    ->assertDontSeeHtml('data-campaign-editor-pending');
+                $localeQueries = collect(DB::getQueryLog())->filter(fn ($query) => str_contains($query['query'], 'locales'));
+                $this->assertLessThan(3, $localeQueries->count(), 'Editor Blade components should not query locales individually.');
+            } finally {
+                DB::disableQueryLog();
+                DB::flushQueryLog();
+            }
             $this->assertContains('X-Business-Shell', $response->baseResponse->getVary());
             $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
             $this->assertStringContainsString('editor-render;dur=', $response->headers->get('Server-Timing'));
