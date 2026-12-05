@@ -48,7 +48,7 @@ This workflow deploys the Laravel/Vue website. Android Play releases are separat
 
 ## Testing host deployment
 
-The verified `testing.zulors.com` host uses `APP_ENV=staging` and a separate webroot/shared-storage path. After pushing the `testing` branch and passing local checks, deploy only that host with `DEPLOY_APP_ENV=staging` and `DEPLOY_PREBUILT_ASSETS=1` using `deploy/rsync-live.sh`. Staging mode is locked to the verified testing URL and webroot; it refuses other hosts and paths. Production-only media rollout settings are not applied to staging. The default remains production mode, and the production deployment workflow still accepts only `main`.
+The verified `testing.zulors.com` host uses `APP_ENV=staging` and a separate webroot/shared-storage path. After pushing the `testing` branch and passing local checks, deploy only that host with `DEPLOY_APP_ENV=staging` and `DEPLOY_PREBUILT_ASSETS=1` using `deploy/rsync-live.sh`. Staging mode is locked to the verified testing URL and webroot; it refuses other hosts and paths. Production-only media rollout settings are not applied to staging; the staging preflight checks its own HTTPS media host and separate R2 buckets. The default remains production mode, and the production deployment workflow still accepts only `main`.
 
 ## Live Media Storage Lock
 
