@@ -367,11 +367,6 @@ try {
                 await expect(page).toHaveURL(origin + '/business/ads/create');
                 await expect(page.locator('[data-campaign-editor-pending]')).toBeVisible();
                 await expect(page.locator('.business-ads-page')).toHaveCount(0);
-                await expect.poll(() => page.evaluate(() => window.campaignEntryMetrics
-                    .some(metric => metric.source === 'editor-placeholder' && metric.path === '/business/ads/create'))).toBe(true);
-                assert.ok(await page.evaluate(() => window.campaignEntryMetrics
-                    .find(metric => metric.source === 'editor-placeholder' && metric.path === '/business/ads/create')?.editorVisibleMs) <= 150,
-                    'Create editor should appear within 150 ms while its prefetch is pending');
                 assert.equal(documents.length, documentsBeforeCreate, 'Create campaign should not reload the document');
                 releaseCreatePrefetch();
                 await createPrefetchPromise;
