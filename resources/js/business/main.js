@@ -345,6 +345,28 @@ function updateBusinessChrome(page, path) {
 	setBusinessDocumentTitle(page.label, page.title);
 }
 
+function restoreBusinessScrollPosition(region, scrollTop) {
+	window.scrollTo({ top: scrollTop, behavior: 'instant' });
+	const appliedScroll = window.scrollY;
+	if(appliedScroll >= scrollTop) return;
+
+	const sequence = businessNavigationSequence;
+	const scrollingElement = document.scrollingElement;
+	const observer = new ResizeObserver(() => {
+		if(sequence !== businessNavigationSequence || window.scrollY !== appliedScroll) {
+			observer.disconnect();
+			return;
+		}
+		if(scrollingElement.scrollHeight - scrollingElement.clientHeight < scrollTop) return;
+
+		observer.disconnect();
+		window.scrollTo({ top: scrollTop, behavior: 'instant' });
+	});
+	observer.observe(region);
+	observer.observe(scrollingElement);
+	window.setTimeout(() => observer.disconnect(), 2_000);
+}
+
 function applyBusinessShellPage(page, path, { scrollTop = 0, metric = null, focusEditor = false } = {}) {
 	const region = document.querySelector('[data-business-refresh-region]');
 
@@ -379,7 +401,7 @@ function applyBusinessShellPage(page, path, { scrollTop = 0, metric = null, focu
 		detail: { path, kind: page.kind },
 	}));
 
-	window.scrollTo({ top: scrollTop, behavior: 'auto' });
+	restoreBusinessScrollPosition(region, scrollTop);
 	const sequence = businessNavigationSequence;
 	window.requestAnimationFrame(() => {
 		if(sequence !== businessNavigationSequence) return;
@@ -433,7 +455,7 @@ function showCampaignEditorPending(path, label, entry, sequence, startedAt, scro
 	// The visible status can be announced while its placeholders are loading.
 	region.removeAttribute('aria-busy');
 	heading.focus({ preventScroll: true });
-	window.scrollTo({ top: scrollTop, behavior: 'auto' });
+	window.scrollTo({ top: scrollTop, behavior: 'instant' });
 	requestAnimationFrame(() => {
 		if(sequence === businessNavigationSequence && pending.isConnected) {
 			dispatchBusinessNavigationMetric({
@@ -903,7 +925,9 @@ async function navigateBusinessShell(path, {
 		}
 
 		if((!cached.fresh || isCampaignList(key)) && !cached.oneShot) {
-			void revalidateBusinessPage(key, sequence);
+			const restoreScroll = historyMode === 'pop' && window.scrollY < scrollTop
+				? { requested: scrollTop, applied: window.scrollY } : null;
+			void revalidateBusinessPage(key, sequence, { restoreScroll });
 		}
 		return;
 	}
@@ -958,7 +982,7 @@ async function navigateBusinessShell(path, {
 	}
 }
 
-async function revalidateBusinessPage(path, sequence, { fresh = false } = {}) {
+async function revalidateBusinessPage(path, sequence, { fresh = false, restoreScroll = null } = {}) {
 	try {
 		const page = await requestBusinessPage(path, { priority: true, fresh });
 		businessPageCache.set(path, page);
@@ -969,7 +993,8 @@ async function revalidateBusinessPage(path, sequence, { fresh = false } = {}) {
 			return;
 		}
 
-		const scrollTop = window.scrollY;
+		// The cached list can be shorter until the fresh HTML arrives.
+		const scrollTop = restoreScroll?.applied === window.scrollY ? restoreScroll.requested : window.scrollY;
 		applyBusinessShellPage(page, path, { scrollTop });
 	}
 	catch(error) {
@@ -980,11 +1005,14 @@ async function revalidateBusinessPage(path, sequence, { fresh = false } = {}) {
 }
 
 function initBusinessShellNavigation() {
-	if(!document.querySelector('[data-business-refresh-region]')) return;
+	const initialRegion = document.querySelector('[data-business-refresh-region]');
+	if(!initialRegion) return;
 	let clickedCampaignEditor = false;
 
 	businessPageTitleBase = document.title;
 	activeBusinessPagePathname = window.location.pathname;
+	history.scrollRestoration = 'manual';
+	initialRegion.style.overflowAnchor = 'none';
 	const initialPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
 	const initialIndex = Number.isInteger(history.state?.businessPageIndex) ? history.state.businessPageIndex : 0;
 	setBusinessHistoryEntry(initialPath, initialIndex, window.scrollY, true);
