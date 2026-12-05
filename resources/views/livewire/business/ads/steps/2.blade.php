@@ -34,13 +34,19 @@
 @endif
 @endif
 
-<div class="ad-subsection" x-cloak x-show="$wire.formData.placement_flags.includes('reels') && reelsMediaUrl"
-    x-data="{ get x() { return $wire.formData.media_presentation?.reels?.x ?? 50 },
-        get y() { return $wire.formData.media_presentation?.reels?.y ?? 50 } }">
+<div class="ad-subsection" x-cloak x-show="reelsEnabled" data-creative-control tabindex="-1"
+    x-data="{ get x() { return ($wire.formData.media_presentation?.reels?.asset ?? null) === (previewAsset?.reels_framing_key ?? null) ? ($wire.formData.media_presentation?.reels?.x ?? 50) : 50 },
+        get y() { return ($wire.formData.media_presentation?.reels?.asset ?? null) === (previewAsset?.reels_framing_key ?? null) ? ($wire.formData.media_presentation?.reels?.y ?? 50) : 50 } }">
     <h3 class="ad-field-label">{{ __('business/ads.builder.crop_title') }}</h3>
+    <p class="ad-help" role="status" x-show="campaignReelsPending">{{ __('Your Reels video is still being prepared.') }}</p>
+    <p class="ad-help" x-show="!reelsMediaUrl && !campaignReelsPending">{{ __('Choose a video for Reels, or turn off the Reels placement.') }}</p>
+    <p class="ad-help" role="status" x-show="reelsMediaUrl && !campaignReelsPending && !reelsFramingRequired">{{ __('Your 9:16 video is ready for Reels.') }}</p>
+    <button type="button" class="ad-button" x-show="$wire.formData.placement_flags.length > 1"
+        x-on:click="turnOffReels()">{{ __('Turn off Reels') }}</button>
+    <div x-show="reelsFramingRequired">
     <p class="ad-help">{{ __('business/ads.builder.crop_help') }}</p>
     <div class="ad-preview ad-preview-media ad-reels-crop" style="max-width:280px">
-        <template x-if="visibleStep === 2 && reelsMediaUrl && $wire.formData.placement_flags.includes('reels')">
+        <template x-if="visibleStep === 2 && reelsFramingRequired">
             <video :src="reelsMediaUrl" controls muted playsinline preload="metadata" :style="{ objectPosition: x + '% ' + y + '%' }"></video>
         </template>
     </div>
@@ -48,6 +54,9 @@
     <input id="reels-crop-x" type="range" min="0" max="100" :value="x" @input="setCrop(Number($event.target.value), Number(y))">
     <label class="ad-field-label" for="reels-crop-y">{{ __('business/ads.builder.crop_vertical') }}</label>
     <input id="reels-crop-y" type="range" min="0" max="100" :value="y" @input="setCrop(Number(x), Number($event.target.value))">
-    <label class="ad-field-label"><input type="checkbox" @change="setCrop(Number(x), Number(y), $event.target.checked)" :disabled="creativeTransfer.id && creativeTransfer.status !== 'ready' || campaignReelsPending" :checked="Boolean($wire.formData.media_presentation?.reels?.approved)"> {{ __('business/ads.builder.crop_approve') }}</label>
-    <x-ads.error field="formData.media_presentation" />
+    <button type="button" class="ad-button" @click="setCrop(Number(x), Number(y), true)"
+        :aria-pressed="String(reelsFramingApproved)">{{ __('Use this framing') }}</button>
+    </div>
+    @error('formData.media_presentation')<p role="alert" class="ad-error" data-creative-error>{{ $message }}</p>@enderror
+    @error('reelsCreative')<p role="alert" class="ad-error" data-creative-error>{{ $message }}</p>@enderror
 </div>

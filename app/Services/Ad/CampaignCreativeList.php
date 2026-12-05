@@ -8,6 +8,7 @@ use App\Jobs\Media\CleanupPublication;
 use App\Models\Ad;
 use App\Models\Media;
 use App\Models\MediaPublication;
+use App\Models\Post;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -24,14 +25,12 @@ final class CampaignCreativeList
         $uploads = $this->transfer->uploadIds($ad);
         $items = [];
         $legacyReplacement = $uploads[0] ?? null;
-        $firstVideo = null;
         if ($ad->exists) {
             foreach ($ad->media->sortBy('id') as $media) {
                 $reelsOnly = (int) $ad->reels_media_id === (int) $media->id;
                 $entry = [
                     'id' => 'media-'.$media->id, 'media_id' => $media->id, 'reels_only' => $reelsOnly,
                 ];
-                if (! $reelsOnly && $media->type->isVideo()) $firstVideo ??= $entry['id'];
                 if ($legacyReplacement && ! $reelsOnly) {
                     $entry['replacement_id'] = array_shift($uploads);
                     $legacyReplacement = null;
@@ -41,7 +40,7 @@ final class CampaignCreativeList
         }
         foreach ($uploads as $id) $items[] = ['id' => $id, 'upload_id' => $id, 'reels_only' => false];
 
-        return ['items' => $items, 'reels_id' => $ad->reels_media_id ? 'media-'.$ad->reels_media_id : $firstVideo];
+        return ['items' => $items, 'reels_id' => $ad->reels_media_id ? 'media-'.$ad->reels_media_id : null];
     }
 
     public function read(Ad $ad, ?string $editor, array $manifest, bool $lock = false): Collection
@@ -103,8 +102,26 @@ final class CampaignCreativeList
         return [
             'id' => $media->id, 'type' => $media->type->value, 'source_url' => $media->source_url,
             'thumbnail_url' => $media->thumbnail_url, 'metadata' => $media->metadata,
+            'framing_key' => $media->type->isVideo() ? self::framingKey($media) : null,
             'srcset' => AdImageVariants::srcset($media->metadata ?? [], $media->source_url),
         ];
+    }
+
+    public static function framingKey(Media $media): string
+    {
+        return hash('sha256', $media->disk."\0".$media->source_path);
+    }
+
+    public static function postReelsMedia(?Post $post): ?Media
+    {
+        return $post?->media->first(fn (Media $media) => $media->type->isVideo() && $media->status->isProcessed());
+    }
+
+    public function reelsRow(Collection $rows, ?string $id): ?array
+    {
+        if ($id !== null) return $rows->firstWhere('entry.id', $id);
+
+        return $rows->first(fn ($row) => ! $row['entry']['reels_only'] && $this->rowMedia($row)?->type->isVideo());
     }
 
     public function assertReady(Ad $ad, ?string $editor, array $manifest, array $placements, bool $requiresMain): void
@@ -124,7 +141,7 @@ final class CampaignCreativeList
         }
     }
 
-    private function rowMedia(array $row): ?Media
+    public function rowMedia(array $row): ?Media
     {
         if ($row['entry']['replacement_id'] ?? null) return self::readyMedia($row['replacement']);
 

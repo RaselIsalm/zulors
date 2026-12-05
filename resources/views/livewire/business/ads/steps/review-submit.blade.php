@@ -1,6 +1,11 @@
 <footer class="ad-action-footer" x-show="visibleStep === 6">
     <div class="ad-notice" x-show="campaignReviewIssue" x-cloak>
         <p role="status" x-text="campaignReviewIssue"></p>
+        <ul x-show="unfinishedCreatives.length">
+            <template x-for="row in unfinishedCreatives" :key="row.id">
+                <li x-text="[row.name, row.statusText].filter(Boolean).join(' · ')"></li>
+            </template>
+        </ul>
         <button type="button" class="ad-button" x-on:click="act('editStep', 2)">{{ __('Edit Creative') }}</button>
     </div>
     <p class="ad-notice" role="status" x-show="creativeTransfer.id && ['uploading', 'processing'].includes(creativeTransfer.status)" x-cloak>{{ __('business/ads.builder.creative_review_pending') }}</p>

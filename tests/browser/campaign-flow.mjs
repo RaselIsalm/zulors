@@ -85,7 +85,10 @@ try {
         await section(6).getByRole('button', { name: 'Edit Content & CTA' }).click();
         await expect(section(3)).toBeVisible();
         const headline = section(3).locator('[name="formData.title"]');
-        await headline.fill('');
+        await headline.press('ControlOrMeta+a');
+        await headline.press('Backspace');
+        await expect(headline).toHaveValue('');
+        await expect.poll(() => headline.evaluate(input => window.Alpine.$data(input).$wire.formData.title)).toBe('');
         await section(3).getByRole('button', { name: 'Continue' }).click();
         await expect(headline).toHaveAttribute('aria-invalid', 'true');
         await expect(builder).toHaveAttribute('data-ad-visible-step', '3');

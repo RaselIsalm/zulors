@@ -112,7 +112,9 @@ window.addEventListener('alpine:init', () => {
                         id: row.entry.id, reelsOnly: row.entry.reels_only, asset: this.asset(row),
                         selectedUpload: row.replacement?.id ?? row.upload?.id ?? null,
                         status: this.status(row)?.status ?? 'ready',
-                        valid: Boolean(row.entry.media_id || row.upload?.id && !['failed', 'cancelled'].includes(row.upload.status)),
+                        name: this.status(row)?.name,
+                        statusText: this.statusText(row),
+                        valid: Boolean(row.entry.media_id || row.upload && !['failed', 'cancelled'].includes(row.upload.status)),
                     })),
                     initializing,
                 });
@@ -144,7 +146,7 @@ window.addEventListener('alpine:init', () => {
                     const row = { entry: { id: crypto.randomUUID(), reels_only: reelsOnly }, asset: { type }, upload: null, replacement: null };
                     this.rows.push(row);
                     void this.register(this.rows.at(-1), 'upload', file, type);
-                    if (type === 'video' && (reelsOnly || !this.reelsId)) this.selectReels(row.entry.id);
+                    if (reelsOnly) this.selectReels(row.entry.id);
                 }
             },
 
@@ -184,6 +186,7 @@ window.addEventListener('alpine:init', () => {
                 const mime = fileTypes[file.name.split('.').pop().toLowerCase()];
                 row[key] = { client_uid: uid, type, name: file.name, status: 'registering', progress: 0 };
                 const upload = row[key];
+                this.notify();
                 if (!mime?.startsWith(type + '/') || !file.size || file.size > limits[type]) {
                     Object.assign(upload, { status: 'failed', error_message: messages.invalid });
                     this.notify();
@@ -310,6 +313,7 @@ window.addEventListener('alpine:init', () => {
                 if (row.upload) this.discard(row.upload);
                 if (row.replacement) this.discard(row.replacement);
                 this.rows.splice(this.rows.indexOf(row), 1);
+                if (this.reelsId === row.entry.id) this.reelsId = null;
                 this.notify();
             },
 

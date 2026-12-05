@@ -16,7 +16,7 @@ use Illuminate\Validation\ValidationException;
 
 final class AdCreativeUploadController extends Controller
 {
-    private const EXTENSIONS = [
+    public const EXTENSIONS = [
         'video/mp4' => ['mp4', 'm4v'], 'video/quicktime' => ['mov'], 'video/webm' => ['webm'],
         'video/avi' => ['avi'], 'video/x-msvideo' => ['avi'], 'video/mpeg' => ['mpeg', 'mpg'],
         'video/x-matroska' => ['mkv'], 'video/x-m4v' => ['m4v'],

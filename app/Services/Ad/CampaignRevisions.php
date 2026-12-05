@@ -144,6 +144,8 @@ class CampaignRevisions
         }
         $manifest = app(CampaignCreativeList::class)->initial($ad);
         $extras = array_values(array_filter($manifest['items'], fn ($entry) => $entry['reels_only']));
+        $reelsId = $manifest['reels_id'];
+        $reelsMediaId = $ad->reels_media_id;
         $items = [];
         foreach ($post->media()->orderBy('id')->get() as $source) {
             if (! $source->status->isProcessed() || ! ($source->type->isImage() || $source->type->isVideo())) continue;
@@ -151,9 +153,13 @@ class CampaignRevisions
             $attributes['metadata'] = $source->metadata;
             $media = $ad->media()->create(app(CampaignDrafts::class)->copyAsset($attributes, $files));
             $items[] = ['id' => 'media-'.$media->id, 'media_id' => $media->id, 'reels_only' => false];
+            if (! $reelsMediaId && $source->type->isVideo() && in_array('reels', $ad->placement_flags ?? [], true)) {
+                $reelsId = 'media-'.$media->id;
+                $reelsMediaId = $media->id;
+            }
         }
-        $ad->update(['reviewed_post_snapshot' => true, 'creative_manifest' => [
-            'items' => [...$items, ...$extras], 'reels_id' => $manifest['reels_id'],
+        $ad->update(['reviewed_post_snapshot' => true, 'reels_media_id' => $reelsMediaId, 'creative_manifest' => [
+            'items' => [...$items, ...$extras], 'reels_id' => $reelsId,
         ]]);
     }
 

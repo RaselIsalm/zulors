@@ -59,17 +59,36 @@ window.addEventListener('alpine:init', () => {
             return this.campaignRows.filter(row => this.$wire.formData.source_type === 'creative' || row.reelsOnly);
         },
         get campaignReels() {
-            return this.campaignItems?.find(row => row.id === this.$wire.creativeList?.reels_id);
+            const selected = this.$wire.creativeList?.reels_id;
+            if (selected) {
+                const row = this.campaignItems?.find(item => item.id === selected);
+                if (row || this.$wire.formData.source_type !== 'post') return row;
+            }
+            if (this.$wire.formData.source_type === 'creative') {
+                return this.campaignItems?.find(row => !row.reelsOnly && row.status === 'ready' && row.asset?.type === 'video');
+            }
         },
         get campaignReelsPending() { return Boolean(this.campaignReels && this.campaignReels.status !== 'ready'); },
+        get reelsEnabled() { return this.$wire.formData.placement_flags.includes('reels'); },
+        get reelsFramingRequired() {
+            if (!this.reelsEnabled || !this.reelsMediaUrl || this.campaignReelsPending) return false;
+            const metadata = this.previewAsset?.reels_metadata;
+            const size = metadata?.display_dimensions ?? metadata?.dimensions;
+            return !(size?.height > 0 && Math.abs(size.width / size.height - 9 / 16) < 0.035);
+        },
+        get reelsFramingApproved() {
+            const crop = this.$wire.formData.media_presentation?.reels;
+            return Boolean(crop?.approved && (crop.asset ?? null) === (this.previewAsset?.reels_framing_key ?? null));
+        },
+        get unfinishedCreatives() {
+            return (this.campaignItems ?? []).filter(row => row.status !== 'ready'
+                && (!row.reelsOnly || (this.reelsEnabled && row.id === this.campaignReels?.id)));
+        },
         get campaignReviewIssue() {
-            if (this.campaignItems === null) return '';
-            if (this.$wire.formData.placement_flags.includes('reels')) {
-                const selected = this.$wire.creativeList?.reels_id;
-                const boostVideo = this.$wire.formData.source_type === 'post' && this.previewAsset?.reels_media_type === 'video';
-                if (!this.campaignReels && (selected || !boostVideo)) return settings.messages.reelsRequired;
-            }
-            if (this.campaignItems.some(row => row.status !== 'ready')) return settings.messages.creativesPending;
+            if (this.unfinishedCreatives.length || this.campaignReelsPending
+                || ['uploading', 'processing'].includes(this.creativeTransfer.status)) return settings.messages.creativesPending;
+            if (this.reelsEnabled && !this.reelsMediaUrl) return settings.messages.reelsRequired;
+            if (this.reelsFramingRequired && !this.reelsFramingApproved) return settings.messages.reelsFramingRequired;
             return '';
         },
         get reviewReady() { return this.reviewSnapshot !== null && this.reviewSnapshot === this.snapshot(); },
@@ -291,7 +310,15 @@ window.addEventListener('alpine:init', () => {
         },
 
         setCrop(x, y, approved = false) {
-            this.$wire.$set('formData.media_presentation', { reels: { x, y, approved } }, false);
+            const asset = this.previewAsset?.reels_framing_key ?? null;
+            this.$wire.$set('formData.media_presentation', { reels: { x, y, approved, asset } }, false);
+            this.markDirty();
+        },
+
+        turnOffReels() {
+            const placements = this.$wire.formData.placement_flags.filter(placement => placement !== 'reels');
+            if (!placements.length) return;
+            this.$wire.$set('formData.placement_flags', placements, false);
             this.markDirty();
         },
 
@@ -468,12 +495,22 @@ window.addEventListener('alpine:init', () => {
             if (this.offline) return false;
             clearTimeout(this.autosaveTimer);
             const fresh = !this.$root.dataset.savedAt && !this.lastSaved;
-            if (!fresh && !this.dirty && !this.uploadNeedsPage) return true;
+            const awaitingRegistration = () => this.campaignRows?.some(row => !row.selectedUpload && ['registering', 'queued'].includes(row.status));
+            if (!fresh && !this.dirty && !this.uploadNeedsPage && !awaitingRegistration()) return true;
             this.saveFailed = false;
             this.saveFailureStatus = null;
             this.saveRequest = true;
             try {
+                const deadline = Date.now() + 10_000;
+                while (awaitingRegistration() && this.$root.isConnected !== false && !this.offline && Date.now() < deadline) {
+                    await new Promise(resolve => setTimeout(resolve, 120));
+                }
                 if (this.$root.isConnected === false) return false;
+                if (awaitingRegistration()) {
+                    this.saveFailed = true;
+                    this.saveMessage = settings.messages.registrationPending;
+                    return false;
+                }
                 if (!this.pendingSave) this.pendingSave = { state: this.state(), mutation: mutationId() };
                 const { state, mutation } = this.pendingSave;
                 const result = await this.$wire.$call('saveManualDraft', state.step, state.completed, this.version, mutation, state);
@@ -521,10 +558,6 @@ window.addEventListener('alpine:init', () => {
             try {
                 if (action === 'saveAndExit') {
                     let saved = await this.saveDraft();
-                    const deadline = Date.now() + 15000;
-                    while (saved && this.campaignRows?.some(row => row.status === 'registering') && Date.now() < deadline) {
-                        await new Promise(resolve => setTimeout(resolve, 120));
-                    }
                     while (saved && this.dirty) saved = await this.saveDraft();
                     if (saved) {
                         this.$root.dataset.adDirty = 'false';
@@ -636,6 +669,7 @@ window.addEventListener('alpine:init', () => {
                 reels_media_type: reelsUrl ? 'video' : localUrl ? form.media_type : useAsset ? base.reels_media_type : 'text',
                 reels_media_url: reelsUrl || localUrl || (useAsset ? base.reels_media_url : null),
                 reels_thumbnail_url: reelsUrl || localUrl || !useAsset ? null : base.reels_thumbnail_url,
+                reels_framing_key: sourceMatches ? base.reels_framing_key : null,
                 media_presentation: form.media_presentation,
             };
             if (this.campaignItems !== null && !form.product_mode) {
@@ -650,15 +684,18 @@ window.addEventListener('alpine:init', () => {
                         compact_media_url: compact?.type === 'video' ? compact.thumbnail_url : compact?.source_url,
                     });
                 }
-                const reel = this.campaignReels?.asset;
-                if (creative || this.$wire.creativeList?.reels_id) {
+                const reel = this.campaignReels?.asset ?? (!creative && sourceMatches ? base.post_reels : null);
+                if (creative || base.post_reels || this.$wire.creativeList?.reels_id) {
                     preview.reels_media_type = reel?.type ?? 'text';
                     preview.reels_media_url = reel?.source_url;
                     preview.reels_thumbnail_url = reel?.thumbnail_url;
                     preview.reels_metadata = reel?.metadata;
+                    preview.reels_framing_key = reel?.framing_key ?? null;
                 }
                 preview.upload_status = this.campaignItems.find(row => ['registering', 'queued', 'uploading', 'processing'].includes(row.status))?.status;
             }
+            const crop = form.media_presentation?.reels;
+            if (crop && (crop.asset ?? null) !== (preview.reels_framing_key ?? null)) preview.media_presentation = null;
             if (!sameValue(this.previewAsset, preview)) this.previewAsset = preview;
             element.liveData = preview;
         },
@@ -669,10 +706,12 @@ window.addEventListener('alpine:init', () => {
                 const fieldTarget = field && section?.querySelector(
                     `[name="formData.${field}"], #ad-file-${field}, ${field === 'source_post_id' ? '[data-ad-post-trigger]' : '#ad-picker-' + field}`
                 );
+                const creativeError = errors && this.visibleStep === 2
+                    ? section?.querySelector('[data-creative-error]')?.closest('[data-creative-control]') : null;
                 const summary = [...this.$root.querySelectorAll('.ad-error-summary, .ad-notice.ad-error')]
                     .find(element => element.getClientRects().length);
                 const target = errors
-                    ? fieldTarget || section?.querySelector('[aria-invalid=true]') || summary || section?.querySelector('h2, h3')
+                    ? fieldTarget || section?.querySelector('[aria-invalid=true]') || creativeError || summary || section?.querySelector('h2, h3')
                     : section?.querySelector('h2, h3');
                 if (!target) return;
                 if (fieldTarget) {

@@ -10,6 +10,7 @@ use App\Http\Resources\Ad\AdResource;
 use App\Livewire\Business\Ads\Upsert;
 use App\Models\MediaPublication;
 use App\Services\Ad\AdBuilderPersistence;
+use App\Services\Ad\CampaignCreativeList;
 use App\Services\Media\Cloudflare\R2DirectUploadService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
@@ -81,7 +82,7 @@ class CampaignCreativeListTest extends TestCase
         $secondClip = $this->start($editor, (string) Str::uuid(), 'video')['id'];
         $reel = $this->start($editor, (string) Str::uuid(), 'video')['id'];
         $this->ready($photo, 'image', 'campaign-photo.png');
-        $this->ready($reel, 'video', 'campaign-reel.mp4');
+        $this->ready($reel, 'video', 'campaign-reel.mp4', 640, 360);
         $this->ready($secondClip, 'video', 'campaign-second-clip.mp4');
         $manifest = ['items' => [
             ['id' => 'photo', 'upload_id' => $photo, 'reels_only' => false],
@@ -93,7 +94,7 @@ class CampaignCreativeListTest extends TestCase
             'title' => 'Ordered assets', 'content' => 'A campaign with multiple creative files',
             'cta_type' => 'VISIT_WEBSITE', 'cta_text' => 'Visit', 'target_url' => 'example.com',
             'total_budget' => 20, 'price_per_view' => .05, 'placement_flags' => ['feed', 'reels', 'sidebar'],
-            'media_presentation' => ['reels' => ['x' => 20, 'y' => 60, 'approved' => true]],
+            'media_presentation' => ['reels' => ['x' => 20, 'y' => 60, 'approved' => true, 'asset' => str_repeat('0', 64)]],
         ]);
         $component->call('saveManualDraft', 6, 5, $component->get('savedVersion'), (string) Str::uuid(), [
             'name' => 'Batch draft', 'form' => $form, 'topics' => [], 'upload' => null, 'creatives' => $manifest,
@@ -111,7 +112,10 @@ class CampaignCreativeListTest extends TestCase
         $this->ready($clip, 'video', 'campaign-clip.mp4');
         $reordered = $manifest;
         $reordered['items'] = [$manifest['items'][2], $manifest['items'][0], $manifest['items'][1], $manifest['items'][3]];
-        $component->set('creativeList', $reordered)->call('prepareReview', $version)
+        $component->set('creativeList', $reordered)->call('prepareReview', $version)->assertHasErrors('formData.media_presentation');
+        $reelMedia = CampaignCreativeList::readyMedia(MediaPublication::with('items')->findOrFail($reel));
+        $component->set('formData.media_presentation.reels.asset', CampaignCreativeList::framingKey($reelMedia))
+            ->call('prepareReview', $version)
             ->assertHasNoErrors()->call('confirmSave')->assertHasNoErrors()->assertRedirect();
 
         $ad->refresh();
@@ -156,14 +160,81 @@ class CampaignCreativeListTest extends TestCase
         ])->assertOk()->json();
     }
 
-    private function ready(string $id, string $type, string $path): void
+    public function test_vertical_campaign_video_is_selected_automatically_without_crop_approval(): void
+    {
+        Queue::fake();
+        Storage::fake('public');
+        $this->mock(R2DirectUploadService::class)->shouldReceive('isConfigured')->andReturnTrue();
+        $owner = AdBuilderFixtures::createUser('campaign-vertical');
+        $owner->wallet()->create(['wallet_number' => 'TEST-CREATIVE-VERTICAL', 'currency' => 'USD', 'balance' => 50]);
+        $this->actingAs($owner);
+        $ad = $owner->advertising()->create(['status' => AdStatus::DRAFT]);
+        $component = Livewire::test(Upsert::class, ['adData' => $ad, 'upsertType' => 'create', 'manual' => true]);
+        $editor = $component->get('editorToken');
+        $photo = $this->start($editor, (string) Str::uuid(), 'image')['id'];
+        $clip = $this->start($editor, (string) Str::uuid(), 'video')['id'];
+        $unused = $this->start($editor, (string) Str::uuid(), 'video')['id'];
+        $this->ready($photo, 'image', 'vertical-companion.png');
+        $this->ready($clip, 'video', 'vertical-main.mp4');
+        $component->set('creativeList', ['items' => [
+            ['id' => 'photo', 'upload_id' => $photo, 'reels_only' => false],
+            ['id' => 'clip', 'upload_id' => $clip, 'reels_only' => false],
+            ['id' => 'unused', 'upload_id' => $unused, 'reels_only' => true],
+        ], 'reels_id' => null])->set('formData', array_replace($component->get('formData'), [
+            'title' => 'Vertical campaign', 'content' => 'An image and a vertical clip for our campaign.',
+            'cta_type' => 'NO_BUTTON', 'total_budget' => 20, 'price_per_view' => .05, 'placement_flags' => ['feed', 'reels'],
+        ]))->call('prepareReview', $component->get('savedVersion'))->assertHasNoErrors()
+            ->call('confirmSave')->assertHasNoErrors()->assertRedirect();
+
+        $ad->refresh();
+        $this->assertSame('vertical-companion.png', $ad->displayMedia()->source_path);
+        $this->assertSame('vertical-main.mp4', $ad->reelsMedia->source_path);
+        $this->assertNull($ad->media_presentation);
+    }
+
+    public function test_vertical_video_post_is_reviewed_and_snapshotted_without_crop_approval(): void
+    {
+        Queue::fake();
+        Storage::fake('public');
+        $owner = AdBuilderFixtures::createUser('campaign-boost-vertical');
+        $owner->wallet()->create(['wallet_number' => 'TEST-BOOST-VERTICAL', 'currency' => 'USD', 'balance' => 50]);
+        $post = $owner->posts()->create(['status' => 'active', 'type' => 'video', 'title' => 'Original post', 'content' => 'Original caption']);
+        Storage::disk('public')->put('boost-video.mp4', 'fixture video');
+        $source = $post->media()->create([
+            'type' => 'video', 'status' => MediaStatus::PROCESSED, 'disk' => 'public', 'source_path' => 'boost-video.mp4',
+            'mime' => 'video/mp4', 'extension' => 'mp4', 'metadata' => ['display_dimensions' => ['width' => 360, 'height' => 640]],
+        ]);
+        $ad = $owner->advertising()->create(['status' => AdStatus::DRAFT]);
+        $component = Livewire::actingAs($owner)->test(Upsert::class, ['adData' => $ad, 'upsertType' => 'create', 'manual' => true]);
+        $component->set('creativeList', ['items' => [], 'reels_id' => null])
+            ->set('formData', array_replace($component->get('formData'), [
+                'source_type' => 'post', 'source_post_id' => $post->id,
+                'cta_type' => 'NO_BUTTON', 'total_budget' => 20, 'price_per_view' => .05, 'placement_flags' => ['feed', 'reels'],
+            ]));
+        $version = $component->get('savedVersion');
+        $component->call('prepareReview', $version)->assertHasNoErrors();
+        $post->update(['content' => 'Edited before confirmation']);
+        $component->call('confirmSave')->assertHasErrors('save');
+        $this->assertSame(AdStatus::DRAFT, $ad->fresh()->status);
+        $component->call('prepareReview', $version)->assertHasNoErrors()->call('confirmSave')->assertHasNoErrors()->assertRedirect();
+
+        $ad->refresh();
+        $this->assertTrue($ad->reviewed_post_snapshot);
+        $this->assertEquals($post->id, $ad->source_post_id);
+        $this->assertSame('Edited before confirmation', $ad->content);
+        $this->assertNotSame($source->id, $ad->reels_media_id);
+        $this->assertSame($ad->displayMedia()->id, $ad->reelsMedia->id);
+        Storage::disk('public')->assertExists($source->source_path);
+    }
+
+    private function ready(string $id, string $type, string $path, int $width = 360, int $height = 640): void
     {
         $upload = MediaPublication::findOrFail($id);
         Storage::disk('public')->put($path, 'creative content');
         $upload->items()->firstOrFail()->update(['status' => 'processed', 'output' => [
             'type' => $type, 'status' => MediaStatus::PROCESSED->value, 'disk' => 'public',
             'source_path' => $path, 'mime' => $type === 'video' ? 'video/mp4' : 'image/png',
-            'metadata' => ['display_dimensions' => ['width' => 360, 'height' => 640]],
+            'metadata' => ['display_dimensions' => ['width' => $width, 'height' => $height]],
         ]]);
         $upload->update(['status' => 'ready']);
     }
