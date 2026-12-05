@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -44,7 +44,7 @@ try {
     }
     assert.equal(serverReady, true, 'PHP fixture server did not return a healthy response at startup');
     browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
-    for (const width of [320, 390, 1440]) {
+    for (const width of process.env.CAMPAIGN_BATCH_ONLY ? [] : [320, 390, 1440]) {
         const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 768 });
         const page = await context.newPage();
         const errors = [];
@@ -174,6 +174,17 @@ try {
             await expect(builder.getByRole('status').filter({ hasText: 'Could not save' })).toBeVisible();
             await expect(campaignName).toHaveValue('Keep after failed save');
             await page.unroute(draftRoute, abortSave);
+            await builder.getByRole('button', { name: 'Retry', exact: true }).click();
+            await expect(builder.getByRole('status').filter({ hasText: 'Saved ·' })).toBeVisible();
+
+            const expiredSave = route => route.request().postData()?.includes('saveManualDraft')
+                ? route.fulfill({ status: 419, json: { message: 'Session expired' } }) : route.continue();
+            await page.route(draftRoute, expiredSave);
+            await campaignName.fill('Keep after session expiry');
+            await builder.getByRole('button', { name: 'Save Draft', exact: true }).click();
+            await expect(builder.getByRole('status').filter({ hasText: 'Your session expired' })).toBeVisible();
+            await expect(campaignName).toHaveValue('Keep after session expiry');
+            await page.unroute(draftRoute, expiredSave);
             await builder.getByRole('button', { name: 'Retry', exact: true }).click();
             await expect(builder.getByRole('status').filter({ hasText: 'Saved ·' })).toBeVisible();
         }
@@ -433,6 +444,88 @@ try {
         console.log(width + 'px: local navigation, draft saves, popup, resume and submission passed');
         await context.close();
     }
+    const context = await browser.newContext({ viewport: { width: 390, height: 900 },
+        extraHTTPHeaders: { 'X-Campaign-Browser-Fixture': 'creative-batch' } });
+    const page = await context.newPage();
+    const errors = [];
+    const adEvents = [];
+    page.on('pageerror', error => { if (error.message !== 'WebSocket closed without opened.') errors.push(error.message); });
+    page.on('request', request => {
+        if (/\/api\/(?:ads|.*messenger|.*wallet)\//.test(new URL(request.url()).pathname)) adEvents.push(request.url());
+    });
+    let holdFirst = true;
+    let releaseTransfer;
+    const gate = new Promise(resolve => { releaseTransfer = resolve; });
+    await page.route('https://r2-campaign-fixture.example.test/**', async route => {
+        const headers = { 'access-control-allow-origin': origin, 'access-control-allow-methods': 'PUT, OPTIONS',
+            'access-control-allow-headers': '*', 'access-control-expose-headers': 'ETag', ETag: '"fixture-part"' };
+        if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+        if (holdFirst) {
+            holdFirst = false;
+            await gate;
+        }
+        const target = new URL(route.request().url()).pathname.slice(1);
+        assert.match(target, /^fixture-upload-[a-f0-9-]{36}$/);
+        await writeFile(path.join(scratch, 'local', target), route.request().postDataBuffer());
+        await route.fulfill({ status: 200, headers }).catch(() => {});
+    });
+    await page.goto(origin + '/__ad-builder/start?entry=edit', { waitUntil: 'domcontentloaded' });
+    const builder = page.locator('[data-ad-builder]');
+    await builder.locator('[data-ad-step="6"]').getByRole('button', { name: 'Edit Creative', exact: true }).click();
+    const list = builder.locator('.ad-campaign-creative-list');
+    const photos = builder.locator('#ad-file-creative');
+    await photos.setInputFiles([path.join(scratch, 'public', 'landscape.png'), path.join(scratch, 'public', 'vertical.png')]);
+    await expect(list.locator('li')).toHaveCount(3);
+    await expect(list.getByText('Uploading', { exact: true }).first()).toBeVisible();
+    await builder.getByLabel('Campaign name', { exact: true }).fill('Creative batch recovery');
+    await builder.getByRole('button', { name: 'Save Draft', exact: true }).click();
+    await expect(builder.getByRole('status').filter({ hasText: 'Saved ·' })).toBeVisible();
+    const editUrl = page.url();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    releaseTransfer();
+    await expect(page).toHaveURL(editUrl);
+    await expect(list.locator('li')).toHaveCount(3);
+    await expect.poll(() => list.locator('li [role="status"]').allTextContents(), { timeout: 30_000 })
+        .toEqual(['Ready', 'Ready', 'Ready']);
+    await list.locator('li').last().getByRole('button', { name: 'Move up' }).click();
+    await expect(list.locator('li').nth(1)).toContainText('vertical.png');
+    await list.locator('li').nth(1).getByLabel('Replace', { exact: true })
+        .setInputFiles(path.join(scratch, 'public', 'square.png'));
+    await expect(list.locator('li').nth(1)).toContainText('square.png');
+    await expect(list.locator('li').nth(1).getByText('Ready', { exact: true })).toBeVisible({ timeout: 25_000 });
+    await list.locator('li').last().getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect(list.locator('li')).toHaveCount(2);
+    const photo = await readFile(path.join(scratch, 'public', 'square.png'));
+    let failOne = true;
+    const failUpload = route => {
+        if (failOne && route.request().postDataJSON()?.name === 'batch-2.png') {
+            failOne = false;
+            return route.fulfill({ status: 422, json: { message: 'This fixture upload failed.' } });
+        }
+        return route.continue();
+    };
+    const startUpload = /\/business\/ads\/creative-staging\/[^/]+\/start/;
+    await page.route(startUpload, failUpload);
+    await photos.setInputFiles(Array.from({ length: 10 }, (_, index) => ({
+        name: `batch-${index + 1}.png`, mimeType: 'image/png', buffer: photo,
+    })));
+    await expect(list.locator('li')).toHaveCount(12);
+    const failed = list.locator('li').filter({ hasText: 'This fixture upload failed.' });
+    await expect(failed).toBeVisible();
+    await failed.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(list.getByText('Ready', { exact: true })).toHaveCount(12, { timeout: 45_000 });
+    await page.unroute(startUpload, failUpload);
+    await builder.getByRole('button', { name: 'Review & preview', exact: true }).click();
+    await builder.getByRole('button', { name: 'Enlarge image', exact: true }).first().click();
+    const gallery = builder.getByRole('dialog', { name: 'Image preview' });
+    await expect(gallery).toBeVisible();
+    await gallery.getByRole('button', { name: 'Next image' }).click();
+    await expect(gallery.getByText('2 / 12')).toBeVisible();
+    await gallery.getByRole('button', { name: 'Close preview' }).click();
+    assert.deepEqual(adEvents, []);
+    assert.deepEqual(errors, []);
+    await context.close();
+    console.log('Creative batch: append, upload, draft during transfer, reload, reorder, replace and remove passed');
 } catch (error) {
     console.error(serverOutput.slice(-4000));
     const serverStatus = server.signalCode ?? server.exitCode;

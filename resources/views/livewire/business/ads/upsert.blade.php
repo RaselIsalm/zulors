@@ -43,7 +43,10 @@
         'saving' => __('Saving…'), 'unsaved' => __('Unsaved changes'), 'saved' => __('Saved · __TIME__'), 'failed' => __('Could not save'),
         'offline' => __('Offline · changes kept on this device'),
         'conflict' => __('business/ads.builder.conflict'),
-        'waitForUpload' => __('Wait for the selected upload to finish connecting, then try again.'),
+        'sessionExpired' => __('Your session expired. Sign in again to save your changes.'),
+        'serverFailure' => __('The server could not save this draft. Try again.'),
+        'creativesPending' => __('Wait for every retained creative to finish, or remove the unfinished file.'),
+        'reelsRequired' => __('Choose a video for Reels, or turn off the Reels placement.'),
         'oneVideo' => __('business/ads.review.one_video'), 'oneImage' => __('business/ads.review.one_image'),
         'boostPost' => __('business/ads.form.boost_post'), 'broadAudience' => __('business/ads.review.broad_audience'),
         'frequency' => __('business/ads.review.frequency', ['count' => '__COUNT__']),
@@ -79,6 +82,7 @@
     x-on:ad-submission-cancelled.window="creativeTransfer = {...creativeTransfer, submitted: false}"
     x-on:ad-publication-saved.window="clearRecovery()"
     x-on:ad-creative-state="onTransfer($event.detail)"
+    x-on:ad-campaign-creatives="onCampaignCreatives($event.detail)"
     x-on:ad-fallback-preview="onFallbackFile($event.detail)"
     x-on:ad-fallback-progress="onFallbackProgress($event.detail)"
     x-on:ad-validation-focus.window="locateValidation()"

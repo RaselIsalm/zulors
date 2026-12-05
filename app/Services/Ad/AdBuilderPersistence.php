@@ -88,13 +88,14 @@ class AdBuilderPersistence
                 ...((config('ads.messenger_enabled') || $ad->destination_type === 'zulors_message') ? ['zulors_message'] : [])])],
             'form.cta_text' => ['nullable', 'string', 'max:'.$constraints['cta_text']['max']],
             'form.cta_message' => ['nullable', 'string', 'max:500'],
+            'form.target_url' => ['nullable', 'string', 'max:'.$constraints['target_url']['max']],
             'form.message_greeting' => ['nullable', 'string', 'max:250'],
             'form.target_category' => ['nullable', 'string', 'max:120'],
             'form.target_topics' => ['nullable', 'string', 'max:'.config('ads.targeting.topics_max_length', 320)],
             'form.schedule_mode' => [Rule::in(['automatic', 'scheduled'])],
             'form.renew_once' => ['boolean'],
             ...array_fill_keys(array_map(fn ($key) => 'form.'.$key,
-                ['target_url', 'total_budget', 'price_per_view', 'start_at', 'end_at', 'frequency_cap', 'daily_budget', 'duration_days', 'start_date', 'start_time']),
+                ['total_budget', 'price_per_view', 'start_at', 'end_at', 'frequency_cap', 'daily_budget', 'duration_days', 'start_date', 'start_time']),
                 ['nullable', static function ($key, $value, $fail) {
                     if ((! is_string($value) && ! is_numeric($value)) || strlen((string) $value) > 2048) {
                         $fail(__('validation.string', ['attribute' => $key]));
@@ -109,16 +110,16 @@ class AdBuilderPersistence
         // Delivery counters can change while editing; only compare editable state.
         $attributes = collect($ad->getRawOriginal())->except([
             'updated_at', 'views_count', 'clicks_count', 'spent_budget', 'last_show_at', 'last_charge_at', 'funding_metadata',
-            'creative_upload_id',
+            'creative_upload_id', 'creative_upload_ids',
         ])->sortKeys()->all();
         $mediaIds ??= $ad->media()->orderBy('id')->pluck('id')->all();
         return hash('sha256', json_encode([$attributes, $mediaIds]));
     }
 
-    public function save(Ad $ad, array $values, string $version, array $assets, bool $removeMain, bool $removeReels, ?string $uploadId = null, ?string $expectedUploadId = null, bool $draft = false, bool $revisionSubmit = false, ?string $editor = null): Ad
+    public function save(Ad $ad, array $values, string $version, array $assets, bool $removeMain, bool $removeReels, ?string $uploadId = null, ?string $expectedUploadId = null, bool $draft = false, bool $revisionSubmit = false, ?string $editor = null, ?array $manifest = null): Ad
     {
         $obsolete = [];
-        $saved = DB::transaction(function () use ($ad, $values, $version, $assets, $removeMain, $removeReels, $uploadId, $expectedUploadId, $draft, $revisionSubmit, $editor, &$obsolete) {
+        $saved = DB::transaction(function () use ($ad, $values, $version, $assets, $removeMain, $removeReels, $uploadId, $expectedUploadId, $draft, $revisionSubmit, $editor, $manifest, &$obsolete) {
             $current = Ad::query()->where('user_id', me()->id)->lockForUpdate()->findOrFail($ad->id);
             abort_if($current->draft_deleted_at, 409);
             if ($current->status === AdStatus::DRAFT) {
@@ -154,6 +155,11 @@ class AdBuilderPersistence
             if ($current->status !== AdStatus::DRAFT && array_key_exists('total_budget', $values)
                 && (float) $values['total_budget'] !== (float) $current->total_budget) {
                 throw ValidationException::withMessages(['formData.total_budget' => __('business/ads.form.budget_edit')]);
+            }
+            if ($manifest !== null) {
+                app(CampaignCreativeList::class)->save($current, $editor ?? '', $manifest, $values, $draft, $revisionSubmit);
+
+                return $current->fresh();
             }
             if ($editor && $current->status === AdStatus::DRAFT) {
                 $form = $draft ? ($values['builder_payload']['form'] ?? []) : $values;

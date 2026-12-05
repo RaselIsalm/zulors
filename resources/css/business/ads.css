@@ -227,6 +227,15 @@
 .ad-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .ad-upload, .ad-subsection { padding: 16px; border: 1px solid var(--color-bord-pr); border-radius: 12px; background: var(--color-fill-fv); }
 .business-ad-builder .ad-upload input[type=file] { margin-top: 12px; padding: 4px; font-size: 14px; }
+.ad-file-button { position: relative; cursor: pointer; }
+.ad-file-button:focus-within { outline: 2px solid var(--color-lab-sc); outline-offset: 3px; }
+.ad-campaign-creative-list { display: grid; gap: 8px; margin-block: 12px; }
+.ad-campaign-creative-list li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 8px; padding: 10px; border: 1px solid var(--color-bord-pr); border-radius: 12px; }
+.ad-campaign-creative-thumb { display: grid; width: 44px; height: 44px; place-items: center; overflow: hidden; border-radius: 8px; background: var(--color-fill-fv); }
+.ad-campaign-creative-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.ad-campaign-creative-status { display: grid; align-content: start; overflow-wrap: anywhere; }
+.ad-campaign-creative-actions { grid-column: 1 / -1; }
+.ad-campaign-creative-actions .ad-button { min-width: 44px; }
 .business-ad-builder .ad-upload input[type=file]::file-selector-button {
     min-height: 44px;
     margin-inline-end: 10px;

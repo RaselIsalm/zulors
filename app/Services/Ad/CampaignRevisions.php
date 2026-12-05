@@ -37,14 +37,23 @@ class CampaignRevisions
                 'last_edited_at' => now(),
             ]);
 
+            $ids = [];
             foreach ($source->media as $media) {
                 if ($source->isPostSourced() && $media->id !== (int) $source->reels_media_id) continue;
                 $asset = $media->replicate(['mediaable_id', 'mediaable_type'])->getAttributes();
                 $asset['metadata'] = $media->metadata;
                 $new = $draft->media()->create(app(CampaignDrafts::class)->copyAsset($asset, $files));
+                $ids[$media->id] = $new->id;
                 if ($media->id === (int) $source->reels_media_id) {
                     $draft->update(['reels_media_id' => $new->id]);
                 }
+            }
+            if ($source->creative_manifest !== null) {
+                $manifest = $source->creative_manifest;
+                $manifest['items'] = collect($manifest['items'])->filter(fn ($entry) => isset($ids[$entry['media_id'] ?? null]))
+                    ->map(fn ($entry) => array_replace($entry, ['media_id' => $ids[$entry['media_id']]]))->values()->all();
+                if (! collect($manifest['items'])->contains('id', $manifest['reels_id'])) $manifest['reels_id'] = null;
+                $draft->update(['creative_manifest' => $manifest]);
             }
             $ad->revisions()->create([
                 'draft_ad_id' => $draft->id,
@@ -77,21 +86,7 @@ class CampaignRevisions
             if ((float) $draft->total_budget !== (float) $ad->total_budget) {
                 throw ValidationException::withMessages(['formData.total_budget' => __('business/ads.form.budget_edit')]);
             }
-            if ($draft->isPostSourced()) {
-                $post = $draft->sourcePost()->where('user_id', $ownerId)->lockForUpdate()->first();
-                if (! $post || ! $draft->isSourceAvailable()) {
-                    throw ValidationException::withMessages(['save' => __('The selected post is no longer available.')]);
-                }
-                $media = $post->media()->orderBy('id')->get();
-                $primary = $media->first();
-                $snapshot = $primary?->type->isImage() ? AdImageGallery::images($media) : $media->take(1);
-                foreach ($snapshot as $asset) {
-                    $attributes = $asset->replicate(['mediaable_id', 'mediaable_type'])->getAttributes();
-                    $attributes['metadata'] = $asset->metadata;
-                    $draft->media()->create(app(CampaignDrafts::class)->copyAsset($attributes, $files));
-                }
-                $draft->update(['reviewed_post_snapshot' => true]);
-            }
+            if ($draft->isPostSourced()) $this->snapshotPost($draft, $ownerId, $files);
             $revision->update(['state' => 'submitted', 'base_version' => $revision->base_version ?? $this->version($ad)]);
             $ad->recordCampaignActivity('update_submitted');
 
@@ -123,11 +118,43 @@ class CampaignRevisions
             }
             $draft->media()->update(['mediaable_id' => $ad->id]);
             $ad->update($draft->only(array_merge(CampaignDrafts::SETTINGS, [
-                'start_at', 'end_at', 'reels_media_id', 'campaign_name', 'reviewed_post_snapshot',
+                'start_at', 'end_at', 'reels_media_id', 'campaign_name', 'reviewed_post_snapshot', 'creative_manifest',
             ])) + ['last_edited_at' => now()]);
             $revision->update(['state' => 'approved']);
             $ad->recordCampaignActivity('update_approved');
         });
+    }
+
+    public function saveBoost(int $ownerId, callable $save): bool
+    {
+        return $this->withCopiedFiles(function (array &$files) use ($ownerId, $save) {
+            $ad = $save();
+            if (! $ad instanceof Ad) return false;
+            $this->snapshotPost($ad, $ownerId, $files);
+
+            return true;
+        });
+    }
+
+    private function snapshotPost(Ad $ad, int $ownerId, array &$files): void
+    {
+        $post = $ad->sourcePost()->where('user_id', $ownerId)->lockForUpdate()->first();
+        if (! $post || ! $ad->isSourceAvailable()) {
+            throw ValidationException::withMessages(['save' => __('The selected post is no longer available.')]);
+        }
+        $manifest = app(CampaignCreativeList::class)->initial($ad);
+        $extras = array_values(array_filter($manifest['items'], fn ($entry) => $entry['reels_only']));
+        $items = [];
+        foreach ($post->media()->orderBy('id')->get() as $source) {
+            if (! $source->status->isProcessed() || ! ($source->type->isImage() || $source->type->isVideo())) continue;
+            $attributes = $source->replicate(['mediaable_id', 'mediaable_type'])->getAttributes();
+            $attributes['metadata'] = $source->metadata;
+            $media = $ad->media()->create(app(CampaignDrafts::class)->copyAsset($attributes, $files));
+            $items[] = ['id' => 'media-'.$media->id, 'media_id' => $media->id, 'reels_only' => false];
+        }
+        $ad->update(['reviewed_post_snapshot' => true, 'creative_manifest' => [
+            'items' => [...$items, ...$extras], 'reels_id' => $manifest['reels_id'],
+        ]]);
     }
 
     public function deleteWorkingCopy(int $ownerId, Ad $draft): void
@@ -153,7 +180,7 @@ class CampaignRevisions
     private function version(Ad $ad): string
     {
         return hash('sha256', json_encode([
-            $ad->only(array_merge(CampaignDrafts::SETTINGS, ['start_at', 'end_at', 'campaign_name', 'reels_media_id'])),
+            $ad->only(array_merge(CampaignDrafts::SETTINGS, ['start_at', 'end_at', 'campaign_name', 'reels_media_id', 'creative_manifest'])),
             $ad->media()->orderBy('id')->pluck('id')->all(),
         ], JSON_THROW_ON_ERROR));
     }

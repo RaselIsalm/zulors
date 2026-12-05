@@ -1,7 +1,11 @@
 <template>
-    <div :class="desktop ? 'overflow-hidden rounded-2xl border border-bord-pr shadow-xs transition-shadow hover:shadow-md' : ''">
+    <div :class="desktop ? 'overflow-hidden rounded-xl border border-bord-pr' : ''">
         <div class="relative overflow-hidden">
-            <slot name="media" />
+            <slot name="media">
+                <img v-if="adData.compact_media_url || adData.preview_image_url"
+                    :src="adData.compact_media_url || adData.preview_image_url" :alt="adData.headline || adData.title"
+                    class="w-full" decoding="async">
+            </slot>
             <span class="absolute top-3 left-3 rounded-full bg-black/40 px-2.5 py-1.5 text-xs leading-none text-white">
                 {{ adLabel }} · Sponsored
             </span>

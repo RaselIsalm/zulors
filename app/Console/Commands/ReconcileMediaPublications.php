@@ -32,7 +32,11 @@ class ReconcileMediaPublications extends Command
             ->whereNot(function ($q) {
                 $q->where('kind', 'ad_creative')->where('status', 'ready')
                     ->whereExists(fn ($ads) => $ads->selectRaw('1')->from('ads')
-                        ->whereColumn('ads.creative_upload_id', 'media_publications.id')->where('ads.status', 'draft'));
+                        ->where('ads.status', 'draft')->where(function ($attached) {
+                            $attached->whereColumn('ads.creative_upload_id', 'media_publications.id')
+                                ->orWhere(fn ($managed) => $managed->whereNotNull('ads.creative_manifest')
+                                    ->whereColumn('ads.id', 'media_publications.payload->ad_id'));
+                        }));
             })
             ->oldest('updated_at')->limit(max(1, min(200, (int) $this->option('limit'))))->get();
         foreach($publications as $publication) {

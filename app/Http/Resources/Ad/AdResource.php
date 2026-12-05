@@ -6,7 +6,6 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use App\Http\Resources\User\User\UserPreviewResource;
 use App\Http\Resources\User\Timeline\TimelineResource;
-use App\Services\Ad\AdImageGallery;
 use App\Services\Ad\AdDestinationResolver;
 use App\Services\Ad\AdMessenger;
 use App\Services\Relations\FollowService;
@@ -40,6 +39,9 @@ class AdResource extends JsonResource
         $ctaIcon = AdDestinationResolver::icon($this->destination_type);
         $useReelsAsset = $placement === 'reels' && $this->reels_media_id && $this->reelsMedia;
         $placementMedia = $useReelsAsset ? $this->reelsMedia : $this->displayMedia();
+        $creative = ($this->creative_manifest !== null || $this->reviewed_post_snapshot) && ! $this->promoted_product_id
+            ? $this->campaignMedia() : collect();
+        $compact = $creative->first(fn ($item) => $item->type->isImage()) ?? $this->displayMedia();
         $placementSourceType = $useReelsAsset ? 'asset' : ($sourceType === 'post' ? 'post' : 'asset');
         $variant = $this->resource->relationLoaded('deliveryVariant') ? $this->resource->getRelation('deliveryVariant') : null;
         $headline = $variant?->headline ?? $this->display_title;
@@ -98,9 +100,12 @@ class AdResource extends JsonResource
             'media_srcset' => \App\Services\Ad\AdImageVariants::srcset($this->displayMedia()?->metadata ?? [], $this->display_media_url),
             'media_metadata' => $this->displayMedia()?->metadata ?? [],
             'media_type' => $this->display_media_type,
-            'media_items' => $placement === 'feed' && $this->reviewed_post_snapshot && $this->displayMedia()?->type->isImage()
-                ? AdImageGallery::presentation($this->media->where('id', '!=', $this->reels_media_id))
-                : [],
+            'media_items' => $placement === 'feed' ? $creative->filter(fn ($item) => $item->type->isImage())
+                ->values()->map(\App\Services\Ad\CampaignCreativeList::presentation(...))->all() : [],
+            'creative_items' => $placement === 'feed' ? $creative->map(\App\Services\Ad\CampaignCreativeList::presentation(...))->all() : [],
+            'compact_media_url' => $creative->isEmpty() ? null : ($compact?->type->isVideo()
+                ? ($compact->thumbnail_url ?: $this->preview_image_url)
+                : ($compact?->source_url ?: $this->preview_image_url)),
             'media_url' => $this->display_media_url,
             'video_url' => $this->display_media_type === 'video' ? $this->display_media_url : null,
             'thumbnail_url' => $this->display_thumbnail_url,

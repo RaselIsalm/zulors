@@ -27,6 +27,7 @@ window.addEventListener('alpine:init', () => {
         steppingBack: false,
         saveFailed: false,
         saveMessage: '',
+        saveFailureStatus: null,
         conflict: false,
         lastSaved: null,
         draftEditor: false,
@@ -42,6 +43,7 @@ window.addEventListener('alpine:init', () => {
         previewMedia: null,
         previewResize: null,
         creativeTransfer: {},
+        campaignRows: null,
         fallbackMedia: {},
         fallbackUploading: {},
         fallbackFailed: {},
@@ -51,6 +53,25 @@ window.addEventListener('alpine:init', () => {
         get visibleStep() { return this.activeStep; },
         get uploadNeedsPage() { return Object.values(this.fallbackUploading).some(Boolean) || this.creativeTransfer.phase === 'starting'; },
         get reelsMediaUrl() { return this.previewAsset?.reels_media_type === 'video' ? this.previewAsset.reels_media_url : null; },
+        get campaignItems() {
+            if (this.campaignRows === null) return null;
+            if (this.$wire.formData.product_mode) return [];
+            return this.campaignRows.filter(row => this.$wire.formData.source_type === 'creative' || row.reelsOnly);
+        },
+        get campaignReels() {
+            return this.campaignItems?.find(row => row.id === this.$wire.creativeList?.reels_id);
+        },
+        get campaignReelsPending() { return Boolean(this.campaignReels && this.campaignReels.status !== 'ready'); },
+        get campaignReviewIssue() {
+            if (this.campaignItems === null) return '';
+            if (this.$wire.formData.placement_flags.includes('reels')) {
+                const selected = this.$wire.creativeList?.reels_id;
+                const boostVideo = this.$wire.formData.source_type === 'post' && this.previewAsset?.reels_media_type === 'video';
+                if (!this.campaignReels && (selected || !boostVideo)) return settings.messages.reelsRequired;
+            }
+            if (this.campaignItems.some(row => row.status !== 'ready')) return settings.messages.creativesPending;
+            return '';
+        },
         get reviewReady() { return this.reviewSnapshot !== null && this.reviewSnapshot === this.snapshot(); },
         get maxStep() { return Math.min(6, Math.max(this.activeStep, this.completed + 1)); },
         get saving() { return Boolean(this.saveRequest); },
@@ -81,7 +102,8 @@ window.addEventListener('alpine:init', () => {
             this.previewMedia.addEventListener('change', this.previewResize);
             this.interceptors = ['prepareReview', 'confirmSave', 'cancelConfirmation', 'cancelSubmission', 'saveManualDraft', 'saveAsNewDraft']
                 .map(action => this.$wire.$interceptRequest(action, ({ onError }) => onError(({ response, preventDefault }) => {
-                    if (response.status !== 419) preventDefault();
+                    if (action === 'saveManualDraft') this.saveFailureStatus = response?.status;
+                    preventDefault();
                 })));
             if (this.draftEditor) {
                 this.$nextTick(() => {
@@ -178,12 +200,28 @@ window.addEventListener('alpine:init', () => {
             this.queueAutosave();
         },
 
+        onCampaignCreatives({ manifest, rows, initializing }) {
+            const previousReels = this.campaignReels;
+            const previousId = this.$wire.creativeList?.reels_id;
+            this.campaignRows = rows;
+            if (!sameValue(this.$wire.creativeList, manifest)) this.$wire.$set('creativeList', manifest, false);
+            if (initializing) {
+                if (this.saved) this.saved.creatives = manifest;
+                return;
+            }
+            if (previousId !== manifest.reels_id || previousReels?.selectedUpload !== this.campaignReels?.selectedUpload
+                || (previousReels?.status === 'ready' && this.campaignReels?.status !== 'ready')) {
+                this.$wire.$set('formData.media_presentation', null, false);
+            }
+        },
+
         state() {
             return JSON.parse(JSON.stringify({
                 name: this.$wire.campaignName,
                 form: this.$wire.formData,
                 topics: this.$wire.targetTopicChips ?? [],
                 upload: this.$wire.directCreativeId ?? null,
+                ...(this.$wire.creativeList != null ? { creatives: this.$wire.creativeList } : {}),
                 step: this.activeStep,
                 completed: this.completed,
             }));
@@ -279,6 +317,7 @@ window.addEventListener('alpine:init', () => {
             if (step === 2) {
                 if (form.product_mode) return form.product_id ? '' : 'product_id';
                 if (!creative) return form.source_post_id && !this.$root.querySelector('[data-ad-removing-post="true"]') ? '' : 'source_post_id';
+                if (this.campaignItems !== null) return this.campaignItems.some(row => !row.reelsOnly && row.valid) ? '' : 'creative';
                 const upload = this.creativeTransfer;
                 const selected = upload.id && upload.type === form.media_type && ['uploading', 'processing', 'ready'].includes(upload.status);
                 const local = upload.previewType === form.media_type && Boolean(upload.preview) && !upload.error
@@ -324,8 +363,10 @@ window.addEventListener('alpine:init', () => {
         validDestination(value) {
             const input = value.trim();
             try {
-                const url = new URL(input.startsWith('/') ? input : (/^[a-z][a-z\d+.-]*:/i.test(input) ? input : 'https://' + input), window.location.origin);
-                return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && input.length <= settings.limits.url && !/\s/.test(input);
+                const address = /^[a-z][a-z\d+.-]*:\/\//i.test(input) ? input : 'https://' + input;
+                const url = new URL(address);
+                return !input.startsWith('/') && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
+                    && /^[a-z\d.\-:[\]]+$/i.test(url.hostname) && address.length <= settings.limits.url && !/\s/.test(input);
             } catch {
                 return false;
             }
@@ -429,27 +470,20 @@ window.addEventListener('alpine:init', () => {
             const fresh = !this.$root.dataset.savedAt && !this.lastSaved;
             if (!fresh && !this.dirty && !this.uploadNeedsPage) return true;
             this.saveFailed = false;
+            this.saveFailureStatus = null;
             this.saveRequest = true;
             try {
-                // Save applies the chosen file once the transfer has an ID (or a temporary local file).
-                // Navigation remains available while an explicit save is waiting.
-                const deadline = Date.now() + 60_000;
-                while (this.uploadNeedsPage && Date.now() < deadline && this.$root.isConnected !== false) {
-                    await new Promise(resolve => setTimeout(resolve, 120));
-                }
                 if (this.$root.isConnected === false) return false;
-                if (this.uploadNeedsPage || this.creativeTransfer.error || Object.values(this.fallbackFailed).some(Boolean)) {
-                    this.saveFailed = true;
-                    this.saveMessage = this.uploadNeedsPage ? settings.messages.waitForUpload : settings.messages.failed;
-                    return false;
-                }
                 if (!this.pendingSave) this.pendingSave = { state: this.state(), mutation: mutationId() };
                 const { state, mutation } = this.pendingSave;
                 const result = await this.$wire.$call('saveManualDraft', state.step, state.completed, this.version, mutation, state);
                 if (!result?.version) {
                     this.conflict = Boolean(result?.conflict);
                     this.pendingSave = null;
-                    throw new Error('save');
+                    this.saveFailed = true;
+                    this.saveMessage = this.conflict ? settings.messages.conflict
+                        : Object.values(result?.errors ?? {}).flat()[0] ?? settings.messages.failed;
+                    return false;
                 }
                 this.version = result.version;
                 this.lastSaved = result.saved_at;
@@ -463,7 +497,9 @@ window.addEventListener('alpine:init', () => {
                 return true;
             } catch {
                 this.saveFailed = true;
-                this.saveMessage = this.conflict ? settings.messages.conflict : settings.messages.failed;
+                this.saveMessage = this.conflict ? settings.messages.conflict
+                    : [401, 419].includes(this.saveFailureStatus) ? settings.messages.sessionExpired
+                        : this.saveFailureStatus >= 500 ? settings.messages.serverFailure : settings.messages.failed;
                 return false;
             } finally {
                 this.saveRequest = null;
@@ -485,13 +521,17 @@ window.addEventListener('alpine:init', () => {
             try {
                 if (action === 'saveAndExit') {
                     let saved = await this.saveDraft();
+                    const deadline = Date.now() + 15000;
+                    while (saved && this.campaignRows?.some(row => row.status === 'registering') && Date.now() < deadline) {
+                        await new Promise(resolve => setTimeout(resolve, 120));
+                    }
                     while (saved && this.dirty) saved = await this.saveDraft();
                     if (saved) {
                         this.$root.dataset.adDirty = 'false';
                         this.$dispatch('ad-editor-exit', this.$root.dataset.draftExitUrl);
                     }
                 } else if (action === 'requestConfirmation') {
-                    if (!this.saving && !this.conflict && !this.uploadNeedsPage && this.visibleStep === 6) {
+                    if (!this.saving && !this.conflict && !this.uploadNeedsPage && !this.campaignReviewIssue && this.visibleStep === 6) {
                         const revision = this.inputRevision;
                         await this.$wire.$call('prepareReview', this.draftEditor ? this.version : null);
                         if (this.$wire.confirming && this.visibleStep === 6 && this.inputRevision === revision) this.reviewSnapshot = this.snapshot();
@@ -536,7 +576,8 @@ window.addEventListener('alpine:init', () => {
             switch (step) {
                 case 1: return [settings.objectives[form.objective], ...form.placement_flags.map(item => settings.placements[item])].filter(Boolean).join(' · ');
                 case 2: return form.product_mode ? this.$root.querySelector('[data-selected-product]')?.textContent : form.source_type === 'post' ? this.$root.querySelector('[data-ad-selected-post] strong')?.textContent ?? settings.messages.boostPost
-                    : form.media_type === 'video' ? settings.messages.oneVideo : settings.messages.oneImage;
+                    : this.campaignItems !== null ? this.campaignItems.map(row => row.asset?.type === 'video' ? settings.messages.oneVideo : settings.messages.oneImage).join(' · ')
+                        : form.media_type === 'video' ? settings.messages.oneVideo : settings.messages.oneImage;
                 case 3: return form.cta_type === 'NO_BUTTON' ? settings.ctas.NO_BUTTON : form.cta_text;
                 case 4: return [settings.categories?.[form.target_category], ...(this.$wire.targetTopicChips ?? [])].filter(Boolean).join(', ') || settings.messages.broadAudience;
                 case 5: return form.frequency_cap ? settings.messages.frequency.replace('__COUNT__', form.frequency_cap) : settings.messages.defaultFrequency;
@@ -597,6 +638,27 @@ window.addEventListener('alpine:init', () => {
                 reels_thumbnail_url: reelsUrl || localUrl || !useAsset ? null : base.reels_thumbnail_url,
                 media_presentation: form.media_presentation,
             };
+            if (this.campaignItems !== null && !form.product_mode) {
+                if (creative) {
+                    const items = this.campaignItems.filter(row => !row.reelsOnly && row.asset?.source_url)
+                        .map(row => ({ ...row.asset, id: row.id }));
+                    const primary = items[0];
+                    const compact = items.find(item => item.type === 'image' || item.type === 'gif') ?? primary;
+                    Object.assign(preview, {
+                        creative_items: items, media_items: items.filter(item => ['image', 'gif'].includes(item.type)), media_type: primary?.type ?? 'text',
+                        media_url: primary?.source_url, thumbnail_url: primary?.thumbnail_url, media_metadata: primary?.metadata,
+                        compact_media_url: compact?.type === 'video' ? compact.thumbnail_url : compact?.source_url,
+                    });
+                }
+                const reel = this.campaignReels?.asset;
+                if (creative || this.$wire.creativeList?.reels_id) {
+                    preview.reels_media_type = reel?.type ?? 'text';
+                    preview.reels_media_url = reel?.source_url;
+                    preview.reels_thumbnail_url = reel?.thumbnail_url;
+                    preview.reels_metadata = reel?.metadata;
+                }
+                preview.upload_status = this.campaignItems.find(row => ['registering', 'queued', 'uploading', 'processing'].includes(row.status))?.status;
+            }
             if (!sameValue(this.previewAsset, preview)) this.previewAsset = preview;
             element.liveData = preview;
         },

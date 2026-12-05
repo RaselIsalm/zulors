@@ -278,6 +278,30 @@ class AdBuilderWorkflowTest extends TestCase
         $this->builder()->assertSet('formData.title', 'Draft & planning')->assertSet('formData.total_budget', null);
     }
 
+    public function test_draft_and_submission_share_the_destination_url_length_limit(): void
+    {
+        $component = $this->validBuilder()->set('formData.cta_type', 'VISIT_WEBSITE')
+            ->set('formData.cta_text', 'Visit website')->set('formData.target_url', 'https://');
+        $component->call('saveDraft')->assertHasNoErrors();
+        $this->assertSame('https://', data_get($this->ad->fresh()->builder_payload, 'form.target_url'));
+        $prefix = 'https://example.com/';
+        $overLimit = $prefix.str_repeat('a', 321 - strlen($prefix));
+        $component->set('formData.target_url', $overLimit)
+            ->call('saveDraft')->assertHasErrors('formData.target_url');
+
+        foreach ([255, 256] as $length) {
+            $draftUrl = $prefix.str_repeat('a', $length - strlen($prefix));
+            $component->set('formData.target_url', $draftUrl)->call('saveDraft')->assertHasNoErrors();
+            $this->assertSame($draftUrl, data_get($this->ad->fresh()->builder_payload, 'form.target_url'));
+        }
+        $component->call('nextStep')->call('nextStep')->assertHasNoErrors();
+        $component->set('formData.target_url', $overLimit)->call('nextStep')->assertHasErrors('formData.target_url');
+        $url = $prefix.str_repeat('a', 320 - strlen($prefix));
+        $component->set('formData.target_url', $url)->call('nextStep')->call('nextStep')->call('nextStep')
+            ->call('requestConfirmation')->call('confirmSave')->assertHasNoErrors()->assertRedirect();
+        $this->assertSame($url, $this->ad->fresh()->target_url);
+    }
+
     public function test_review_unlocks_only_after_all_steps_and_requires_confirmation(): void
     {
         $component = $this->validBuilder();
@@ -537,24 +561,23 @@ class AdBuilderWorkflowTest extends TestCase
         $this->assertEquals(20, $this->ad->fresh()->total_budget);
     }
 
-    public function test_new_image_creatives_keep_compatible_placements_and_fall_back_to_feed(): void
+    public function test_new_image_creatives_keep_selected_placements_and_require_a_reels_video(): void
     {
         $builder = $this->validBuilder();
         $builder->set('formData.placement_flags', ['feed', 'reels', 'sidebar'])
             ->call('nextStep')->call('nextStep')->assertHasNoErrors()
             ->assertSet('currentStep', 3)
-            ->assertSet('formData.placement_flags', ['feed', 'sidebar'])
-            ->call('editStep', 1)
-            ->set('formData.placement_flags', ['reels']);
-        $this->review($builder)->assertSet('formData.placement_flags', ['feed'])
-            ->call('confirmSave')->assertHasNoErrors()->assertRedirect();
-        $this->assertSame(['feed'], $this->ad->fresh()->placement_flags);
+            ->assertSet('formData.placement_flags', ['feed', 'reels', 'sidebar'])
+            ->call('nextStep')->call('nextStep')->call('nextStep')
+            ->assertHasErrors('reelsCreative')
+            ->assertSet('formData.placement_flags', ['feed', 'reels', 'sidebar']);
+        $this->assertSame(AdStatus::DRAFT, $this->ad->fresh()->status);
     }
 
     public function test_reels_submission_requires_approved_framing(): void
     {
         $upload = $this->upload('video', 'uploading');
-        $builder = $this->builder()->assertDontSee('Reels video (optional)')
+        $builder = $this->builder()
             ->set('formData.title', 'One creative for every placement')
             ->set('formData.content', 'An offer with a video.')
             ->set('formData.cta_type', 'NO_BUTTON')->set('formData.total_budget', 20)

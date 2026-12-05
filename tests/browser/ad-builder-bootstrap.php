@@ -31,4 +31,21 @@ config([
     'ffmpeg.ffmpeg_path' => getenv('AD_TEST_FFMPEG') ?: null,
     'ffmpeg.ffprobe_path' => getenv('AD_TEST_FFPROBE') ?: null,
 ]);
+if (($_SERVER['HTTP_X_CAMPAIGN_BROWSER_FIXTURE'] ?? '') === 'creative-batch') {
+    config(['media.publications.enabled' => true, 'media.queue_connection' => 'sync', 'media.cloudflare.r2.final_disk' => 'public']);
+    $app->instance(App\Services\Media\Cloudflare\R2DirectUploadService::class,
+        new class extends App\Services\Media\Cloudflare\R2DirectUploadService {
+            public function isConfigured(): bool { return true; }
+            public function finalDisk(): string { return 'public'; }
+            public function refreshPublicationUpload(array $upload): array { return $upload; }
+
+            public function createScopedObjectUpload(array $fileData, string $scope): array
+            {
+                $path = 'fixture-upload-'.Illuminate\Support\Str::uuid();
+
+                return ['disk' => 'local', 'path' => $path, 'upload_type' => 'single',
+                    'upload_url' => 'https://r2-campaign-fixture.example.test/'.$path];
+            }
+        });
+}
 return $app;

@@ -76,16 +76,19 @@ class PublicationService
                 abort_unless($this->enabled($user), 503, 'Background publishing is unavailable.');
                 abort_unless($payload['kind'] === 'ad_creative' || in_array($payload['kind'], config('media.publications.kinds'), true), 503, 'This publication type is not enabled.');
                 $this->assertMayPublish($user, $payload);
-                $this->cancelPreviousStagedCreatives($user, $payload);
+                if (! ($payload['append'] ?? false)) {
+                    $this->cancelPreviousStagedCreatives($user, $payload);
+                }
                 if($payload['kind'] === 'story') {
                     abort_if(($user->story?->activeFramesCount() ?? 0) >= (int) config('story.max_frames_per_story', 10), 422, 'Story frame limit reached.');
                 }
                 $hasVideo = collect($payload['items'])->contains('type', 'video');
-                $this->assertCapacity($user, $hasVideo);
+                $campaignQueue = $payload['kind'] === 'ad_creative' && ($payload['append'] ?? false);
+                if (! $campaignQueue) $this->assertCapacity($user, $hasVideo);
                 $profile = MediaEncodingProfile::defaults();
                 $publication = MediaPublication::create([
                     'id' => (string) Str::uuid(), 'user_id' => $user->id, 'client_uid' => $payload['client_uid'],
-                    'request_hash' => $hash, 'kind' => $payload['kind'], 'status' => 'uploading',
+                    'request_hash' => $hash, 'kind' => $payload['kind'], 'status' => $campaignQueue ? 'queued' : 'uploading',
                     'has_video' => $hasVideo, 'payload' => $payload, 'profile' => $profile,
                     'expires_at' => now()->addHours(72),
                 ]);
@@ -108,15 +111,21 @@ class PublicationService
         return $value;
     }
 
-    private function assertCapacity(User $user, bool $video, ?string $excludeId = null): void
+    private function assertCapacity(User $user, bool $video, ?string $excludeId = null, bool $campaignQueue = false): void
     {
         $pending = MediaPublication::whereNotIn('status', ['published', 'cancelled'])->where('expires_at', '>', now());
         if($excludeId) $pending->whereKeyNot($excludeId);
-        if((clone $pending)->where('user_id', $user->id)->count() >= max(1, config('media.publications.per_user_limit'))) {
+        $managed = fn ($query) => $query->where('kind', 'ad_creative')
+            ->whereNotNull('payload->append')->where('payload->append', true);
+        $account = (clone $pending)->where('user_id', $user->id)->whereNot($managed);
+        $userLimit = (int) config('media.publications.per_user_limit', 2);
+        if (! $campaignQueue && $userLimit > 0 && $account->count() >= $userLimit) {
             throw new MediaAdmissionException('user_capacity_full', 'You have reached the active upload limit. Remove or finish another upload before starting a new one.');
         }
         if($video) {
-            $videos = (clone $pending)->where('has_video', true);
+            $campaignVideo = $campaignQueue ? fn ($query) => $query->where('kind', 'ad_creative') : $managed;
+            $videos = (clone $pending)->where('has_video', true)
+                ->where(fn ($query) => $query->whereNot($campaignVideo)->orWhereIn('status', ['uploading', 'processing']));
             if((clone $videos)->count() >= max(1, config('media.publications.video_limit'))) {
                 throw new MediaAdmissionException('video_capacity_full', 'Video processing capacity is full. Try again after current videos finish.');
             }
@@ -126,6 +135,21 @@ class PublicationService
                 throw new MediaAdmissionException('video_backlog', 'Video processing is backed up. Try again later.');
             }
         }
+    }
+
+    public function admitCampaignTransfer(MediaPublication $publication): void
+    {
+        if ($publication->status !== 'queued') return;
+
+        Cache::lock('media-publications:admission', 15)->block(5, function () use ($publication) {
+            $this->locked($publication->id, function ($current) {
+                if ($current->status !== 'queued') return;
+                abort_if($current->expires_at->isPast(), 410, 'This upload has expired.');
+                $this->assertMayPublish($current->user, $current->payload);
+                $this->assertCapacity($current->user, $current->has_video, $current->id, campaignQueue: true);
+                $current->update(['status' => 'uploading']);
+            });
+        });
     }
 
     /**

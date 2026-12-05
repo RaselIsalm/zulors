@@ -23,16 +23,22 @@ class CampaignDrafts
         'promoted_product_id', 'promoted_media_id',
     ];
 
-    public function duplicate(int $ownerId, int $sourceId, string $token, ?array $draftValues = null, array $assets = [], bool $removeMain = false, bool $removeReels = false, ?string $editor = null, ?string $stagedUpload = null): Ad
+    public function duplicate(int $ownerId, int $sourceId, string $token, ?array $draftValues = null, array $assets = [], bool $removeMain = false, bool $removeReels = false, ?string $editor = null, ?string $stagedUpload = null, ?array $manifest = null): Ad
     {
         $files = [];
         try {
-            return DB::transaction(function () use ($ownerId, $sourceId, $token, $draftValues, $assets, $removeMain, $removeReels, $editor, $stagedUpload, &$files) {
+            return DB::transaction(function () use ($ownerId, $sourceId, $token, $draftValues, $assets, $removeMain, $removeReels, $editor, $stagedUpload, $manifest, &$files) {
                 $owner = User::query()->lockForUpdate()->findOrFail($ownerId);
                 $source = $owner->advertising()->campaigns()->whereNull('draft_deleted_at')->lockForUpdate()->findOrFail($sourceId);
                 $existing = $owner->advertising()->where('creation_token', $token)->first();
                 if ($existing) {
                     return $existing;
+                }
+
+                if (($manifest ?? $source->creative_manifest) !== null) {
+                    $this->copyCreativeList($source, $copy, $editor, $manifest ?? $source->creative_manifest, $files);
+
+                    return $copy;
                 }
 
                 $defaults = $source->only(self::SETTINGS) + [
@@ -97,6 +103,35 @@ class CampaignDrafts
         }
     }
 
+    private function copyCreativeList(Ad $source, Ad $copy, ?string $editor, array $manifest, array &$files): void
+    {
+        $creatives = app(CampaignCreativeList::class);
+        $manifest = $creatives->validate($manifest);
+        $items = $staged = [];
+        $reelsId = null;
+        foreach ($creatives->read($source, $editor, $manifest, lock: true) as $row) {
+            $entry = $row['entry'];
+            if ($source->reviewed_post_snapshot && ! $entry['reels_only']) continue;
+            $id = (string) Str::uuid();
+            $upload = $row['replacement'] ?? $row['upload'];
+            $media = CampaignCreativeList::readyMedia($upload) ?? $row['media'];
+            if ($media) {
+                $asset = $media->replicate(['mediaable_id', 'mediaable_type'])->getAttributes();
+                $asset['metadata'] = $media->metadata;
+                $mediaId = $copy->media()->create($this->copyAsset($asset, $files))->id;
+                $items[] = ['id' => $id, 'media_id' => $mediaId, 'reels_only' => $entry['reels_only']];
+            } elseif ($editor && $upload && ! $upload->terminal() && ! data_get($upload->payload, 'ad_id')) {
+                $staged[] = $upload->id;
+                $items[] = ['id' => $id, 'upload_id' => $upload->id, 'reels_only' => $entry['reels_only']];
+            } else {
+                continue;
+            }
+            if ($manifest['reels_id'] === $entry['id']) $reelsId = $id;
+        }
+        if ($staged) app(AdCreativeTransfer::class)->attachMany($copy, $editor, $staged);
+        $copy->update(['creative_manifest' => ['items' => $items, 'reels_id' => $reelsId]]);
+    }
+
     public function delete(int $ownerId, int $adId, bool $expiredOnly = false): void
     {
         DB::transaction(function () use ($ownerId, $adId, $expiredOnly) {
@@ -120,7 +155,7 @@ class CampaignDrafts
         if ($asset['disk'] === \App\Constants\Filesystem::EXTERNAL_DISK_NAME) return $asset;
 
         $metadata = $asset['metadata'] ?? [];
-        abort_if(data_get($metadata, 'stream.uid'), 422, 'This creative must be uploaded again.');
+        if (data_get($metadata, 'stream.uid')) return $asset;
         $prefix = 'uploads/ad-copies/'.Str::uuid().'/';
         $asset['source_path'] = $this->copyFile($asset['disk'], $asset['source_path'], $prefix.'source-', $files);
 

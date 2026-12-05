@@ -21,6 +21,8 @@ class Ad extends Model
         'approval' => AdApproval::class,
         'target_topics' => 'array',
         'placement_flags' => 'array',
+        'creative_upload_ids' => 'array',
+        'creative_manifest' => 'array',
         'media_presentation' => 'array',
         'funding_metadata' => 'array',
         'renew_once' => 'boolean',
@@ -297,7 +299,19 @@ class Ad extends Model
             return $this->sourcePost?->media?->first();
         }
 
-        return $this->media->first(fn(Media $media) => (int) $media->id !== (int) $this->reels_media_id);
+        return $this->campaignMedia()->first();
+    }
+
+    public function campaignMedia(): \Illuminate\Database\Eloquent\Collection
+    {
+        if ($this->creative_manifest === null) {
+            return $this->media->reject(fn (Media $media) => (int) $media->id === (int) $this->reels_media_id)->values();
+        }
+        $media = $this->media->keyBy('id');
+        $ordered = collect($this->creative_manifest['items'])->reject(fn ($entry) => $entry['reels_only'])
+            ->map(fn ($entry) => $media->get($entry['media_id'] ?? null))->filter()->values();
+
+        return new \Illuminate\Database\Eloquent\Collection($ordered->all());
     }
 
     public function getFormattedIdAttribute(): string

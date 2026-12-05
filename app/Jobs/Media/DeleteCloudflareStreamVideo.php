@@ -29,6 +29,7 @@ class DeleteCloudflareStreamVideo implements ShouldQueue
 
     public function handle(CloudflareStreamService $stream): void
     {
+        if (\App\Models\Media::where('metadata->stream->uid', $this->uid)->exists()) return;
         $stream->deleteVideo($this->uid);
     }
 

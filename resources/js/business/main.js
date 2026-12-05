@@ -3,6 +3,7 @@ import '../alpinejs/confirm.modal.js';
 import '../alpinejs/components/code.js';
 import './ad-post-picker.js';
 import './ad-builder.js';
+import './campaign-creatives.js';
 import './ad-preview.js';
 import './ad-creative-transfer.js';
 

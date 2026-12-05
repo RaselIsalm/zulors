@@ -9,7 +9,7 @@
 			class="w-full block"
 		>
             <AdCompactCreative :ad-data="adData" :ad-label="$t('labels.ad')">
-                <template #media>
+                <template v-if="!adData.compact_media_url" #media>
                     <img v-if="adData.media_type === 'video' && !hasVisualFrame && (adData.thumbnail_url || adData.preview_image_url)" v-bind:src="adData.thumbnail_url || adData.preview_image_url" alt="" aria-hidden="true" class="pointer-events-none absolute inset-0 z-10 size-full object-cover">
 				<video
 					v-if="adData.media_type === 'video' && adData.video_url"

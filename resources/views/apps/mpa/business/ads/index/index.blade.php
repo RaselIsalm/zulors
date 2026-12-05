@@ -14,7 +14,7 @@
             ];
             $moreFilters = [
                 'scheduled' => ['label' => __('Scheduled'), 'icon' => 'calendar-01'],
-                'paused' => ['label' => __('Paused'), 'icon' => 'toggle-03-left'],
+                'paused' => ['label' => __('Paused'), 'icon' => 'pause'],
                 'completed' => ['label' => __('Completed'), 'icon' => 'check-circle'],
                 'attention' => ['label' => __('Needs attention'), 'icon' => 'alert-triangle'],
                 'deleted' => ['label' => __('Recently deleted'), 'icon' => 'trash-04'],
@@ -52,7 +52,7 @@
                     aria-haspopup="dialog" aria-expanded="false" aria-controls="campaign-status-dialog"
                     aria-label="{{ $selectedMoreFilter ? __('More statuses: :status', ['status' => $selectedMoreFilter['label']]) : __('More statuses') }}"
                     data-campaign-status-trigger>
-                    <x-ui-icon :name="$selectedMoreFilter['icon'] ?? 'grid-01'" type="line" aria-hidden="true" />
+                    <x-ui-icon :name="$selectedMoreFilter['icon'] ?? 'filter'" type="line" aria-hidden="true" />
                     <span>{{ $selectedMoreFilter['label'] ?? __('More statuses') }}</span>
                     <x-ui-icon name="chevron-right" type="line" aria-hidden="true" class="campaign-filter-chevron" />
                 </button>
@@ -118,7 +118,7 @@
                             'message' => 'message-chat-circle',
                             'booking' => 'calendar-01',
                             'offer' => 'tag-03',
-                            'awareness' => 'eye',
+                            'awareness' => 'announcement-03',
                             default => 'announcement-03',
                         };
                         $thumbnail = $ad->campaign_thumbnail_url;

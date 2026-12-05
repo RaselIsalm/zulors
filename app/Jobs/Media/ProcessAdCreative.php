@@ -81,7 +81,7 @@ final class ProcessAdCreative implements ShouldQueue
 
                     // Attachment can happen while encoding. Reacquire the campaign lock first.
                     if (data_get($current->payload, 'ad_id') !== $adId) return null;
-                    if ($adId ? ($ad?->status !== AdStatus::DRAFT || $ad->creative_upload_id !== $upload->id)
+                    if ($adId ? ($ad?->status !== AdStatus::DRAFT || ! in_array($upload->id, $transfer->uploadIds($ad), true))
                         : ! data_get($current->payload, 'editor')) return false;
 
                     $currentItem->update(['output' => $asset + ['type' => $item->type, 'status' => MediaStatus::PROCESSED->value],

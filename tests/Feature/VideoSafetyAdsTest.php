@@ -1003,7 +1003,7 @@ class VideoSafetyAdsTest extends TestCase
             ->set('formData.objective', 'offer')
             ->set('formData.placement_flags', ['feed', 'reels'])
             ->call('setReelsCrop', 50, 50, true)
-            ->assertDontSee('Reels video (optional)')
+            ->assertSee('Reels video (optional)')
             ->set('formData.frequency_cap', 2)
             ->set('formData.target_url', 'https://example.com/offer')
             ->set('formData.total_budget', 10)
@@ -1072,7 +1072,8 @@ class VideoSafetyAdsTest extends TestCase
             'title' => 'Seasonal sale post',
             'type' => PostType::IMAGE,
         ]);
-        $this->createImageMedia($post);
+        $image = $this->createImageMedia($post);
+        \Illuminate\Support\Facades\Storage::fake($image->disk)->put($image->source_path, 'boosted image');
         $ad = $advertiser->advertising()->create([
             'status' => AdStatus::DRAFT,
         ]);
@@ -1105,7 +1106,8 @@ class VideoSafetyAdsTest extends TestCase
         $this->assertSame('LEARN_MORE', $ad->cta_type);
         $this->assertSame('Shop Now', $ad->cta_text);
         $this->assertSame($post->url, $ad->target_url);
-        $this->assertCount(0, $ad->media);
+        $this->assertTrue($ad->reviewed_post_snapshot);
+        $this->assertCount(1, $ad->campaignMedia());
     }
 
     public function test_boost_post_picker_fetches_recent_posts_on_demand(): void

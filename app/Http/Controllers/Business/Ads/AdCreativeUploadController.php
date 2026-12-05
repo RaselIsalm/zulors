@@ -28,9 +28,13 @@ final class AdCreativeUploadController extends Controller
 
     public function status(Request $request, string $adId)
     {
-        $state = Str::isUuid($adId)
-            ? $this->transfer->uploadStatus($this->transfer->staged($adId, $request->query('client_uid')))
-            : $this->transfer->status($this->owned((int) $adId));
+        if (Str::isUuid($adId)) {
+            $state = $this->transfer->uploadStatus($this->transfer->staged($adId, $request->query('client_uid')));
+        } else {
+            $ad = $this->owned((int) $adId);
+            $id = $request->validate(['id' => ['nullable', 'uuid']])['id'] ?? null;
+            $state = $id ? $this->transfer->uploadStatus($this->transfer->attached($ad, $id), $ad) : $this->transfer->status($ad);
+        }
 
         return response()->json($state)->header('Cache-Control', 'private, no-store');
     }
@@ -43,7 +47,7 @@ final class AdCreativeUploadController extends Controller
             'size' => ['required', 'integer', 'min:1'],
             'duration_seconds' => ['nullable', 'numeric', 'gt:0', 'max:'.config('ads.ad.validation.video.max_duration_seconds', 30)],
             'file_identity' => ['nullable', 'string', 'size:64', 'regex:/\A[a-f0-9]{64}\z/'],
-            'replaces' => ['nullable', 'uuid'],
+            'replaces' => ['nullable', 'uuid'], 'append' => ['sometimes', 'boolean'],
         ]);
         $limit = $file['type'] === 'video' ? (int) config('media.uploads.video.max_bytes') : AdCreativeTransfer::imageLimit();
         if ($file['size'] > $limit || ! str_starts_with($file['mime'], $file['type'].'/')
@@ -51,10 +55,11 @@ final class AdCreativeUploadController extends Controller
             throw ValidationException::withMessages(['creative' => __('business/ads.builder.invalid_media')]);
         }
         if (Str::isUuid($adId)) {
-            unset($file['replaces']);
+            $append = $file['append'] ?? false;
+            unset($file['replaces'], $file['append']);
             $upload = $this->publications->create($request->user(), [
                 'kind' => 'ad_creative', 'client_uid' => $file['client_uid'], 'editor' => $adId, 'items' => [$file],
-            ]);
+            ] + ($append ? ['append' => true] : []));
             abort_if($upload->terminal(), 409);
 
             return response()->json($this->transfer->uploadStatus($upload));
@@ -64,7 +69,7 @@ final class AdCreativeUploadController extends Controller
             $ad = $this->owned($adId, true);
             abort_unless($ad->status === AdStatus::DRAFT && ! $ad->creative_submitted_at, 409);
             $replaces = $file['replaces'] ?? null;
-            unset($file['replaces']);
+            unset($file['replaces'], $file['append']);
             $current = $this->transfer->current($ad);
             abort_unless($ad->creative_upload_id === $replaces || $current?->client_uid === $file['client_uid'], 409);
             $upload = $this->publications->create($request->user(), [
@@ -86,6 +91,7 @@ final class AdCreativeUploadController extends Controller
     public function resume(Request $request, string $adId)
     {
         $upload = $this->checkedUpload($request, $adId);
+        $this->publications->admitCampaignTransfer($upload);
 
         return response()->json($this->publications->resume($upload, $upload->items->first()->id));
     }
@@ -101,7 +107,7 @@ final class AdCreativeUploadController extends Controller
         $upload = $this->checkedUpload($request, $adId);
         $this->publications->complete($upload, $upload->items->first()->id, $data['generation'], $data['parts']);
 
-        return Str::isUuid($adId)
+        return Str::isUuid($adId) || data_get($upload->payload, 'append')
             ? response()->json($this->transfer->uploadStatus($upload->fresh()))
             : $this->status($request, $adId);
     }
@@ -110,6 +116,7 @@ final class AdCreativeUploadController extends Controller
     {
         $upload = $this->checkedUpload($request, $adId);
         $this->publications->locked($upload->id, function ($upload) {
+            if (in_array($upload->status, ['processing', 'ready'], true)) return;
             abort_unless($upload->status === 'failed' && $upload->error === 'processing_failed', 409);
             $item = $upload->items()->firstOrFail();
             $item->update(['status' => 'uploaded', 'generation' => $item->generation + 1, 'dispatched_at' => now()]);
@@ -117,7 +124,7 @@ final class AdCreativeUploadController extends Controller
             ProcessAdCreative::dispatch($upload->id, $item->generation)->afterCommit();
         });
 
-        return Str::isUuid($adId)
+        return Str::isUuid($adId) || data_get($upload->payload, 'append')
             ? response()->json($this->transfer->uploadStatus($upload->fresh()))
             : $this->status($request, $adId);
     }
@@ -128,8 +135,12 @@ final class AdCreativeUploadController extends Controller
         $state = DB::transaction(function () use ($id, $adId) {
             $ad = $this->owned($adId, true);
             abort_unless($ad->status === AdStatus::DRAFT && ! $ad->creative_submitted_at, 409);
-            abort_unless($ad->creative_upload_id === $id || $ad->creative_upload_id === null, 409);
-            if ($ad->creative_upload_id === $id) $this->transfer->cancel($ad);
+            if ($ad->creative_manifest !== null) {
+                app(\App\Services\Ad\CampaignCreativeList::class)->removeUpload($ad, $id);
+            } else {
+                abort_unless($ad->creative_upload_id === $id || $ad->creative_upload_id === null, 409);
+                if ($ad->creative_upload_id === $id) $this->transfer->cancel($ad);
+            }
 
             return $this->transfer->status($ad);
         });
@@ -166,8 +177,8 @@ final class AdCreativeUploadController extends Controller
         }
 
         $ad = $this->owned((int) $adId);
-        abort_unless($ad->status === AdStatus::DRAFT && $ad->creative_upload_id === $id, 409);
-        $upload = $this->transfer->current($ad);
+        abort_unless($ad->status === AdStatus::DRAFT, 409);
+        $upload = $this->transfer->attached($ad, $id);
         abort_unless($upload && ! $upload->terminal(), 409);
 
         return $upload;

@@ -1,5 +1,6 @@
 <template>
     <p class="ad-field-label" :id="placementLabel">{{ labels.placement }}</p>
+    <p v-if="data.upload_status" role="status" class="ad-help">{{ labels[data.upload_status] }}</p>
     <div class="ad-preview-placements" role="tablist" :aria-labelledby="placementLabel" @keydown="moveTabFocus">
         <button v-for="item in available" :key="item" type="button" role="tab"
             :id="tabId(item)" :aria-controls="panelId(item)" :aria-selected="placement === item" :tabindex="placement === item ? 0 : -1"
@@ -20,7 +21,13 @@
             <div class="ad-preview-card" :class="'is-' + item">
                 <AdFeedCreative v-if="item === 'feed'" :ad-data="data" preview :labels="labels" @activate="openDestination">
                     <template #media>
-                        <AdImageViewer v-if="images.length" :items="images" :alt="data.headline" :title="labels.gallery"
+                        <AdCreativeMedia v-if="data.creative_items?.length" :items="data.creative_items" :alt="data.headline" :labels="labels">
+                            <template #video="{ item }">
+                                <AdPreviewVideo :key="item.id" ref="players" :source="item.source_url"
+                                    :poster="item.thumbnail_url" :metadata="item.metadata" :labels="labels" />
+                            </template>
+                        </AdCreativeMedia>
+                        <AdImageViewer v-else-if="images.length" :items="images" :alt="data.headline" :title="labels.gallery"
                             :open-label="labels.open_image" :previous-label="labels.previous_image" :next-label="labels.next_image" :close-label="labels.close" />
                         <AdPreviewVideo v-else-if="data.media_type === 'video' && data.media_url" :key="data.media_url" ref="players"
                             :source="data.media_url" :poster="data.thumbnail_url" :metadata="data.media_metadata" :labels="labels" />
@@ -46,9 +53,7 @@
                 </div>
                 <AdCompactCreative v-else :ad-data="data" :desktop="desktop" :ad-label="labels.ad" preview @activate="openDestination">
                     <template #media>
-                        <AdPreviewVideo v-if="data.media_type === 'video' && data.media_url" :key="data.media_url" ref="players"
-                            :source="data.media_url" :poster="data.thumbnail_url" :metadata="data.media_metadata" :labels="labels" />
-                        <img v-else-if="data.media_url" :src="data.media_url" :alt="data.headline" class="w-full" decoding="async">
+                        <img v-if="compactImage" :src="compactImage" :alt="data.headline" class="w-full" decoding="async">
                         <div v-else class="ad-compact-placeholder"></div>
                     </template>
                 </AdCompactCreative>
@@ -74,6 +79,7 @@ import AdCompactCreative from '@/kernel/vue/components/ads/AdCompactCreative.vue
 import AdReelOverlay from '@/kernel/vue/components/ads/AdReelOverlay.vue';
 import AdMessageCard from '@/kernel/vue/components/ads/AdMessageCard.vue';
 import AdImageViewer from '@/kernel/vue/components/ads/AdImageViewer.vue';
+import AdCreativeMedia from '@/kernel/vue/components/ads/AdCreativeMedia.vue';
 import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
 import AdPreviewVideo from './AdPreviewVideo.vue';
 
@@ -98,6 +104,8 @@ const desktop = ref(deviceQuery.matches);
 let opener;
 
 const crop = computed(() => reelsCropStyle(props.data.media_presentation));
+const compactImage = computed(() => props.data.compact_media_url
+    || (props.data.media_type === 'video' ? props.data.thumbnail_url : props.data.media_url));
 const images = computed(() => {
     if (props.data.media_items?.length) return props.data.media_items.filter(item => item.source_url);
     if (['image', 'gif'].includes(props.data.media_type) && props.data.media_url) {
