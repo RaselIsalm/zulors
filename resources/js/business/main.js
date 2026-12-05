@@ -12,6 +12,7 @@ import {
 	isBusinessUnsavedFormPath,
 	isOneShotBusinessPath,
 	shouldInterceptBusinessClick,
+	canPrefetchBusinessPage,
 } from './navigation-policy.js';
 import { afterBusinessLivewireInitialization, hasBusinessFormChanges } from './unsaved-form.js';
 
@@ -266,23 +267,6 @@ function captureCurrentBusinessPage(path = `${window.location.pathname}${window.
 	};
 }
 
-function createBusinessLoadingSkeleton(label) {
-	const safeLabel = String(label || 'Loading page').replace(/[&<>"']/g, character => ({
-		'&': '&amp;',
-		'<': '&lt;',
-		'>': '&gt;',
-		'"': '&quot;',
-		"'": '&#039;',
-	}[character]));
-
-	return `<div class="business-route-skeleton" role="status" aria-label="${safeLabel}">
-		<div class="business-route-skeleton__title"></div>
-		<div class="business-route-skeleton__line"></div>
-		<div class="business-route-skeleton__line business-route-skeleton__line--short"></div>
-		<div class="business-route-skeleton__card"></div>
-	</div>`;
-}
-
 function replaceShellElement(selector, html) {
 	const currentElement = document.querySelector(selector);
 
@@ -407,7 +391,15 @@ function showBusinessNavigationPending(path, label) {
 	}
 	window.__businessActiveChart = null;
 
-	region.innerHTML = createBusinessLoadingSkeleton(label);
+	let status = region.querySelector('[data-business-navigation-status]');
+	if(! status) {
+		status = document.createElement('span');
+		status.className = 'sr-only';
+		status.dataset.businessNavigationStatus = '';
+		status.setAttribute('role', 'status');
+		region.prepend(status);
+	}
+	status.textContent = `Loading ${label || 'page'}`;
 	region.classList.add('business-route-pending');
 	region.setAttribute('aria-busy', 'true');
 	document.body.dataset.businessNavPending = 'true';
@@ -559,8 +551,7 @@ function isCampaignList(path) {
 }
 
 function bypassBusinessPageCache(path) {
-    if (isCampaignList(path)) return false;
-    return /^\/business\/ads(?:[/?#]|$)/.test(path);
+    return !canPrefetchBusinessPage(path);
 }
 
 function prefetchBusinessPage(path) {
@@ -606,8 +597,8 @@ function prefetchContextualBusinessPage(path) {
 	const pathname = new URL(path, window.location.origin).pathname;
 	let selector = null;
 
-	if(pathname === '/business' || pathname === '/business/' || pathname.startsWith('/business/ads/')) {
-        selector = 'a[data-business-tab="campaign"], .campaign-sidebar-drafts';
+	if(pathname === '/business' || pathname === '/business/' || pathname === '/business/ads' || pathname === '/business/ads/' || pathname.startsWith('/business/ads/')) {
+		selector = 'a[data-business-tab="campaign"], .campaign-sidebar-drafts, .business-ads-tabs a, a[data-campaign-create]';
     }
     else if(pathname.startsWith('/business/market/') && !pathname.endsWith('/create')) {
 		selector = 'a[data-business-create-action][href*="/business/market/create"], .business-mobile-topbar a[data-business-create-action]';
@@ -935,7 +926,21 @@ function initBusinessShellNavigation() {
 	});
 
 	document.addEventListener('submit', event => {
-        if (event.target.closest?.('.business-ads-page, [data-campaign-create], [data-ad-discard]')) {
+		const form = event.target.closest?.('form.campaign-search');
+		if(! form || event.defaultPrevented) return;
+		event.preventDefault();
+
+		const target = new URL(form.action, window.location.origin);
+		const query = new URLSearchParams(new FormData(form));
+		for(const [key, value] of [...query.entries()]) {
+			if(!String(value).trim()) query.delete(key);
+		}
+		target.search = query.toString();
+		const label = form.querySelector('[name="q"]')?.value.trim() ? 'Campaign search' : 'Campaigns';
+		void navigateBusinessShell(`${target.pathname}${target.search}`, { preferredLabel: label, scrollTop: 0 });
+	});
+	document.addEventListener('submit', event => {
+		if (event.target.closest?.('[data-ad-discard]')) {
             businessPageCache.clear();
         }
     }, true);

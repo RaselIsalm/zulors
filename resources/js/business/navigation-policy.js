@@ -48,8 +48,24 @@ export function isOneShotBusinessPath(pathname) {
 	return /^\/business\/(?:(?:market|jobs|ads)\/(?:create|\d+\/edit)|wallet\/cashouts\/new|settings\/edit)\/?$/.test(pathname);
 }
 
+export function canPrefetchBusinessPage(path) {
+	let url;
+	try {
+		url = new URL(path, 'https://business.invalid');
+	}
+	catch(error) {
+		return false;
+	}
+
+	if(url.pathname === '/business/ads' || url.pathname === '/business/ads/') return true;
+	if(url.pathname === '/business/ads/create') return !url.searchParams.has('draft_session');
+	if(url.pathname.startsWith('/business/ads/')) return false;
+
+	return isBusinessShellPathname(url.pathname);
+}
+
 export function isBusinessUnsavedFormPath(pathname) {
-	return /^\/business\/(?:(?:market|jobs)\/create|ads\/(?:create|\d+\/edit))\/?$/.test(pathname);
+	return /^\/business\/(?:(?:market|jobs)\/(?:create|\d+\/edit)|ads\/(?:create|\d+\/edit)|wallet\/cashouts\/new|settings\/edit)\/?$/.test(pathname);
 }
 
 export class BusinessPageCache {

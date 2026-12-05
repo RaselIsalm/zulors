@@ -1,45 +1,18 @@
 @layer components {
-	.business-route-pending {
-		min-height: min(64vh, 44rem);
+	.business-content-shell[aria-busy="true"] {
+		position: relative;
 	}
 
-	.business-route-skeleton {
-		width: min(100%, 48rem);
-		margin-inline: auto;
-		padding-block: 1.5rem;
-	}
-
-	.business-route-skeleton__title,
-	.business-route-skeleton__line,
-	.business-route-skeleton__card {
-		background: var(--color-fill-qt);
-		animation: business-route-pulse 1.35s ease-in-out infinite;
-	}
-
-	.business-route-skeleton__title {
-		width: min(62%, 21rem);
-		height: 1.75rem;
-		margin-bottom: 1.5rem;
-		border-radius: 0.65rem;
-	}
-
-	.business-route-skeleton__line {
-		width: 100%;
-		height: 0.9rem;
-		margin-bottom: 0.8rem;
-		border-radius: 0.5rem;
-	}
-
-	.business-route-skeleton__line--short {
-		width: 68%;
-		margin-bottom: 1.75rem;
-	}
-
-	.business-route-skeleton__card {
-		width: 100%;
-		min-height: 13rem;
-		border: 1px solid var(--color-bord-pr);
-		border-radius: 1rem;
+	.business-content-shell[aria-busy="true"]::before {
+		position: absolute;
+		z-index: 20;
+		inset: 0 0 auto;
+		width: 34%;
+		height: 3px;
+		background: linear-gradient(90deg, transparent, var(--color-brand-900), transparent);
+		content: "";
+		pointer-events: none;
+		animation: business-route-progress 900ms ease-in-out infinite;
 	}
 
 	.business-help-content {
@@ -168,10 +141,9 @@
 		font-size: 0.9em;
 	}
 
-	@keyframes business-route-pulse {
-		50% {
-			opacity: 0.48;
-		}
+	@keyframes business-route-progress {
+		from { transform: translateX(-110%); }
+		to { transform: translateX(310%); }
 	}
 
 	@media (max-width: 640px) {
@@ -187,10 +159,10 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.business-route-skeleton__title,
-		.business-route-skeleton__line,
-		.business-route-skeleton__card {
+		.business-content-shell[aria-busy="true"]::before {
 			animation: none;
+			width: 100%;
+			background: var(--color-brand-900);
 		}
 	}
 }

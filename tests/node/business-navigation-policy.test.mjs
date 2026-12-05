@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   BusinessPageCache,
+  canPrefetchBusinessPage,
   getBusinessNavigationTarget,
   isBusinessUnsavedFormPath,
   isOneShotBusinessPath,
@@ -18,6 +19,15 @@ test('business navigation accepts only same-origin business pages and the in-app
   assert.equal(getBusinessNavigationTarget('/businesses', origin), null);
   assert.equal(getBusinessNavigationTarget('/logout', origin), null);
   assert.equal(getBusinessNavigationTarget('https://guide.example/account', origin), null);
+});
+
+test('campaign navigation prefetches lists and a blank create form, but never a saved draft editor', () => {
+  assert.equal(canPrefetchBusinessPage('/business/ads?type=active'), true);
+  assert.equal(canPrefetchBusinessPage('/business/ads/create'), true);
+  assert.equal(canPrefetchBusinessPage('/business/ads/create?draft_session=opaque'), false);
+  assert.equal(canPrefetchBusinessPage('/business/ads/42/edit'), false);
+  assert.equal(canPrefetchBusinessPage('/business/ads/42/show'), false);
+  assert.equal(canPrefetchBusinessPage('/business/market/create'), true);
 });
 
 test('business navigation leaves modified, download, external-target and non-primary clicks to the browser', () => {
@@ -60,12 +70,30 @@ test('create and edit forms are one-use cache entries while read pages can be st
   assert.equal(cache.get('/business/market/create', 50), null);
 });
 
-test('unsaved-form confirmation includes ad create and edit alongside product and job creation', () => {
-  assert.equal(isBusinessUnsavedFormPath('/business/market/create'), true);
-  assert.equal(isBusinessUnsavedFormPath('/business/jobs/create'), true);
-  assert.equal(isBusinessUnsavedFormPath('/business/market/42/edit'), false);
-  assert.equal(isBusinessUnsavedFormPath('/business/settings/edit'), false);
-  assert.equal(isBusinessUnsavedFormPath('/business/ads/create'), true);
-  assert.equal(isBusinessUnsavedFormPath('/business/ads/42/edit'), true);
-  assert.equal(isBusinessUnsavedFormPath('/business/ads/42/show'), false);
+test('unsaved-form confirmation covers every business create and edit form route', () => {
+  for (const pathname of [
+    '/business/market/create',
+    '/business/market/42/edit',
+    '/business/jobs/create',
+    '/business/jobs/42/edit',
+    '/business/ads/create',
+    '/business/ads/42/edit',
+    '/business/wallet/cashouts/new',
+    '/business/settings/edit',
+  ]) {
+    assert.equal(isBusinessUnsavedFormPath(pathname), true, pathname);
+  }
+
+  for (const pathname of [
+    '/business/market',
+    '/business/market/42/show',
+    '/business/jobs',
+    '/business/jobs/42/show',
+    '/business/ads',
+    '/business/ads/42/show',
+    '/business/wallet',
+    '/business/settings',
+  ]) {
+    assert.equal(isBusinessUnsavedFormPath(pathname), false, pathname);
+  }
 });

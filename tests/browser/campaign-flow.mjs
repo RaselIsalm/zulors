@@ -192,12 +192,44 @@ try {
         await expect(builder).toHaveAttribute('data-ad-visible-step', '6');
         await expect(builder.getByRole('tab', { name: 'Feed', exact: true })).toBeVisible();
 
+        let releaseCreatePrefetch;
+        let createPrefetchReady = false;
+        let createPrefetchDelivered;
+        const createPrefetchGate = new Promise(resolve => { releaseCreatePrefetch = resolve; });
+        const createPrefetchPromise = new Promise(resolve => { createPrefetchDelivered = resolve; });
+        const holdCreatePrefetch = async route => {
+            const response = await route.fetch();
+            createPrefetchReady = true;
+            await createPrefetchGate;
+            await route.fulfill({ response });
+            createPrefetchDelivered();
+        };
+        if (width === 1440) await page.route('**/business/ads/create', holdCreatePrefetch);
+
         await builder.getByRole('button', { name: 'Submit for review', exact: true }).click();
         await expect(builder.getByRole('button', { name: 'Confirm submission' })).toBeVisible();
         await builder.getByRole('button', { name: 'Confirm submission' }).click();
         await expect(page).toHaveURL(origin + '/business/ads');
         await expect(page.getByRole('row').filter({ hasText: 'Independent ' + width })).toContainText('In Review');
+        if (width !== 1440) {
+            const documentsBeforeCampaignFilters = documents.length;
+            const campaignTabs = page.locator('.business-ads-tabs');
+            await campaignTabs.getByRole('link', { name: 'Active', exact: true }).click();
+            await expect(page).toHaveURL(/type=active/);
+            assert.equal(documents.length, documentsBeforeCampaignFilters, 'Campaign status tabs should use shell navigation');
+            await page.locator('.business-ads-tabs').getByRole('link', { name: /^Drafts/ }).click();
+            await expect(page).toHaveURL(/type=draft/);
+            assert.equal(documents.length, documentsBeforeCampaignFilters, 'Returning to drafts should not reload the document');
+            await page.locator('.business-ads-tabs').getByRole('link', { name: 'All Campaigns', exact: true }).click();
+            await expect(page).toHaveURL(/type=all/);
+            await page.locator('.campaign-search').getByRole('searchbox', { name: 'Campaign name or ID' }).fill('Independent ' + width);
+            await page.locator('.campaign-search').getByRole('button', { name: 'Search', exact: true }).click();
+            await expect(page).toHaveURL(/type=all.*q=Independent/);
+            await expect(page.getByRole('row').filter({ hasText: 'Independent ' + width })).toBeVisible();
+            assert.equal(documents.length, documentsBeforeCampaignFilters, 'Campaign search should use shell navigation');
+        }
         if (width === 1440) {
+            await expect.poll(() => createPrefetchReady, { timeout: 15_000 }).toBe(true);
             let releaseRefresh;
             let refreshReady = false;
             let refreshDelivered;
@@ -217,12 +249,23 @@ try {
                 return refreshReady;
             }, { timeout: 10_000 }).toBe(true);
             try {
-                await page.locator('[data-campaign-create]:visible').first().click();
+                const documentsBeforeCreate = documents.length;
+                const createButton = page.locator('[data-campaign-create]:visible').first();
+                await createButton.click();
+                await expect(page).toHaveURL(origin + '/business/ads/create');
+                await expect(page.locator('.business-ads-page')).toBeVisible();
+                await expect(page.locator('.business-route-skeleton')).toHaveCount(0);
+                assert.equal(documents.length, documentsBeforeCreate, 'Create campaign should not reload the document');
+                releaseCreatePrefetch();
+                await createPrefetchPromise;
                 await expect(section(1)).toBeVisible();
             } finally {
+                releaseCreatePrefetch();
+                if (createPrefetchReady) await createPrefetchPromise;
                 releaseRefresh();
                 await delivered;
                 await page.unroute('**/business/ads', holdRefresh);
+                await page.unroute('**/business/ads/create', holdCreatePrefetch);
             }
             await expect(page).toHaveURL(origin + '/business/ads/create');
             await expect(builder).toHaveAttribute('data-ad-visible-step', '1');
