@@ -31,12 +31,45 @@ server.stderr.on('data', output => { serverOutput += output; });
 server.on('exit', (code, signal) => { serverOutput += 'PHP fixture server exited: ' + (signal ?? code) + '\n'; });
 let browser;
 
+async function gotoFixture(page, url) {
+    let lastError;
+
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+            return await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+        } catch (error) {
+            lastError = error;
+
+            if (server.exitCode !== null || attempt === 3) break;
+
+            console.warn('Campaign fixture navigation failed (attempt ' + attempt + '/3); checking the PHP server before retrying.');
+            try {
+                const response = await fetch(origin + '/up', { signal: AbortSignal.timeout(3_000) });
+                if (!response.ok) await new Promise(resolve => setTimeout(resolve, attempt * 250));
+            } catch {
+                await new Promise(resolve => setTimeout(resolve, attempt * 250));
+            }
+        }
+    }
+
+    const diagnostic = serverOutput.slice(-4_000);
+    throw new Error('Campaign fixture navigation failed after up to 3 attempts.'
+        + (diagnostic ? '\nPHP fixture server output:\n' + diagnostic : ''), { cause: lastError });
+}
+
 try {
+    let serverReady = false;
     for (let attempt = 0; attempt < 50; attempt++) {
-        try { if ((await fetch(origin + '/up')).ok) break; } catch {}
+        try {
+            if ((await fetch(origin + '/up', { signal: AbortSignal.timeout(3_000) })).ok) {
+                serverReady = true;
+                break;
+            }
+        } catch {}
         await new Promise(resolve => setTimeout(resolve, 100));
     }
     assert.equal(server.exitCode, null, 'PHP fixture server stopped at startup');
+    assert.equal(serverReady, true, 'PHP fixture server did not return a healthy response at startup');
     browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
     for (const width of [320, 390, 1440]) {
         const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 768 });
@@ -51,7 +84,7 @@ try {
             if (request.resourceType() === 'document') documents.push(request.url());
             if (/\/api\/(?:ads|.*messenger|.*wallet)\//.test(new URL(request.url()).pathname)) adEvents.push(request.url());
         });
-        await page.goto(origin + '/__ad-builder/start?entry=edit&theme=' + (width === 390 ? 'dark' : 'light'), { waitUntil: 'domcontentloaded' });
+        await gotoFixture(page, origin + '/__ad-builder/start?entry=edit&theme=' + (width === 390 ? 'dark' : 'light'));
         const editUrl = page.url();
         await expect(builder).toHaveAttribute('data-ad-visible-step', '6');
         await expect(builder.getByRole('tab', { name: 'Feed', exact: true })).toBeVisible();
