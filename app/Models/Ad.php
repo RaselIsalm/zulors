@@ -291,7 +291,7 @@ class Ad extends Model
         if(! $this->isSourceAvailable()) {
             return false;
         }
-        if ($this->source_type === 'creative' && ! $this->promoted_product_id
+        if ($this->approved_at && $this->source_type === 'creative' && ! $this->promoted_product_id
             && ! $this->displayMedia()?->status->isProcessed()) return false;
 
         if ($this->promoted_product_id) return $placement === 'feed';

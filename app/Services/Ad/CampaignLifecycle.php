@@ -113,6 +113,9 @@ class CampaignLifecycle
 
     public function hasEligibleCreative(Ad $ad): bool
     {
+        if ($ad->source_type === 'creative' && ! $ad->promoted_product_id
+            && ! $ad->displayMedia()?->status->isProcessed()) return false;
+
         if (filled($ad->cta_type) && $ad->cta_type !== 'NO_BUTTON'
             && $ad->destination_type !== AdMessenger::DESTINATION
             && blank(app(AdDestinationResolver::class)->resolve($ad))) return false;
