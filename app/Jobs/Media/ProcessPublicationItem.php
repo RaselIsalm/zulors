@@ -48,7 +48,11 @@ class ProcessPublicationItem implements ShouldQueue, ShouldBeUnique
         if($item->publication->status === 'published' && ! $this->canOptimizePublishedItem($item)) return;
         if($item->status === 'processed') {
             if($item->publication->status !== 'published') {
-                $finalizer->finalize($item->publication_id);
+                if ($item->publication->items()->count() > 1) {
+                    $finalizer->finalize($item->publication_id);
+                } else {
+                    FinalizePublication::dispatch($item->publication_id);
+                }
             }
             return;
         }
@@ -78,6 +82,9 @@ class ProcessPublicationItem implements ShouldQueue, ShouldBeUnique
             }
             $current->update(['output' => $output, 'status' => 'processed', 'progress' => 100]);
             CleanupPublication::dispatch($publication->id)->afterCommit();
+            if ($publication->status !== 'published' && $publication->items()->count() === 1) {
+                FinalizePublication::dispatch($publication->id)->afterCommit();
+            }
             return true;
         });
         if(! $accepted) {
@@ -89,7 +96,7 @@ class ProcessPublicationItem implements ShouldQueue, ShouldBeUnique
             }
         }
 
-        if ($accepted) {
+        if ($accepted && $item->publication->status !== 'published' && $item->publication->items()->count() > 1) {
             // Finalize directly on the media queue after each item. The
             // finalizer is idempotent and returns early while sibling items
             // are still processing, avoiding an extra hop through the much

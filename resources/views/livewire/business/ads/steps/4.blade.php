@@ -10,7 +10,7 @@
                 @if(in_array($placement, ['marketplace', 'jobs'], true))
                     <small>{{ __('Requires an active Zulors listing URL in Content & CTA.') }}</small>
                 @elseif($placement !== 'stories')
-                    <small x-text="visibleStep === 4 ? (placementReady(@js($placement)) ? @js(__('Ready')) : @js($placement === 'reels' ? __('Needs a ready Reels video') : __('Needs a ready creative'))) : ''"></small>
+                    <small x-text="placementReady(@js($placement)) ? @js(__('Ready')) : @js($placement === 'reels' ? __('Needs a ready Reels video') : __('Needs a ready creative'))"></small>
                 @endif
             </label>
         @endforeach

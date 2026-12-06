@@ -212,9 +212,9 @@
 .campaign-sidebar-drafts { margin-inline-start: 34px; }
 .campaign-sidebar-drafts[aria-current="page"] { color: var(--color-brand-900); font-weight: 600; }
 .business-ad-builder .campaign-save-bar { position: relative; z-index: 1; margin-block: 8px; }
-.business-ad-builder .campaign-save-bar button { scroll-margin-block: 5rem; }
+.business-ad-builder .campaign-save-bar :is(button, a) { scroll-margin-block: 5rem; }
 .business-ad-builder .ad-review-grid { isolation: isolate; }
-.business-ad-builder .ad-step-actions { gap: 8px; }
+.business-ad-builder .ad-review-preview .ad-preview-card.is-sidebar { max-width: 300px; margin-inline: auto; }
 @media (max-width: 680px) {
     .business-ads-page .business-ads-filterbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
     .business-ads-page .business-ads-tabs { grid-column: 1 / -1; width: 100%; scrollbar-width: none; }
@@ -231,7 +231,6 @@
     .business-ads-page .campaign-actions { grid-column: 1 / -1; }
     .business-ads-page .campaign-time { text-align: end; font-size: 13px; }
     .business-ads-page .campaign-search { width: 100%; }
-    .business-ad-builder .ad-step-actions > button { flex: 1 1 auto; }
 }
 
 .campaign-art {

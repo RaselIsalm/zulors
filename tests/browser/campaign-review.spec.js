@@ -58,6 +58,7 @@ for (const width of [320, 390, 430, 1440]) {
             await page.addStyleTag({ url: new URL('/build/assets/business-main-dark.css', base).href });
         }
         const review = page.locator('.ad-review-grid');
+        if (width < 1024) await review.locator('details.ad-review-preview > summary').click();
         const feed = review.getByRole('tab', { name: 'Feed', exact: true });
         const reels = review.getByRole('tab', { name: 'Reels', exact: true });
         const sidebar = review.getByRole('tab', { name: width < 1024 ? 'Mobile Explore Card' : 'Sidebar', exact: true });
@@ -65,7 +66,6 @@ for (const width of [320, 390, 430, 1440]) {
         await expect(sidebar).toBeVisible();
         await expect(review.locator('.ad-review-row')).toHaveCount(5);
         await expect(review).toContainText('Maximum campaign spend');
-        await expect(review).toContainText('More funds needed');
         expect(landscapeRequests).toBe(0);
         if (width === 1440) {
             await review.getByRole('button', { name: 'Play video', exact: true }).click();
@@ -75,8 +75,6 @@ for (const width of [320, 390, 430, 1440]) {
         await review.getByRole('button', { name: 'Message', exact: true }).click();
         await expect(review.getByRole('dialog', { name: 'Messenger preview' })).toBeVisible();
         await page.keyboard.press('Escape');
-        await review.getByText('Budget details', { exact: true }).click();
-        await expect(review).toContainText('Budget-based maximum billable views');
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
         const previewBox = await review.locator('.ad-review-preview').boundingBox();
         const summaryBox = await review.locator('.ad-review-summary').boundingBox();
@@ -121,11 +119,6 @@ for (const width of [320, 390, 430, 1440]) {
         await expect(message).toBeFocused();
         await review.getByRole('button', { name: 'Play video', exact: true }).click();
         await expect.poll(() => review.locator('video').evaluate(el => el.paused)).toBe(false);
-        await review.getByRole('button', { name: 'Submit for review', exact: true }).evaluate(button => {
-            button.scrollIntoView({ block: 'start', behavior: 'instant' });
-        });
-        await expect.poll(() => review.locator('video').evaluate(el => el.paused)).toBe(true);
-
         await sidebar.click();
         await expect(sidebar).toHaveAttribute('aria-selected', 'true');
         await expect(review.locator('video')).toHaveCount(1);
@@ -135,10 +128,13 @@ for (const width of [320, 390, 430, 1440]) {
         await expect(review.getByRole('dialog', { name: 'Messenger preview' })).toBeVisible();
         await page.keyboard.press('Escape');
         await review.getByRole('button', { name: 'Edit Schedule & duration' }).click();
-        await page.locator('[data-ad-step="5"]').getByRole('button', { name: 'Review & Preview' }).click();
+        await expect(page.locator('[data-ad-step="5"] h2')).toBeFocused();
         await expect(sidebar).toHaveAttribute('aria-selected', 'true');
         await review.getByRole('button', { name: 'Submit for review', exact: true }).click();
         await expect(review.getByRole('button', { name: 'Confirm submission' })).toBeVisible();
+        await expect(review).toContainText('More funds needed');
+        await review.getByText('Budget details', { exact: true }).click();
+        await expect(review).toContainText('Budget-based maximum billable views');
         await review.getByRole('button', { name: 'Cancel', exact: true }).click();
         await expect(review.getByRole('button', { name: 'Submit for review', exact: true })).toBeFocused();
         expect(liveRequests).toEqual([]);

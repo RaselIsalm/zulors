@@ -1,4 +1,4 @@
-<ul class="ad-review-rows" x-show="visibleStep === 6">
+<ul class="ad-review-rows">
     @foreach(array_slice(__('business/ads.builder.steps'), 0, 5, true) as $number => $step)
         <li class="ad-review-row">
             <x-ads.icon :name="$step['icon']" type="line" class="ad-section-icon" />
@@ -15,7 +15,7 @@
 
                 </p>
             </div>
-            <button type="button" class="ad-button ad-edit" x-on:click="act('editStep', {{ $number }})"
+            <button type="button" class="ad-button ad-edit" x-on:click="goToSection({{ $number }})"
                 aria-label="{{ __('business/ads.builder.edit_section', ['section' => $step['title']]) }}">{{ __('business/ads.builder.edit') }}</button>
         </li>
     @endforeach

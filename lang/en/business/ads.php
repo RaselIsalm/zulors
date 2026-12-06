@@ -88,6 +88,7 @@ return [
         'creative_file_type' => 'Choose a file that matches the selected media type.',
         'intro' => 'Create a campaign, choose who sees it, and preview your ad before publishing.',
         'review_details' => 'Campaign details',
+        'sections' => 'Campaign sections',
         'step_of' => 'Step :step of :total', 'progress' => 'Campaign setup progress',
         'steps' => [
             1 => ['title' => 'Campaign information', 'help' => 'Choose a goal and the source of your ad.', 'icon' => 'briefcase-01'],

@@ -95,6 +95,29 @@ class PublicationRecoveryTest extends TestCase
         $this->assertNoPublicEntities();
     }
 
+    public function test_multi_item_processing_finalizes_inline_after_the_last_item_is_ready(): void
+    {
+        $publication = $this->publication('processing', ['uploaded', 'uploaded']);
+        [$first, $second] = $publication->items;
+        $this->processor->shouldReceive('process')->twice()
+            ->andReturnUsing(fn (MediaPublicationItem $candidate) => $this->writeOutput($candidate));
+
+        $this->process($first);
+
+        $this->assertSame('processed', $first->refresh()->status);
+        $this->assertSame('processing', $publication->refresh()->status);
+        Bus::assertNotDispatched(FinalizePublication::class);
+
+        $this->process($second);
+
+        $this->assertSame('processed', $second->refresh()->status);
+        $this->assertSame('published', $publication->refresh()->status);
+        $this->assertDatabaseCount('posts', 1);
+        $this->assertDatabaseCount('media', 2);
+        Bus::assertNotDispatched(FinalizePublication::class);
+        Bus::assertDispatchedTimes(CleanupPublication::class, 2);
+    }
+
     public function test_published_video_worker_replaces_raw_media_without_republishing(): void
     {
         Event::fake([MediaProcessedEvent::class]);

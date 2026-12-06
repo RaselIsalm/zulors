@@ -1,4 +1,4 @@
-@props(['field', 'value', 'label', 'icon', 'options', 'icons' => [], 'live' => false])
+@props(['field', 'value', 'label', 'icon', 'options', 'icons' => [], 'descriptions' => [], 'live' => false])
 @php($id = 'ad-picker-' . $field)
 
 <div x-data="{
@@ -15,7 +15,10 @@
         if (value !== this.value) {
             if (this.field === 'cta_type' && typeof setCta === 'function') setCta(value);
             else if (this.field === 'destination_type' && typeof setDestination === 'function') setDestination(value);
-            else this.$wire.$set('formData.' + this.field, value, @js($live));
+            else {
+                this.$wire.$set('formData.' + this.field, value, @js($live));
+                markDirty();
+            }
         }
         this.$refs.dialog.close();
     }
@@ -57,7 +60,12 @@
                         x-bind:aria-pressed="String(value === @js($key))"
                         x-on:click="choose(@js($key))">
                         <x-ads.icon :name="$icons[$key] ?? $icon" type="line" />
-                        <span>{{ $option }}</span>
+                        <span>
+                            {{ $option }}
+                            @if(isset($descriptions[$key]))
+                                <small class="ad-picker-description">{{ $descriptions[$key] }}</small>
+                            @endif
+                        </span>
                         <span class="ad-picker-indicator" aria-hidden="true">
                             <x-ads.icon name="check-circle" type="line" />
                         </span>

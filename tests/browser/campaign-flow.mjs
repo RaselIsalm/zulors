@@ -59,13 +59,14 @@ try {
         });
         await page.goto(origin + '/__ad-builder/start?entry=edit&theme=' + (width === 390 ? 'dark' : 'light'), { waitUntil: 'domcontentloaded' });
         const editUrl = page.url();
-        await expect(builder).toHaveAttribute('data-ad-visible-step', '6');
+        await expect(section(6)).toBeVisible();
+        if (width < 1024) await builder.locator('details.ad-review-preview > summary').click();
         await expect(builder.getByRole('tab', { name: 'Feed', exact: true })).toBeVisible();
 
         if (width === 1440) {
             const second = await context.newPage();
             await second.goto(editUrl, { waitUntil: 'domcontentloaded' });
-            await expect(second.locator('[data-ad-visible-step="6"]')).toBeVisible();
+            await expect(second.locator('[data-ad-step="6"]')).toBeVisible();
             const name = builder.getByLabel('Campaign name', { exact: true });
             await name.press('ControlOrMeta+a');
             await name.pressSequentially('Newest server save');
@@ -81,94 +82,71 @@ try {
             await second.getByRole('button', { name: 'Save as new draft' }).click();
             await expect(second).not.toHaveURL(editUrl);
             await expect(second.getByLabel('Campaign name', { exact: true })).toHaveValue('Preserved conflicting draft');
-            await expect(second.locator('[data-ad-visible-step="6"]')).toBeVisible();
+            await expect(second.locator('[data-ad-step="6"]')).toBeVisible();
             await second.close();
             await name.fill('Independent ' + width);
         }
         const baselineDocuments = documents.length;
+        const nav = builder.getByRole('navigation', { name: 'Campaign sections' });
+        for (let number = 1; number <= 6; number++) await expect(section(number)).toBeVisible();
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+
+        const objective = section(1).locator('#ad-picker-objective');
+        const objectiveDialog = builder.getByRole('dialog', { name: 'Objective' });
+        await expect(objective).toContainText('Awareness');
+        await objective.click();
+        await expect(objectiveDialog.getByRole('button', { pressed: true })).toContainText('Awareness');
+        for (const goal of ['Traffic', 'Messages', 'Bookings', 'Offers', 'Awareness']) {
+            await expect(objectiveDialog.getByRole('button', { name: new RegExp('^' + goal) }).locator('svg').first()).toBeVisible();
+        }
+        if (width === 320) {
+            assert.equal(await page.evaluate(() => window.ZulorsNativeBack.handle()), true);
+            await expect(objectiveDialog).toBeHidden();
+            await expect(objective).toBeFocused();
+            await objective.click();
+        }
+        await objectiveDialog.getByRole('button', { name: /^Offers/ }).click();
+        await expect(objective).toContainText('Offers');
+        await expect(objective).toBeFocused();
+        await section(1).getByRole('button', { name: 'Use goal template' }).click();
+        await expect(section(3).locator('#ad-picker-cta_type')).toContainText('Get offer');
+        await section(3).locator('#ad-picker-cta_type').click();
+        await builder.getByRole('dialog', { name: 'Button action (Call to action)' }).getByRole('button', { name: 'No button', exact: true }).click();
+
         await section(6).getByRole('button', { name: 'Edit Content & CTA' }).click();
-        await expect(section(3)).toBeVisible();
+        await expect(section(3).getByRole('heading', { name: 'Content & CTA' })).toBeFocused();
         const headline = section(3).locator('[name="formData.title"]');
-        await headline.press('ControlOrMeta+a');
-        await headline.press('Backspace');
-        await expect(headline).toHaveValue('');
+        await headline.fill('');
         await expect.poll(() => headline.evaluate(input => window.Alpine.$data(input).$wire.formData.title)).toBe('');
-        await section(3).getByRole('button', { name: 'Continue' }).click();
-        await expect(headline).toHaveAttribute('aria-invalid', 'true');
-        await expect(builder).toHaveAttribute('data-ad-visible-step', '3');
+        await section(6).getByRole('button', { name: 'Submit for review', exact: true }).click();
+        await expect(headline).toBeFocused();
+        await expect(builder.locator('.ad-error-summary')).toContainText(/headline|title/i);
         await headline.fill('Campaign preview at ' + width);
-        if (width < 1024) await builder.locator('details.ad-review-preview > summary').click();
         await builder.getByRole('tab', { name: width < 1024 ? 'Mobile Explore Card' : 'Sidebar', exact: true }).click();
         await expect(builder.locator('zulors-ad-preview')).toContainText('Campaign preview at ' + width);
         await builder.getByRole('tab', { name: 'Feed', exact: true }).click();
-
-        await section(3).getByRole('button', { name: 'Return to review' }).click();
-        await section(6).getByRole('button', { name: 'Edit Campaign information' }).click();
-        await expect(section(1)).toBeVisible();
+        if (width < 1024) {
+            await builder.locator('details.ad-review-preview > summary').click();
+            await section(6).getByRole('button', { name: 'Ad preview', exact: true }).click();
+            await expect(builder.getByRole('tab', { name: 'Feed', exact: true })).toBeVisible();
+        }
 
         const writes = [];
         const watch = request => {
             if (request.method() !== 'GET' && /livewire|\/draft/.test(request.url())) writes.push(request.postData() ?? '');
         };
         page.on('request', watch);
-        const cdp = await context.newCDPSession(page);
-        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
         try {
-            await builder.getByLabel('Campaign name', { exact: true }).fill('Manual save ' + width);
-            const samples = await builder.evaluate(async element => {
-                const measurements = [];
-                for (let index = 0; index < 30; index++) {
-                    const forward = index % 2 === 0;
-                    const button = element.querySelector(forward
-                        ? '[data-ad-step="1"] button[type="submit"]' : '[data-ad-step="2"] .ad-step-actions button[type="button"]');
-                    const start = performance.now();
-                    button.click();
-                    const expected = forward ? '2' : '1';
-                    const panel = element.querySelector('[data-ad-step="' + expected + '"]');
-                    do {
-                        await new Promise(requestAnimationFrame);
-                    } while (performance.now() - start < 5000
-                        && (element.dataset.adVisibleStep !== expected || !panel.getClientRects().length));
-                    if (element.dataset.adVisibleStep !== expected || !panel.getClientRects().length) {
-                        throw new Error('Step ' + expected + ' did not become visible at sample ' + index
-                            + ' (active ' + element.dataset.adVisibleStep + ')');
-                    }
-                    measurements.push(performance.now() - start);
-                }
-                return measurements.sort((a, b) => a - b);
-            });
-            const p95 = samples[Math.ceil(samples.length * .95) - 1];
-            const latencyLimit = Number(process.env.CAMPAIGN_PERFORMANCE_LIMIT_MS);
-            if (latencyLimit > 0) assert.ok(p95 <= latencyLimit, 'Step navigation p95 was ' + p95 + ' ms');
-            console.log(width + 'px: navigation p95 ' + Math.round(p95) + ' ms at 4× CPU throttling');
-            for (let current = 1; current <= 5; current++) {
-                const next = section(current).locator('button[type="submit"]');
-                await expect(next).toBeEnabled();
-                await next.click();
-                await expect(section(current + 1)).toBeVisible();
+            for (const name of ['Campaign information', 'Creative', 'Audience & budget', 'Schedule & duration', 'Review & preview']) {
+                await nav.getByRole('button', { name, exact: true }).click();
+                await expect(nav.getByRole('button', { name, exact: true })).toHaveAttribute('aria-current', 'location');
             }
-            await expect(builder.getByRole('tab', { name: 'Feed', exact: true })).toBeVisible();
-            assert.equal(documents.length, baselineDocuments, 'Switching steps should keep the current document');
-            assert.deepEqual(adEvents, [], 'Preview should not make delivery, wallet, or messaging calls');
         } finally {
-            await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
             page.off('request', watch);
         }
-        assert.ok(writes.every(payload => payload.includes('saveManualDraft')), 'Step changes may only trigger background draft saves');
-
-        if (width === 320) {
-            await section(6).getByRole('button', { name: 'Edit Content & CTA' }).click();
-            await section(3).locator('#ad-picker-cta_type').click();
-            const picker = section(3).locator('#ad-picker-cta_type-dialog');
-            await expect(picker).toBeVisible();
-            assert.equal(await page.evaluate(() => window.ZulorsNativeBack.handle()), true);
-            await expect(picker).toBeHidden();
-            await expect(section(3)).toBeVisible();
-            assert.equal(await page.evaluate(() => window.ZulorsNativeBack.handle()), true);
-            await expect(section(2)).toBeVisible();
-            await builder.getByRole('button', { name: 'Review & preview', exact: true }).click();
-            await expect(section(6)).toBeVisible();
-        }
+        assert.equal(documents.length, baselineDocuments, 'Section links stay in the current document');
+        assert.deepEqual(adEvents, [], 'Preview should not make delivery, wallet, or messaging calls');
+        assert.ok(writes.every(payload => payload.includes('saveManualDraft')), 'Section links do not request validation');
 
         if (width === 390) {
             const draftRoute = /\/livewire[^/]*\/update$/;
@@ -239,7 +217,6 @@ try {
             const pending = page.locator('[data-campaign-editor-pending]');
             await expect(pending).toBeVisible();
             await expect(pending.locator('[data-editor-name]')).toHaveText('Independent ' + width);
-            await expect(pending.locator('[data-editor-step]')).toHaveText('Step 6 of 6');
             await expect(page.locator('.business-ads-page')).toHaveCount(0);
             await expect(builder).toHaveCount(0);
             await expect.poll(() => draftRequests).toBe(1);
@@ -251,8 +228,10 @@ try {
             releaseDraft();
         }
         await expect(page).toHaveURL(editUrl);
-        await expect(builder).toHaveAttribute('data-ad-visible-step', '6');
+        await expect(section(6)).toBeVisible();
+        if (width < 1024) await builder.locator('details.ad-review-preview > summary').click();
         await expect(builder.getByRole('tab', { name: 'Feed', exact: true })).toBeVisible();
+        await expect(objective).toContainText('Offers');
         await page.unroute(draftRoute, delayedDraft);
         if (width === 390) {
             const draftListUrl = origin + '/business/ads?type=draft';
@@ -267,7 +246,7 @@ try {
             const pending = page.locator('[data-campaign-editor-pending]');
             await expect(pending.getByRole('alert')).toBeVisible();
             await pending.getByRole('button', { name: 'Retry', exact: true }).click();
-            await expect(builder).toHaveAttribute('data-ad-visible-step', '6');
+            await expect(section(6)).toBeVisible();
             assert.equal(failures, 2);
             await page.unroute(draftRoute, failFirst);
 
@@ -283,7 +262,7 @@ try {
             await expect(continueLink).toBeVisible();
             await page.unroute(draftRoute);
             await page.goForward();
-            await expect(builder).toHaveAttribute('data-ad-visible-step', '6');
+            await expect(section(6)).toBeVisible();
         }
 
         let releaseCreatePrefetch;
@@ -388,7 +367,6 @@ try {
                 await createButton.click();
                 await expect(page).toHaveURL(origin + '/business/ads/create');
                 await expect(page.locator('[data-campaign-editor-pending]')).toBeVisible();
-                await expect(page.locator('[data-editor-step]')).toHaveText('Step 1 of 6');
                 await expect(page.locator('.business-ads-page')).toHaveCount(0);
                 assert.equal(documents.length, documentsBeforeCreate, 'Create campaign should not reload the document');
                 releaseCreatePrefetch();
@@ -404,17 +382,15 @@ try {
                 await page.unroute('**/business/ads/create', holdCreatePrefetch);
             }
             await expect(page).toHaveURL(origin + '/business/ads/create');
-            await expect(builder).toHaveAttribute('data-ad-visible-step', '1');
+            await expect(section(6)).toBeVisible();
             await expect(builder.getByLabel('Campaign name', { exact: true })).toHaveValue('');
             // Give any unintended autosave a chance to run before editing the blank form.
             await new Promise(resolve => setTimeout(resolve, 1100));
             await expect(page).toHaveURL(origin + '/business/ads/create');
             await builder.getByLabel('Campaign name', { exact: true }).fill('Fresh campaign with image');
-            await section(1).getByRole('button', { name: 'Continue' }).click();
             const image = section(2).locator('#ad-file-creative');
             await image.setInputFiles(path.join(scratch, 'public', 'portrait.png'));
             await expect(builder.locator('zulors-ad-preview [role="tabpanel"] img[src^="blob:"]:visible')).toBeVisible();
-            await section(2).getByRole('button', { name: 'Continue' }).click();
             await expect(section(3)).toBeVisible();
             const other = await context.newPage();
             await other.goto(origin + '/business/ads?type=draft');
@@ -483,7 +459,7 @@ try {
     });
     await page.goto(origin + '/__ad-builder/start?entry=edit', { waitUntil: 'domcontentloaded' });
     const builder = page.locator('[data-ad-builder]');
-    await builder.locator('[data-ad-step="6"]').getByRole('button', { name: 'Edit Creative', exact: true }).click();
+    await builder.getByRole('navigation', { name: 'Campaign sections' }).getByRole('button', { name: 'Creative', exact: true }).click();
     const list = builder.locator('.ad-campaign-creative-list');
     const photos = builder.locator('#ad-file-creative');
     await photos.setInputFiles([path.join(scratch, 'public', 'landscape.png'), path.join(scratch, 'public', 'vertical.png')]);
@@ -528,6 +504,7 @@ try {
     await expect(list.getByText('Ready', { exact: true })).toHaveCount(12, { timeout: 45_000 });
     await page.unroute(startUpload, failUpload);
     await builder.getByRole('button', { name: 'Review & preview', exact: true }).click();
+    await builder.locator('details.ad-review-preview > summary').click();
     await builder.getByRole('button', { name: 'Enlarge image', exact: true }).first().click();
     const gallery = builder.getByRole('dialog', { name: 'Image preview' });
     await expect(gallery).toBeVisible();

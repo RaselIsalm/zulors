@@ -3,7 +3,7 @@
 @endphp
 
 <div class="ad-post-picker" x-data="adPostPicker" x-bind:data-ad-removing-post="removing"
-    x-effect="syncPicker(Boolean(pendingAction), visibleStep, $wire.formData.source_type)">
+    x-effect="syncPicker(Boolean(pendingAction), $wire.formData.source_type)">
     <div class="ad-post-slot" wire:key="ad-post-slot">
         @if($selectedBoostPost)
             <div class="ad-post-card" data-ad-selected-post x-show="!removing">

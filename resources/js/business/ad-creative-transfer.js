@@ -133,7 +133,7 @@ window.addEventListener('alpine:init', () => {
                             this.error = 'conflict';
                         }
                         this.apply(state);
-                        if (state.status === 'ready' && before !== 'ready' && [2, 6].includes(this.$wire.currentStep) && !state.submitted) {
+                        if (state.status === 'ready' && before !== 'ready' && !state.submitted) {
                             this.$wire.$refresh();
                         }
                     } catch { /* Retry status polling after a transient network error. */ }

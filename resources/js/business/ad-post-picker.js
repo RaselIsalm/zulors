@@ -53,13 +53,14 @@ window.addEventListener('alpine:init', () => {
                 this.browsingError = false;
                 this.hasMore = false;
             } else {
+                this.search = '';
                 this.refreshPosts();
             }
         },
 
-        syncPicker(stepPending, step, source) {
+        syncPicker(stepPending, source) {
             if (!this.$refs.dialog?.open) return;
-            if (step !== 2 || source !== 'post') {
+            if (source !== 'post') {
                 this.$refs.dialog.close();
                 return;
             }

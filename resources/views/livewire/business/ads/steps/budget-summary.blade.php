@@ -4,9 +4,9 @@
     <h3>Budget summary</h3>
     @if($previewData)
         @php($previewPhoto = $previewData['media_type'] === 'image' ? $previewData['media_url'] : $previewData['thumbnail_url'])
-        <div class="ad-budget-creative" x-show="visibleStep === 4">
+        <div class="ad-budget-creative">
             @if($previewPhoto)<img src="{{ $previewPhoto }}" alt="" width="48" height="48">@endif
-            <div><p>{{ $previewData['headline'] }}</p><p class="ad-help">Placement preview available in Review</p></div>
+            <p>{{ $previewData['headline'] }}</p>
         </div>
     @endif
     <dl>

@@ -190,9 +190,7 @@
 .business-ad-builder { color: var(--color-lab-pr2); font-family: var(--font-sans, inherit); }
 .business-ad-builder [x-cloak] { display: none !important; }
 .business-ad-builder .ad-icon { display: inline-flex; flex: 0 0 20px; width: 20px; height: 20px; vertical-align: middle; }
-.ad-builder-heading, .ad-section-heading, .ad-step-actions, .ad-upload-summary { display: flex; align-items: center; gap: 12px; }
-.ad-builder-heading { justify-content: space-between; flex-wrap: wrap; margin-bottom: 16px; }
-.ad-eyebrow { width: fit-content; padding: 4px 9px; border: 1px solid var(--color-bord-pr); border-radius: 8px; background: var(--color-fill-fv); color: var(--color-lab-pr2); font-size: 13px; font-weight: 500; }
+.ad-section-heading, .ad-upload-summary { display: flex; align-items: center; gap: 12px; }
 .business-ad-builder .ad-help, .ad-section-heading p, .ad-subsection > p { color: var(--color-lab-sc); font-size: 14px; line-height: 1.5; margin-top: 6px; }
 .ad-dirty-status { min-height: 21px; }
 .ad-progress { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-block: 16px; padding: 0; list-style: none; }
@@ -223,15 +221,14 @@
 .business-ad-builder .ad-choice { display: flex; align-items: center; flex: 1 1 180px; gap: 12px; padding: 14px; min-height: 48px; border: 1px solid var(--color-bord-pr); border-radius: 12px; text-align: left; }
 .ad-choice small { display: block; margin-top: 5px; color: var(--color-lab-sc); line-height: 1.5; }
 .ad-placement-options .ad-choice { flex-basis: 100px; }
-.ad-step-actions { justify-content: flex-end; border-top: 1px solid var(--color-bord-pr); padding-top: 16px; }
 .ad-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .ad-upload, .ad-subsection { padding: 16px; border: 1px solid var(--color-bord-pr); border-radius: 12px; background: var(--color-fill-fv); }
 .business-ad-builder .ad-upload input[type=file] { margin-top: 12px; padding: 4px; font-size: 14px; }
 .ad-file-button { position: relative; cursor: pointer; }
 .ad-file-button:focus-within { outline: 2px solid var(--color-lab-sc); outline-offset: 3px; }
 .ad-campaign-creative-list { display: grid; gap: 8px; margin-block: 12px; }
-.business-ad-builder .ad-goals { margin-block-end: 20px; }
-.ad-goals .ad-choice { align-items: flex-start; }
+.ad-campaign-fields { display: grid; gap: 10px; }
+.ad-goal-template { justify-self: start; }
 .ad-campaign-library {
     margin: auto;
     width: min(680px, calc(100vw - 32px));
@@ -379,13 +376,6 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
     .business-ad-builder .ad-edit { padding-inline: 10px; }
     .ad-edit .ad-icon { display: none; }
     .ad-field-grid { grid-template-columns: minmax(0, 1fr); }
-    .ad-step-actions {
-        position: sticky;
-        bottom: calc(4.5rem + var(--business-safe-bottom, 0px));
-        z-index: 2;
-        padding-block: 8px;
-        background: var(--color-bg-pr);
-    }
     .ad-section-body :is(input, textarea, select) { scroll-margin-block: 5rem 8rem; }
     .ad-review-panel { padding: 12px; }
     .ad-preview-media :is(img,video) { max-height: min(280px, 35svh); }
@@ -410,20 +400,6 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
 
 [data-theme="dark"] .business-ad-builder {
     color-scheme: dark;
-}
-
-.ad-builder-intro {
-    flex: 1 1 225px;
-    min-width: 0;
-}
-
-.ad-builder-heading {
-    align-items: flex-start;
-    margin-bottom: 14px;
-}
-
-.ad-builder-heading > .ad-button {
-    flex-shrink: 0;
 }
 
 .ad-progress {
@@ -451,11 +427,6 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
     transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
-.business-ad-builder .ad-progress button:disabled {
-    opacity: 1;
-    color: var(--color-lab-sc);
-}
-
 .business-ad-builder .ad-progress .ad-progress-icon {
     width: 28px;
     height: 28px;
@@ -465,23 +436,14 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
     background: var(--color-fill-qt);
 }
 
-.business-ad-builder .ad-progress button[aria-current="step"] {
+.business-ad-builder .ad-progress button[aria-current="location"] {
     border-color: var(--ad-selection-border);
     background: var(--color-fill-fv);
     color: var(--color-lab-pr2);
     font-weight: 500;
 }
 
-.ad-progress [aria-current="step"] .ad-progress-icon {
-    color: var(--color-lab-pr2);
-}
-
-.business-ad-builder .ad-progress .ad-progress-done {
-    position: absolute;
-    inset-block-start: 4px;
-    inset-inline-end: 4px;
-    width: 12px;
-    height: 12px;
+.ad-progress [aria-current="location"] .ad-progress-icon {
     color: var(--color-lab-pr2);
 }
 
@@ -518,7 +480,7 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
     margin-top: clamp(14px, 2vw, 20px);
 }
 
-.business-ad-builder :is(h2, input, select, textarea, .ad-error-summary) {
+.business-ad-builder :is(h2, h3, input, select, textarea, button, summary, .ad-error-summary, .ad-notice, [data-creative-control]) {
     scroll-margin-block-start: calc(96px + var(--business-safe-top, 0px));
 }
 
@@ -737,6 +699,14 @@ html:has(.ad-picker-dialog[open]) {
     margin-top: 12px;
 }
 
+.ad-picker-description {
+    display: block;
+    margin-top: 3px;
+    color: var(--color-lab-sc);
+    font-size: 13px;
+    line-height: 1.4;
+}
+
 .ad-picker-indicator {
     display: grid;
     place-items: center;
@@ -840,10 +810,6 @@ html:has(.ad-picker-dialog[open]) {
         grid-template-columns: minmax(0, 1fr);
     }
 
-    .business-ad-builder .ad-step-actions .ad-primary {
-        flex: 1;
-    }
-
     .ad-chips > span {
         max-width: 100%;
     }
@@ -888,17 +854,18 @@ html:has(.ad-picker-dialog[open]) {
 .ad-review-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "title" "preview" "summary";
+    grid-template-areas: "preview" "summary";
     gap: 16px 20px;
     align-items: start;
 }
-.ad-review-title { grid-area: title; font-size: 20px; font-weight: 600; }
+.ad-review-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.ad-review-title { font-size: 20px; font-weight: 600; }
 .ad-review-preview { grid-area: preview; min-width: 0; }
 .ad-review-preview .ad-preview { margin-block-start: 0; }
-.ad-review-grid.is-editing { grid-template-areas: "summary" "preview"; }
 .ad-review-preview > summary { cursor: pointer; }
 .ad-review-preview[open] > summary { margin-block-end: 12px; }
-.ad-review-summary { grid-area: summary; display: grid; gap: 12px; min-width: 0; }
+.ad-review-summary { display: grid; gap: 12px; min-width: 0; }
+.ad-review-grid > .ad-review-summary { grid-area: summary; }
 .ad-review-summary h3 { font-size: 16px; font-weight: 600; }
 .ad-review-summary .ad-action-footer { margin-top: 0; }
 .ad-review-rows { margin-top: 6px; }
@@ -957,8 +924,8 @@ html:has(.ad-picker-dialog[open]) {
 .ad-preview button[aria-expanded] { min-height: 44px; }
 
 @media (min-width: 1024px) {
-    .ad-review-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "title title" "summary preview"; }
-    .ad-review-grid.is-editing { grid-template-columns: minmax(0, 1fr) minmax(300px, 400px); grid-template-areas: "summary preview"; }
+    .ad-review-grid { grid-template-columns: minmax(0, 1fr) minmax(270px, 36%); grid-template-areas: "summary preview"; }
+    .ad-review-preview { position: sticky; top: calc(5rem + var(--business-safe-top, 0px)); max-height: calc(100dvh - 6rem); overflow: auto; }
     .ad-preview-desktop-label { display: inline; }
     .ad-preview-mobile-label { display: none; }
 }

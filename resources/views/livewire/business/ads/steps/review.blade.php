@@ -1,4 +1,8 @@
-    <div class="ad-review-summary" data-ad-step="6" x-show="visibleStep === 6" x-cloak wire:key="ad-step-6">
+    <section class="ad-review-summary" data-ad-step="6" aria-labelledby="ad-review-title" wire:key="ad-step-6">
+        <div class="ad-review-heading">
+            <h2 id="ad-review-title" class="ad-review-title" tabindex="-1">{{ __('business/ads.builder.review') }}</h2>
+            <button type="button" class="ad-button" x-show="!previewDesktop" x-on:click="openPreview()">{{ __('Ad preview') }}</button>
+        </div>
         <section class="ad-review-panel" aria-labelledby="ad-campaign-details">
             <h3 id="ad-campaign-details" tabindex="-1">{{ __('business/ads.builder.review_details') }}</h3>
             <ul class="ad-review-rows">
@@ -10,7 +14,7 @@
                             <span x-text="reviewSummary({{ $number }})" :title="reviewSummary({{ $number }})"></span>
                         </div>
                         <button type="button" class="ad-button ad-edit"
-                            x-on:click="act('editStep', {{ $number }})"
+                            x-on:click="goToSection({{ $number }})"
                             aria-label="{{ __('business/ads.builder.edit_section', ['section' => $step['title']]) }}">
                             {{ __('business/ads.builder.edit') }}
                         </button>
@@ -77,4 +81,4 @@
             @endif
         </section>
         @include('livewire.business.ads.steps.review-submit')
-    </div>
+    </section>

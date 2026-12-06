@@ -8,9 +8,9 @@ function sameValue(a, b) {
 }
 
 window.addEventListener('alpine:init', () => {
-    Alpine.data('adBuilder', (stepLabel, errors, hasPhone, settings) => ({
-        stepLabel,
-        activeStep: 1,
+    Alpine.data('adBuilder', (hasPhone, settings) => ({
+        activeSection: 1,
+        draftStep: 1,
         completed: 0,
         saved: null,
         observed: null,
@@ -22,9 +22,7 @@ window.addEventListener('alpine:init', () => {
         recoveryKey: null,
         recoveryOwner: null,
         offline: globalThis.navigator?.onLine === false,
-        returningToReview: false,
         editUrl: null,
-        steppingBack: false,
         saveFailed: false,
         saveMessage: '',
         saveFailureStatus: null,
@@ -35,8 +33,6 @@ window.addEventListener('alpine:init', () => {
         slowAction: false,
         allowSubmissionRedirect: false,
         actionFailed: false,
-        clientError: '',
-        invalidField: '',
         inputRevision: 0,
         userChanged: false,
         reviewSnapshot: null,
@@ -51,7 +47,6 @@ window.addEventListener('alpine:init', () => {
         previewAsset: null,
         interceptors: [],
 
-        get visibleStep() { return this.activeStep; },
         get uploadNeedsPage() { return Object.values(this.fallbackUploading).some(Boolean) || this.creativeTransfer.phase === 'starting'; },
         get reelsMediaUrl() { return this.previewAsset?.reels_media_type === 'video' ? this.previewAsset.reels_media_url : null; },
         get campaignItems() {
@@ -116,7 +111,6 @@ window.addEventListener('alpine:init', () => {
             return '';
         },
         get reviewReady() { return this.reviewSnapshot !== null && this.reviewSnapshot === this.snapshot(); },
-        get maxStep() { return Math.min(6, Math.max(this.activeStep, this.completed + 1)); },
         get saving() { return Boolean(this.saveRequest); },
         get saveStatus() {
             if (this.offline && this.dirty) return settings.messages.offline;
@@ -131,7 +125,7 @@ window.addEventListener('alpine:init', () => {
         init() {
             this.draftEditor = this.$root.hasAttribute('data-draft-editor');
             this.version = this.$wire.savedVersion;
-            this.activeStep = this.$wire.currentStep;
+            this.draftStep = this.$wire.currentStep;
             this.completed = this.$wire.completedStep;
             this.saved = this.state();
             this.autosaveEnabled = Boolean(this.$root.dataset.draftRecovery);
@@ -141,7 +135,6 @@ window.addEventListener('alpine:init', () => {
             this.$watch?.('$wire.formData', () => this.observeChanges());
             this.$watch?.('$wire.targetTopicChips', () => this.observeChanges());
             this.lastSaved = this.$root.dataset.savedAt || null;
-            this.replaceStepHistory();
             this.previewMedia = window.matchMedia('(min-width: 1024px)');
             this.previewResize = event => { this.previewDesktop = event.matches; };
             this.previewMedia.addEventListener('change', this.previewResize);
@@ -150,13 +143,6 @@ window.addEventListener('alpine:init', () => {
                     if (action === 'saveManualDraft') this.saveFailureStatus = response?.status;
                     preventDefault();
                 })));
-            if (this.draftEditor) {
-                this.$nextTick(() => {
-                    this.queueAutosave();
-                    if (this.visibleStep <= 2) return;
-                    this.focusStep();
-                });
-            }
         },
 
         destroy() {
@@ -195,7 +181,7 @@ window.addEventListener('alpine:init', () => {
                 this.$wire.$set('targetTopicChips', state.topics, false);
                 this.$wire.$set('directCreativeId', state.upload ?? null, false);
                 this.completed = Math.min(5, state.completed);
-                this.activeStep = Math.min(6, state.step, this.completed + 1);
+                this.draftStep = Math.min(6, state.step, this.completed + 1);
                 this.saveFailed = this.conflict;
                 if (this.conflict) this.saveMessage = settings.messages.conflict;
             } catch {
@@ -270,12 +256,15 @@ window.addEventListener('alpine:init', () => {
                 topics: this.$wire.targetTopicChips ?? [],
                 upload: this.$wire.directCreativeId ?? null,
                 ...(this.$wire.creativeList != null ? { creatives: this.$wire.creativeList } : {}),
-                step: this.activeStep,
+                step: Math.min(this.draftStep, this.completed + 1),
                 completed: this.completed,
             }));
         },
 
-        snapshot() { return JSON.stringify(this.state()); },
+        snapshot() {
+            const { step, completed, ...campaign } = this.state();
+            return JSON.stringify(campaign);
+        },
 
         get legacyMediaChanged() {
             return Boolean(this.$wire.creative || this.$wire.reelsCreative || this.$wire.removeMain || this.$wire.removeReels);
@@ -290,14 +279,6 @@ window.addEventListener('alpine:init', () => {
         markDirty() {
             this.userChanged = true;
             this.inputRevision++;
-            const invalid = this.$root?.querySelector?.('[data-ad-client-invalid]');
-            if (invalid) {
-                if (invalid.dataset.adClientInvalid === '') invalid.removeAttribute('aria-invalid');
-                else invalid.setAttribute('aria-invalid', invalid.dataset.adClientInvalid);
-                invalid.removeAttribute('data-ad-client-invalid');
-            }
-            this.clientError = '';
-            this.invalidField = '';
             this.$nextTick(() => this.queueAutosave());
         },
 
@@ -369,60 +350,6 @@ window.addEventListener('alpine:init', () => {
             this.observed = state;
         },
 
-        missingField(step) {
-            const form = this.$wire.formData;
-            const missing = value => String(value ?? '').trim() === '';
-            const creative = form.source_type === 'creative';
-            if (step === 1 && settings.steps?.[1]?.includes('title')) {
-                if (creative && (missing(form.title) || form.title.length > settings.limits.title)) return 'title';
-                if (!form.placement_flags?.length) return 'placement_flags';
-            }
-            if (step === 2) {
-                if (form.product_mode) return form.product_id ? '' : 'product_id';
-                if (!creative) return form.source_post_id && !this.$root.querySelector('[data-ad-removing-post="true"]') ? '' : 'source_post_id';
-                if (this.campaignItems !== null) return this.campaignItems.some(row => !row.reelsOnly && row.valid) ? '' : 'creative';
-                const upload = this.creativeTransfer;
-                const selected = upload.id && upload.type === form.media_type && ['uploading', 'processing', 'ready'].includes(upload.status);
-                const local = upload.previewType === form.media_type && Boolean(upload.preview) && !upload.error
-                    || this.fallbackMedia.creative?.type === form.media_type;
-                const savedType = this.$root.querySelector('[data-ad-step="2"]')?.dataset.savedCreative;
-                if (upload.error === 'conflict' || (!selected && !local && !this.$wire.creative && (savedType !== form.media_type || this.$wire.removeMain))) return 'creative';
-            }
-            if (step === 3) {
-                if (settings.steps?.[3]?.includes('title') && creative && (missing(form.title) || form.title.length > settings.limits.title)) return 'title';
-                if (creative && (missing(form.content) || form.content.length > settings.limits.content)) return 'content';
-                if (form.cta_type === 'NO_BUTTON') return '';
-                if (missing(form.cta_text) || form.cta_text.length > settings.limits.cta) return 'cta_text';
-                const type = form.destination_type;
-                const derived = ['profile', 'zulors_message'].includes(type) || (type === 'product' && form.product_mode) || (type === 'internal_post' && !creative && form.source_post_id)
-                    || (['phone', 'whatsapp'].includes(type) && hasPhone);
-                if (!derived && missing(form.target_url)) return 'target_url';
-                if (!derived && !this.validDestination(form.target_url)) return 'invalid_url';
-            }
-            if (step === 4) {
-                if (!form.placement_flags?.length) return 'placement_flags';
-                const inRange = (value, min, max) => !missing(value) && Number(value) >= min && Number(value) <= max;
-                if (settings.fixedBudget) {
-                    if (!inRange(form.daily_budget, ...settings.limits.daily) || !/^\d+(?:\.\d{1,2})?$/.test(String(form.daily_budget))) return 'daily_budget';
-                    return '';
-                }
-                if (!inRange(form.total_budget, ...settings.limits.budget)) return missing(form.total_budget) ? 'total_budget' : 'invalid_budget';
-                if (!inRange(form.price_per_view, ...settings.limits.bid)) return missing(form.price_per_view) ? 'price_per_view' : 'invalid_bid';
-            }
-            if (step === 5) {
-                if (settings.fixedBudget && (!Number.isInteger(Number(form.duration_days))
-                    || Number(form.duration_days) < 1 || Number(form.duration_days) > settings.limits.days)) return 'duration_days';
-                if (settings.fixedBudget && settings.newCampaign && form.schedule_mode === 'scheduled') {
-                    if (!form.start_date) return 'start_date';
-                    if (!form.start_time) return 'start_time';
-                    if (new Date(form.start_date + 'T' + form.start_time + ':00+06:00') <= new Date()) return 'past_start';
-                }
-                if (form.end_at && form.start_at && form.end_at < form.start_at) return 'end_at';
-                if (form.frequency_cap && (!Number.isInteger(Number(form.frequency_cap)) || Number(form.frequency_cap) < 1 || Number(form.frequency_cap) > 100)) return 'frequency_cap';
-            }
-            return '';
-        },
-
         get suggestedCta() {
             return { traffic: 'VISIT_WEBSITE', message: 'SEND_MESSAGE', booking: 'BOOK_NOW',
                 offer: 'GET_OFFER', awareness: 'NO_BUTTON' }[this.$wire.formData?.objective] ?? 'LEARN_MORE';
@@ -430,7 +357,6 @@ window.addEventListener('alpine:init', () => {
 
         applyGoalTemplate() {
             this.setCta(this.suggestedCta);
-            this.markDirty();
         },
 
         setStartMode(mode) {
@@ -460,101 +386,26 @@ window.addEventListener('alpine:init', () => {
                 const address = /^[a-z][a-z\d+.-]*:\/\//i.test(input) ? input : 'https://' + input;
                 const url = new URL(address);
                 return !input.startsWith('/') && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
-                    && /^[a-z\d.\-:[\]]+$/i.test(url.hostname) && address.length <= settings.limits.url && !/\s/.test(input);
+                    && /^[a-z\d.\-:[\]]+$/i.test(url.hostname) && address.length <= settings.urlLimit && !/\s/.test(input);
             } catch {
                 return false;
             }
         },
 
-        replaceStepHistory() {
-            if (this.$root.dataset.campaignId && window.history) window.history.replaceState({
-                ...window.history.state,
-                campaignId: this.$root.dataset.campaignId,
-                campaignStep: this.activeStep,
-            }, '', this.editUrl ?? '');
+        goToSection(section) {
+            this.activeSection = section;
+            this.focusSection(section);
         },
 
-        restoreStep(event) {
-            if (event.state?.campaignId !== this.$root.dataset.campaignId) return;
-            const step = Math.min(event.state.campaignStep, this.maxStep);
-            if (this.steppingBack) {
-                this.steppingBack = false;
-                if (step !== this.activeStep) this.pushStepHistory(this.activeStep, step);
-                else if (this.editUrl) this.replaceStepHistory();
-                return;
-            }
-            this.navigate('editStep', step, false);
-            if (this.editUrl) this.replaceStepHistory();
+        openPreview() {
+            const preview = this.$root.querySelector('.ad-review-preview');
+            preview.open = true;
+            this.scrollToControl(preview.querySelector('summary'));
         },
 
-        pushStepHistory(step, origin) {
-            if (!this.$root.dataset.campaignId || !window.history) return;
-            window.history.pushState({
-                ...window.history.state,
-                campaignId: this.$root.dataset.campaignId,
-                campaignStep: step,
-                previousCampaignStep: origin,
-            }, '', this.editUrl ?? '');
-        },
-
-        navigate(action, step = null, history = true) {
-            if (this.creativeTransfer.published || this.pendingAction === 'confirmSave') return;
-            const origin = this.visibleStep;
-            if (action === 'nextStep') {
-                if (origin >= 6) return;
-                const field = this.missingField(origin);
-                if (field) {
-                    this.clientError = errors[field];
-                    this.invalidField = ({ invalid_url: 'target_url', invalid_budget: 'total_budget', invalid_bid: 'price_per_view', past_start: 'start_date' })[field] ?? field;
-                    this.focusStep(true, this.invalidField);
-                    return;
-                }
-                this.completed = Math.max(this.completed, origin);
-                step = origin + 1;
-            }
-            if (!step || step < 1 || step > this.maxStep || step === origin) return;
-            if (origin === 6 && action === 'editStep') this.returningToReview = true;
-            if (step === 6) this.returningToReview = false;
-            this.markDirty();
-            this.reviewSnapshot = null;
-            this.activeStep = step;
-            if (history && !this.steppingBack) this.pushStepHistory(step, origin);
-            this.queueAutosave();
-            this.focusStep();
-        },
-
-        returnToReview() {
-            const invalid = [1, 2, 3, 4, 5].find(step => this.missingField(step));
-            if (invalid) {
-                this.activeStep = invalid;
-                this.navigate('nextStep');
-                this.replaceStepHistory();
-                return;
-            }
-            this.completed = 5;
-            this.navigate('editStep', 6);
-        },
-
-        locateValidation() {
-            const target = Math.min(6, Math.max(1, this.$wire.currentStep));
-            this.activeStep = target;
-            this.completed = Math.min(this.completed, target - 1);
-            this.replaceStepHistory();
-            this.focusStep(true);
+        locateValidation(field) {
             this.observeChanges();
-        },
-
-        back() {
-            const previous = this.visibleStep - 1;
-            if (previous < 1) return;
-            this.navigate('editStep', previous, false);
-            if (this.steppingBack) return;
-            if (window.history.state?.previousCampaignStep === previous) {
-                this.steppingBack = true;
-                window.history.back();
-            } else {
-                this.replaceStepHistory();
-            }
+            this.goToIssue(field);
         },
 
         async saveDraft() {
@@ -597,7 +448,7 @@ window.addEventListener('alpine:init', () => {
                 this.editUrl = result.edit_url;
                 this.clearRecovery();
                 this.recoveryKey = this.$root.dataset.draftRecovery || this.recoveryKey;
-                this.replaceStepHistory();
+                if (this.editUrl) window.history.replaceState(window.history.state, '', this.editUrl);
                 window.dispatchEvent(new CustomEvent('ad-builder-saved'));
                 return true;
             } catch {
@@ -612,11 +463,7 @@ window.addEventListener('alpine:init', () => {
             }
         },
 
-        async act(action, step = null) {
-            if (action === 'editStep' || action === 'nextStep') {
-                this.navigate(action, step);
-                return;
-            }
+        async act(action) {
             if (action === 'saveDraft') return this.saveDraft();
             if (this.pendingAction || this.creativeTransfer.published) return;
 
@@ -632,10 +479,10 @@ window.addEventListener('alpine:init', () => {
                         this.$dispatch('ad-editor-exit', this.$root.dataset.draftExitUrl);
                     }
                 } else if (action === 'requestConfirmation') {
-                    if (!this.saving && !this.conflict && !this.uploadNeedsPage && !this.campaignReviewIssue && this.visibleStep === 6) {
+                    if (!this.saving && !this.conflict && !this.uploadNeedsPage && !this.campaignReviewIssue) {
                         const revision = this.inputRevision;
                         await this.$wire.$call('prepareReview', this.draftEditor ? this.version : null);
-                        if (this.$wire.confirming && this.visibleStep === 6 && this.inputRevision === revision) this.reviewSnapshot = this.snapshot();
+                        if (this.$wire.confirming && this.inputRevision === revision) this.reviewSnapshot = this.snapshot();
                     }
                 } else {
                     if (action === 'cancelConfirmation') this.reviewSnapshot = null;
@@ -644,7 +491,7 @@ window.addEventListener('alpine:init', () => {
                         return;
                     }
                     if (action === 'saveAsNewDraft') {
-                        const url = await this.$wire.$call(action, this.activeStep, this.completed);
+                        const url = await this.$wire.$call(action, this.state().step, this.completed);
                         if (typeof url === 'string') {
                             this.clearRecovery();
                             this.$root.dataset.adDirty = 'false';
@@ -662,7 +509,7 @@ window.addEventListener('alpine:init', () => {
                 }
             } catch {
                 this.actionFailed = true;
-                this.focusStep(true);
+                this.$nextTick(() => this.scrollToControl(this.$root.querySelector('.ad-notice.ad-error')));
             } finally {
                 clearTimeout(busyTimer);
                 this.slowAction = false;
@@ -772,42 +619,49 @@ window.addEventListener('alpine:init', () => {
             element.liveData = preview;
         },
 
-        focusStep(errors = false, field = '') {
+        scrollToControl(control) {
+            control?.focus({ preventScroll: true });
+            control?.scrollIntoView({ block: 'start' });
+        },
+
+        focusSection(number, key = '') {
             this.$nextTick(() => requestAnimationFrame(() => {
-                const section = this.$root.querySelector(`[data-ad-step="${this.visibleStep}"]`);
-                const fieldTarget = field && section?.querySelector(
-                    `[name="formData.${field}"], #ad-file-${field}, ${field === 'source_post_id' ? '[data-ad-post-trigger]' : '#ad-picker-' + field}`
+                const section = this.$root.querySelector(`[data-ad-step="${number}"]`);
+                if (!key) {
+                    this.scrollToControl(section?.querySelector('h2, h3'));
+                    return;
+                }
+
+                const field = key.replace(/^formData\./, '');
+                const controls = section?.querySelectorAll('input, select, textarea, button, [data-creative-control]');
+                const targets = [...(controls ?? [])].filter(control =>
+                    control.name === key || control.name === 'formData.' + field || control.getAttribute('wire:model') === key ||
+                    control.id === 'ad-picker-' + field || control.id === 'ad-file-' + field ||
+                    (field === 'source_post_id' && control.hasAttribute('data-ad-post-trigger'))
                 );
-                const creativeError = errors && this.visibleStep === 2
-                    ? section?.querySelector('[data-creative-error]')?.closest('[data-creative-control]') : null;
-                const summary = [...this.$root.querySelectorAll('.ad-error-summary, .ad-notice.ad-error')]
-                    .find(element => element.getClientRects().length);
-                const target = errors
-                    ? fieldTarget || section?.querySelector('[aria-invalid=true]') || creativeError || summary || section?.querySelector('h2, h3')
-                    : section?.querySelector('h2, h3');
-                if (!target) return;
-                if (fieldTarget) {
-                    if (!target.hasAttribute('data-ad-client-invalid')) target.dataset.adClientInvalid = target.getAttribute('aria-invalid') ?? '';
-                    target.setAttribute('aria-invalid', 'true');
+                for (const control of targets) {
+                    for (let group = control.closest('details'); group; group = group.parentElement.closest('details')) {
+                        group.open = true;
+                    }
                 }
-                target.focus({ preventScroll: true });
-                const box = target.getBoundingClientRect();
-                const header = [...document.querySelectorAll('.business-mobile-topbar, body > main > header')]
-                    .find(element => element.getClientRects().length);
-                if (box.top < Math.max(80, header?.getBoundingClientRect().bottom ?? 0) + 12 || box.bottom > window.innerHeight - 90) {
-                    target.scrollIntoView({ block: 'start',
-                        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'auto' });
-                }
+                const target = targets.find(control => control.getClientRects().length && !control.disabled)
+                    || section?.querySelector('[aria-invalid=true]')
+                    || section?.querySelector('[data-creative-error]')?.closest('[data-creative-control]')
+                    || this.$root.querySelector('.ad-error-summary');
+                this.scrollToControl(target);
             }));
         },
 
-        async goToIssue(key) {
-            const field = key.replace(/^formData\./, '');
-            const group = field.split('.')[0];
-            const step = Object.keys(settings.steps).find(step => settings.steps[step].includes(group))
-                ?? (['creative', 'reelsCreative', 'creativeList'].includes(group) ? 2 : this.visibleStep);
-            if (Number(step) !== this.visibleStep) await this.act('editStep', Number(step));
-            this.focusStep(true, field);
+        goToIssue(key) {
+            if (!key) {
+                this.focusSection(this.$wire.currentStep);
+                return;
+            }
+            const field = key.replace(/^formData\./, '').split('.')[0];
+            const group = field === 'targetTopicChips' ? 'target_topics' : field;
+            const number = Object.keys(settings.steps).find(step => settings.steps[step].includes(group))
+                ?? (['creative', 'reelsCreative', 'creativeList'].includes(group) ? 2 : this.activeSection);
+            this.focusSection(Number(number), key);
         },
     }));
 });

@@ -64,13 +64,11 @@
             <template id="campaign-editor-pending"
                 data-create-title="{{ __('business/ads.create_title') }}"
                 data-edit-title="{{ __('business/ads.edit_title') }}"
-                data-first-step="{{ __('business/ads.builder.step_of', ['step' => 1, 'total' => 6]) }}"
                 data-missing="{{ __('This campaign is no longer available.') }}"
                 data-failed="{{ __('The campaign editor could not load. Try again.') }}">
                 <div class="business-ad-page campaign-editor-pending" data-campaign-editor-pending>
                     <h1 class="ad-page-title" tabindex="-1" data-editor-heading></h1>
                     <p class="campaign-editor-pending-name" data-editor-name hidden></p>
-                    <p class="ad-eyebrow" data-editor-step hidden></p>
                     <p role="status" data-editor-loading>{{ __('Loading campaign editor…') }}</p>
                     <p role="alert" data-editor-error hidden></p>
                     <div class="campaign-editor-placeholders" data-editor-placeholders>

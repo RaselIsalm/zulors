@@ -19,7 +19,7 @@ function editor() {
         CustomEvent: class {},
     });
 
-    const component = factory('', {}, false, {
+    const component = factory(false, {
         steps: { 1: ['title', 'placement_flags'], 3: ['content'] },
         limits: { title: 120 },
         messages: { failed: 'Could not save' },
@@ -41,17 +41,17 @@ function editor() {
 
 const ack = version => ({ version, saved_at: new Date().toISOString() });
 
-test('changes and steps stay local until Save Draft and edits made during Save remain dirty', async () => {
+test('section navigation stays local and edits made during Save remain dirty', async () => {
     const { component, calls } = editor();
     component.$wire.formData.title = 'first';
     component.observeChanges();
-    await component.act('nextStep');
-    assert.equal(component.visibleStep, 2);
+    component.goToSection(5);
+    assert.equal(component.activeSection, 5);
     assert.equal(calls.length, 0);
 
     const save = component.act('saveDraft');
     assert.equal(calls[0].action, 'saveManualDraft');
-    assert.equal(calls[0].step, 2);
+    assert.equal(calls[0].step, 1);
     assert.equal(calls[0].state.form.title, 'first');
     component.$wire.formData.content = 'newer content';
     component.observeChanges();

@@ -28,7 +28,7 @@
 @endif
 </div>
 @if($upsertType !== 'create' || $selectedSourcePost || $formData['source_type'] === 'creative')
-<div class="ad-subsection" x-cloak x-show="$wire.formData.placement_flags.includes('reels')"><h3 class="ad-field-label"><x-ads.icon name="film-02" type="line" />{{ __('business/ads.builder.reels_video') }}</h3><p>{{ __('business/ads.builder.reels_help') }}</p>
+<div class="ad-subsection" x-cloak x-show="$wire.formData.placement_flags.includes('reels') && $wire.formData.source_type === 'creative' && !$wire.formData.product_mode && $wire.formData.media_type === 'image'"><h3 class="ad-field-label"><x-ads.icon name="film-02" type="line" />{{ __('business/ads.builder.reels_video') }}</h3><p>{{ __('business/ads.builder.reels_help') }}</p>
 <x-ads.upload field="reelsCreative" :video="true" :temporary="$reelsCreative" :media="$removeReels ? null : $adData->reelsMedia" />
 </div>
 @endif
@@ -53,7 +53,7 @@
     <button type="button" class="ad-button" x-ref="closeCrop" x-show="!previewDesktop" x-on:click="expanded = false">{{ __('Close') }}</button>
     <p class="ad-help">{{ __('business/ads.builder.crop_help') }}</p>
     <div class="ad-preview ad-preview-media ad-reels-crop" style="max-width:280px">
-        <template x-if="visibleStep === 2 && reelsFramingRequired && (previewDesktop || expanded)">
+        <template x-if="reelsFramingRequired && (previewDesktop || expanded)">
             <video :src="reelsMediaUrl" controls muted playsinline preload="metadata" :style="{ objectPosition: x + '% ' + y + '%' }"></video>
         </template>
     </div>

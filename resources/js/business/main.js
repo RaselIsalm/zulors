@@ -432,7 +432,6 @@ function campaignEditorEntry(path, anchor, currentPath) {
 	return {
 		kind,
 		name: anchor?.dataset.campaignName,
-		step: anchor?.dataset.campaignStep,
 		back: currentPath && isCampaignList(currentPath) ? currentPath : '/business/ads?type=draft',
 		returnViaHistory: Boolean(anchor && currentPath && isCampaignList(currentPath)),
 	};
@@ -447,12 +446,9 @@ function showCampaignEditorPending(path, label, entry, sequence, startedAt, scro
 	pending.dataset.editorKind = entry.kind;
 	const heading = pending.querySelector('[data-editor-heading]');
 	heading.textContent = (entry.kind === 'create' ? template.dataset.createTitle : template.dataset.editTitle) || label;
-	const step = entry.kind === 'create' ? template.dataset.firstStep : entry.step;
-	for(const [selector, value] of [['[data-editor-name]', entry.name], ['[data-editor-step]', step]]) {
-		const field = pending.querySelector(selector);
-		field.textContent = value || '';
-		field.hidden = !value;
-	}
+	const name = pending.querySelector('[data-editor-name]');
+	name.textContent = entry.name || '';
+	name.hidden = !entry.name;
 	pending.querySelector('[data-editor-return]').href = entry.back;
 
 	showBusinessNavigationPending(path, heading.textContent);
@@ -777,12 +773,6 @@ function setBusinessHistoryEntry(path, index, scrollTop = 0, replace = false, ed
 		businessScrollTop: scrollTop,
 		campaignEditorEntry: editorEntry,
 	};
-	if(!replace || editorEntry) {
-		delete state.campaignId;
-		delete state.campaignStep;
-		delete state.previousCampaignStep;
-	}
-
 	if(replace) history.replaceState(state, '', path);
 	else history.pushState(state, '', path);
 
@@ -1173,8 +1163,6 @@ function initBusinessShellNavigation() {
 	});
 
 	window.addEventListener('popstate', event => {
-		const builder = document.querySelector('[data-ad-builder]');
-		if (builder && event.state?.campaignId === builder.dataset.campaignId) return;
 		const path = `${window.location.pathname}${window.location.search}${window.location.hash}`;
 		const targetIndex = Number.isInteger(event.state?.businessPageIndex)
 			? event.state.businessPageIndex
@@ -1310,14 +1298,14 @@ function initBusinessNativeBridge() {
 	const nativeBack = window.ZulorsNativeBack;
 	window.ZulorsNativeBack = {
 		handle() {
-			const builder = document.querySelector('[data-ad-builder]');
 			const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
 			if (dialog) {
 				dialog.close();
 				return true;
 			}
-			if (Number(builder?.dataset.adVisibleStep) > 1) {
-				builder.dispatchEvent(new CustomEvent('ad-native-back'));
+			const preview = document.querySelector('.ad-preview-fullscreen');
+			if (preview) {
+				preview.open = false;
 				return true;
 			}
 			return Boolean(nativeBack?.handle());

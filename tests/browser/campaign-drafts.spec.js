@@ -37,29 +37,20 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         await page.getByRole('link', { name, exact: true }).click();
         await expect(page).toHaveURL(firstUrl);
         await expect(page.locator('input[name="formData.title"]')).toHaveValue('Independent campaign');
-        await page.locator('[data-ad-step="1"] button[type="submit"]').click();
-        await expect(page.locator('[data-ad-builder]')).toHaveAttribute('data-ad-visible-step', '2');
-        await page.getByRole('button', { name: 'Save Draft', exact: true }).click();
-        await expect(page.locator('.campaign-save-bar [role="status"]')).toContainText('Saved ·');
+        const sections = page.getByRole('navigation', { name: 'Campaign sections' });
+        await sections.getByRole('button', { name: 'Creative', exact: true }).click();
+        await expect(page.getByRole('heading', { name: 'Creative', exact: true })).toBeFocused();
         await page.reload();
-        await expect(page.locator('[data-ad-builder]')).toHaveAttribute('data-ad-visible-step', '2');
+        await expect(page.locator('input[name="formData.title"]')).toHaveValue('Independent campaign');
 
         if (viewport.width > 1000) {
             const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAFklEQVQ4jWNgGAWjYBSMglEwCoYPAAAG2AABAbqyDAAAAABJRU5ErkJggg==', 'base64');
             await page.locator('#ad-file-creative').setInputFiles({ name: 'creative.png', mimeType: 'image/png', buffer: png });
             await expect(page.getByText('creative.png', { exact: true }).or(page.getByText('Saved creative', { exact: true }))).toBeVisible();
-            await page.locator('[data-ad-step="2"] button[type="submit"]').click();
-            await expect(page.locator('[data-ad-builder]')).toHaveAttribute('data-ad-visible-step', '3');
             await page.locator('textarea[name="formData.content"]').fill('A test campaign caption.');
             await page.locator('#ad-picker-cta_type').click();
             await page.getByRole('button', { name: 'No button', exact: true }).click();
-            await page.locator('[data-ad-step="3"] button[type="submit"]').click();
-            await expect(page.locator('[data-ad-builder]')).toHaveAttribute('data-ad-visible-step', '4');
             await page.locator('input[name="formData.total_budget"]').fill('20');
-            await page.locator('[data-ad-step="4"] button[type="submit"]').click();
-            await expect(page.locator('[data-ad-builder]')).toHaveAttribute('data-ad-visible-step', '5');
-            await page.locator('[data-ad-step="5"] button[type="submit"]').click();
-            await expect(page.locator('[data-ad-builder]')).toHaveAttribute('data-ad-visible-step', '6');
             await page.getByRole('button', { name: 'Submit for review', exact: true }).click();
             await page.getByRole('button', { name: 'Confirm submission' }).click();
             await expect(page).toHaveURL(/\/business\/ads$/);

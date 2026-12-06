@@ -431,7 +431,7 @@ class Upsert extends Component
         $this->validateBuilder();
         if (! $this->usesBangladeshBudget() && $this->upsertType === 'create' && $this->scheduleDate('end_at')?->isPast()) {
             $this->currentStep = 5;
-            $this->dispatch('ad-validation-focus');
+            $this->dispatch('ad-validation-focus', field: 'formData.end_at');
             throw ValidationException::withMessages(['formData.end_at' => __('Choose an end date in the future.')]);
         }
 
@@ -701,7 +701,7 @@ class Upsert extends Component
             }
             $this->reviewFingerprint = '';
             $this->confirming = false;
-            $this->dispatch('ad-validation-focus');
+            $this->dispatch('ad-validation-focus', field: array_key_first($e->errors()));
             throw $e;
         }
     }
@@ -1127,7 +1127,7 @@ class Upsert extends Component
         $this->validateBuilder();
         if (! $this->usesBangladeshBudget() && $this->upsertType === 'create' && $this->scheduleDate('end_at')?->isPast()) {
             $this->currentStep = 5;
-            $this->dispatch('ad-validation-focus');
+            $this->dispatch('ad-validation-focus', field: 'formData.end_at');
             throw ValidationException::withMessages(['formData.end_at' => __('Choose an end date in the future.')]);
         }
         $this->validate(['campaignName' => ['string', 'max:120']]);

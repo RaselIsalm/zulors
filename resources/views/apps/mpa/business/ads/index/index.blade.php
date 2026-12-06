@@ -154,9 +154,6 @@
                             @endif
                             @if($ad->pending_updates_count)<small>{{ __('Update in review') }}</small>@endif
                             @if($ad->working_updates_count)<small>{{ __('Unpublished changes') }}</small>@endif
-                            @if($draft && ! $ad->creative_submitted_at)
-                                <small>{{ __('business/ads.builder.step_of', ['step' => $ad->current_step, 'total' => 6]) }}</small>
-                            @endif
                         </div>
                         <div role="cell" class="campaign-time">
                             @unless($draft)
@@ -177,11 +174,7 @@
                                 </form>
                             @else
                             <a href="{{ $draft || $ad->approval->isRejected() ? $edit : $show }}" class="ad-button campaign-continue"
-                                @if($draft) data-campaign-name="{{ $ad->campaign_label }}"
-                                    @unless($ad->creative_submitted_at)
-                                        data-campaign-step="{{ __('business/ads.builder.step_of', ['step' => $ad->current_step, 'total' => 6]) }}"
-                                    @endunless
-                                @endif>{{ $draft ? __('Continue') : ($ad->approval->isRejected() ? __('Fix & resubmit') : __('View results')) }}</a>
+                                @if($draft) data-campaign-name="{{ $ad->campaign_label }}" @endif>{{ $draft ? __('Continue') : ($ad->approval->isRejected() ? __('Fix & resubmit') : __('View results')) }}</a>
                             <button type="button" class="ad-button campaign-more" x-ref="trigger" aria-haspopup="dialog"
                                 aria-controls="campaign-actions-{{ $ad->id }}" aria-label="{{ __('More actions for :campaign', ['campaign' => $ad->campaign_label]) }}"
                                 x-on:click="panel = 'actions'; $refs.dialog.showModal()"><span aria-hidden="true">⋯</span></button>
