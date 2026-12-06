@@ -41,9 +41,10 @@
         </label>
     @endif
     @include('livewire.business.ads.steps.schedule-summary')
-    <details class="ad-schedule-advanced" @if($errors->has('formData.frequency_cap')) open @endif>
+    <details class="ad-schedule-advanced" x-data="{ expanded: $el.open }" x-on:toggle="expanded = $el.open"
+        @if($errors->has('formData.frequency_cap') || $errors->has('formData.delivery_schedule.*')) open @endif>
         <summary>{{ __('business/ads.schedule.advanced') }}</summary>
-        @include('livewire.business.ads.steps.delivery-window')
+        <template x-if="expanded">@include('livewire.business.ads.steps.delivery-window')</template>
         <x-form.text-input labelIcon="settings-01" labelIconType="line" name="formData.frequency_cap" wire:model="formData.frequency_cap"
             :labelText="__('business/ads.form.frequency_cap')" inputType="number" min="1" max="100">
             <x-slot:feedbackInfo>{{ __('business/ads.schedule.frequency') }}</x-slot:feedbackInfo>
@@ -72,9 +73,10 @@
 
 </x-form.text-input>
 </div><p class="ad-help">{{ __('business/ads.builder.schedule_help') }}</p>
-<details class="ad-schedule-advanced" @if($errors->has('formData.frequency_cap')) open @endif>
+<details class="ad-schedule-advanced" x-data="{ expanded: $el.open }" x-on:toggle="expanded = $el.open"
+    @if($errors->has('formData.frequency_cap') || $errors->has('formData.delivery_schedule.*')) open @endif>
 <summary>{{ __('business/ads.schedule.advanced') }}</summary>
-@include('livewire.business.ads.steps.delivery-window')
+<template x-if="expanded">@include('livewire.business.ads.steps.delivery-window')</template>
 <x-form.text-input labelIcon="settings-01" labelIconType="line" name="formData.frequency_cap" wire:model="formData.frequency_cap" labelText="{{ __('business/ads.form.frequency_cap') }}" inputType="number" min="1" max="100">
  <x-slot:feedbackInfo>{{ __('business/ads.builder.frequency_help') }}</x-slot:feedbackInfo>
 </x-form.text-input>

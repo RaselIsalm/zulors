@@ -70,7 +70,7 @@
         data-saved-at="{{ $adData->last_edited_at?->toISOString() }}"
         data-draft-exit-url="{{ $revisionId ? route('business.ads.show', $adData->campaignRevision->ad_id) : route('business.ads.index', ['type' => 'draft']) }}"
     @endif
-    x-effect="observeChanges(); queueAutosave()"
+    x-effect="queueAutosave()"
     x-on:offline.window="offline = true"
     x-on:online.window="offline = false; if (!conflict) saveFailed = false; queueAutosave()"
     x-on:ad-preview-source="livePreview()"

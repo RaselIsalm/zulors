@@ -329,6 +329,7 @@ try {
         assert.equal(documents.length, documentsBeforeCampaignFilters, 'Returning to drafts should not reload the document');
         await campaignTabs.getByRole('link', { name: 'All Campaigns', exact: true }).click();
         await expect(page).toHaveURL(/type=all/);
+        await expect(page.locator('[data-business-refresh-region]')).not.toHaveAttribute('aria-busy', 'true');
         const campaignSearch = page.locator('.campaign-search');
         await campaignSearch.getByRole('searchbox', { name: 'Campaign name or ID' }).fill('Independent ' + width);
         await campaignSearch.getByRole('button', { name: 'Search', exact: true }).click();

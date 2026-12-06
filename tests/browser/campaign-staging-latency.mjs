@@ -41,7 +41,7 @@ try {
     const login = await browser.newContext();
     if (proxy) await routeCandidate(login);
     const signIn = await login.newPage();
-    await signIn.goto(origin + '/auth/login');
+    await signIn.goto(origin + '/auth/login', { waitUntil: 'domcontentloaded' });
     await signIn.locator('[name="authCreds.login"]').fill(account.login);
     if (!await signIn.locator('[name="authCreds.password"]').isVisible()) {
         await signIn.locator('form button[type=submit]').first().click();

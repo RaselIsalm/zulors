@@ -138,6 +138,8 @@ window.addEventListener('alpine:init', () => {
             this.recoveryKey = this.$root.dataset.draftRecovery || null;
             if (this.recoveryKey) this.restoreRecovery();
             this.observeChanges();
+            this.$watch?.('$wire.formData', () => this.observeChanges());
+            this.$watch?.('$wire.targetTopicChips', () => this.observeChanges());
             this.lastSaved = this.$root.dataset.savedAt || null;
             this.replaceStepHistory();
             this.previewMedia = window.matchMedia('(min-width: 1024px)');
@@ -357,7 +359,8 @@ window.addEventListener('alpine:init', () => {
             if (!form || !this.$root) return;
             const state = JSON.parse(JSON.stringify({ form, topics: this.$wire.targetTopicChips ?? [] }));
             if (!state.form) return;
-            if (this.observed?.form && (!sameValue(state.form, this.observed.form) || !sameValue(state.topics, this.observed.topics))) {
+            if (this.observed?.form) {
+                if (sameValue(state.form, this.observed.form) && sameValue(state.topics, this.observed.topics)) return;
                 const edited = Object.entries(settings.steps).find(([, fields]) =>
                     fields.some(field => !sameValue(state.form[field], this.observed.form[field])));
                 if (edited) this.completed = Math.min(this.completed, Number(edited[0]) - 1);

@@ -50,8 +50,11 @@
             x-on:click="testDestination()">{{ __('Test destination') }}</button>
     </div>
     <p x-cloak x-show="derived && $wire.formData.destination_type !== 'zulors_message'" class="ad-help">{{ __('business/ads.builder.derived_destination') }}</p>
-    <details x-show="!derived && ['external_url', 'booking', 'offer', 'product'].includes($wire.formData.destination_type)" class="ad-subsection">
+    <details x-data="{ expanded: $el.open }" x-on:toggle="expanded = $el.open"
+        x-show="!derived && ['external_url', 'booking', 'offer', 'product'].includes($wire.formData.destination_type)" class="ad-subsection">
         <summary>{{ __('Advanced') }}</summary>
+        <template x-if="expanded">
+        <div>
         <div class="ad-field-grid">
             @foreach(\App\Services\Ad\AdDestinationResolver::UTM_FIELDS as $field)
                 <x-form.text-input name="formData.utm_parameters.{{ $field }}" wire:model="formData.utm_parameters.{{ $field }}"
@@ -59,6 +62,8 @@
             @endforeach
         </div>
         <p class="ad-help">{{ __('A/B tests are available in Campaign details after approval.') }}</p>
+        </div>
+        </template>
     </details>
 </div>
 <div x-cloak x-show="$wire.formData.destination_type === 'zulors_message'">

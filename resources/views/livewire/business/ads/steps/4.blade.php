@@ -7,7 +7,7 @@
                 <span class="ad-choice-text">{{ __('business/ads.form.' . $placement) }}</span>
                 <input type="checkbox" name="formData.placement_flags" wire:model="formData.placement_flags" value="{{ $placement }}" x-bind:disabled="$wire.formData.product_mode && @js($placement !== 'feed')">
                 @if($placement !== 'stories')
-                    <small x-text="placementReady(@js($placement)) ? @js(__('Ready')) : @js($placement === 'reels' ? __('Needs a ready Reels video') : __('Needs a ready creative'))"></small>
+                    <small x-text="visibleStep === 4 ? (placementReady(@js($placement)) ? @js(__('Ready')) : @js($placement === 'reels' ? __('Needs a ready Reels video') : __('Needs a ready creative'))) : ''"></small>
                 @endif
             </label>
         @endforeach
