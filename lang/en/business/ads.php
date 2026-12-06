@@ -47,6 +47,16 @@ return [
         'rejected' => 'Rejected',
     ],
 
+    'empty' => [
+        'search' => 'No campaigns match “:query”.',
+        'draft_search' => 'No saved drafts match “:query”.',
+        'search_context' => 'Search: “:query”',
+        'in_review' => 'No campaigns in review found.',
+        'attention' => 'No campaigns need attention.',
+        'recently_deleted' => 'No recently deleted campaigns found.',
+        'status' => 'No :status campaigns found.',
+    ],
+
     'builder' => [
         'crop_required' => 'Preview and approve the Reels crop in Creative before continuing.',
         'crop_title' => 'Reels framing',

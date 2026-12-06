@@ -1089,6 +1089,13 @@ function initBusinessShellNavigation() {
 			openDialog.close();
 		}
 	});
+	document.addEventListener('keydown', event => {
+		if(event.key !== 'Escape') return;
+		const openDialog = document.querySelector('dialog[data-campaign-status-dialog][open]');
+		if(openDialog?.dataset.mode !== 'popover') return;
+		event.preventDefault();
+		openDialog.close();
+	});
 
 	document.addEventListener('change', event => {
 		const radio = event.target;

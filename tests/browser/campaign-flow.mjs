@@ -314,29 +314,38 @@ try {
             'Campaign list does not overflow the device viewport');
         const documentsBeforeCampaignFilters = documents.length;
         const campaignTabs = page.locator('.business-ads-tabs');
-        await campaignTabs.getByRole('link', { name: 'Active', exact: true }).click();
-        await expect(page).toHaveURL(/type=active/);
+        for (const [label, type, populated] of [
+            ['All Campaigns', 'all', true],
+            ['Active', 'active', false],
+            ['Drafts', 'draft', false],
+            ['In Review', 'review', true],
+            ['Archived', 'archived', false],
+        ]) {
+            const tab = campaignTabs.getByRole('link', { name: new RegExp('^' + label) });
+            await tab.click();
+            await expect(page).toHaveURL(new RegExp('type=' + type));
+            await expect(tab).toHaveAttribute('aria-current', 'page');
+            if (populated) await expect(page.locator('.campaign-table')).toBeVisible();
+            else await expect(page.locator('.business-ads-empty')).toBeVisible();
+        }
+        await campaignTabs.getByRole('link', { name: /^All Campaigns/ }).click();
+        await expect(page).toHaveURL(/type=all/);
         assert.equal(documents.length, documentsBeforeCampaignFilters,
             'Campaign status tabs should use shell navigation: ' + JSON.stringify(documents.slice(documentsBeforeCampaignFilters)));
-        await campaignTabs.getByRole('link', { name: /^Drafts/ }).click();
-        await expect(page).toHaveURL(/type=draft/);
-        assert.equal(documents.length, documentsBeforeCampaignFilters, 'Returning to drafts should not reload the document');
-        await campaignTabs.getByRole('link', { name: 'All Campaigns', exact: true }).click();
-        await expect(page).toHaveURL(/type=all/);
         await expect(page.locator('[data-business-refresh-region]')).not.toHaveAttribute('aria-busy', 'true');
         const campaignSearch = page.locator('.campaign-search');
         await campaignSearch.getByRole('searchbox', { name: 'Campaign name or ID' }).fill('Independent ' + width);
         await campaignSearch.getByRole('button', { name: 'Search', exact: true }).click();
         await expect(page).toHaveURL(/type=all.*q=Independent/);
         await expect(page.getByRole('row').filter({ hasText: 'Independent ' + width })).toBeVisible();
-        await campaignTabs.getByRole('link', { name: 'Active', exact: true }).click();
+        await campaignTabs.getByRole('link', { name: /^Active/ }).click();
         await expect.poll(() => new URL(page.url()).searchParams.get('type')).toBe('active');
         await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe('Independent ' + width);
-        await campaignTabs.getByRole('link', { name: 'All Campaigns', exact: true }).click();
+        await campaignTabs.getByRole('link', { name: /^All Campaigns/ }).click();
         await expect.poll(() => new URL(page.url()).searchParams.get('type')).toBe('all');
         await expect(page.locator('[data-business-refresh-region]')).not.toHaveAttribute('aria-busy', 'true');
 
-        const moreStatuses = page.getByRole('button', { name: 'More statuses', exact: true });
+        const moreStatuses = page.locator('[data-campaign-status-trigger]');
         await moreStatuses.click();
         const statusDialog = page.getByRole('dialog', { name: 'More statuses' });
         await expect(statusDialog).toBeVisible();
@@ -351,6 +360,34 @@ try {
         await page.evaluate(() => history.back());
         await expect.poll(() => new URL(page.url()).searchParams.get('type')).toBe('all');
         await expect(page.getByRole('row').filter({ hasText: 'Independent ' + width })).toBeVisible();
+        for (const [label, type] of [
+            ['Paused', 'paused'],
+            ['Completed', 'completed'],
+            ['Needs attention', 'attention'],
+            ['Recently deleted', 'deleted'],
+        ]) {
+            await moreStatuses.click();
+            await expect(statusDialog).toBeVisible();
+            await statusDialog.locator('.campaign-status-option').filter({ hasText: label }).click();
+            await expect.poll(() => new URL(page.url()).searchParams.get('type')).toBe(type);
+            await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe('Independent ' + width);
+            await expect(moreStatuses).toHaveAttribute('aria-label', 'More statuses: ' + label);
+            await expect(moreStatuses).toHaveAttribute('aria-expanded', 'false');
+            await expect(page.locator('.campaign-status').filter({ hasText: label })).toHaveCount(0);
+            await expect(page.locator('.business-ads-empty')).toBeVisible();
+        }
+        if (width >= 681) {
+            await moreStatuses.click();
+            await expect(statusDialog).toBeVisible();
+            await page.mouse.click(300, 500);
+            await expect(moreStatuses).toHaveAttribute('aria-expanded', 'false');
+        }
+        await moreStatuses.click();
+        await expect(statusDialog).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(moreStatuses).toHaveAttribute('aria-expanded', 'false');
+        await campaignTabs.getByRole('link', { name: /^All Campaigns/ }).click();
+        await expect(page).toHaveURL(/type=all/);
         await campaignSearch.getByRole('searchbox', { name: 'Campaign name or ID' }).fill('');
         await campaignSearch.getByRole('button', { name: 'Search', exact: true }).click();
         await expect(page).toHaveURL(origin + '/business/ads?type=all');
@@ -417,8 +454,9 @@ try {
             await expect(builder.locator('zulors-ad-preview img:visible').first()).toBeVisible();
             await other.reload({ waitUntil: 'domcontentloaded' });
             const draftRow = other.getByRole('row').filter({ hasText: 'Fresh campaign with image' });
-            const draftTab = other.getByRole('link', { name: /^Drafts \(\d+\)$/ });
-            const draftCount = Number((await draftTab.innerText()).match(/\d+/)[0]);
+            const draftTab = other.getByRole('link', { name: /^Drafts/ });
+            const draftCountBadge = draftTab.locator('[data-campaign-count-for="draft"]');
+            const draftCount = Number(await draftCountBadge.innerText());
             await draftRow.getByRole('button', { name: /More actions/ }).click();
             const draftMenu = other.getByRole('dialog', { name: 'Fresh campaign with image' });
             const deleteOption = draftMenu.locator('.campaign-dialog-options').getByRole('button', { name: 'Delete', exact: true });
@@ -430,7 +468,7 @@ try {
             await deleteOption.click();
             await confirmation.getByRole('button', { name: 'Delete', exact: true }).click();
             await expect(draftRow).toHaveCount(0);
-            await expect(draftTab).toHaveText('Drafts (' + (draftCount - 1) + ')');
+            await expect(draftCountBadge).toHaveText(String(draftCount - 1));
             await expect(other).toHaveURL(/type=draft/);
             await other.goto(origin + '/business/ads?type=deleted', { waitUntil: 'domcontentloaded' });
             const [restore] = await Promise.all([
@@ -439,7 +477,7 @@ try {
             ]);
             assert.ok(restore.ok() || restore.status() === 302, 'Restore request returned HTTP ' + restore.status());
             await expect(draftRow).toHaveCount(0);
-            await expect(draftTab).toHaveText('Drafts (' + draftCount + ')');
+            await expect(draftCountBadge).toHaveText(String(draftCount));
             await expect(other).toHaveURL(/type=deleted/);
             await other.close();
         }

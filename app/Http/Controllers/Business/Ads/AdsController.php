@@ -39,58 +39,95 @@ class AdsController extends Controller
             default => $request->input('type', 'all'),
         };
         $type = in_array($type, self::FILTERS, true) ? $type : 'all';
-        $ads = me()->advertising()->campaigns()->with(['media', 'sourcePost.media', 'reelsMedia', 'creativePublication', 'promotedProduct.media'])
-            ->withCount(['revisions as working_updates_count' => fn ($q) => $q->where('state', 'draft'),
-                'revisions as pending_updates_count' => fn ($q) => $q->where('state', 'submitted')]);
-        $draftCount = (clone $ads)->savedDrafts()->count();
+        $search = trim($request->string('q')->substr(0, 120)->toString());
+        $campaigns = me()->advertising()->campaigns();
+        $campaignCounts = $this->campaignCounts(clone $campaigns, $search);
+        $draftCount = $campaignCounts['draft'];
 
         $request->attributes->set('campaignDraftCount', $draftCount);
 
-        if ($type !== 'deleted') $ads->whereNull('draft_deleted_at');
-        if (! in_array($type, ['all', 'archived'], true)) $ads->whereNull('archived_at');
-
-        match ($type) {
-            'deleted' => $ads->where('status', AdStatus::DRAFT)->where('draft_deleted_at', '>', now()->subDays(7)),
-            'review' => $ads->where('campaign_status', CampaignStatus::IN_REVIEW),
-            'attention' => $ads->where('campaign_status', CampaignStatus::NEEDS_ATTENTION),
-            'draft' => $ads->savedDrafts(),
-            'active', 'scheduled', 'paused', 'completed', 'archived' => $ads->where('campaign_status', $type),
-            default => null,
-        };
-
-        $search = trim($request->string('q')->substr(0, 120)->toString());
-        if ($search !== '') {
-            $id = preg_match('/^#?([0-9]{1,18})$/D', $search, $match) ? (int) $match[1] : null;
-            [$generatedName, $generatedDate] = array_pad(explode(' — ', $search, 2), 2, null);
-            $objectives = collect(__('business/ads.form.objectives'))->filter(fn ($label) =>
-                str_contains(mb_strtolower($label.' '.__('Campaign')), mb_strtolower($generatedName)))->keys()->all();
-            $generatedDay = null;
-            if ($generatedDate && preg_match('/^\d{2} [a-z]{3} \d{4}$/iD', $generatedDate)) {
-                try {
-                    $generatedDay = \Illuminate\Support\Carbon::createFromFormat('!d M Y', $generatedDate, config('app.timezone', 'UTC'))->utc();
-                } catch (\InvalidArgumentException) {
-                    $objectives = [];
-                }
-            } elseif ($generatedDate) {
-                $objectives = [];
-            }
-            $ads->where(fn ($q) => $q->where('campaign_name', 'like', '%'.$search.'%')
-                ->orWhere('title', 'like', '%'.$search.'%')
-                ->when($id !== null, fn ($ids) => $ids->orWhere('id', $id))
-                ->when($objectives, fn ($names) => $names->orWhere(fn ($generated) => $generated->whereNull('campaign_name')
-                    ->where('status', AdStatus::DRAFT)
-                    ->when($generatedDay, fn ($day) => $day->where('created_at', '>=', $generatedDay)
-                        ->where('created_at', '<', $generatedDay->copy()->addDay()))
-                    ->where(fn ($objective) => $objective->whereIn('builder_payload->form->objective', $objectives)
-                        ->orWhere(fn ($fallback) => $fallback->whereNull('builder_payload->form->objective')->where(fn ($legacy) => $legacy
-                            ->whereIn('objective', $objectives)->when(in_array('traffic', $objectives, true), fn ($default) => $default->orWhereNull('objective'))))))));
-        }
+        $ads = (clone $campaigns)->with(['media', 'sourcePost.media', 'reelsMedia', 'creativePublication', 'promotedProduct.media'])
+            ->withCount(['revisions as working_updates_count' => fn ($q) => $q->where('state', 'draft'),
+                'revisions as pending_updates_count' => fn ($q) => $q->where('state', 'submitted')]);
+        $this->applyCampaignFilter($ads, $type);
+        $this->applyCampaignSearch($ads, $search);
 
         return view('business::ads.index.index', [
             'type' => $type,
             'adsList' => $ads->orderByRaw('COALESCE(last_edited_at, created_at) DESC')->latest('id')->paginate(10),
             'draftCount' => $draftCount,
+            'campaignCounts' => $campaignCounts,
         ]);
+    }
+
+    private function campaignCounts($campaigns, string $search): array
+    {
+        $allStatuses = $this->applyCampaignSearch((clone $campaigns)->whereNull('draft_deleted_at'), $search)
+            ->selectRaw('campaign_status, COUNT(*) as aggregate')->groupBy('campaign_status')->pluck('aggregate', 'campaign_status');
+        $visibleStatuses = $this->applyCampaignSearch((clone $campaigns)->whereNull('draft_deleted_at')->whereNull('archived_at'), $search)
+            ->selectRaw('campaign_status, COUNT(*) as aggregate')->groupBy('campaign_status')->pluck('aggregate', 'campaign_status');
+        $drafts = $this->applyCampaignSearch((clone $campaigns)->whereNull('archived_at')->savedDrafts(), $search)->count();
+        $deleted = $this->applyCampaignSearch((clone $campaigns)->whereNull('archived_at')
+            ->where('status', AdStatus::DRAFT)->where('draft_deleted_at', '>', now()->subDays(7)), $search)->count();
+
+        return [
+            'all' => (int) $allStatuses->sum(),
+            'active' => (int) $visibleStatuses->get(CampaignStatus::ACTIVE->value, 0),
+            'draft' => (int) $drafts,
+            'review' => (int) $visibleStatuses->get(CampaignStatus::IN_REVIEW->value, 0),
+            'archived' => (int) $allStatuses->get(CampaignStatus::ARCHIVED->value, 0),
+            'scheduled' => (int) $visibleStatuses->get(CampaignStatus::SCHEDULED->value, 0),
+            'paused' => (int) $visibleStatuses->get(CampaignStatus::PAUSED->value, 0),
+            'completed' => (int) $visibleStatuses->get(CampaignStatus::COMPLETED->value, 0),
+            'attention' => (int) $visibleStatuses->get(CampaignStatus::NEEDS_ATTENTION->value, 0),
+            'deleted' => (int) $deleted,
+        ];
+    }
+
+    private function applyCampaignFilter($query, string $type)
+    {
+        if ($type !== 'deleted') $query->whereNull('draft_deleted_at');
+        if (! in_array($type, ['all', 'archived'], true)) $query->whereNull('archived_at');
+
+        return match ($type) {
+            'deleted' => $query->where('status', AdStatus::DRAFT)->where('draft_deleted_at', '>', now()->subDays(7)),
+            'review' => $query->where('campaign_status', CampaignStatus::IN_REVIEW),
+            'attention' => $query->where('campaign_status', CampaignStatus::NEEDS_ATTENTION),
+            'draft' => $query->savedDrafts(),
+            'active', 'scheduled', 'paused', 'completed', 'archived' => $query->where('campaign_status', $type),
+            default => $query,
+        };
+    }
+
+    private function applyCampaignSearch($query, string $search)
+    {
+        if ($search === '') return $query;
+
+        $id = preg_match('/^#?([0-9]{1,18})$/D', $search, $match) ? (int) $match[1] : null;
+        [$generatedName, $generatedDate] = array_pad(explode(' — ', $search, 2), 2, null);
+        $objectives = collect(__('business/ads.form.objectives'))->filter(fn ($label) =>
+            str_contains(mb_strtolower($label.' '.__('Campaign')), mb_strtolower($generatedName)))->keys()->all();
+        $generatedDay = null;
+        if ($generatedDate && preg_match('/^\d{2} [a-z]{3} \d{4}$/iD', $generatedDate)) {
+            try {
+                $generatedDay = \Illuminate\Support\Carbon::createFromFormat('!d M Y', $generatedDate, config('app.timezone', 'UTC'))->utc();
+            } catch (\InvalidArgumentException) {
+                $objectives = [];
+            }
+        } elseif ($generatedDate) {
+            $objectives = [];
+        }
+
+        return $query->where(fn ($q) => $q->where('campaign_name', 'like', '%'.$search.'%')
+            ->orWhere('title', 'like', '%'.$search.'%')
+            ->when($id !== null, fn ($ids) => $ids->orWhere('id', $id))
+            ->when($objectives, fn ($names) => $names->orWhere(fn ($generated) => $generated->whereNull('campaign_name')
+                ->where('status', AdStatus::DRAFT)
+                ->when($generatedDay, fn ($day) => $day->where('created_at', '>=', $generatedDay)
+                    ->where('created_at', '<', $generatedDay->copy()->addDay()))
+                ->where(fn ($objective) => $objective->whereIn('builder_payload->form->objective', $objectives)
+                    ->orWhere(fn ($fallback) => $fallback->whereNull('builder_payload->form->objective')->where(fn ($legacy) => $legacy
+                        ->whereIn('objective', $objectives)->when(in_array('traffic', $objectives, true), fn ($default) => $default->orWhereNull('objective'))))))));
     }
 
     public function create(Request $request)

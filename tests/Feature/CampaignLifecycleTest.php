@@ -95,6 +95,56 @@ class CampaignLifecycleTest extends TestCase
         $this->assertNull($draft->fresh()->draft_deleted_at);
     }
 
+    public function test_campaign_filter_counts_follow_status_search_and_visibility_rules(): void
+    {
+        $owner = AdBuilderFixtures::createUser('campaign-count-owner');
+        $other = AdBuilderFixtures::createUser('campaign-count-other');
+        $createCampaign = fn ($name, array $attributes = []) => $owner->advertising()->create(array_merge([
+            'campaign_name' => $name,
+            'status' => AdStatus::PUBLISHED,
+            'approval' => AdApproval::APPROVED,
+            'total_budget' => 20,
+        ], $attributes));
+
+        $createCampaign('Target active');
+        $createCampaign('Review example', ['approval' => AdApproval::PENDING]);
+        $createCampaign('Scheduled example', ['start_at' => now()->addDay()]);
+        $createCampaign('Target paused', ['status' => AdStatus::PAUSED, 'pause_reason' => 'admin_pause']);
+        $createCampaign('Completed example', ['status' => AdStatus::COMPLETED]);
+        $createCampaign('Attention example', ['approval' => AdApproval::REJECTED]);
+        $createCampaign('Archived example', ['archived_at' => now()]);
+        $owner->advertising()->create(['campaign_name' => 'Saved draft', 'status' => AdStatus::DRAFT]);
+        $owner->advertising()->create(['campaign_name' => 'Deleted draft', 'status' => AdStatus::DRAFT, 'draft_deleted_at' => now()]);
+        $other->advertising()->create(['campaign_name' => 'Target foreign', 'status' => AdStatus::PUBLISHED, 'approval' => AdApproval::APPROVED]);
+
+        $this->actingAs($owner)->get(route('business.ads.index'))
+            ->assertOk()
+            ->assertSee('data-campaign-count-for="all">8</span>', false)
+            ->assertSee('data-campaign-count-for="active">1</span>', false)
+            ->assertSee('data-campaign-count-for="draft">1</span>', false)
+            ->assertSee('data-campaign-count-for="review">1</span>', false)
+            ->assertSee('data-campaign-count-for="archived">1</span>', false)
+            ->assertSee('data-campaign-count-for="scheduled">1</span>', false)
+            ->assertSee('data-campaign-count-for="paused">1</span>', false)
+            ->assertSee('data-campaign-count-for="completed">1</span>', false)
+            ->assertSee('data-campaign-count-for="attention">1</span>', false)
+            ->assertSee('data-campaign-count-for="deleted">1</span>', false);
+
+        $this->get(route('business.ads.index', ['q' => 'Target']))
+            ->assertOk()
+            ->assertSee('data-campaign-count-for="all">2</span>', false)
+            ->assertSee('data-campaign-count-for="active">1</span>', false)
+            ->assertSee('data-campaign-count-for="paused">1</span>', false)
+            ->assertSee('data-campaign-count-for="deleted">0</span>', false)
+            ->assertDontSee('Target foreign');
+
+        $this->get(route('business.ads.index', ['type' => 'paused', 'q' => 'No match']))
+            ->assertOk()
+            ->assertSee('data-campaign-count-for="paused">0</span>', false)
+            ->assertSee('No paused campaigns found.')
+            ->assertSee('Search: “No match”');
+    }
+
     public function test_marketplace_placement_requires_a_live_listing_owned_by_the_advertiser(): void
     {
         config(['ads.campaign_marketplace_placement' => true]);
