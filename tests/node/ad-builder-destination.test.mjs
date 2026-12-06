@@ -9,20 +9,29 @@ vm.runInNewContext(readFileSync(new URL('../../resources/js/business/ad-builder.
     window: { addEventListener: (_event, callback) => callback(), matchMedia: () => ({ matches: false }) },
 });
 
-test('Continue accepts a Messenger destination without a URL for both campaign sources', () => {
-    const builder = createBuilder('', {}, false, { limits: { content: 2000, cta: 32, url: 320 } });
+test('native Messenger destination clears the URL and selects its CTA for both campaign sources', () => {
+    const builder = createBuilder(false, { ctas: { SEND_MESSAGE: 'Send message' } });
+    builder.markDirty = () => {};
+
     for (const source of ['creative', 'post']) {
-        builder.$wire = { formData: {
+        const formData = {
             source_type: source,
             source_post_id: 10,
             content: 'Campaign caption',
-            cta_type: 'SEND_MESSAGE',
-            cta_text: 'Send message',
-            destination_type: 'zulors_message',
-            target_url: null,
+            cta_type: 'VISIT_WEBSITE',
+            cta_text: 'Visit website',
+            destination_type: 'external_url',
+            target_url: 'https://example.test',
+        };
+        builder.$wire = { formData, $set(path, value) {
+            this.formData[path.replace(/^formData\./, '')] = value;
         } };
-        assert.equal(builder.missingField(3), '');
-        builder.$wire.formData.destination_type = 'external_url';
-        assert.equal(builder.missingField(3), 'target_url');
+
+        builder.setDestination('zulors_message');
+
+        assert.equal(builder.$wire.formData.destination_type, 'zulors_message');
+        assert.equal(builder.$wire.formData.target_url, null);
+        assert.equal(builder.$wire.formData.cta_type, 'SEND_MESSAGE');
+        assert.equal(builder.$wire.formData.cta_text, 'Send message');
     }
 });
