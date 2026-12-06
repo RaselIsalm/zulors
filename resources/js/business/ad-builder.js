@@ -155,6 +155,7 @@ window.addEventListener('alpine:init', () => {
 
         destroy() {
             clearTimeout(this.autosaveTimer);
+            this.autosaveEnabled = false;
             this.previewMedia?.removeEventListener('change', this.previewResize);
             for (const file of Object.values(this.fallbackMedia)) URL.revokeObjectURL(file.url);
             this.interceptors.forEach(remove => remove());
@@ -206,7 +207,7 @@ window.addEventListener('alpine:init', () => {
         },
 
         queueAutosave() {
-            if (!this.autosaveEnabled || !this.userChanged || !this.dirty
+            if (!this.$root || !this.autosaveEnabled || !this.userChanged || !this.dirty
                 || this.creativeTransfer.submitted || this.creativeTransfer.published) return;
             const locator = this.$root.dataset.draftStartUrl;
             if (locator && window.history && window.location.href !== locator && !this.editUrl) {
@@ -281,7 +282,7 @@ window.addEventListener('alpine:init', () => {
         markDirty() {
             this.userChanged = true;
             this.inputRevision++;
-            const invalid = this.$root.querySelector?.('[data-ad-client-invalid]');
+            const invalid = this.$root?.querySelector?.('[data-ad-client-invalid]');
             if (invalid) {
                 if (invalid.dataset.adClientInvalid === '') invalid.removeAttribute('aria-invalid');
                 else invalid.setAttribute('aria-invalid', invalid.dataset.adClientInvalid);
@@ -545,7 +546,7 @@ window.addEventListener('alpine:init', () => {
         },
 
         async saveDraft() {
-            if (this.saving || this.conflict) return false;
+            if (!this.$root || this.saving || this.conflict) return false;
             if (this.offline) return false;
             clearTimeout(this.autosaveTimer);
             const fresh = !this.$root.dataset.savedAt && !this.lastSaved;
@@ -559,7 +560,7 @@ window.addEventListener('alpine:init', () => {
                 while (awaitingRegistration() && this.$root.isConnected !== false && !this.offline && Date.now() < deadline) {
                     await new Promise(resolve => setTimeout(resolve, 120));
                 }
-                if (this.$root.isConnected === false) return false;
+                if (!this.$root || this.$root.isConnected === false) return false;
                 if (awaitingRegistration()) {
                     this.saveFailed = true;
                     this.saveMessage = settings.messages.registrationPending;
@@ -568,6 +569,7 @@ window.addEventListener('alpine:init', () => {
                 if (!this.pendingSave) this.pendingSave = { state: this.state(), mutation: mutationId() };
                 const { state, mutation } = this.pendingSave;
                 const result = await this.$wire.$call('saveManualDraft', state.step, state.completed, this.version, mutation, state);
+                if (!this.$root) return false;
                 if (!result?.version) {
                     this.conflict = Boolean(result?.conflict);
                     this.pendingSave = null;

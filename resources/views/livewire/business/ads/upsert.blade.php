@@ -85,6 +85,7 @@
     x-on:ad-publication-saved.window="clearRecovery()"
     x-on:ad-creative-state="onTransfer($event.detail)"
     x-on:ad-campaign-creatives="onCampaignCreatives($event.detail)"
+    x-on:ad-creative-change="markDirty()"
     x-on:ad-fallback-preview="onFallbackFile($event.detail)"
     x-on:ad-fallback-progress="onFallbackProgress($event.detail)"
     x-on:ad-validation-focus.window="locateValidation()"

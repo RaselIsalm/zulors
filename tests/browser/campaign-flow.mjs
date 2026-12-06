@@ -459,7 +459,7 @@ try {
     const page = await context.newPage();
     const errors = [];
     const adEvents = [];
-    page.on('pageerror', error => { if (error.message !== 'WebSocket closed without opened.') errors.push(error.message); });
+    page.on('pageerror', error => { if (error.message !== 'WebSocket closed without opened.') errors.push(error.stack || error.message); });
     page.on('request', request => {
         if (/\/api\/(?:ads|.*messenger|.*wallet)\//.test(new URL(request.url()).pathname)) adEvents.push(request.url());
     });
