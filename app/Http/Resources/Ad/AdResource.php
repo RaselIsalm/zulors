@@ -40,6 +40,8 @@ class AdResource extends JsonResource
         $useReelsAsset = $placement === 'reels' && $this->reels_media_id && $this->reelsMedia;
         $rotation = $this->resource->rotatesPlacementCreative($placement) && $this->resource->relationLoaded('deliveryAsset');
         $placementMedia = $rotation ? $this->resource->getRelation('deliveryAsset') : ($useReelsAsset ? $this->reelsMedia : $this->displayMedia());
+        $presentation = $rotation && $placement === 'reels' && (int) $placementMedia?->id !== (int) $this->reels_media_id
+            ? null : $this->media_presentation;
         $creative = ($this->creative_manifest !== null || $this->reviewed_post_snapshot) && ! $this->promoted_product_id
             ? $this->campaignMedia() : collect();
         if ($rotation) $creative = collect([$placementMedia])->filter();
@@ -97,7 +99,7 @@ class AdResource extends JsonResource
             ] : null,
             'placement_flags' => $this->placement_flags ?: ['sidebar'],
             'placement' => $placement,
-            'media_presentation' => $this->media_presentation,
+            'media_presentation' => $presentation,
             'cta_type' => $legacyCtaType,
             'destination_type' => $this->destination_type ?: 'external_url',
             'media_srcset' => \App\Services\Ad\AdImageVariants::srcset(($rotation ? $placementMedia : $this->displayMedia())?->metadata ?? [], $rotation ? $placementMedia?->source_url : $this->display_media_url),
