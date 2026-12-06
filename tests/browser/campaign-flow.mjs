@@ -89,6 +89,12 @@ try {
         const baselineDocuments = documents.length;
         const nav = builder.getByRole('navigation', { name: 'Campaign sections' });
         for (let number = 1; number <= 6; number++) await expect(section(number)).toBeVisible();
+        await expect(section(1)).toContainText('Ad source');
+        await expect(section(2)).toContainText('Media type');
+        await expect(section(3).getByLabel('Ad caption *', { exact: true })).toBeVisible();
+        await expect(section(4)).toContainText('Placements *');
+        await expect(section(5)).toContainText('When to start');
+        await expect(section(6)).toContainText('Campaign details');
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 
         const objective = section(1).locator('#ad-picker-objective');
@@ -112,6 +118,15 @@ try {
         await expect(section(3).locator('#ad-picker-cta_type')).toContainText('Get offer');
         await section(3).locator('#ad-picker-cta_type').click();
         await builder.getByRole('dialog', { name: 'Button action (Call to action)' }).getByRole('button', { name: 'No button', exact: true }).click();
+
+        const reviewRows = section(6).locator('.ad-review-rows .ad-review-row');
+        await expect(reviewRows).toHaveCount(5);
+        await expect(reviewRows.nth(0)).toContainText('Offers');
+        await expect(reviewRows.nth(0)).not.toContainText('Feed');
+        await expect(reviewRows.nth(3)).toContainText('Feed');
+        await expect(reviewRows.nth(3)).toContainText('Sidebar');
+        await expect(reviewRows.nth(4)).toContainText('After approval and funding');
+        await expect(reviewRows.nth(4)).toContainText(/No fixed end|days/);
 
         await section(6).getByRole('button', { name: 'Edit Content & CTA' }).click();
         await expect(section(3).getByRole('heading', { name: 'Content & CTA' })).toBeFocused();

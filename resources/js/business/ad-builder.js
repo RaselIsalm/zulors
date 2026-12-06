@@ -521,14 +521,27 @@ window.addEventListener('alpine:init', () => {
 
         reviewSummary(step) {
             const form = this.$wire.formData;
+            const source = form.product_mode ? settings.sources?.product : settings.sources?.[form.source_type];
+            const objective = settings.objectives?.[form.objective];
+            const placements = (form.placement_flags ?? []).map(item => settings.placements?.[item]).filter(Boolean);
+            const audience = [settings.categories?.[form.target_category], ...(this.$wire.targetTopicChips ?? [])].filter(Boolean);
+            const budget = settings.fixedBudget
+                ? (form.daily_budget ? `${this.formatBudget(form.daily_budget)} / day` : null)
+                : (form.total_budget ? this.formatBudget(form.total_budget) : null);
+            const start = form.schedule_mode === 'scheduled'
+                ? [form.start_date, form.start_time].filter(Boolean).join(' ')
+                : settings.schedule?.afterApproval;
+            const end = settings.fixedBudget && settings.schedule?.days && form.duration_days
+                ? `${form.duration_days} ${settings.schedule.days}`
+                : (form.end_at || settings.schedule?.noEnd);
             switch (step) {
-                case 1: return [settings.objectives[form.objective], ...form.placement_flags.map(item => settings.placements[item])].filter(Boolean).join(' · ');
+                case 1: return [source, objective].filter(Boolean).join(' · ');
                 case 2: return form.product_mode ? this.$root.querySelector('[data-selected-product]')?.textContent : form.source_type === 'post' ? this.$root.querySelector('[data-ad-selected-post] strong')?.textContent ?? settings.messages.boostPost
                     : this.campaignItems !== null ? this.campaignItems.map(row => row.asset?.type === 'video' ? settings.messages.oneVideo : settings.messages.oneImage).join(' · ')
                         : form.media_type === 'video' ? settings.messages.oneVideo : settings.messages.oneImage;
                 case 3: return form.cta_type === 'NO_BUTTON' ? settings.ctas.NO_BUTTON : form.cta_text;
-                case 4: return [settings.categories?.[form.target_category], ...(this.$wire.targetTopicChips ?? [])].filter(Boolean).join(', ') || settings.messages.broadAudience;
-                case 5: return form.frequency_cap ? settings.messages.frequency.replace('__COUNT__', form.frequency_cap) : settings.messages.defaultFrequency;
+                case 4: return [...placements, ...(audience.length ? [audience.join(', ')] : []), budget].filter(Boolean).join(' · ') || settings.messages.broadAudience;
+                case 5: return [start, end, form.frequency_cap ? settings.messages.frequency.replace('__COUNT__', form.frequency_cap) : null].filter(Boolean).join(' · ');
                 default: return '';
             }
         },

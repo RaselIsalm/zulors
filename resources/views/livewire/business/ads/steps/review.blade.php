@@ -1,6 +1,13 @@
-    <section class="ad-review-summary" data-ad-step="6" aria-labelledby="ad-review-title" wire:key="ad-step-6">
+<section class="ad-section ad-review-section" data-ad-step="6" aria-labelledby="ad-review-title" wire:key="ad-step-6">
+    <div class="ad-section-heading">
+        <x-ads.icon name="eye" type="line" class="ad-section-icon" />
+        <div>
+            <h2 id="ad-review-title" tabindex="-1">{{ __('business/ads.builder.review') }}</h2>
+            <p>{{ __('business/ads.builder.steps.6.help') }}</p>
+        </div>
+    </div>
+    <div class="ad-section-body">
         <div class="ad-review-heading">
-            <h2 id="ad-review-title" class="ad-review-title" tabindex="-1">{{ __('business/ads.builder.review') }}</h2>
             <button type="button" class="ad-button" x-show="!previewDesktop" x-on:click="openPreview()">{{ __('Ad preview') }}</button>
         </div>
         <section class="ad-review-panel" aria-labelledby="ad-campaign-details">
@@ -81,4 +88,5 @@
             @endif
         </section>
         @include('livewire.business.ads.steps.review-submit')
-    </section>
+    </div>
+</section>
