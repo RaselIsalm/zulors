@@ -340,6 +340,7 @@ try {
         await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe('Independent ' + width);
         await campaignTabs.getByRole('link', { name: 'All Campaigns', exact: true }).click();
         await expect.poll(() => new URL(page.url()).searchParams.get('type')).toBe('all');
+        await expect(page.locator('[data-business-refresh-region]')).not.toHaveAttribute('aria-busy', 'true');
 
         const moreStatuses = page.getByRole('button', { name: 'More statuses', exact: true });
         await moreStatuses.click();

@@ -22,6 +22,7 @@ import { afterBusinessLivewireInitialization, hasBusinessFormChanges } from './u
 
 const BUSINESS_PREFETCH_LIMIT = 2;
 const CAMPAIGN_CREATE_PATH = '/business/ads/create';
+const CAMPAIGN_OPEN_DIALOGS = '.campaign-dialog[open], [data-campaign-status-dialog][open]';
 const businessPageCache = new BusinessPageCache();
 const pendingBusinessPageRequests = new Map();
 const businessPrefetchQueue = [];
@@ -994,7 +995,7 @@ async function revalidateBusinessPage(path, sequence, { fresh = false, restoreSc
 
 		if(sequence !== businessNavigationSequence || getBusinessCacheKey(`${location.pathname}${location.search}`) !== path || businessFormHasUnsavedChanges()
             || (!fresh && document.querySelector('[data-campaign-list-action][data-submitting]'))
-            || (isCampaignList(path) && document.querySelector('.campaign-dialog[open], .campaign-search :focus'))) {
+            || (isCampaignList(path) && document.querySelector(`${CAMPAIGN_OPEN_DIALOGS}, .campaign-search :focus`))) {
 			return;
 		}
 
@@ -1399,7 +1400,7 @@ function initBusinessInstantRefresh() {
 	const shouldSkipRefresh = () => {
 		return document.hidden || body.dataset.businessAutoRefresh !== 'on' || body.hasAttribute('data-business-nav-pending')
             || isEditingField() || isConfirmModalOpen()
-            || Boolean(document.querySelector('.campaign-dialog[open], [data-campaign-list-action][data-submitting]'));
+            || Boolean(document.querySelector(`${CAMPAIGN_OPEN_DIALOGS}, [data-campaign-list-action][data-submitting]`));
 	};
 
 	const refreshPage = async (reason = 'manual', force = false) => {
