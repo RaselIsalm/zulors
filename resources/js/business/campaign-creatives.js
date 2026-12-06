@@ -131,12 +131,14 @@ window.addEventListener('alpine:init', () => {
                     ...(placementRotation && !reelsOnly ? { placements: ['feed', 'sidebar'] } : {}) },
                     name: item.name, asset: item.asset, upload: null, replacement: null });
                 if (reelsOnly) this.reelsId = id;
+                this.markDirty();
                 this.notify();
             },
 
             togglePlacement(row, placement, enabled) {
                 const selections = row.entry.placements ?? ['feed', 'sidebar'];
                 row.entry.placements = enabled ? [...new Set([...selections, placement])] : selections.filter(value => value !== placement);
+                this.markDirty();
                 this.notify();
             },
 
@@ -343,6 +345,7 @@ window.addEventListener('alpine:init', () => {
                 if (row.replacement) this.discard(row.replacement);
                 this.rows.splice(this.rows.indexOf(row), 1);
                 if (this.reelsId === row.entry.id) this.reelsId = null;
+                this.markDirty();
                 this.notify();
             },
 
@@ -358,11 +361,13 @@ window.addEventListener('alpine:init', () => {
                 if (to < 0 || to >= this.rows.length) return;
                 this.rows.splice(from, 1);
                 this.rows.splice(to, 0, row);
+                this.markDirty();
                 this.notify();
             },
 
             selectReels(id) {
                 this.reelsId = id || null;
+                this.markDirty();
                 this.notify();
             },
 

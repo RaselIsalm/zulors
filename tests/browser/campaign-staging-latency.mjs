@@ -49,7 +49,7 @@ try {
         for (const type of ['create', 'continue']) {
             const runs = [];
             for (let index = 0; index < samples; index++) {
-                await page.goto(origin + '/business/ads?type=draft', { waitUntil: 'domcontentloaded' });
+                await page.goto(origin + '/business/ads?type=draft&q=QA%20editor%20latency', { waitUntil: 'domcontentloaded' });
                 await page.waitForFunction(() => history.state?.businessShell);
                 const trigger = type === 'create' ? page.locator('[data-campaign-create]:visible').first()
                     : page.getByRole('row').filter({ hasText: 'QA editor latency' }).getByRole('link', { name: 'Continue', exact: true });

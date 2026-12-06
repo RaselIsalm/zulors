@@ -38,6 +38,7 @@ window.addEventListener('alpine:init', () => {
         clientError: '',
         invalidField: '',
         inputRevision: 0,
+        userChanged: false,
         reviewSnapshot: null,
         previewDesktop: window.matchMedia('(min-width: 1024px)').matches,
         previewMedia: null,
@@ -181,6 +182,7 @@ window.addEventListener('alpine:init', () => {
                     return;
                 }
                 this.conflict = recovery.version !== this.version;
+                this.userChanged = true;
                 this.$wire.$set('campaignName', state.name, false);
                 this.$wire.$set('formData', state.form, false);
                 this.$wire.$set('targetTopicChips', state.topics, false);
@@ -204,7 +206,8 @@ window.addEventListener('alpine:init', () => {
         },
 
         queueAutosave() {
-            if (!this.autosaveEnabled || !this.dirty || this.creativeTransfer.submitted || this.creativeTransfer.published) return;
+            if (!this.autosaveEnabled || !this.userChanged || !this.dirty
+                || this.creativeTransfer.submitted || this.creativeTransfer.published) return;
             const locator = this.$root.dataset.draftStartUrl;
             if (locator && window.history && window.location.href !== locator && !this.editUrl) {
                 window.history.replaceState(window.history.state, '', locator);
@@ -276,6 +279,7 @@ window.addEventListener('alpine:init', () => {
         },
 
         markDirty() {
+            this.userChanged = true;
             this.inputRevision++;
             const invalid = this.$root.querySelector?.('[data-ad-client-invalid]');
             if (invalid) {

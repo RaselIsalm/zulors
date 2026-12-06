@@ -404,6 +404,9 @@ try {
             await expect(page).toHaveURL(origin + '/business/ads/create');
             await expect(builder).toHaveAttribute('data-ad-visible-step', '1');
             await expect(builder.getByLabel('Campaign name', { exact: true })).toHaveValue('');
+            // Give any unintended autosave a chance to run before editing the blank form.
+            await new Promise(resolve => setTimeout(resolve, 1100));
+            await expect(page).toHaveURL(origin + '/business/ads/create');
             await builder.getByLabel('Campaign name', { exact: true }).fill('Fresh campaign with image');
             await section(1).getByRole('button', { name: 'Continue' }).click();
             const image = section(2).locator('#ad-file-creative');
