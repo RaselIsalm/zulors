@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { chromium, expect } from '@playwright/test';
 
 const origin = 'https://testing.zulors.com';
@@ -8,11 +9,37 @@ const widths = (process.env.CAMPAIGN_QA_WIDTHS || '320,390,1440').split(',').map
 const samples = Number(process.env.CAMPAIGN_QA_SAMPLES || 20);
 const delay = Number(process.env.CAMPAIGN_QA_DELAY_MS || 0);
 const proxy = process.env.CAMPAIGN_QA_PROXY;
+const candidateBuild = process.env.CAMPAIGN_QA_BUILD;
 const browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
 const percentile = values => Math.round([...values].sort((a, b) => a - b)[Math.ceil(values.length * .95) - 1]);
+const routeCandidate = (context, blockFor = 0) => context.route(url => url.origin === origin, async route => {
+    try {
+        const url = new URL(route.request().url());
+        const headers = await route.request().allHeaders();
+        if (blockFor && headers['x-business-shell'] === '1' && /^\/business\/ads\/(create|\d+\/edit)$/.test(url.pathname)) {
+            await new Promise(resolve => setTimeout(resolve, blockFor));
+        }
+        if (proxy && candidateBuild && url.pathname.startsWith('/build/')) {
+            await route.fulfill({ path: path.join(candidateBuild, 'public', url.pathname) });
+            return;
+        }
+        if (!proxy) {
+            await route.continue();
+            return;
+        }
+        const response = await route.fetch({
+            url: proxy + url.pathname + url.search,
+            headers: { ...headers, host: url.host, 'x-forwarded-proto': 'https', 'x-forwarded-host': url.host }, maxRedirects: 0,
+        });
+        await route.fulfill({ response });
+    } catch {
+        await route.abort().catch(() => {});
+    }
+});
 
 try {
     const login = await browser.newContext();
+    if (proxy) await routeCandidate(login);
     const signIn = await login.newPage();
     await signIn.goto(origin + '/auth/login');
     await signIn.locator('[name="authCreds.login"]').fill(account.login);
@@ -32,19 +59,7 @@ try {
             window.campaignMetrics = [];
             window.addEventListener('business:navigation-metric', event => window.campaignMetrics.push(event.detail));
         });
-        await page.route(url => url.origin === origin, async route => {
-            const url = new URL(route.request().url());
-            const headers = await route.request().allHeaders();
-            if (delay && headers['x-business-shell'] === '1' && /^\/business\/ads\/(create|\d+\/edit)$/.test(url.pathname)) {
-                await new Promise(resolve => setTimeout(resolve, delay));
-            }
-            if (!proxy || !/^\/(?:business\/ads|build|livewire)(?:[/-]|$)/.test(url.pathname)) return route.continue();
-            const response = await route.fetch({
-                url: proxy + url.pathname + url.search,
-                headers: { ...headers, host: url.host, 'x-forwarded-proto': 'https' }, maxRedirects: 0,
-            });
-            return route.fulfill({ response });
-        });
+        await routeCandidate(context, delay);
 
         for (const type of ['create', 'continue']) {
             const runs = [];

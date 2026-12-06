@@ -48,7 +48,7 @@ try {
         const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 768 });
         const page = await context.newPage();
         const errors = [];
-        page.on('pageerror', error => { if (error.message !== 'WebSocket closed without opened.') { errors.push(error.message); console.error(error.message); } });
+        page.on('pageerror', error => { if (error.message !== 'WebSocket closed without opened.') { errors.push(error.message); console.error(error.stack || error.message); } });
         const builder = page.locator('[data-ad-builder]');
         const section = number => builder.locator('[data-ad-step="' + number + '"]');
         const documents = [];

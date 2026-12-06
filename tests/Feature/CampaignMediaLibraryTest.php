@@ -6,10 +6,13 @@ use App\Enums\Ad\AdStatus;
 use App\Models\Ad;
 use App\Models\CampaignMediaBatch;
 use App\Models\MediaPublication;
+use App\Services\Ad\AdDeliveryService;
 use App\Services\Ad\CampaignCreativeList;
+use App\Services\Ad\CampaignCreativeAnalytics;
 use App\Services\Ad\CampaignDeliverySchedule;
 use App\Services\Media\Cloudflare\R2DirectUploadService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Tests\Support\AdBuilderFixtures;
@@ -88,6 +91,21 @@ final class CampaignMediaLibraryTest extends TestCase
         $this->assertNotSame($media->id, $ad->placementMedia('feed')->sole()->id);
         $this->assertDatabaseHas('media_publications', ['id' => $registered, 'status' => 'published',
             'campaign_library_media_id' => $media->id]);
+
+        $viewer = AdBuilderFixtures::createUser('library-viewer');
+        $request = Request::create('/api/ads?placement=feed');
+        $request->setUserResolver(fn () => $viewer);
+        $delivery = app(AdDeliveryService::class)->create($ad, $request);
+        $this->assertSame($ad->placementMedia('feed')->sole()->id, $delivery->creative_asset_id);
+        $this->assertSame($ad->approvedCreativeVersion(), $delivery->approved_creative_version);
+        $this->assertSame($delivery->creative_asset_id, $ad->getRelation('deliveryAsset')->id);
+
+        $delivery->update(['viewable_at' => now(), 'watch_time_seconds' => 3.2, 'cta_clicked_at' => now()]);
+        $metrics = app(CampaignCreativeAnalytics::class)->forCampaign($ad, null)->sole();
+        $this->assertSame('feed', $metrics->placement);
+        $this->assertSame(1, (int) $metrics->viewable);
+        $this->assertSame(1, (int) $metrics->clicks);
+        $this->assertEquals(3.2, $metrics->watch_seconds);
     }
 
     public function test_delivery_window_uses_the_campaign_zone_and_excludes_the_end_boundary(): void

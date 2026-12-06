@@ -56,11 +56,13 @@ window.addEventListener('alpine:init', () => {
         get reelsMediaUrl() { return this.previewAsset?.reels_media_type === 'video' ? this.previewAsset.reels_media_url : null; },
         get campaignItems() {
             if (this.campaignRows === null) return null;
-            if (this.$wire.formData.product_mode) return [];
-            return this.campaignRows.filter(row => this.$wire.formData.source_type === 'creative' || row.reelsOnly);
+            const form = this.$wire.formData;
+            if (!form || form.product_mode) return [];
+            return this.campaignRows.filter(row => form.source_type === 'creative' || row.reelsOnly);
         },
         placementReady(placement) {
             const form = this.$wire.formData;
+            if (!form) return false;
             if (form.product_mode) return placement === 'feed' && Boolean(form.product_id);
             if (placement === 'reels') return Boolean(this.reelsMediaUrl && !this.campaignReelsPending
                 && (!this.reelsNeedsCrop || this.reelsFramingApproved));
@@ -78,17 +80,19 @@ window.addEventListener('alpine:init', () => {
             this.markDirty();
         },
         get campaignReels() {
+            const form = this.$wire.formData;
+            if (!form) return null;
             const selected = this.$wire.creativeList?.reels_id;
             if (selected) {
                 const row = this.campaignItems?.find(item => item.id === selected);
-                if (row || this.$wire.formData.source_type !== 'post') return row;
+                if (row || form.source_type !== 'post') return row;
             }
-            if (this.$wire.formData.source_type === 'creative') {
+            if (form.source_type === 'creative') {
                 return this.campaignItems?.find(row => !row.reelsOnly && row.status === 'ready' && row.asset?.type === 'video');
             }
         },
         get campaignReelsPending() { return Boolean(this.campaignReels && this.campaignReels.status !== 'ready'); },
-        get reelsEnabled() { return this.$wire.formData.placement_flags.includes('reels'); },
+        get reelsEnabled() { return this.$wire.formData?.placement_flags?.includes('reels') ?? false; },
         get reelsNeedsCrop() {
             if (!this.reelsMediaUrl || this.campaignReelsPending) return false;
             const metadata = this.previewAsset?.reels_metadata;
@@ -97,7 +101,7 @@ window.addEventListener('alpine:init', () => {
         },
         get reelsFramingRequired() { return this.reelsEnabled && this.reelsNeedsCrop; },
         get reelsFramingApproved() {
-            const crop = this.$wire.formData.media_presentation?.reels;
+            const crop = this.$wire.formData?.media_presentation?.reels;
             return Boolean(crop?.approved && (crop.asset ?? null) === (this.previewAsset?.reels_framing_key ?? null));
         },
         get unfinishedCreatives() {
@@ -276,7 +280,9 @@ window.addEventListener('alpine:init', () => {
         },
 
         get dirty() {
-            return Boolean(this.saved && (!sameValue(this.state(), this.saved) || this.legacyMediaChanged));
+            if (!this.saved) return false;
+            const state = this.state();
+            return Boolean(state.form && (!sameValue(state, this.saved) || this.legacyMediaChanged));
         },
 
         markDirty() {
@@ -347,8 +353,11 @@ window.addEventListener('alpine:init', () => {
         },
 
         observeChanges() {
-            const state = JSON.parse(JSON.stringify({ form: this.$wire.formData, topics: this.$wire.targetTopicChips ?? [] }));
-            if (this.observed && (!sameValue(state.form, this.observed.form) || !sameValue(state.topics, this.observed.topics))) {
+            const form = this.$wire.formData;
+            if (!form || !this.$root) return;
+            const state = JSON.parse(JSON.stringify({ form, topics: this.$wire.targetTopicChips ?? [] }));
+            if (!state.form) return;
+            if (this.observed?.form && (!sameValue(state.form, this.observed.form) || !sameValue(state.topics, this.observed.topics))) {
                 const edited = Object.entries(settings.steps).find(([, fields]) =>
                     fields.some(field => !sameValue(state.form[field], this.observed.form[field])));
                 if (edited) this.completed = Math.min(this.completed, Number(edited[0]) - 1);
@@ -413,7 +422,7 @@ window.addEventListener('alpine:init', () => {
 
         get suggestedCta() {
             return { traffic: 'VISIT_WEBSITE', message: 'SEND_MESSAGE', booking: 'BOOK_NOW',
-                offer: 'GET_OFFER', awareness: 'NO_BUTTON' }[this.$wire.formData.objective] ?? 'LEARN_MORE';
+                offer: 'GET_OFFER', awareness: 'NO_BUTTON' }[this.$wire.formData?.objective] ?? 'LEARN_MORE';
         },
 
         applyGoalTemplate() {

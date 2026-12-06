@@ -43,7 +43,7 @@
         <div x-show="tab === 'batch'">
             <div class="ad-options">
                 <label class="ad-field-label">{{ __('Upload batch') }}
-                    <select :value="batch || ''" :disabled="registering || pendingFiles.length" x-on:change="selectBatch($event.target.value || null)">
+                    <select :value="batch || ''" :disabled="registering || pendingFiles.length > 0" x-on:change="selectBatch($event.target.value || null)">
                         <option value="">{{ __('New batch') }}</option>
                         <template x-for="entry in batches" :key="entry.id">
                             <option :value="entry.id" :selected="batch === entry.id" x-text="new Date(entry.created_at).toLocaleString() + ' · ' + entry.total"></option>
@@ -58,7 +58,7 @@
                 <button type="button" class="ad-button" x-show="pendingFiles.length && !registering" x-on:click="retryRegistration()">{{ __('Retry registration') }}</button>
                 <button type="button" class="ad-button" x-show="batch && batchState === 'open'" :disabled="registering" x-on:click="setState('paused')">{{ __('Pause batch') }}</button>
                 <button type="button" class="ad-button" x-show="batch && batchState === 'paused'" x-on:click="setState('open')">{{ __('Resume batch') }}</button>
-                <button type="button" class="ad-button" x-show="batch && batchState !== 'cancelled'" :disabled="registering || pendingFiles.length"
+                <button type="button" class="ad-button" x-show="batch && batchState !== 'cancelled'" :disabled="registering || pendingFiles.length > 0"
                     x-on:click="if (window.confirm(@js(__('Cancel unfinished uploads in this batch?')))) setState('cancelled')">{{ __('Cancel batch') }}</button>
             </div>
             <p class="ad-help" role="status">
