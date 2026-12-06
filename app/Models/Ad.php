@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Support\Num;
 use App\Enums\Ad\AdStatus;
 use App\Enums\Ad\AdApproval;
+use App\Enums\Ad\CampaignStatus;
 use App\Enums\Post\PostStatus;
 use Illuminate\Database\Eloquent\Model;
 use App\Support\Casts\ModelTimestampCast;
@@ -15,6 +16,9 @@ class Ad extends Model
 
     protected $casts = [
         'status' => AdStatus::class,
+        'campaign_status' => CampaignStatus::class,
+        'campaign_audience' => 'array',
+        'approved_at' => 'datetime',
         'builder_payload' => 'array',
         'reviewed_post_snapshot' => 'boolean',
         'last_edited_at' => 'datetime',
@@ -40,6 +44,30 @@ class Ad extends Model
         'last_show_at' => ModelTimestampCast::class,
         'last_charge_at' => ModelTimestampCast::class
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(function (Ad $ad) {
+            $ad->campaign_status = CampaignStatus::fromCampaign($ad);
+            if ($ad->exists && $ad->isDirty(['status', 'archived_at'])
+                && $ad->getOriginal('campaign_status') === CampaignStatus::ACTIVE) {
+                $ad->delivery_generation = (int) $ad->delivery_generation + 1;
+            }
+        });
+        static::updating(function (Ad $ad) {
+            if ($ad->isDirty('campaign_status') && $ad->campaign_status === CampaignStatus::IN_REVIEW) {
+                $ad->recordCampaignActivity('submitted');
+            }
+        });
+        static::updated(function (Ad $ad) {
+            if ($ad->wasChanged('campaign_status')) {
+                \App\Events\Business\CampaignStatusChanged::afterCommit(
+                    $ad->user_id,
+                    in_array(CampaignStatus::IN_REVIEW, [$ad->campaign_status, $ad->getOriginal('campaign_status')], true)
+                );
+            }
+        });
+    }
 
     public function getCampaignLabelAttribute(): string
     {
@@ -155,6 +183,14 @@ class Ad extends Model
         ]);
     }
 
+    public function reviewSubmissionVersion(): string
+    {
+        $submission = \Illuminate\Support\Facades\DB::table('ad_campaign_activity')
+            ->where('ad_id', $this->id)->where('action', 'submitted')->max('id');
+
+        return hash('sha256', $submission.':'.$this->approvedCreativeVersion());
+    }
+
     public function getPreviewImageUrlAttribute()
 	{
 		$media = $this->displayMedia();
@@ -255,7 +291,14 @@ class Ad extends Model
         if(! $this->isSourceAvailable()) {
             return false;
         }
+        if ($this->source_type === 'creative' && ! $this->promoted_product_id
+            && ! $this->displayMedia()?->status->isProcessed()) return false;
+
         if ($this->promoted_product_id) return $placement === 'feed';
+        if (in_array($placement, \App\Services\Ad\CampaignListingDestination::PLACEMENTS, true)) {
+            return $this->cta_type !== 'NO_BUTTON' && $this->displayMedia()?->status->isProcessed()
+                && app(\App\Services\Ad\CampaignListingDestination::class)->find($placement, $this->target_url, $this->user_id);
+        }
         if ($this->rotatesPlacementCreative($placement)) return $this->placementMedia($placement)->isNotEmpty();
 
         if ($placement === 'stories') {
@@ -303,8 +346,11 @@ class Ad extends Model
 
     public function approvedCreativeVersion(): string
     {
-        return hash('sha256', json_encode([$this->id, $this->creative_manifest, $this->reels_media_id,
-            $this->media_presentation, $this->title, $this->content, $this->target_url, $this->cta_type]));
+        $version = [$this->id, $this->creative_manifest, $this->reels_media_id,
+            $this->media_presentation, $this->title, $this->content, $this->target_url, $this->cta_type];
+        if ($this->delivery_generation) $version[] = $this->delivery_generation;
+
+        return hash('sha256', json_encode($version));
     }
 
     public static function supportsStoryMedia(?Media $media): bool

@@ -42,6 +42,8 @@ class Product extends Model
             Ad::query()->published()->where('promoted_product_id', $product->id)->update([
                 'status' => \App\Enums\Ad\AdStatus::PAUSED,
                 'pause_reason' => 'product_unavailable',
+                'campaign_status' => \App\Enums\Ad\CampaignStatus::NEEDS_ATTENTION,
+                'delivery_generation' => \Illuminate\Support\Facades\DB::raw('delivery_generation + 1'),
             ]);
         });
     }

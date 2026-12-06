@@ -12,4 +12,9 @@ class CampaignCreativeVariant extends Model
         'experiment_started_at' => 'datetime',
         'experiment_ended_at' => 'datetime',
     ];
+
+    public function adSet(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(CampaignAdSet::class, 'campaign_ad_set_id');
+    }
 }

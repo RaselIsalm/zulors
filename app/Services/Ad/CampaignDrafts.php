@@ -21,7 +21,7 @@ class CampaignDrafts
         'total_budget', 'price_per_view', 'target_topics', 'target_url', 'media_presentation',
         'daily_budget', 'duration_days', 'billing_policy_version', 'country_code', 'renew_once',
         'promoted_product_id', 'promoted_media_id',
-        'delivery_schedule', 'utm_parameters',
+        'delivery_schedule', 'utm_parameters', 'campaign_audience',
     ];
 
     public function duplicate(int $ownerId, int $sourceId, string $token, ?array $draftValues = null, array $assets = [], bool $removeMain = false, bool $removeReels = false, ?string $editor = null, ?string $stagedUpload = null, ?array $manifest = null): Ad
@@ -34,12 +34,6 @@ class CampaignDrafts
                 $existing = $owner->advertising()->where('creation_token', $token)->first();
                 if ($existing) {
                     return $existing;
-                }
-
-                if (($manifest ?? $source->creative_manifest) !== null) {
-                    $this->copyCreativeList($source, $copy, $editor, $manifest ?? $source->creative_manifest, $files);
-
-                    return $copy;
                 }
 
                 $defaults = $source->only(self::SETTINGS) + [
@@ -57,6 +51,12 @@ class CampaignDrafts
                     $payload['form']['start_at'] = null;
                     $payload['form']['end_at'] = null;
                     $copy->update(['builder_payload' => $payload]);
+                }
+
+                if (($manifest ?? $source->creative_manifest) !== null) {
+                    $this->copyCreativeList($source, $copy, $editor, $manifest ?? $source->creative_manifest, $files);
+
+                    return $copy;
                 }
 
                 $transfer = app(AdCreativeTransfer::class);

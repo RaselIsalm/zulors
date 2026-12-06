@@ -4,11 +4,11 @@
 	</x-table.td>
 	<x-table.td variant="muted">
 		<a href="{{ route('admin.ads.show', $adData->id) }}" class="hover:underline">	
-			{{ truncate_text($adData->title, 22) }}
+			{{ truncate_text($adData->campaign_label, 22) }}
 		</a>
 	</x-table.td>
 	<x-table.td variant="muted">
-		{{ $adData->status->label() }} {{ $adData->status->emoji() }}
+		{{ $adData->campaign_status->label() }} {{ $adData->status->emoji() }}
 	</x-table.td>
 	<x-table.td variant="muted">
 		{{ $adData->approval->label() }} {{ $adData->approval->emoji() }}

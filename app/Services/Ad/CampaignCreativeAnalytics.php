@@ -25,12 +25,15 @@ final class CampaignCreativeAnalytics
             ->leftJoinSub($messages, 'messages', 'messages.delivery_id', '=', 'delivery.delivery_id')
             ->groupBy('delivery.placement', 'delivery.creative_asset_id', 'delivery.campaign_variant_id', 'delivery.experiment_arm')
             ->selectRaw("delivery.placement, delivery.creative_asset_id, delivery.campaign_variant_id, delivery.experiment_arm,
-                COUNT(delivery.viewable_at) as viewable, SUM(delivery.watch_time_seconds) as watch_seconds,
+                COUNT(*) as served, COUNT(delivery.viewable_at) as viewable,
+                SUM(CASE WHEN delivery.charged_cents > 0 THEN 1 ELSE 0 END) as billable,
+                SUM(delivery.charged_cents) as charged_cents, SUM(delivery.watch_time_seconds) as watch_seconds,
                 SUM(events.completed) as completions, COUNT(delivery.cta_clicked_at) as clicks,
                 SUM(events.rejected) as hide_report, SUM(events.landing) as landing_visits, SUM(messages.total) as first_messages")
             ->orderByDesc('viewable')->orderBy('delivery.creative_asset_id')->limit(100)->get();
 
         return $rows->map(function ($row) use ($ad) {
+            $row->ctr = $row->viewable ? 100 * $row->clicks / $row->viewable : 0;
             $row->outcomes = match ($ad->objective) {
                 'message' => (int) $row->first_messages,
                 'traffic' => (int) ($ad->promoted_product_id ? $row->landing_visits : $row->clicks),

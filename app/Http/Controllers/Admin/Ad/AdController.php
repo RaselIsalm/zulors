@@ -3,60 +3,97 @@
 namespace App\Http\Controllers\Admin\Ad;
 
 use App\Models\Ad;
-use App\Enums\Ad\AdStatus;
-use App\Enums\Ad\AdApproval;
 use App\Support\Views\Flash;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use App\Actions\Ad\DeleteAdAction;
 use App\Http\Controllers\Controller;
-use App\Services\Ad\AdRewardService;
+use App\Enums\Ad\CampaignStatus;
+use App\Services\Ad\CampaignLifecycle;
 
 class AdController extends Controller
 {
-    private $filters = [];
-
     public function index(Request $request)
     {
-        $approval = $request->string('approval')->value;
-        $approval = in_array($approval, array_column(AdApproval::cases(), 'value')) ? $approval : 'all';
-        $this->filters = [
-            'search' => $request->string('search')->value,
-            'approval' => $approval,
-        ];
-
-        $ads = Ad::excludeDraft()
-            ->withCount(['revisions as pending_updates_count' => fn ($q) => $q->where('state', 'submitted'),
-                'events as reports_count' => fn ($q) => $q->where('event_type', 'report'),
-                'creativeVariants as pending_variants_count' => fn ($q) => $q->where('state', 'pending')])
-            ->when(($this->filters['approval'] != 'all'), function($query) {
-            $approval = AdApproval::tryFrom($this->filters['approval']);
-            $query->where(fn ($ads) => $ads->where('approval', $approval)
-                ->when($approval === AdApproval::PENDING, fn ($pending) => $pending
-                    ->orWhereHas('revisions', fn ($revisions) => $revisions->where('state', 'submitted'))
-                    ->orWhereHas('creativeVariants', fn ($variants) => $variants->where('state', 'pending'))));
-        })->when((! empty($this->filters['search'])), function ($query) {
-            $query->where(function($query) {
-                $query->where('title', 'like', "%{$this->filters['search']}%")
-                    ->orWhere('content', 'like', "%{$this->filters['search']}%");
+        $legacy = $request->string('approval')->toString();
+        $type = $request->string('type', match ($legacy) {
+            'pending' => 'in_review',
+            'rejected' => 'needs_attention',
+            'approved' => 'approved',
+            default => 'all',
+        })->toString();
+        $state = CampaignStatus::tryFrom($type);
+        $search = trim($request->string('search')->substr(0, 120)->toString());
+        $ads = Ad::query()->campaigns()->whereNull('draft_deleted_at')
+            ->when($state && $state !== CampaignStatus::IN_REVIEW,
+            fn ($query) => $query->where('campaign_status', $state))
+            ->when($type === 'approved', fn ($query) => $query->approved())
+            ->when($search !== '', function ($query) use ($search) {
+                $term = '%'.$search.'%';
+                $id = preg_match('/^#?(\d{1,18})$/D', $search, $match) ? (int) $match[1] : null;
+                $query->where(fn ($rows) => $rows->where('campaign_name', 'like', $term)
+                    ->orWhere('title', 'like', $term)
+                    ->orWhereHas('user', function ($user) use ($term, $search) {
+                        $user->where('username', 'like', $term)->orWhere(function ($name) use ($search) {
+                            foreach (preg_split('/\s+/', $search, 5) as $part) {
+                                $name->where(fn ($word) => $word->where('first_name', 'like', '%'.$part.'%')
+                                    ->orWhere('last_name', 'like', '%'.$part.'%'));
+                            }
+                        });
+                    })
+                    ->when($id, fn ($ids) => $ids->orWhere('id', $id)));
             });
-        })->with(['user', 'media'])->latest('id')->paginate(10);
 
-        return view('admin::ads.index.index', [
-            'ads' => $ads,
-            'filters' => $this->filters
-        ]);
+        $pending = $state === CampaignStatus::IN_REVIEW
+            ? app(CampaignLifecycle::class)->pendingItems($ads)->orderBy('submitted_at')->orderBy('review_id')->orderBy('kind')->paginate(10)->withQueryString()
+            : null;
+        $campaigns = $pending
+            ? Ad::with('user')->whereKey($pending->pluck('ad_id')->unique()->values()->all())->get()->keyBy('id')
+            : $ads->with(['user', 'media'])->withCount([
+                'revisions as pending_updates_count' => fn ($query) => $query->where('state', 'submitted'),
+                'events as reports_count' => fn ($query) => $query->where('event_type', 'report'),
+                'creativeVariants as pending_variants_count' => fn ($query) => $query->where('state', 'pending'),
+            ])->latest('id')->paginate(10)->withQueryString();
+
+        return response()->view('admin::ads.index.index', [
+            'ads' => $campaigns,
+            'pending' => $pending,
+            'filters' => ['search' => $search, 'type' => $state?->value ?? $type],
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function pending()
+    {
+        return response()->json(['count' => app(CampaignLifecycle::class)->pendingCount()])
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function show(int $adId)
     {
-        $adData = Ad::excludeDraft()->with(['user', 'media'])->findOrFail($adId);
+        $adData = Ad::query()->campaigns()->whereNull('draft_deleted_at')->with(['user.wallet', 'media', 'reelsMedia'])->findOrFail($adId);
 
         return view('admin::ads.show.index', [
             'adData' => $adData,
+            'preview' => $this->preview($adData),
+            'walletSummary' => app(\App\Services\Ad\AdRewardService::class)->getWalletSummary($adData->user),
             'pendingUpdate' => $adData->revisions()->where('state', 'submitted')->with('draft.media')->first(),
             'pendingVariants' => config('ads.campaign_advanced') ? $adData->creativeVariants()->where('state', 'pending')->get() : collect(),
         ]);
+    }
+
+    private function preview(Ad $ad): array
+    {
+        $feed = Request::create('/', 'GET', ['placement' => 'feed']);
+        $preview = \App\Http\Resources\Ad\AdResource::make($ad)->resolve($feed);
+        unset($preview['click_url'], $preview['delivery_id']);
+        $reels = $ad->reelsMedia ?? $ad->displayMedia();
+
+        return $preview + [
+            'reels_media_type' => $reels?->type->value,
+            'reels_media_url' => $reels?->source_url,
+            'reels_thumbnail_url' => $reels?->thumbnail_url,
+            'reels_metadata' => $reels?->metadata,
+        ];
     }
 
     public function decideVariant(int $adId, int $variantId, Request $request)
@@ -101,32 +138,32 @@ class AdController extends Controller
         return redirect()->route('admin.ads.index')->with('flashMessage', (new Flash(content: __('admin/flash.ad.delete_success')))->get());
     }
 
-    public function approve(int $adId)
+    public function approve(int $adId, Request $request, CampaignLifecycle $campaigns)
     {
-        app(AdRewardService::class)->activate(Ad::excludeDraft()->findOrFail($adId), approve: true);
+        $data = $request->validate(['version' => ['sometimes', 'string', 'size:64']]);
+        $campaigns->moderate($adId, 'approved', version: $data['version'] ?? null);
 
         return back()->with('flashMessage', (new Flash(content: __('admin/flash.ad.approve_success')))->get());
     }
 
-    public function reject(int $adId, Request $request)
+    public function reject(int $adId, Request $request, CampaignLifecycle $campaigns)
     {
-        $request->merge(['reason' => trim((string) $request->input('reason', ''))]);
+        $request->merge(['reason' => trim($request->string('reason')->toString())]);
         $data = $request->validate([
             'reason' => ['required', 'string', 'max:1000'],
+            'decision' => ['sometimes', 'in:rejected,changes_requested'],
+            'version' => ['sometimes', 'string', 'size:64'],
         ]);
-
-        DB::transaction(function () use ($adId, $data) {
-            $adData = Ad::excludeDraft()->lockForUpdate()->findOrFail($adId);
-            if ($adData->approval->isRejected()) return;
-            abort_unless($adData->approval === AdApproval::PENDING, 409);
-            $adData->update([
-                'approval' => AdApproval::REJECTED,
-                'status' => AdStatus::PAUSED,
-                'rejection_reason' => trim((string) $data['reason']),
-            ]);
-            $adData->recordCampaignActivity('rejected', $adData->rejection_reason);
-        }, 3);
+        $campaigns->moderate($adId, $data['decision'] ?? 'rejected', $data['reason'], $data['version'] ?? null);
 
         return back()->with('flashMessage', (new Flash(content: __('admin/flash.ad.reject_success')))->get());
+    }
+
+    public function control(int $adId, Request $request, CampaignLifecycle $campaigns)
+    {
+        $action = $request->validate(['action' => ['required', 'in:pause,resume,archive,restore']])['action'];
+        $campaigns->control($adId, $action);
+
+        return back();
     }
 }

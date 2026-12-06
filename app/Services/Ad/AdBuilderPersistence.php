@@ -19,7 +19,7 @@ class AdBuilderPersistence
         1 => ['source_type', 'objective', 'product_mode'],
         2 => ['source_post_id', 'product_id', 'media_type', 'media_presentation'],
         3 => ['title', 'content', 'cta_type', 'cta_text', 'destination_type', 'target_url', 'cta_message', 'message_greeting', 'utm_parameters'],
-        4 => ['placement_flags', 'total_budget', 'price_per_view', 'target_category', 'target_topics', 'daily_budget'],
+        4 => ['placement_flags', 'total_budget', 'price_per_view', 'target_category', 'target_topics', 'daily_budget', 'campaign_audience'],
         5 => ['duration_days', 'start_at', 'end_at', 'frequency_cap', 'schedule_mode', 'start_date', 'start_time', 'renew_once', 'delivery_schedule'],
     ];
 
@@ -96,6 +96,7 @@ class AdBuilderPersistence
             'form.schedule_mode' => [Rule::in(['automatic', 'scheduled'])],
             'form.renew_once' => ['boolean'],
             ...CampaignDeliverySchedule::rules('form.delivery_schedule', complete: false),
+            ...CampaignAudience::rules('form.campaign_audience'),
             ...AdDestinationResolver::utmRules('form.utm_parameters'),
             ...array_fill_keys(array_map(fn ($key) => 'form.'.$key,
                 ['total_budget', 'price_per_view', 'start_at', 'end_at', 'frequency_cap', 'daily_budget', 'duration_days', 'start_date', 'start_time']),
@@ -113,8 +114,8 @@ class AdBuilderPersistence
         // Delivery counters can change while editing; only compare editable state.
         $attributes = collect($ad->getRawOriginal())->except([
             'updated_at', 'views_count', 'clicks_count', 'spent_budget', 'last_show_at', 'last_charge_at', 'funding_metadata',
-            'creative_upload_id', 'creative_upload_ids',
-        ])->reject(fn ($value, $key) => $value === null && in_array($key, ['delivery_schedule', 'utm_parameters'], true))
+            'creative_upload_id', 'creative_upload_ids', 'campaign_status', 'approved_by', 'approved_at', 'delivery_generation',
+        ])->reject(fn ($value, $key) => $value === null && in_array($key, ['delivery_schedule', 'utm_parameters', 'campaign_audience'], true))
             ->sortKeys()->all();
         $mediaIds ??= $ad->media()->orderBy('id')->pluck('id')->all();
         return hash('sha256', json_encode([$attributes, $mediaIds]));
@@ -125,7 +126,8 @@ class AdBuilderPersistence
         $obsolete = [];
         $saved = DB::transaction(function () use ($ad, $values, $version, $assets, $removeMain, $removeReels, $uploadId, $expectedUploadId, $draft, $revisionSubmit, $editor, $manifest, &$obsolete) {
             $current = Ad::query()->where('user_id', me()->id)->lockForUpdate()->findOrFail($ad->id);
-            abort_if($current->draft_deleted_at, 409);
+            abort_if($current->draft_deleted_at || $current->archived_at
+                || $current->campaign_status === \App\Enums\Ad\CampaignStatus::IN_REVIEW, 409);
             if ($current->status === AdStatus::DRAFT) {
                 abort_unless(config('ads.campaign_draft_writes_enabled'), 503);
             }
@@ -199,13 +201,12 @@ class AdBuilderPersistence
                     return $current->fresh();
                 }
                 if ($values['status'] === AdStatus::PUBLISHED) {
-                    if ($upload->status === 'failed') {
-                        throw ValidationException::withMessages(['creative' => __('business/ads.builder.upload_error')]);
+                    if ($upload->status !== 'ready') {
+                        throw ValidationException::withMessages(['creative' => __('Wait for the creative to finish processing.')]);
                     }
-                    $values['status'] = AdStatus::DRAFT;
-                    $values['creative_submitted_at'] = now();
+                    $values['creative_submitted_at'] = null;
                     $current->update($values);
-                    if ($upload->status === 'ready') $transfer->submitReady($current, $upload);
+                    $transfer->submitReady($current, $upload);
 
                     return $current->fresh();
                 }

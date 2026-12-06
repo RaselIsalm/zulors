@@ -37,6 +37,7 @@
                 value="{{ $metrics['jobs'] }}"
             iconName="case-01"/>
         </a>
+        @include('admin::ads.index.parts.pending-count')
         <a href="{{ route('admin.ads.index') }}">
             <x-metric.card
                 title="{{ __('admin/dashboard.metrics.advertising.title') }}"

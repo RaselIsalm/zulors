@@ -7,6 +7,7 @@ use App\Enums\Ad\AdApproval;
 use App\Enums\Ad\AdStatus;
 use App\Models\Ad;
 use App\Models\AdRevision;
+use App\Notifications\Business\CampaignReviewDecision;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -18,7 +19,7 @@ class CampaignRevisions
     {
         return $this->withCopiedFiles(function (array &$files) use ($ownerId, $id) {
             $ad = Ad::campaigns()->where('user_id', $ownerId)->excludeDraft()
-                ->where('approval', AdApproval::APPROVED)->lockForUpdate()->findOrFail($id);
+                ->whereNull('archived_at')->where('approval', AdApproval::APPROVED)->lockForUpdate()->findOrFail($id);
             $working = $ad->revisions()->where('state', 'draft')->first();
             if ($working) {
                 return $working->draft;
@@ -68,7 +69,7 @@ class CampaignRevisions
     public function submit(AdRevision $revision, int $ownerId, callable $save): bool
     {
         return $this->withCopiedFiles(function (array &$files) use ($revision, $ownerId, $save) {
-            $ad = Ad::where('user_id', $ownerId)->lockForUpdate()->findOrFail($revision->ad_id);
+            $ad = Ad::where('user_id', $ownerId)->whereNull('archived_at')->lockForUpdate()->findOrFail($revision->ad_id);
             $revision = $ad->revisions()->whereKey($revision->id)->where('state', 'draft')->lockForUpdate()->firstOrFail();
             if ($ad->revisions()->where('state', 'submitted')->exists()) {
                 throw ValidationException::withMessages(['save' => __('Wait for the previous update to finish review.')]);
@@ -89,6 +90,7 @@ class CampaignRevisions
             if ($draft->isPostSourced()) $this->snapshotPost($draft, $ownerId, $files);
             $revision->update(['state' => 'submitted', 'base_version' => $revision->base_version ?? $this->version($ad)]);
             $ad->recordCampaignActivity('update_submitted');
+            \App\Events\Business\CampaignStatusChanged::afterCommit($ad->user_id, true);
 
             return true;
         });
@@ -97,17 +99,19 @@ class CampaignRevisions
     public function decide(int $adId, int $revisionId, ?string $rejection, bool $changesRequested = false): void
     {
         DB::transaction(function () use ($adId, $revisionId, $rejection, $changesRequested) {
-            $ad = Ad::campaigns()->excludeDraft()->lockForUpdate()->findOrFail($adId);
+            $ad = Ad::campaigns()->excludeDraft()->whereNull('archived_at')->lockForUpdate()->findOrFail($adId);
             $revision = $ad->revisions()->where('state', 'submitted')->lockForUpdate()->findOrFail($revisionId);
             $draft = Ad::query()->lockForUpdate()->findOrFail($revision->draft_ad_id);
             if ($rejection !== null) {
                 $revision->update(['state' => 'rejected', 'rejection_reason' => $rejection]);
                 $ad->recordCampaignActivity($changesRequested ? 'changes_requested' : 'update_rejected', $rejection);
+                $ad->user->notify(new CampaignReviewDecision($ad, $changesRequested ? 'changes_requested' : 'update_rejected', $rejection));
+                \App\Events\Business\CampaignStatusChanged::afterCommit($ad->user_id, true);
 
                 return;
             }
             if ($ad->approval !== AdApproval::APPROVED || ! hash_equals($revision->base_version, $this->version($ad))
-                || ! $draft->isSourceAvailable() || $draft->end_at?->isPast()) {
+                || ! app(CampaignLifecycle::class)->hasEligibleCreative($draft) || $draft->end_at?->isPast()) {
                 throw ValidationException::withMessages(['revision' => __('This update is no longer eligible. Reject it so the advertiser can correct and resubmit it.')]);
             }
 
@@ -119,9 +123,11 @@ class CampaignRevisions
             $draft->media()->update(['mediaable_id' => $ad->id]);
             $ad->update($draft->only(array_merge(CampaignDrafts::SETTINGS, [
                 'start_at', 'end_at', 'reels_media_id', 'campaign_name', 'reviewed_post_snapshot', 'creative_manifest',
-            ])) + ['last_edited_at' => now()]);
+            ])) + ['last_edited_at' => now(), 'approved_by' => auth()->id(), 'approved_at' => now()]);
             $revision->update(['state' => 'approved']);
             $ad->recordCampaignActivity('update_approved');
+            $ad->user->notify(new CampaignReviewDecision($ad, 'update_approved', null));
+            \App\Events\Business\CampaignStatusChanged::afterCommit($ad->user_id, true);
         });
     }
 
@@ -187,7 +193,7 @@ class CampaignRevisions
     {
         $settings = $ad->only(array_merge(CampaignDrafts::SETTINGS,
             ['start_at', 'end_at', 'campaign_name', 'reels_media_id', 'creative_manifest']));
-        foreach (['delivery_schedule', 'utm_parameters'] as $field) {
+        foreach (['delivery_schedule', 'utm_parameters', 'campaign_audience'] as $field) {
             if (($settings[$field] ?? null) === null) unset($settings[$field]);
         }
         return hash('sha256', json_encode([

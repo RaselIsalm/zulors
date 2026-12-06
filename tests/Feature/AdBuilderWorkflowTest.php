@@ -574,16 +574,17 @@ class AdBuilderWorkflowTest extends TestCase
         $this->assertSame(AdStatus::DRAFT, $this->ad->fresh()->status);
     }
 
-    public function test_reels_submission_requires_approved_framing(): void
+    public function test_reels_cannot_be_submitted_while_processing(): void
     {
-        $upload = $this->upload('video', 'uploading');
+        $this->upload('video', 'uploading');
         $builder = $this->builder()
             ->set('formData.title', 'One creative for every placement')
             ->set('formData.content', 'An offer with a video.')
             ->set('formData.cta_type', 'NO_BUTTON')->set('formData.total_budget', 20)
             ->set('formData.media_type', 'video')->set('formData.placement_flags', ['feed', 'reels', 'sidebar']);
         for ($step = 1; $step <= 4; $step++) $builder->call('nextStep')->assertHasNoErrors();
-        $builder->call('nextStep')->assertHasErrors('formData.media_presentation');
+        $builder->call('nextStep')->assertHasErrors('creative');
+        $this->assertSame(\App\Enums\Ad\CampaignStatus::DRAFT, $this->ad->fresh()->campaign_status);
         $this->assertNull($this->ad->fresh()->creative_submitted_at);
 
     }

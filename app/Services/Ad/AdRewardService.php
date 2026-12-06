@@ -500,14 +500,16 @@ class AdRewardService
 
     public function fundAdForDelivery(Ad $ad): array
     {
-        if(! empty($ad->funding_metadata)) {
+        $settled = filled(data_get($ad->funding_metadata, 'settled_at'));
+        if (! $settled && ! empty($ad->funding_metadata)) {
             return [
                 'success' => true,
                 'metadata' => $ad->funding_metadata,
             ];
         }
 
-        if($ad->billing_policy_version !== BangladeshAdBudget::VERSION && $this->shouldTreatAdAsLegacyCashFunded($ad)) {
+        if (! $settled && $ad->billing_policy_version !== BangladeshAdBudget::VERSION
+            && $this->shouldTreatAdAsLegacyCashFunded($ad) && $ad->approved_at === null) {
             return [
                 'success' => true,
                 'metadata' => null,
@@ -530,7 +532,7 @@ class AdRewardService
         }
 
         $user = $ad->user()->firstOrFail();
-        if ($ad->billing_policy_version === BangladeshAdBudget::VERSION && !$user->wallet) {
+        if (! $user->wallet) {
             return ['success' => false, 'available' => 0, 'required' => $amount];
         }
         $allocation = $this->allocateAdBudget($user, $ad, $amount, (float) $ad->price_per_view);
@@ -549,8 +551,9 @@ class AdRewardService
             'metadata' => [
                 'reward_amount' => (float) ($allocation['reward_amount'] ?? 0),
                 'cash_amount' => (float) ($allocation['cash_amount'] ?? 0),
-                'total_amount' => $amount,
+                'total_amount' => $amount + ($settled ? (float) $ad->spent_budget : 0),
                 'price_per_view' => (float) $ad->price_per_view,
+                ...($settled ? ['spent_at_allocation' => (float) $ad->spent_budget] : []),
             ],
         ];
     }
@@ -579,9 +582,10 @@ class AdRewardService
 
     private function refundRemainingAllocation(Ad $ad): array
     {
-        $spentBudget = round((float) $ad->spent_budget, 2);
-        $rewardAllocated = $this->rewardAllocatedForAd($ad);
-        $cashAllocated = $this->cashAllocatedForAd($ad);
+        $allocation = $ad->funding_metadata;
+        $spentBudget = round((float) $ad->spent_budget - (float) ($allocation['spent_at_allocation'] ?? 0), 2);
+        $rewardAllocated = $allocation['reward_amount'] ?? $this->rewardAllocatedForAd($ad);
+        $cashAllocated = $allocation['cash_amount'] ?? $this->cashAllocatedForAd($ad);
 
         $rewardSpent = min($spentBudget, $rewardAllocated);
         $cashSpent = max(0, round($spentBudget - $rewardAllocated, 2));
@@ -589,6 +593,7 @@ class AdRewardService
         $cashRefund = max(0, round($cashAllocated - $cashSpent, 2));
 
         DB::transaction(function () use ($ad, $rewardRefund, $cashRefund) {
+            $wallet = Wallet::where('user_id', $ad->user_id)->lockForUpdate()->first();
             if($rewardRefund > 0) {
                 $spendTransaction = AdRewardTransaction::where('ad_id', $ad->id)
                     ->where('transaction_type', 'spend')
@@ -620,7 +625,7 @@ class AdRewardService
                 }
             }
 
-            $this->refundCash($ad, BangladeshAdBudget::cents($cashRefund));
+            $this->refundCash($ad, BangladeshAdBudget::cents($cashRefund), wallet: $wallet);
 
         });
 
@@ -715,6 +720,8 @@ class AdRewardService
             ->update([
                 'status' => AdStatus::PAUSED->value,
                 'pause_reason' => 'reward_unavailable',
+                'campaign_status' => \App\Enums\Ad\CampaignStatus::NEEDS_ATTENTION,
+                'delivery_generation' => DB::raw('delivery_generation + 1'),
             ]);
     }
 

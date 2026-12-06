@@ -3,8 +3,7 @@
 namespace App\Services\Ad;
 
 use App\Actions\Ad\AdShowAction;
-use App\Enums\Ad\AdApproval;
-use App\Enums\Ad\AdStatus;
+use App\Enums\Ad\CampaignStatus;
 use App\Models\Ad;
 use App\Models\AdDelivery;
 use App\Models\AdEvent;
@@ -21,7 +20,11 @@ class AdDeliveryService
 
     public static function placements(): array
     {
-        return ['feed', 'reels', 'sidebar', ...(config('ads.campaign_story_ads') ? ['stories'] : [])];
+        return ['feed', 'reels', 'sidebar',
+            ...(config('ads.campaign_story_ads') ? ['stories'] : []),
+            ...(config('ads.campaign_marketplace_placement') ? ['marketplace'] : []),
+            ...(config('ads.campaign_jobs_placement') ? ['jobs'] : []),
+        ];
     }
 
     public function __construct(private TargetedAdService $targetedAds, private BangladeshAdBudget $bangladesh)
@@ -91,6 +94,7 @@ class AdDeliveryService
             ])->firstOrFail();
 
             abort_unless($this->isEligibleNow($ad, $delivery->placement), 404);
+            abort_unless(app(CampaignAudience::class)->matches($ad, $request->user(), $delivery->placement), 404);
             abort_if($delivery->approved_creative_version && $delivery->approved_creative_version !== $ad->approvedCreativeVersion(), 409,
                 'A newer creative has been approved.');
             $fixed = $ad->billing_policy_version === BangladeshAdBudget::VERSION;
@@ -100,6 +104,7 @@ class AdDeliveryService
             $isVideo = $ad->rotatesPlacementCreative($delivery->placement)
                 ? $delivery->placement !== 'sidebar' && ($media?->type->isVideo() ?? false)
                 : ($fixed ? ($media ? $media->type->isVideo() : $ad->type === 'video') : $request->boolean('is_video'));
+            $isVideo = $isVideo && ! in_array($delivery->placement, CampaignListingDestination::PLACEMENTS, true);
             $threshold = $isVideo ? self::VIDEO_VIEWABLE_SECONDS : self::IMAGE_VIEWABLE_SECONDS;
             $eligibleView = $ratio >= self::VIEWABLE_RATIO && $ratio <= 1 && $seconds >= $threshold;
             if ($fixed) {
@@ -192,7 +197,8 @@ class AdDeliveryService
 
     public function isEligibleNow(Ad $ad, string $placement): bool
     {
-        if($ad->status !== AdStatus::PUBLISHED || $ad->approval !== AdApproval::APPROVED || $ad->archived_at) {
+        if ($ad->campaign_status !== CampaignStatus::ACTIVE
+            || data_get($ad->funding_metadata, 'settled_at')) {
             return false;
         }
         if($ad->start_at?->isFuture() || $ad->end_at?->lte(now())) {
@@ -202,7 +208,6 @@ class AdDeliveryService
         if((float) $ad->spent_budget >= (float) $ad->total_budget) {
             return false;
         }
-
         return in_array($placement, self::placements(), true)
             && (empty($ad->placement_flags) ? $placement === 'sidebar' : in_array($placement, $ad->placement_flags, true))
             && $ad->isSourceAvailableForPlacement($placement);

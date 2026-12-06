@@ -21,6 +21,8 @@ Broadcast::channel('App.Models.User.{id}', function ($user, $id) {
     return (int) $user->id === (int) $id;
 });
 
+Broadcast::channel('admin.campaigns', fn ($user) => $user->isAdmin() || $user->isRoot());
+
 Broadcast::channel('App.Models.Chat.{chatId}', function ($user, $chatId) {
     $chatId = (Str::isUuid($chatId) ? $chatId : null);
 

@@ -17,6 +17,8 @@ namespace App\Http\Controllers\Business\Ads;
 
 use App\Enums\Ad\AdStatus;
 use App\Enums\Ad\AdApproval;
+use App\Enums\Ad\CampaignStatus;
+use App\Services\Ad\CampaignLifecycle;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
 use App\Services\Ad\AdRewardService;
@@ -31,7 +33,11 @@ class AdsController extends Controller
 
     public function index(Request $request)
     {
-        $type = $request->input('type', 'all');
+        $type = match ($request->input('type', 'all')) {
+            'in_review' => 'review',
+            'needs_attention' => 'attention',
+            default => $request->input('type', 'all'),
+        };
         $type = in_array($type, self::FILTERS, true) ? $type : 'all';
         $ads = me()->advertising()->campaigns()->with(['media', 'sourcePost.media', 'reelsMedia', 'creativePublication', 'promotedProduct.media'])
             ->withCount(['revisions as working_updates_count' => fn ($q) => $q->where('state', 'draft'),
@@ -45,29 +51,10 @@ class AdsController extends Controller
 
         match ($type) {
             'deleted' => $ads->where('status', AdStatus::DRAFT)->where('draft_deleted_at', '>', now()->subDays(7)),
-            'paused' => $ads->where('status', AdStatus::PAUSED),
-            'completed' => $ads->where(fn ($q) => $q->where('status', AdStatus::COMPLETED)
-                ->orWhere(fn ($live) => $live->where('status', AdStatus::PUBLISHED)->where('approval', AdApproval::APPROVED)
-                    ->where(fn ($ended) => $ended->where('end_at', '<=', now())->orWhereColumn('spent_budget', '>=', 'total_budget')))),
-
+            'review' => $ads->where('campaign_status', CampaignStatus::IN_REVIEW),
+            'attention' => $ads->where('campaign_status', CampaignStatus::NEEDS_ATTENTION),
             'draft' => $ads->savedDrafts(),
-            'review' => $ads->where(fn ($q) => $q
-                ->where(fn ($pending) => $pending->where('status', AdStatus::PUBLISHED)->where('approval', AdApproval::PENDING))
-                ->orWhere(fn ($preparing) => $preparing->whereNotNull('creative_submitted_at')
-                    ->whereHas('creativePublication', fn ($upload) => $upload->whereIn('status', ['uploading', 'processing', 'ready'])))
-                ->orWhereHas('revisions', fn ($revision) => $revision->where('state', 'submitted'))),
-            'active' => $ads->where('status', AdStatus::PUBLISHED)->where('approval', AdApproval::APPROVED)
-                ->where(fn ($q) => $q->whereNull('start_at')->orWhere('start_at', '<=', now()))
-                ->where(fn ($q) => $q->whereNull('end_at')->orWhere('end_at', '>', now()))
-                ->whereColumn('spent_budget', '<', 'total_budget'),
-            'scheduled' => $ads->where('status', AdStatus::PUBLISHED)->where('approval', AdApproval::APPROVED)
-                ->where('start_at', '>', now()),
-            'attention' => $ads->where(fn ($q) => $q->where('approval', AdApproval::REJECTED)
-                ->orWhereIn('pause_reason', ['insufficient_funds', 'schedule_expired', 'delivery_unavailable', 'unsupported_currency', 'product_unavailable'])
-                ->orWhere(fn ($products) => $products->whereNotNull('promoted_product_id')
-                    ->whereDoesntHave('promotedProduct', fn ($product) => $product->listable()))
-                ->orWhereHas('creativePublication', fn ($upload) => $upload->whereIn('status', ['failed', 'cancelled']))),
-            'archived' => $ads->whereNotNull('archived_at'),
+            'active', 'scheduled', 'paused', 'completed', 'archived' => $ads->where('campaign_status', $type),
             default => null,
         };
 
@@ -139,6 +126,9 @@ class AdsController extends Controller
         $startedAt = hrtime(true);
         $adData = me()->advertising()->whereNull('draft_deleted_at')->with(['media', 'campaignRevision'])->findOrFail($adId);
         $adData->setRelation('user', me());
+        if ($adData->campaign_status === CampaignStatus::IN_REVIEW || $adData->archived_at) {
+            return redirect()->route('business.ads.show', $adData);
+        }
         if ($adData->campaignRevision) {
             abort_unless(config('ads.campaign_revisions_enabled') && $adData->campaignRevision->state === 'draft', 404);
         } elseif (config('ads.campaign_revisions_enabled') && $adData->approval === AdApproval::APPROVED
@@ -241,26 +231,14 @@ class AdsController extends Controller
 
     public function archive(Request $request, int $adId)
     {
-        DB::transaction(function () use ($adId) {
-            $ad = me()->advertising()->campaigns()->excludeDraft()->lockForUpdate()->findOrFail($adId);
-            if ($ad->archived_at) return;
-
-            $ad->update(['archived_at' => now(), ...($ad->status->isPublished() ? ['status' => AdStatus::PAUSED] : [])]);
-            $ad->recordCampaignActivity('archived');
-        }, 3);
+        app(CampaignLifecycle::class)->control($adId, 'archive', me()->id);
 
         return $this->listActionResponse($request, 'archived', __('Campaign archived.'));
     }
 
     public function restoreArchived(Request $request, int $adId)
     {
-        DB::transaction(function () use ($adId) {
-            $ad = me()->advertising()->campaigns()->excludeDraft()->lockForUpdate()->findOrFail($adId);
-            if ($ad->archived_at) {
-                $ad->update(['archived_at' => null]);
-                $ad->recordCampaignActivity('restored');
-            }
-        }, 3);
+        app(CampaignLifecycle::class)->control($adId, 'restore', me()->id);
 
         return $this->listActionResponse($request, 'archived', __('Campaign restored.'));
     }
@@ -419,27 +397,20 @@ class AdsController extends Controller
 
     public function pause($adId)
     {
-        DB::transaction(function () use ($adId) {
-            $adData = me()->advertising()->lockForUpdate()->findOrFail($adId);
-            if ($adData->status->isPublished()) {
-                $adData->update(['status' => AdStatus::PAUSED, 'pause_reason' => null]);
-                $adData->recordCampaignActivity('paused');
-            }
-        }, 3);
+        app(CampaignLifecycle::class)->control($adId, 'pause', me()->id);
 
         return redirect()->route('business.ads.show', $adId);
     }
 
     public function publish($adId)
     {
-        $adData = me()->advertising()->findOrFail($adId);
-        if ($adData->status->isPaused() && ! $adData->archived_at && $adData->isSourceAvailable()) {
-            app(AdRewardService::class)->activate($adData);
-        }
-        $adData->refresh();
+        $state = app(CampaignLifecycle::class)->control($adId, 'resume', me()->id);
 
-        return redirect()->route('business.ads.show', $adId)->with('campaign-action',
-            $adData->status->isPublished() ? __('Campaign resumed.') : __('Campaign remains paused. Check its delivery status.'));
+        return redirect()->route('business.ads.show', $adId)->with('campaign-action', match ($state) {
+            CampaignStatus::ACTIVE => __('Campaign resumed.'),
+            CampaignStatus::SCHEDULED => __('Campaign scheduled.'),
+            default => __('Check the campaign delivery status before resuming.'),
+        });
     }
 
     public function disableRenewal(int $adId, \App\Services\Ad\BangladeshAdRenewal $renewal)

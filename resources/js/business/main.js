@@ -7,6 +7,7 @@ import './campaign-creatives.js';
 import './campaign-media-library.js';
 import './ad-preview.js';
 import './ad-creative-transfer.js';
+import { listenForCampaignStatus } from '../mpa/campaign-realtime.js';
 
 import {
 	BusinessPageCache,
@@ -20,6 +21,7 @@ import {
 import { afterBusinessLivewireInitialization, hasBusinessFormChanges } from './unsaved-form.js';
 
 const BUSINESS_PREFETCH_LIMIT = 2;
+const CAMPAIGN_CREATE_PATH = '/business/ads/create';
 const businessPageCache = new BusinessPageCache();
 const pendingBusinessPageRequests = new Map();
 const businessPrefetchQueue = [];
@@ -556,7 +558,7 @@ function startBusinessPageRequest(job, { prefetch = false } = {}) {
 		cache: 'no-store',
 		credentials: 'same-origin',
 		signal: job.controller.signal,
-		priority: job.navigationPriority || job.key === '/business/ads/create' ? 'high' : 'low',
+		priority: job.navigationPriority || job.key === CAMPAIGN_CREATE_PATH ? 'high' : 'low',
 		headers: {
 			'Accept': 'text/html',
 			'X-Requested-With': 'XMLHttpRequest',
@@ -600,6 +602,7 @@ function startBusinessPageRequest(job, { prefetch = false } = {}) {
 
 function drainBusinessPrefetchQueue() {
 	if(activeBusinessNavigationRequest && getCampaignEditorKind(activeBusinessNavigationRequest.key.split('?')[0])) return;
+	if(pendingBusinessPageRequests.get(CAMPAIGN_CREATE_PATH)?.started) return;
 	while(activeBusinessPrefetches < BUSINESS_PREFETCH_LIMIT && businessPrefetchQueue.length) {
 		const job = businessPrefetchQueue.shift();
 		if(pendingBusinessPageRequests.get(job.key) === job) {
@@ -1291,13 +1294,13 @@ function initBusinessShellNavigation() {
 		if(page && !isBusinessOneShotPath(path) && !bypassBusinessPageCache(path)) businessPageCache.set(getBusinessCacheKey(path), page);
 	});
 
+	prefetchContextualBusinessPage(initialPath);
 	scheduleBusinessPrefetch(
 		[...document.querySelectorAll('.business-mobile-bottomnav a[data-business-tab]')]
 			.filter(anchor => ['overview', 'marketplace', 'jobs', 'wallet'].includes(anchor.dataset.businessTab))
 			.map(anchor => getBusinessNavigationTarget(anchor.getAttribute('href'), window.location.origin))
 			.filter(Boolean),
 	);
-	prefetchContextualBusinessPage(initialPath);
 }
 
 function initBusinessNativeBridge() {
@@ -1504,6 +1507,9 @@ function initBusinessInstantRefresh() {
 	window.addEventListener('business:refresh', () => {
 		refreshPage('event', true);
 	});
+
+	const campaignChannel = document.querySelector('meta[name="campaign-realtime"]')?.dataset.channel;
+	void listenForCampaignStatus(campaignChannel, () => refreshPage('campaign-status'));
 
 	window.setInterval(() => {
 		refreshPage('interval');

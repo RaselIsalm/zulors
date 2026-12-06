@@ -24,6 +24,11 @@ return [
 		'story_expired' => 'Your story has expired.',
 	],
     'campaign' => [
+        'approved' => 'Your campaign “:title” was approved. Open the campaign to check delivery.',
+        'rejected' => 'Your campaign “:title” was rejected. :reason',
+        'changes_requested' => 'Your campaign “:title” needs changes. :reason',
+        'update_approved' => 'The update to your campaign “:title” was approved.',
+        'update_rejected' => 'The update to your campaign “:title” was rejected. :reason',
         'renewal_funds_low' => 'Add ad funds before your campaign “:title” renews.',
     ],
     'post' => [

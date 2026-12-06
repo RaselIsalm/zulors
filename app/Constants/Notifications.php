@@ -40,6 +40,7 @@ class Notifications
 	// Important notifications
 		public const ACCOUNT_LINKED = 'important.account-linked';
 		public const AD_RENEWAL_FUNDS_LOW = 'important.ad-renewal-funds-low';
+		public const CAMPAIGN_REVIEW_DECISION = 'important.campaign-review-decision';
 		public const WALLET_DEPOSIT = 'important.wallet-deposit';
 		public const PAYMENT_RECEIVED = 'important.payment-received';
 		public const PRODUCT_APPROVED = 'important.product-approved';
@@ -54,6 +55,7 @@ class Notifications
 				self::ACCOUNT_LINKED,
 				self::WALLET_DEPOSIT,
 				self::AD_RENEWAL_FUNDS_LOW,
+				self::CAMPAIGN_REVIEW_DECISION,
 				self::PAYMENT_RECEIVED,
 				self::PRODUCT_APPROVED,
 				self::PRODUCT_REJECTED,

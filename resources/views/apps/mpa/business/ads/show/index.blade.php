@@ -224,10 +224,13 @@
                                         @if($creative->experiment_arm) · {{ __('Variant :id', ['id' => $creative->campaign_variant_id]) }} ({{ $creative->experiment_arm }}) @endif
                                     </x-slot:labelText>
                                     <x-slot:labelValue>
-                                        {{ __(':views viewable · :watch watch seconds · :completed completed · :clicks CTA clicks · :negative hide/report', [
-                                            'views' => $creative->viewable, 'watch' => number_format((float) $creative->watch_seconds, 1),
+                                        {{ __(':served served · :views viewable · :billable billable · :watch watch seconds · :completed completed · :clicks CTA clicks · :negative hide/report', [
+                                            'served' => $creative->served, 'views' => $creative->viewable, 'billable' => (int) $creative->billable,
+                                            'watch' => number_format((float) $creative->watch_seconds, 1),
                                             'completed' => (int) $creative->completions, 'clicks' => $creative->clicks, 'negative' => (int) $creative->hide_report,
                                         ]) }}
+                                        · {{ number_format($creative->ctr, 2) }}% CTR
+                                        · {{ \App\Support\Num::currency($creative->charged_cents / 100, $adData->user?->wallet?->currency) }} {{ __('spent') }}
                                         · {{ $creative->outcomes === null ? __('Verified outcomes unavailable') : __(':total goal outcomes', ['total' => $creative->outcomes]) }}
                                     </x-slot:labelValue>
                                 </x-line-table.row>

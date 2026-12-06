@@ -1,12 +1,15 @@
 <fieldset class="ad-subsection">
     <legend class="ad-field-label"><x-ads.icon name="grid-01" type="line" />{{ __('business/ads.form.placements') }} *</legend>
     <div class="ad-options ad-placement-options">
-        @foreach(['feed' => 'file-02', 'reels' => 'film-02', 'sidebar' => 'layout-alt-02', ...(config('ads.campaign_story_ads') ? ['stories' => 'film-02'] : [])] as $placement => $icon)
+        @foreach(\App\Services\Ad\AdDeliveryService::placements() as $placement)
+            @php($icon = ['feed' => 'file-02', 'reels' => 'film-02', 'sidebar' => 'layout-alt-02', 'stories' => 'film-02', 'marketplace' => 'shopping-bag-03', 'jobs' => 'briefcase-01'][$placement])
             <label class="ad-choice">
                 <x-ads.icon :name="$icon" type="line" class="ad-choice-icon" />
                 <span class="ad-choice-text">{{ __('business/ads.form.' . $placement) }}</span>
                 <input type="checkbox" name="formData.placement_flags" wire:model="formData.placement_flags" value="{{ $placement }}" x-bind:disabled="$wire.formData.product_mode && @js($placement !== 'feed')">
-                @if($placement !== 'stories')
+                @if(in_array($placement, ['marketplace', 'jobs'], true))
+                    <small>{{ __('Requires an active Zulors listing URL in Content & CTA.') }}</small>
+                @elseif($placement !== 'stories')
                     <small x-text="visibleStep === 4 ? (placementReady(@js($placement)) ? @js(__('Ready')) : @js($placement === 'reels' ? __('Needs a ready Reels video') : __('Needs a ready creative'))) : ''"></small>
                 @endif
             </label>
@@ -39,3 +42,31 @@
 <x-ads.error field="targetTopicChips" /><x-ads.error field="formData.target_topics" /></div>
 
 @endif
+<details class="ad-subsection">
+    <summary class="ad-field-label">{{ __('Advanced audience') }}</summary>
+    <p class="ad-help">{{ __('Leave fields empty for broad delivery. Age and gender filters apply to adults who allow personalized ads. Jobs use contextual delivery.') }}</p>
+    <div class="ad-field-grid">
+        @foreach(['country' => __('Country code'), 'city' => __('City'), 'language' => __('Language code')] as $field => $label)
+            <x-form.text-input :name="'formData.campaign_audience.'.$field" wire:model="formData.campaign_audience.{{ $field }}" :labelText="$label" />
+        @endforeach
+        <label>
+            <span class="ad-field-label">{{ __('Adult age group') }}</span>
+            <select class="ad-text-input" wire:model="formData.campaign_audience.age_band">
+                <option value="">{{ __('Any age group') }}</option>
+                @foreach(['18-24', '25-34', '35-44', '45-54', '55-64', '65+'] as $band)
+                    <option value="{{ $band }}">{{ $band }}</option>
+                @endforeach
+            </select>
+            <x-ads.error field="formData.campaign_audience.age_band" />
+        </label>
+        <label>
+            <span class="ad-field-label">{{ __('Gender') }}</span>
+            <select class="ad-text-input" wire:model="formData.campaign_audience.gender">
+                <option value="">{{ __('Any gender') }}</option>
+                <option value="female">{{ __('Women') }}</option>
+                <option value="male">{{ __('Men') }}</option>
+            </select>
+            <x-ads.error field="formData.campaign_audience.gender" />
+        </label>
+    </div>
+</details>

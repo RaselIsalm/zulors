@@ -68,6 +68,7 @@
                         </template>
                         <template v-else>
                             <template v-if="jobs.length">
+                                <AdListingSlot v-if="jobs.length >= 6" placement="jobs" :context="selectedCategory?.name" />
                                 <div v-for="jobItem in jobs">
                                     <RouterLink v-bind:to="{ name: 'jobs_show', params: { job_id: jobItem.hash_id } }" class="block">
                                         <JobCard v-bind:key="jobItem.id" v-bind:jobData="jobItem"></JobCard>
@@ -99,6 +100,7 @@
 
 <script>
     import { defineComponent, ref, onMounted, watch, computed, reactive } from 'vue';
+    import AdListingSlot from '@/kernel/vue/components/ads/AdListingSlot.vue';
     import { useRouter } from 'vue-router';
     import { useInfiniteScroll } from '@/kernel/vue/composables/infinite-scroll/index.js';
     import { useJobsStore } from '@D/store/jobs/jobs.store.js';
@@ -232,6 +234,7 @@
             };
         },
         components: {
+            AdListingSlot,
             SidedContentLayout: SidedContentLayout,
             JobCard: JobCard,
             TimelineContainer: TimelineContainer,

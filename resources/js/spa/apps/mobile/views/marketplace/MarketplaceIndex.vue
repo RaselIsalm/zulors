@@ -49,6 +49,7 @@
 		</template>
 
 		<template v-else>
+				<AdListingSlot v-if="products.length >= 6" placement="marketplace" :context="selectedCategory?.name" />
 				<div v-if="products.length" class="columns-2 gap-4 pt-2">
 				<RouterLink
 					v-for="productData in products"
@@ -84,6 +85,7 @@
 
 <script>
 	import { defineComponent, ref, reactive, computed, onMounted, watch } from 'vue';
+    import AdListingSlot from '@/kernel/vue/components/ads/AdListingSlot.vue';
 	import { useMarketStore } from '@D/store/market/market.store.js';
 	import { useInfiniteScroll } from '@/kernel/vue/composables/infinite-scroll/index.js';
 
@@ -175,6 +177,7 @@
 			};
 		},
 		components: {
+            AdListingSlot,
 			Toolbar: Toolbar,
 			PrimaryIconButton: PrimaryIconButton,
 			ContentImage: ContentImage

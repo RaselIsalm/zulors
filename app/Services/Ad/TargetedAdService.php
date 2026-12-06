@@ -7,6 +7,7 @@ use App\Models\AdDelivery;
 use App\Models\AdEvent;
 use App\Models\AdImpression;
 use App\Models\User;
+use App\Enums\Ad\CampaignStatus;
 use App\Services\Timeline\TopicExtractionService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -31,7 +32,7 @@ class TargetedAdService
         $prevAdId = $request->integer('prev_ad_id');
         $inBangladesh = config('ads.bangladesh.delivery_enabled') && $this->bangladesh->isBangladesh($request);
 
-        $ads = Ad::query()->published()->approved()
+        $ads = Ad::query()->where('campaign_status', CampaignStatus::ACTIVE)
             ->withCount([
                 'events as completed_views' => fn ($query) => $query->where('event_type', 'completed_view'),
                 'events as negative_feedback' => fn ($query) => $query->whereIn('event_type', ['hide', 'report']),
@@ -46,6 +47,7 @@ class TargetedAdService
             ->where(fn ($query) => $query->whereJsonContains('placement_flags', $placement)
                 ->when($placement === 'sidebar', fn ($default) => $default->orWhereNull('placement_flags')
                     ->orWhereJsonLength('placement_flags', 0)))
+            ->orderBy('last_show_at')->orderBy('id')->limit(200)
             ->get();
         $rollout = hexdec(substr(hash('sha256', $viewerKey.'|campaign-ranking-rollout'), 0, 7)) % 100;
         $pilot = $user && app()->environment('staging', 'testing')
@@ -59,8 +61,9 @@ class TargetedAdService
             ->pluck('spent_cents', 'ad_id') : [];
         $ads = $ads->filter(fn (Ad $ad) => $ad->billing_policy_version !== BangladeshAdBudget::VERSION
             || $this->bangladesh->canCharge($ad, (int) ($dailySpend[$ad->id] ?? 0), $budgetTime));
-        $ads = $rankV2 ? $this->filterFrequency($ads, $viewerKey)
-            : $ads->filter(fn (Ad $ad) => $this->underFrequencyCap($ad, $viewerKey));
+        $personalized = $placement !== 'jobs' && $this->interests->isEnabled($user);
+        $ads = $rankV2 && $personalized ? $this->filterFrequency($ads, $viewerKey)
+            : $ads->filter(fn (Ad $ad) => $this->underFrequencyCap($ad, $viewerKey, $personalized));
         $ads->load([
             'media:id,mediaable_type,mediaable_id,type,status,metadata',
             'reelsMedia:id,type,status',
@@ -69,7 +72,8 @@ class TargetedAdService
             'promotedProduct:id,user_id,status,approval,stock_quantity',
             'promotedProduct.media:id,mediaable_type,mediaable_id,status',
         ]);
-        $ads = $ads->filter(fn (Ad $ad) => $this->eligible($ad, $placement));
+        $audience = app(CampaignAudience::class);
+        $ads = $ads->filter(fn (Ad $ad) => $this->eligible($ad, $placement) && $audience->matches($ad, $user, $placement));
 
         if($ads->isEmpty()) return null;
 
@@ -81,7 +85,7 @@ class TargetedAdService
         $holdout = ! $rankingEnabled || $hash < (int) config('ads.personalization.holdout_percent', 10);
         $laneHash = hexdec(substr(hash('sha256', $viewerKey . '|' . now()->format('Y-m-d-H-i')), 0, 7)) % 100;
         $lane = $holdout ? 'control' : ($laneHash < 80 ? 'relevance' : ($laneHash < 95 ? 'contextual' : 'exploration'));
-        if (! $this->interests->isEnabled($user)) $lane = 'contextual';
+        if (! $personalized) $lane = 'contextual';
         $userScores = $user && ! $holdout && $lane === 'relevance' ? $this->interests->scores($user) : [];
 
         $ranked = $ads->map(function(Ad $ad) use ($userScores, $context, $lane, $holdout, $dailySpend) {
@@ -262,9 +266,13 @@ class TargetedAdService
             && $ad->isSourceAvailableForPlacement($placement);
     }
 
-    private function underFrequencyCap(Ad $ad, string $viewerKey): bool
+    private function underFrequencyCap(Ad $ad, string $viewerKey, bool $personalized): bool
     {
         if (! $this->withinViewCaps($ad, $viewerKey)) return false;
+        $deliveries = AdDelivery::query()->where('ad_id', $ad->id)->where('viewer_key', $viewerKey);
+        if ((clone $deliveries)->whereNotNull('negative_feedback_at')->exists()) return false;
+        if (! $personalized) return true;
+
         $base = $this->viewerViews($ad, $viewerKey);
 
         $lastClick = (clone $base)->whereNotNull('cta_clicked_at')->orderByDesc('cta_clicked_at')->first();
@@ -284,8 +292,7 @@ class TargetedAdService
             }
         }
 
-        return ! AdDelivery::query()->where('ad_id', $ad->id)->where('viewer_key', $viewerKey)->whereNotNull('negative_feedback_at')->exists()
-            && ! AdDelivery::query()->where('ad_id', $ad->id)->where('viewer_key', $viewerKey)->whereNotNull('converted_at')->exists();
+        return ! $deliveries->whereNotNull('converted_at')->exists();
     }
 
     public function withinViewCaps(Ad $ad, string $viewerKey): bool

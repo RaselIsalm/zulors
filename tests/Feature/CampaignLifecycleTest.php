@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Enums\Ad\AdApproval;
 use App\Enums\Ad\AdStatus;
+use App\Enums\Ad\CampaignStatus;
+use App\Enums\User\UserRole;
 use App\Livewire\Business\Ads\Upsert;
 use App\Models\Ad;
 use App\Models\AdDelivery;
@@ -12,6 +14,7 @@ use App\Models\Product;
 use App\Services\Ad\AdDestinationResolver;
 use App\Services\Ad\AdDeliveryService;
 use App\Services\Ad\CampaignExperiments;
+use App\Services\Ad\CampaignLifecycle;
 use App\Services\Ad\TargetedAdService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -23,6 +26,53 @@ use Tests\TestCase;
 class CampaignLifecycleTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_admin_queue_and_advertiser_tabs_follow_one_status_and_allocate_once(): void
+    {
+        $owner = AdBuilderFixtures::createUser('status-advertiser');
+        $admin = AdBuilderFixtures::createUser('status-admin');
+        $admin->update(['role' => UserRole::ADMIN]);
+        $wallet = $owner->wallet()->create(['wallet_number' => 'STATUS-QA', 'balance' => 25, 'currency' => 'USD']);
+        $campaign = $owner->advertising()->create([
+            'campaign_name' => 'Lifecycle review example', 'status' => AdStatus::PUBLISHED, 'approval' => AdApproval::PENDING,
+            'source_type' => 'creative', 'total_budget' => 10, 'start_at' => now()->addHour(), 'placement_flags' => ['feed'],
+        ]);
+        $campaign->media()->create(['type' => 'image', 'status' => 'processed', 'disk' => 'public', 'source_path' => 'qa.jpg']);
+
+        $this->actingAs($owner)->get(route('business.ads.index', ['type' => 'in_review']))
+            ->assertOk()->assertSee('Lifecycle review example');
+        $this->get(route('business.ads.edit', $campaign))->assertRedirect(route('business.ads.show', $campaign));
+        $this->actingAs($admin)->getJson(route('admin.ads.pending'))->assertJsonPath('count', 1);
+        $this->get(route('admin.ads.index', ['type' => 'in_review', 'search' => '#'.$campaign->id]))
+            ->assertOk()->assertSee('Lifecycle review example');
+        $this->get(route('admin.ads.show', $campaign))->assertOk()->assertSee('Request changes');
+        $this->post(route('admin.ads.approve', $campaign))->assertRedirect();
+        $this->postJson(route('admin.ads.approve', $campaign))->assertConflict();
+        $this->getJson(route('admin.ads.pending'))->assertJsonPath('count', 0);
+        $this->assertSame(CampaignStatus::SCHEDULED, $campaign->refresh()->campaign_status);
+        $this->assertEquals($admin->id, $campaign->approved_by);
+        $this->assertEquals(15, $wallet->refresh()->balance->getAmount());
+        $this->assertSame(1, $owner->notifications()->count());
+
+        $this->travel(2)->hours();
+        app(CampaignLifecycle::class)->reconcile();
+        $this->actingAs($owner)->get(route('business.ads.index', ['type' => 'active']))
+            ->assertOk()->assertSee('Lifecycle review example');
+        $oldVersion = $campaign->refresh()->approvedCreativeVersion();
+        $this->actingAs($admin)->post(route('admin.ads.control', $campaign), ['action' => 'pause'])->assertRedirect();
+        $this->actingAs($owner)->postJson(route('business.ads.publish', $campaign))->assertForbidden();
+        $this->actingAs($admin)->post(route('admin.ads.control', $campaign), ['action' => 'resume'])->assertRedirect();
+        $this->assertSame(CampaignStatus::ACTIVE, $campaign->refresh()->campaign_status);
+        $this->assertNotSame($oldVersion, $campaign->approvedCreativeVersion());
+
+        $this->actingAs($owner)->postJson(route('business.ads.archive', $campaign))->assertOk();
+        $this->postJson(route('business.ads.archive', $campaign))->assertOk();
+        $this->assertEquals(25, $wallet->refresh()->balance->getAmount());
+        $this->postJson(route('business.ads.archive.restore', $campaign))->assertOk();
+        $this->post(route('business.ads.publish', $campaign))->assertRedirect();
+        $this->assertSame(CampaignStatus::ACTIVE, $campaign->refresh()->campaign_status);
+        $this->assertEquals(15, $wallet->refresh()->balance->getAmount());
+    }
 
     public function test_draft_search_delete_restore_and_owner_boundary(): void
     {
@@ -43,6 +93,30 @@ class CampaignLifecycleTest extends TestCase
         $this->get(route('business.ads.index', ['type' => 'deleted']))->assertOk()->assertSee('Lifecycle draft');
         $this->postJson(route('business.ads.drafts.restore', $draft))->assertOk();
         $this->assertNull($draft->fresh()->draft_deleted_at);
+    }
+
+    public function test_marketplace_placement_requires_a_live_listing_owned_by_the_advertiser(): void
+    {
+        config(['ads.campaign_marketplace_placement' => true]);
+        $owner = AdBuilderFixtures::createUser('listing-advertiser');
+        $viewer = AdBuilderFixtures::createUser('listing-viewer');
+        $product = Product::create(['user_id' => $owner->id, 'status' => 'active', 'approval' => 'approved',
+            'stock_quantity' => 2, 'title' => 'Marketplace pilot listing', 'currency' => 'USD']);
+        $campaign = $owner->advertising()->create([
+            'status' => AdStatus::PUBLISHED, 'approval' => AdApproval::APPROVED, 'total_budget' => 10,
+            'source_type' => 'creative', 'type' => 'image', 'placement_flags' => ['marketplace'],
+            'destination_type' => 'external_url', 'target_url' => $product->url, 'cta_type' => 'VISIT_WEBSITE',
+        ]);
+        $campaign->media()->create(['type' => 'image', 'status' => 'processed', 'disk' => 'public', 'source_path' => 'listing-qa.jpg']);
+        $endpoint = '/api/ads/ad?placement=marketplace';
+
+        $this->actingAs($viewer, 'sanctum')->getJson($endpoint)->assertOk()
+            ->assertJsonPath('data.id', $campaign->id)->assertJsonPath('data.placement', 'marketplace');
+        config(['ads.campaign_marketplace_placement' => false]);
+        $this->getJson($endpoint)->assertOk()->assertJsonPath('data', null);
+        config(['ads.campaign_marketplace_placement' => true]);
+        $product->update(['stock_quantity' => 0]);
+        $this->getJson($endpoint)->assertOk()->assertJsonPath('data', null);
     }
 
     public function test_archiving_stops_delivery_and_restores_as_paused(): void

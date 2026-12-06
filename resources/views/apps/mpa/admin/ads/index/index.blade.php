@@ -3,22 +3,54 @@
 @section('pageContent')
     <x-page-title titleText=" {{ __('admin/ads.index_title') }}"></x-page-title>
 
-	<div class="mb-4">
-		<x-tabs.tabs>
-			<x-tabs.tab-item :active="$filters['approval'] == 'all'" href="{{ route('admin.ads.index') }}" textLabel="{{ __('admin/filter.filters.ads.tabs.all') }}"></x-tabs.tab-item>
-			<x-tabs.tab-item :active="$filters['approval'] == 'approved'" href="{{ route('admin.ads.index', ['approval' => 'approved']) }}" textLabel="{{ __('admin/filter.filters.ads.tabs.approved') }}"></x-tabs.tab-item>
-			<x-tabs.tab-item :active="$filters['approval'] == 'rejected'" href="{{ route('admin.ads.index', ['approval' => 'rejected']) }}" textLabel="{{ __('admin/filter.filters.ads.tabs.rejected') }}"></x-tabs.tab-item>
-			<x-tabs.tab-item :active="$filters['approval'] == 'pending'" href="{{ route('admin.ads.index', ['approval' => 'pending']) }}" textLabel="{{ __('admin/filter.filters.ads.tabs.pending') }}"></x-tabs.tab-item>
-		</x-tabs.tabs>
-	</div>
+    @include('admin::ads.index.parts.pending-count')
+    <div class="mb-4 overflow-x-auto">
+        <x-tabs.tabs>
+            <x-tabs.tab-item :active="$filters['type'] === 'all'" :href="route('admin.ads.index')" :textLabel="__('All Campaigns')" />
+            @foreach(\App\Enums\Ad\CampaignStatus::cases() as $state)
+                <x-tabs.tab-item :active="$filters['type'] === $state->value"
+                    :href="route('admin.ads.index', ['type' => $state->value])"
+                    :textLabel="$state === \App\Enums\Ad\CampaignStatus::IN_REVIEW ? __('Pending Approval') : $state->label()" />
+            @endforeach
+        </x-tabs.tabs>
+    </div>
 
-	<x-table.table>
+    <div data-campaign-review-results>
+    @if($pending)
+        <form action="{{ route('admin.ads.index') }}" method="get" class="mb-4">
+            <input type="hidden" name="type" value="in_review">
+            <x-search.searchbar :value="$filters['search']" :cancelUrl="route('admin.ads.index', ['type' => 'in_review'])" />
+        </form>
+        <ol class="divide-y divide-bord-pr" aria-label="{{ __('Pending Approval') }}">
+            @forelse($pending as $item)
+                @php($campaign = $ads->get($item->ad_id))
+                @if($campaign)
+                    <li class="flex flex-wrap justify-between gap-3 py-3">
+                        <div>
+                            <strong>#{{ $campaign->id }} {{ $campaign->campaign_label }}</strong>
+                            <p class="text-par-s">{{ $campaign->user->name }} · {{ match($item->kind) {
+                                'update' => __('Campaign update'),
+                                'variant' => __('Creative variant'),
+                                default => __('New campaign'),
+                            } }}</p>
+                        </div>
+                        <a class="underline" href="{{ route('admin.ads.show', $campaign) . '#' . $item->kind . '-' . $item->review_id }}">{{ __('Review') }}</a>
+                    </li>
+                @endif
+            @empty
+                <li class="py-4">{{ __('No campaigns waiting for review.') }}</li>
+            @endforelse
+        </ol>
+        {{ $pending->onEachSide(1)->links('pagination.index') }}
+    @else
+    <x-table.table>
 		<x-slot:filter>
 			<div class="mb-4">
 				<form action="{{ route('admin.ads.index') }}" method="GET">
-					<x-search.searchbar :value="$filters['search']" :cancelUrl="route('admin.ads.index')" />
+					<input type="hidden" name="type" value="{{ $filters['type'] }}">
+                    <x-search.searchbar :value="$filters['search']" :cancelUrl="route('admin.ads.index')" />
 					<div class="mt-1">
-						<x-search.desc description="{{ __('admin/filter.filters.ads.description') }}" />
+						<x-search.desc description="{{ __('Search by campaign ID, name, or advertiser.') }}" />
 					</div>
 				</form>
 			</div>
@@ -51,4 +83,6 @@
 			{{ $ads->onEachSide(1)->withQueryString()->links('pagination.index') }}
 		</div>
 	@endunless
+    @endif
+    </div>
 @endsection

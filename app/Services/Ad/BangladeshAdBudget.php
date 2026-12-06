@@ -55,7 +55,7 @@ final class BangladeshAdBudget
         $rate = self::cents($ad->price_per_view);
         $spent = self::cents($ad->spent_budget);
         $allocated = self::cents(data_get($ad->funding_metadata, 'total_amount'));
-        if ($ad->renewal_at?->lte($at)) {
+        if ($ad->renewal_at?->lte($at) && !isset($ad->funding_metadata['spent_at_allocation'])) {
             $allocated += self::cents(data_get($ad->funding_metadata, 'renewal.total_amount'));
         }
 

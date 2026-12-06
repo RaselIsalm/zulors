@@ -211,3 +211,6 @@ Schedule::call(fn () => app(\App\Services\Ad\BangladeshAdRenewal::class)->runDue
 
 Schedule::call(fn () => app(\App\Services\Ad\BangladeshAdBudget::class)->completeExpired())
     ->name('complete-expired-bangladesh-ads')->everyMinute()->withoutOverlapping(2);
+
+Schedule::call(fn () => app(\App\Services\Ad\CampaignLifecycle::class)->reconcile())
+    ->name('reconcile-campaign-status')->everyMinute()->withoutOverlapping(2);

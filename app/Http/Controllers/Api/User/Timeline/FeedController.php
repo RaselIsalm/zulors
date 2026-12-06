@@ -298,6 +298,9 @@ class FeedController extends Controller
             if($sponsoredAdId > 0 && ! $isSponsoredEntry) {
                 return $payload;
             }
+            $items = $payload['data'] ?? [];
+            $insertAt = $placement === 'reels' ? 5 : 6;
+            if (! $isSponsoredEntry && count($items) < $insertAt) return $payload;
 
             if($isSponsoredEntry) {
                 $request->query->set('sponsored_ad_id', $sponsoredAdId);
@@ -329,7 +332,6 @@ class FeedController extends Controller
                     'delivery_id' => $delivery->delivery_id,
                 ],
             ];
-            $items = $payload['data'] ?? [];
             if($isSponsoredEntry) {
                 $sourcePostId = (int) ($ad->source_post_id ?? 0);
                 if($sourcePostId > 0) {
@@ -341,8 +343,6 @@ class FeedController extends Controller
                 array_unshift($items, $sponsored);
             }
             else {
-                // MVP delivery inserts one frequency-capped ad after the first three organic items.
-                $insertAt = min(3, count($items));
                 array_splice($items, $insertAt, 0, [$sponsored]);
             }
             $payload['data'] = $items;

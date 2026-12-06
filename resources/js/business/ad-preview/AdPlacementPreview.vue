@@ -60,7 +60,7 @@
                     <p v-else class="ad-reel-preview-placeholder">{{ labels.empty_preview }}</p>
                     <AdReelOverlay :ad-data="data" preview @activate="openDestination" />
                 </div>
-                <AdCompactCreative v-else :ad-data="data" :desktop="desktop" :ad-label="labels.ad" preview @activate="openDestination">
+                <AdCompactCreative v-else :ad-data="data" :desktop="desktop" :ad-label="labels[item] || labels.ad" preview @activate="openDestination">
                     <template #media>
                         <img v-if="compactImage" :src="compactImage" :alt="data.headline" class="w-full" decoding="async">
                         <div v-else class="ad-compact-placeholder"></div>
@@ -103,7 +103,7 @@ const id = useId();
 const placementLabel = `${id}-placement`;
 const tabId = item => `${id}-${item}-tab`;
 const panelId = item => `${id}-${item}-panel`;
-const available = computed(() => ['feed', 'reels', 'sidebar', 'stories'].filter(item => props.data.placements.includes(item)));
+const available = computed(() => ['feed', 'reels', 'sidebar', 'stories', 'marketplace', 'jobs'].filter(item => props.data.placements.includes(item)));
 const placement = ref(available.value.includes(props.initialPlacement) ? props.initialPlacement : available.value[0]);
 const safeZone = ref(false);
 const feedFrame = ref(null);

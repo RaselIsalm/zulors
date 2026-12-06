@@ -373,7 +373,7 @@ class VideoSafetyAdsTest extends TestCase
         $viewer = $this->createUser('native-feed-viewer');
         $author = $this->createUser('native-feed-author');
 
-        foreach(range(1, 4) as $index) {
+        foreach(range(1, 6) as $index) {
             $this->createPost($author, "Organic feed post {$index}", now()->subMinutes($index));
         }
 
@@ -391,7 +391,7 @@ class VideoSafetyAdsTest extends TestCase
         $data = $response->json('data');
         $this->assertContains('ad', array_column($data, 'type'));
         $this->assertSame($ad->id, collect($data)->firstWhere('type', 'ad')['ad']['id']);
-        $this->assertGreaterThanOrEqual(4, count(array_filter($data, fn($item) => $item['type'] !== 'ad')));
+        $this->assertSame($ad->id, $data[6]['ad']['id']);
         $this->assertDatabaseHas('ad_deliveries', ['ad_id' => $ad->id, 'placement' => 'feed']);
         $this->assertDatabaseMissing('ad_impressions', ['ad_id' => $ad->id, 'placement' => 'feed']);
     }
@@ -400,7 +400,10 @@ class VideoSafetyAdsTest extends TestCase
     {
         $viewer = $this->createUser('native-reels-viewer');
         $author = $this->createUser('native-reels-author');
-        $this->createPost($author, 'Organic reel', now(), ['type' => PostType::VIDEO]);
+        foreach (range(1, 5) as $number) {
+            $organic = $this->createPost($author, "Organic reel {$number}", now()->subMinutes($number), ['type' => PostType::VIDEO]);
+            $this->createVideoMedia($organic, 12);
+        }
 
         $reelsAd = $this->createAd('Native reels campaign', [], [
             'owner' => $author,
@@ -412,9 +415,9 @@ class VideoSafetyAdsTest extends TestCase
             ->withoutMiddleware()
             ->getJson('/api/timeline/feed?type=reels')
             ->assertOk()
-            ->assertJsonPath('data.0.type', 'ad')
-            ->assertJsonPath('data.0.ad.id', $reelsAd->id)
-            ->assertJsonPath('data.0.meta.placement', 'reels');
+            ->assertJsonPath('data.5.type', 'ad')
+            ->assertJsonPath('data.5.ad.id', $reelsAd->id)
+            ->assertJsonPath('data.5.meta.placement', 'reels');
 
         $this->assertDatabaseHas('ad_deliveries', ['ad_id' => $reelsAd->id, 'placement' => 'reels']);
         $this->assertDatabaseMissing('ad_impressions', ['ad_id' => $reelsAd->id, 'placement' => 'reels']);
@@ -745,7 +748,7 @@ class VideoSafetyAdsTest extends TestCase
         ]);
         $this->createImageMedia($post);
 
-        foreach(range(1, 4) as $index) {
+        foreach(range(1, 6) as $index) {
             $this->createPost($advertiser, "Organic post {$index}", now()->subMinutes($index));
         }
 
@@ -763,11 +766,11 @@ class VideoSafetyAdsTest extends TestCase
             ->withoutMiddleware()
             ->getJson('/api/timeline/feed?type=for_you&candidate_limit=20')
             ->assertOk()
-            ->assertJsonPath('data.3.type', 'ad')
-            ->assertJsonPath('data.3.ad.id', $ad->id)
-            ->assertJsonPath('data.3.ad.source_post.id', $post->id)
-            ->assertJsonPath('data.3.ad.share_url', $post->url)
-            ->assertJsonPath('data.3.ad.click_url', null);
+            ->assertJsonPath('data.6.type', 'ad')
+            ->assertJsonPath('data.6.ad.id', $ad->id)
+            ->assertJsonPath('data.6.ad.source_post.id', $post->id)
+            ->assertJsonPath('data.6.ad.share_url', $post->url)
+            ->assertJsonPath('data.6.ad.click_url', null);
     }
 
     public function test_post_sourced_ad_exposes_and_tracks_explicit_cta_destination(): void
@@ -1455,6 +1458,7 @@ class VideoSafetyAdsTest extends TestCase
             'total_budget' => 25,
             'funding_metadata' => null,
         ]);
+        $this->createAdMedia($ad);
 
         $this->withoutMiddleware()
             ->post(route('admin.ads.approve', $ad->id))
@@ -1481,6 +1485,7 @@ class VideoSafetyAdsTest extends TestCase
             'pause_reason' => 'insufficient_funds',
             'funding_metadata' => null,
         ]);
+        $this->createAdMedia($ad);
 
         $advertiser->wallet()->update(['balance' => 30]);
 
@@ -1518,6 +1523,7 @@ class VideoSafetyAdsTest extends TestCase
             'total_budget' => 400,
             'funding_metadata' => null,
         ]);
+        $this->createAdMedia($ad);
 
         $this->withoutMiddleware()
             ->post(route('admin.ads.approve', $ad->id))

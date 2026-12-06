@@ -12,6 +12,8 @@ return [
     'campaign_advanced' => env('ADS_CAMPAIGN_ADVANCED', false),
     'campaign_media_library' => env('ADS_CAMPAIGN_MEDIA_LIBRARY', false),
     'campaign_creative_delivery' => env('ADS_CAMPAIGN_CREATIVE_DELIVERY', false),
+    'campaign_marketplace_placement' => env('ADS_CAMPAIGN_MARKETPLACE_PLACEMENT', false),
+    'campaign_jobs_placement' => env('ADS_CAMPAIGN_JOBS_PLACEMENT', false),
 	'messenger_enabled' => env('ADS_MESSENGER_ENABLED', false),
 	'name' => env('ADS_NAME', 'ZulorsAds'),
 	'document_links' => [

@@ -4,8 +4,65 @@
 <div x-data="alpineComponent">
     <x-page-title titleText=" {{ __('admin/ads.show_title') }}"></x-page-title>
 
+    <section id="campaign-{{ $adData->id }}" class="my-6 space-y-4">
+        <h2 class="font-semibold">{{ $adData->campaign_label }} · {{ $adData->campaign_status->label() }}</h2>
+        <dl class="grid gap-3 md:grid-cols-2">
+            <div><dt>{{ __('Objective') }}</dt><dd>{{ __('business/ads.form.objectives.'.$adData->objective) }}</dd></div>
+            <div><dt>{{ __('Placements') }}</dt><dd>{{ implode(', ', $adData->placement_flags ?: ['sidebar']) }}</dd></div>
+            <div><dt>{{ __('Target audience') }}</dt><dd>{{ $adData->target_category ?: __('Broad') }} · {{ $adData->target_topics_text ?: __('Contextual') }}
+                @foreach($adData->campaign_audience ?? [] as $filter => $value)
+                    <small class="block">{{ __(ucfirst(str_replace('_', ' ', $filter))) }} · {{ $value }}</small>
+                @endforeach
+            </dd></div>
+            <div><dt>{{ __('Daily budget') }}</dt><dd>{{ $adData->daily_budget ? \App\Support\Num::currency($adData->daily_budget) : __('Campaign budget') }}</dd></div>
+            <div><dt>{{ __('Schedule') }}</dt><dd>{{ $adData->start_at?->copy()->setTimezone(\App\Services\Ad\CampaignDeliverySchedule::zone($adData))->format('M j, Y H:i T') ?? __('After approval') }}
+                – {{ $adData->end_at?->copy()->setTimezone(\App\Services\Ad\CampaignDeliverySchedule::zone($adData))->format('M j, Y H:i T') ?? __('Until budget is spent') }}</dd></div>
+            <div><dt>{{ __('Destination') }}</dt><dd class="break-all">{{ $adData->target_url ?: $adData->destination_type }}</dd></div>
+            <div><dt>{{ __('Available ad funds') }}</dt><dd>{{ $walletSummary['balance']['formatted'] ?? $walletSummary['balance']['raw'] }}</dd></div>
+            @if($adData->approved_at)
+                <div><dt>{{ __('Approved') }}</dt><dd>{{ $adData->approved_at }} · #{{ $adData->approved_by }}</dd></div>
+            @endif
+            @if($adData->rejection_reason || $adData->pause_reason)
+                <div><dt>{{ __('Reason') }}</dt><dd>{{ $adData->rejection_reason ?? __('business/ads.pause_reasons.'.$adData->pause_reason) }}</dd></div>
+            @endif
+        </dl>
+        @if($adData->campaign_status === \App\Enums\Ad\CampaignStatus::IN_REVIEW)
+            @php($reviewVersion = $adData->reviewSubmissionVersion())
+            <form method="post" action="{{ route('admin.ads.approve', $adData) }}">
+                @csrf
+                <input type="hidden" name="version" value="{{ $reviewVersion }}">
+                <button class="font-semibold underline" type="submit">{{ __('Approve') }}</button>
+            </form>
+            <form method="post" action="{{ route('admin.ads.reject', $adData) }}" class="space-y-2">
+                @csrf
+                <input type="hidden" name="version" value="{{ $reviewVersion }}">
+                <label class="block">{{ __('Reason shown to the advertiser') }}
+                    <textarea name="reason" required maxlength="1000" class="block w-full"></textarea>
+                </label>
+                @error('reason') <p role="alert">{{ $message }}</p> @enderror
+                <button class="underline mr-4" name="decision" value="changes_requested">{{ __('Request changes') }}</button>
+                <button class="underline" name="decision" value="rejected">{{ __('Reject') }}</button>
+            </form>
+        @else
+            @unless($adData->campaign_status === \App\Enums\Ad\CampaignStatus::DRAFT)
+                <form method="post" action="{{ route('admin.ads.control', $adData) }}" class="flex flex-wrap gap-4">
+                    @csrf
+                    @if($adData->archived_at)
+                        <button class="underline" name="action" value="restore">{{ __('Restore') }}</button>
+                    @else
+                        @if($adData->status->isPublished() && $adData->approval->isApproved())
+                            <button class="underline" name="action" value="pause">{{ __('Pause') }}</button>
+                        @elseif($adData->status->isPaused() && $adData->approval->isApproved())
+                            <button class="underline" name="action" value="resume">{{ __('Resume') }}</button>
+                        @endif
+                        <button class="underline" name="action" value="archive">{{ __('Archive') }}</button>
+                    @endif
+                </form>
+            @endunless
+        @endif
+    </section>
     @if($pendingUpdate)
-        <section class="my-6 space-y-4">
+        <section id="update-{{ $pendingUpdate->id }}" class="my-6 space-y-4">
             <h2 class="font-semibold">{{ __('Campaign update in review') }}</h2>
             <div class="grid gap-4 md:grid-cols-2">
                 <div><h3>{{ __('Current version') }}</h3><x-entity.previews.ad :adData="$adData" /></div>
@@ -31,7 +88,7 @@
     @endif
 
     @foreach($pendingVariants as $variant)
-        <section class="my-6 space-y-3">
+        <section id="variant-{{ $variant->id }}" class="my-6 space-y-3">
             <h2 class="font-semibold">{{ __('Creative variant in review') }}</h2>
             <div class="grid gap-4 md:grid-cols-2">
                 <div><h3>{{ __('Current version') }}</h3><p>{{ $adData->display_title }}</p><p>{{ $adData->display_content }}</p></div>
@@ -48,7 +105,7 @@
 
 	<x-sided-content>
 		<x-slot:sideContent>
-			<x-entity.previews.ad :adData="$adData"></x-entity.previews.ad>
+            <x-ads.preview :data="$preview" :placements="$adData->placement_flags ?: ['sidebar']" :advertiser="$adData->user" />
 		</x-slot:sideContent>
 
 		<div class="mb-8">
@@ -70,18 +127,6 @@
 							</x-slot:itemIcon>
 						</x-ui.dropdown.item>
 						<x-div></x-div>
-						@if($adData->approval->isPending())
-							<x-ui.dropdown.item x-on:click="approveAd" itemText="{{ __('admin/dd.ad.approve') }}">
-								<x-slot:itemIcon>
-									<x-ui-icon type="line" name="shield-tick"></x-ui-icon>
-								</x-slot:itemIcon>
-							</x-ui.dropdown.item>
-							<x-ui.dropdown.item :danger="true" x-on:click="rejectAd" itemText="{{ __('admin/dd.ad.reject') }}">
-								<x-slot:itemIcon>
-									<x-ui-icon type="solid" name="slash-circle-01"></x-ui-icon>
-								</x-slot:itemIcon>
-							</x-ui.dropdown.item>
-						@endif
 						<x-div></x-div>
 						<x-ui.dropdown.item :danger="true" x-on:click="deleteAd" itemText="{{ __('admin/dd.ad.delete') }}">
 							<x-slot:itemIcon>

@@ -123,26 +123,7 @@
                         };
                         $thumbnail = $ad->campaign_thumbnail_url;
                         $uploadStatus = $ad->creativePublication?->status;
-                        $status = match (true) {
-                            $deleted => __('Recently deleted'),
-                            (bool) $ad->archived_at => __('Archived'),
-                            (bool) $ad->promoted_product_id && ! $ad->isSourceAvailable() => __('Product unavailable'),
-                            $ad->pause_reason === 'product_unavailable' => __('Ready to resume'),
-                            in_array($uploadStatus, ['failed', 'cancelled'], true) => __('Upload needs attention'),
-                            (bool) $ad->creative_submitted_at && in_array($uploadStatus, ['uploading', 'processing', 'ready'], true) => __('Preparing media'),
-                            $draft && $uploadStatus === 'processing' => __('Draft · Processing media'),
-                            $draft => __('Draft'),
-                            $ad->approval->isRejected() => __('Rejected'),
-                            $ad->status->isPaused() && $ad->pause_reason === 'insufficient_funds' => __('Needs funds'),
-                            $ad->pause_reason === 'schedule_expired' => __('Ended'),
-                            in_array($ad->pause_reason, ['delivery_unavailable', 'unsupported_currency'], true) => __('Needs attention'),
-                            $ad->approval->isPending() => __('In Review'),
-                            $ad->status->isPublished() && $ad->end_at?->isPast() => __('Ended'),
-                            $ad->status->isPublished() && $ad->start_at?->isFuture() => __('Scheduled'),
-                            $ad->status->isPublished() && $ad->spent_budget >= $ad->total_budget => __('Budget spent'),
-                            $ad->status->isPublished() => __('Active'),
-                            default => $ad->status->label(),
-                        };
+                        $status = $deleted ? __('Recently deleted') : $ad->campaign_status->label();
                     @endphp
                     <div class="campaign-row" role="row" data-campaign-row="{{ $ad->id }}">
                         <div role="cell" class="campaign-label">
@@ -166,6 +147,11 @@
                         </div>
                         <div role="cell">
                             <span class="campaign-status">{{ $status }}</span>
+                            @if($ad->campaign_status === \App\Enums\Ad\CampaignStatus::NEEDS_ATTENTION)
+                                <small>{{ $ad->rejection_reason ?? ($ad->pause_reason ? __('business/ads.pause_reasons.'.$ad->pause_reason) : '') }}</small>
+                            @elseif($draft && in_array($uploadStatus, ['uploading', 'processing', 'failed', 'cancelled'], true))
+                                <small>{{ in_array($uploadStatus, ['failed', 'cancelled'], true) ? __('Upload needs attention') : __('Preparing media') }}</small>
+                            @endif
                             @if($ad->pending_updates_count)<small>{{ __('Update in review') }}</small>@endif
                             @if($ad->working_updates_count)<small>{{ __('Unpublished changes') }}</small>@endif
                             @if($draft && ! $ad->creative_submitted_at)
@@ -216,11 +202,11 @@
                                             <button type="submit" class="campaign-option"><span style="display:grid;width:20px;height:20px;flex:none"><x-ui-icon name="copy-06" type="line" /></span>{{ __('Duplicate') }}</button>
                                         </form>
                                         @if($editableDraft)
-                                            <button type="button" class="campaign-option" x-on:click="panel = 'rename'; $nextTick(() => $refs.name.focus())">
+                                            <button type="button" class="campaign-option" x-on:click="panel = 'rename'; $nextTick(() => requestAnimationFrame(() => { if ($refs.dialog.open && panel === 'rename') $refs.name.focus() }))">
                                                 <span style="display:grid;width:20px;height:20px;flex:none"><x-ui-icon name="edit-03" type="line" /></span>{{ __('Rename') }}
                                             </button>
                                             <button type="button" class="campaign-option campaign-delete"
-                                                x-on:click="panel = 'delete'; $nextTick(() => $refs.cancelDelete.focus())">
+                                                x-on:click="panel = 'delete'; $nextTick(() => requestAnimationFrame(() => { if ($refs.dialog.open && panel === 'delete') $refs.cancelDelete.focus() }))">
                                                 <span style="display:grid;width:20px;height:20px;flex:none"><x-ui-icon name="trash-04" type="line" /></span>{{ __('Delete') }}
                                             </button>
                                         @endif

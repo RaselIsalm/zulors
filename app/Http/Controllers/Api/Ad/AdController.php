@@ -17,7 +17,7 @@ class AdController extends Controller
 
     public function getAd(Request $request, TargetedAdService $targetedAdService, AdDeliveryService $deliveries)
     {
-        if ($request->query('placement') === 'stories' && ! config('ads.campaign_story_ads')) {
+        if ($request->filled('placement') && ! in_array($request->query('placement'), AdDeliveryService::placements(), true)) {
             return $this->responseSuccess(['data' => null]);
         }
 
@@ -50,7 +50,7 @@ class AdController extends Controller
     {
         $adData = Ad::published()->approved()->with(['media', 'reelsMedia', 'sourcePost.media', 'user'])->findOrFail($adId);
 
-        abort_if($request->query('placement') === 'stories' && ! config('ads.campaign_story_ads'), 404);
+        abort_if($request->filled('placement') && ! in_array($request->query('placement'), AdDeliveryService::placements(), true), 404);
         $placement = in_array($request->query('placement'), \App\Services\Ad\AdDeliveryService::placements(), true)
             ? $request->query('placement')
             : 'sidebar';

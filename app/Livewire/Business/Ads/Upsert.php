@@ -128,6 +128,7 @@ class Upsert extends Component
             'end_at' => $this->adData->end_at?->setTimezone(config('app.timezone', 'UTC'))->format('Y-m-d\\TH:i'),
             'frequency_cap' => $this->adData->frequency_cap,
             'target_category' => $this->adData->target_category,
+            'campaign_audience' => ($this->adData->campaign_audience ?? []) + array_fill_keys(['country', 'city', 'language', 'age_band', 'gender'], null),
             'media_type' => $this->adData->type ?: MediaType::IMAGE->value,
             'title' => $this->adData->title,
             'content' => $this->adData->content,
@@ -607,8 +608,11 @@ class Upsert extends Component
                 } elseif (! $draft && ! $this->creative) {
                     $direct = $this->directCreative();
                     $media = $this->removeMain ? null : $this->freshAdMedia()->first();
-                    if ($direct?->status === 'failed') {
+                    if ($direct && in_array($direct->status, ['failed', 'cancelled'], true)) {
                         throw ValidationException::withMessages(['creative' => __('business/ads.builder.upload_error')]);
+                    }
+                    if ($step === null && $direct && $direct->status !== 'ready') {
+                        throw ValidationException::withMessages(['creative' => __('Wait for the creative to finish processing.')]);
                     }
                     if (! $direct && (! $media?->status->isProcessed() || $media->type->value !== $this->formData['media_type'])) {
                         throw ValidationException::withMessages(['creative' => __('business/ads.form.creative_required')]);
@@ -632,6 +636,21 @@ class Upsert extends Component
             if (! $draft && ($step === null || $step === 4) && ($this->formData['product_mode'] ?? false)
                 && $this->formData['placement_flags'] !== ['feed']) {
                 throw ValidationException::withMessages(['formData.placement_flags' => __('Product ads use the Feed placement.')]);
+            }
+            if (! $draft && ($step === null || $step === 4)) {
+                $listingPlacements = array_intersect($this->formData['placement_flags'] ?? [], \App\Services\Ad\CampaignListingDestination::PLACEMENTS);
+                foreach ($listingPlacements as $placement) {
+                    if (($this->formData['destination_type'] ?? null) !== 'external_url'
+                        || ($this->formData['cta_type'] ?? null) === 'NO_BUTTON'
+                        || ! app(\App\Services\Ad\CampaignListingDestination::class)->find(
+                            $placement, $this->formData['target_url'] ?? null, me()->id
+                        )) {
+                        throw ValidationException::withMessages(['formData.placement_flags' => __(
+                            'For :placement, add a website CTA in Content & CTA with the URL of your active Zulors listing.',
+                            ['placement' => __('business/ads.form.'.$placement)]
+                        )]);
+                    }
+                }
             }
             if (! $draft && $step === null && in_array('stories', $this->formData['placement_flags'] ?? [], true)) {
                 $list = app(CampaignCreativeList::class);
@@ -774,6 +793,7 @@ class Upsert extends Component
                 XRule::join('max', config('ads.price_per_view_limits.max'))
             ],
             'formData.target_topics' => ['nullable', 'string', 'max:' . config('ads.targeting.topics_max_length', 320)],
+            ...\App\Services\Ad\CampaignAudience::rules('formData.campaign_audience'),
             'targetTopicChips' => ['array'],
             'targetTopicChips.*' => ['string', 'max:320'],
         ];
@@ -1161,6 +1181,7 @@ class Upsert extends Component
             'cta_message' => $isNoButton ? null : (trim((string) ($this->formData['cta_message'] ?? '')) ?: null),
             'price_per_view' => $this->formData['price_per_view'] ?: config('ads.price_per_view'),
             'target_topics' => $this->normalizeTargetTopics(),
+            'campaign_audience' => array_filter($this->formData['campaign_audience'] ?? [], 'filled') ?: null,
             'target_url' => $product || $isNoButton || $derivedDestination || blank($this->formData['target_url'] ?? null) ? null : app(AdUrlNormalizer::class)->normalize($this->formData['target_url']),
             'type' => $product ? 'image' : ($sourceType === 'post' ? $this->postAdType($sourcePost) : $this->formData['media_type']),
         ];
@@ -1182,6 +1203,8 @@ class Upsert extends Component
             // This is to allow the user to update the ad and resubmit it for approval.
             if($this->adData->approval->isRejected()) {
                 $updateData['approval'] = AdApproval::PENDING;
+                $updateData['status'] = AdStatus::PUBLISHED;
+                $updateData['pause_reason'] = null;
                 $updateData['rejection_reason'] = null;
             }
 
@@ -1205,7 +1228,6 @@ class Upsert extends Component
             $saved = $this->writeBuilder($updateData);
         }
         if (! $saved) return false;
-        $this->adData->recordCampaignActivity($this->upsertType === 'create' ? 'submitted' : 'edited');
         $this->dispatch('ad-publication-saved');
         if ($this->adData->creative_submitted_at) {
             $this->savedMessage = __('business/ads.builder.preparing_video');
