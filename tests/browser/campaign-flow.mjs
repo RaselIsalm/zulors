@@ -317,7 +317,7 @@ try {
         for (const [label, type, populated] of [
             ['All Campaigns', 'all', true],
             ['Active', 'active', false],
-            ['Drafts', 'draft', false],
+            ['Drafts', 'draft', width === 1440],
             ['In Review', 'review', true],
             ['Archived', 'archived', false],
         ]) {
@@ -388,6 +388,8 @@ try {
         await expect(moreStatuses).toHaveAttribute('aria-expanded', 'false');
         await campaignTabs.getByRole('link', { name: /^All Campaigns/ }).click();
         await expect(page).toHaveURL(/type=all/);
+        await expect(page.locator('[data-business-refresh-region]')).not.toHaveAttribute('aria-busy', 'true');
+        await expect(campaignSearch.locator('[name="type"]')).toHaveValue('all');
         await campaignSearch.getByRole('searchbox', { name: 'Campaign name or ID' }).fill('');
         await campaignSearch.getByRole('button', { name: 'Search', exact: true }).click();
         await expect(page).toHaveURL(origin + '/business/ads?type=all');
