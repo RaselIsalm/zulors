@@ -57,7 +57,7 @@
     }
 
     .business-ads-card {
-        @apply overflow-hidden rounded-2xl border border-bord-pr bg-bg-pr shadow-xs transition-all duration-300 ease-in-out active:bg-fill-fv;
+    @apply overflow-hidden rounded-2xl border border-bord-pr bg-bg-pr transition-colors duration-150 ease-in-out active:bg-fill-fv;
     }
 
     .business-ads-card-media {

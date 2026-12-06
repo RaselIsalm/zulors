@@ -42,7 +42,7 @@
                     <a class="campaign-filter-tab{{ $activeFilter ? ' is-active' : '' }}" href="{{ $filterUrl($filter) }}"
                         @if($activeFilter) aria-current="page" @endif>
                         <x-ui-icon :name="$option['icon']" type="line" aria-hidden="true" />
-                        <span>{{ $filter === 'draft' ? $option['label'].' ('.$draftCount.')' : $option['label'] }}</span>
+                            <span>{{ $filter === 'draft' ? $option['label'].' ('.$draftCount.')' : $option['label'] }}</span>
                     </a>
                 @endforeach
             </nav>
