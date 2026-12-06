@@ -48,7 +48,7 @@ class ProcessPublicationItem implements ShouldQueue, ShouldBeUnique
         if($item->publication->status === 'published' && ! $this->canOptimizePublishedItem($item)) return;
         if($item->status === 'processed') {
             if($item->publication->status !== 'published') {
-                FinalizePublication::dispatch($item->publication_id);
+                $finalizer->finalize($item->publication_id);
             }
             return;
         }
@@ -77,9 +77,6 @@ class ProcessPublicationItem implements ShouldQueue, ShouldBeUnique
                 $finalizer->replacePublishedMedia($publication, $current, $output);
             }
             $current->update(['output' => $output, 'status' => 'processed', 'progress' => 100]);
-            if($publication->status !== 'published') {
-                FinalizePublication::dispatch($publication->id)->afterCommit();
-            }
             CleanupPublication::dispatch($publication->id)->afterCommit();
             return true;
         });
@@ -90,6 +87,14 @@ class ProcessPublicationItem implements ShouldQueue, ShouldBeUnique
             if(! Storage::disk($output['disk'])->deleteDirectory("uploads/publications/{$item->publication_id}/{$item->id}/{$this->generation}")) {
                 throw new \RuntimeException('Late media cleanup is pending.');
             }
+        }
+
+        if ($accepted) {
+            // Finalize directly on the media queue after each item. The
+            // finalizer is idempotent and returns early while sibling items
+            // are still processing, avoiding an extra hop through the much
+            // busier default queue when the final item is ready.
+            $finalizer->finalize($item->publication_id);
         }
     }
 

@@ -4,6 +4,7 @@ namespace App\Services\Media\Publication;
 
 use App\Exceptions\MediaAdmissionException;
 use App\Jobs\Media\CleanupPublication;
+use App\Jobs\Media\ProcessPublicationItem;
 use App\Jobs\Media\ProcessAdCreative;
 use App\Models\Chat;
 use App\Models\Comment;
@@ -262,6 +263,17 @@ class PublicationService
 
                 return $publication->load('items');
             }
+
+            // Multi-item posts cannot use the synchronous single-file fast
+            // path. Queue each verified item immediately so the publication
+            // does not remain in "publishing" until the stale-job reconciler
+            // eventually notices it several minutes later.
+            if ($publication->items()->count() > 1) {
+                ProcessPublicationItem::dispatch($item->id, $item->generation)->afterCommit();
+
+                return $publication->load('items');
+            }
+
             Log::info('media_publication.upload_verified', [
                 'publication_id' => $publication->id,
                 'item_id' => $item->id,
