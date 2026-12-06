@@ -461,4 +461,29 @@ curl "${HEALTH_CHECK_CONNECT_ARGS[@]}" -fsS --max-time 20 "$LIVE_URL/admin/login
 curl "${HEALTH_CHECK_CONNECT_ARGS[@]}" -fsS --max-time 20 "$LIVE_URL/auth/login" -o /dev/null
 curl "${HEALTH_CHECK_CONNECT_ARGS[@]}" -fsS --max-time 20 "$LIVE_URL/auth/signup" -o /dev/null
 
+if [ "$DEPLOY_APP_ENV" = "staging" ]; then
+	echo "Ensuring the staging Horizon worker watchdog is installed..."
+	ssh "${SSH_OPTS[@]}" "${LIVE_USER}@${LIVE_HOST}" "bash -s" -- "$LIVE_PATH" <<'REMOTE'
+set -euo pipefail
+
+APP_PATH="$1"
+CRON_MARKER="# zulors-testing-horizon-watchdog"
+CRON_LINE="* * * * * cd '$APP_PATH' && bash deploy/staging-horizon-watchdog.sh $CRON_MARKER"
+CRON_FILE="$(mktemp)"
+CRON_FILTERED="$(mktemp)"
+trap 'rm -f "$CRON_FILE" "$CRON_FILTERED"' EXIT
+
+if ! crontab -l > "$CRON_FILE" 2>/dev/null; then
+	echo "Could not read the deploy user's existing crontab; staging worker watchdog was not changed." >&2
+	exit 1
+fi
+grep -Fv "$CRON_MARKER" "$CRON_FILE" > "$CRON_FILTERED" || true
+printf '%s\n' "$CRON_LINE" >> "$CRON_FILTERED"
+crontab "$CRON_FILTERED"
+
+cd "$APP_PATH"
+bash deploy/staging-horizon-watchdog.sh
+REMOTE
+fi
+
 echo "Deploy OK ($DEPLOY_APP_ENV): $LIVE_URL"
