@@ -93,6 +93,7 @@
     <div class="ad-builder-heading">
         <div class="ad-builder-intro"><p class="ad-eyebrow" x-text="stepLabel.replace('__STEP__', visibleStep)">{{ __('business/ads.builder.step_of', ['step' => $currentStep, 'total' => 6]) }}</p><p class="ad-help">{{ __('business/ads.builder.intro') }}</p></div>
     </div>
+    @include('livewire.business.ads.steps.goals')
     @if($upsertType === 'create')
         @if($revisionId)
             <div class="campaign-save-bar">
@@ -147,7 +148,18 @@
     <p x-cloak x-show="creativeTransfer.submitted && ['failed', 'cancelled'].includes(creativeTransfer.status)" class="ad-error" role="alert">{{ __('business/ads.builder.creative_pending_failed') }}</p>
     <p x-cloak x-show="creativeTransfer.published" class="ad-success" role="status">{{ __('business/ads.builder.submitted') }} <a class="ad-policy-link" href="{{ route('business.ads.index') }}">{{ __('business/ads.builder.view_campaigns') }}</a></p>
     <div class="ad-error-summary" role="alert" tabindex="-1" x-show="clientError" x-cloak x-text="clientError"></div>
-    @if($errors->any())<div class="ad-error-summary" role="alert" tabindex="-1"><strong>{{ __('business/ads.builder.fix_errors') }}</strong><ul>@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
+    @if($errors->any())
+        <div class="ad-error-summary" role="alert" tabindex="-1">
+            <strong>{{ __('business/ads.builder.fix_errors') }}</strong>
+            <ul>
+                @foreach($errors->getMessages() as $field => $messages)
+                    @foreach($messages as $message)
+                        <li><button type="button" class="ad-policy-link" x-on:click="goToIssue(@js($field))">{{ $message }}</button></li>
+                    @endforeach
+                @endforeach
+            </ul>
+        </div>
+    @endif
     <form x-on:submit.prevent="act('nextStep')" novalidate>
         <div class="ad-review-grid" x-bind:class="{ 'is-editing': visibleStep < 6 }">
             <h2 class="ad-review-title" x-show="visibleStep === 6" x-cloak>{{ __('business/ads.builder.review') }}</h2>
@@ -181,8 +193,12 @@
                 @endforeach
             </div>
             <details class="ad-review-panel ad-review-preview" :open="visibleStep === 6 || (visibleStep > 1 && previewDesktop)" x-effect="livePreview()"
-                x-on:toggle="if (visibleStep === 6) $el.open = true">
+                x-data="{ fullPreview: false }" :class="{ 'ad-preview-fullscreen': fullPreview && !previewDesktop }"
+                x-on:keydown.escape.stop="fullPreview = false"
+                x-on:toggle="if (visibleStep === 6) $el.open = true; if (!$el.open) fullPreview = false">
                 <summary class="ad-field-label">{{ __('Ad preview') }}</summary>
+                <button type="button" class="ad-button" x-show="!previewDesktop" x-on:click="fullPreview = !fullPreview"
+                    x-text="fullPreview ? @js(__('Close full screen')) : @js(__('Open full screen'))"></button>
                 <x-ads.preview :data="$previewData" :placements="$formData['placement_flags']" :advertiser="$adData->user" remember-placement />
             </details>
             @include('livewire.business.ads.steps.review')

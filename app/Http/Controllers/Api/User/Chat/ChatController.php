@@ -795,7 +795,6 @@ class ChatController extends Controller
         } else {
             $chatId = DB::transaction(function () use ($ad, $ads, $messenger, $request, $viewerId) {
                 $chat = $this->initiateChat($ad->user_id);
-                $messenger->recordOpen($ad->id, $viewerId);
                 $deliveryId = $request->input('delivery_id');
                 if ($deliveryId && ! \App\Models\AdDelivery::query()->where([
                     'delivery_id' => $deliveryId,
@@ -805,6 +804,7 @@ class ChatController extends Controller
                     // A guest delivery cannot be linked to the authenticated viewer after sign-in.
                     $request->merge(['delivery_id' => null]);
                 }
+                $messenger->recordOpen($ad->id, $viewerId, $request->input('delivery_id'));
                 $ads->recordClick($ad, $request);
                 $ads->recordEvent($ad, $request->merge(['event_type' => 'cta_click']));
 

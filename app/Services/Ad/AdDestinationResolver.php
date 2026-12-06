@@ -6,6 +6,14 @@ use App\Models\Ad;
 
 class AdDestinationResolver
 {
+    public const UTM_FIELDS = ['source', 'medium', 'campaign', 'term', 'content'];
+
+    public static function utmRules(string $field): array
+    {
+        return [$field => ['nullable', 'array:'.implode(',', self::UTM_FIELDS)]]
+            + array_fill_keys(array_map(fn ($name) => $field.'.'.$name, self::UTM_FIELDS), ['nullable', 'string', 'max:120']);
+    }
+
     public static function icon(?string $destination): string
     {
         return match ($destination) {
@@ -31,9 +39,22 @@ class AdDestinationResolver
             'whatsapp' => $this->whatsappUrl($ad),
             'internal_post' => $ad->sourcePost?->url ?: $ad->target_url,
             'profile' => $ad->user?->profile_url ?: $ad->target_url,
-            'external_url', 'product', 'offer', 'booking' => $ad->target_url,
+            'external_url', 'product', 'offer', 'booking' => $this->withUtm($ad),
             default => $ad->target_url,
         };
+    }
+
+    private function withUtm(Ad $ad): ?string
+    {
+        if (! $ad->target_url || ! $ad->utm_parameters) return $ad->target_url;
+        $params = [];
+        foreach (self::UTM_FIELDS as $field) {
+            if (filled($ad->utm_parameters[$field] ?? null)) $params['utm_'.$field] = $ad->utm_parameters[$field];
+        }
+        if (! $params) return $ad->target_url;
+        [$target, $fragment] = array_pad(explode('#', $ad->target_url, 2), 2, null);
+
+        return url()->query($target, $params).($fragment === null ? '' : '#'.$fragment);
     }
 
     private function whatsappUrl(Ad $ad): ?string

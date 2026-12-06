@@ -245,6 +245,18 @@ $horizon = [
             'timeout' => (int) env('MEDIA_VIDEO_HIGH_TIMEOUT', env('MEDIA_VIDEO_TIMEOUT', 3600)),
             'nice' => 3,
         ],
+        'supervisor-campaign-library' => [
+            'connection' => 'redis',
+            'queue' => [env('MEDIA_CAMPAIGN_LIBRARY_QUEUE', 'media-campaign-library')],
+            'balance' => 'simple',
+            'maxProcesses' => 1,
+            'maxTime' => 0,
+            'maxJobs' => 0,
+            'memory' => 768,
+            'tries' => 3,
+            'timeout' => 1850,
+            'nice' => 10,
+        ],
         'supervisor-media-audio' => [
             'connection' => 'redis',
             'queue' => [env('MEDIA_AUDIO_QUEUE', 'media-audio')],
@@ -285,6 +297,7 @@ $horizon = [
 
     'environments' => [
         'media' => [
+            'supervisor-campaign-library' => [],
             'supervisor-media-video' => [],
             'supervisor-media-video-high' => [],
             'supervisor-media-audio' => [],
@@ -326,6 +339,7 @@ $horizon = [
         // The testing site runs with APP_ENV=staging. Give it an explicit
         // Horizon profile so its isolated Redis queues are actually consumed.
         'staging' => [
+            'supervisor-campaign-library' => [],
             'supervisor-default' => [
                 'maxProcesses' => 1,
             ],
@@ -353,6 +367,7 @@ $horizon = [
         ],
 
         'local' => [
+            'supervisor-campaign-library' => [],
             'supervisor-default' => [
                 'maxProcesses' => 2,
             ],

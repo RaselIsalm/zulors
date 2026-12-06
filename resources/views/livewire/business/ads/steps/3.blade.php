@@ -15,6 +15,9 @@
     :icons="['NO_BUTTON' => 'slash-octagon', 'LEARN_MORE' => 'book-open-01', 'VISIT_WEBSITE' => 'arrow-up-right',
         'SIGN_UP' => 'user-02', 'SEND_MESSAGE' => 'message-chat-circle', 'ORDER_NOW' => 'shopping-bag-03',
         'BOOK_NOW' => 'calendar-01', 'GET_OFFER' => 'tag-03', 'WHATSAPP_MESSAGE' => 'message-chat-circle']" />
+<button type="button" class="ad-button" x-show="$wire.formData.cta_type !== suggestedCta" x-on:click="applyGoalTemplate()">
+    {{ __('Use suggested CTA') }}
+</button>
 <div class="ad-conditional-fields" x-show="$wire.formData.cta_type !== 'NO_BUTTON'" @if($formData['cta_type'] === 'NO_BUTTON') style="display:none" @endif>
 <x-form.text-input labelIcon="message-chat-circle" labelIconType="line" name="formData.cta_text" wire:model="formData.cta_text" labelText="{{ __('business/ads.builder.button_label') }}" inputType="text" maxlength="32">
  <x-slot:feedbackInfo>{{ __('business/ads.builder.button_name_help') }}</x-slot:feedbackInfo>
@@ -43,8 +46,20 @@
             labelText="{{ __('business/ads.form.target_url') }}" inputmode="url" maxlength="320">
             <x-slot:feedbackInfo>{{ __('business/ads.form.target_url_helper') }}</x-slot:feedbackInfo>
         </x-form.text-input>
+        <button type="button" class="ad-button" :disabled="!$wire.formData.target_url || !validDestination($wire.formData.target_url)"
+            x-on:click="testDestination()">{{ __('Test destination') }}</button>
     </div>
     <p x-cloak x-show="derived && $wire.formData.destination_type !== 'zulors_message'" class="ad-help">{{ __('business/ads.builder.derived_destination') }}</p>
+    <details x-show="!derived && ['external_url', 'booking', 'offer', 'product'].includes($wire.formData.destination_type)" class="ad-subsection">
+        <summary>{{ __('Advanced') }}</summary>
+        <div class="ad-field-grid">
+            @foreach(\App\Services\Ad\AdDestinationResolver::UTM_FIELDS as $field)
+                <x-form.text-input name="formData.utm_parameters.{{ $field }}" wire:model="formData.utm_parameters.{{ $field }}"
+                    :labelText="'utm_'.$field" maxlength="120" />
+            @endforeach
+        </div>
+        <p class="ad-help">{{ __('A/B tests are available in Campaign details after approval.') }}</p>
+    </details>
 </div>
 <div x-cloak x-show="$wire.formData.destination_type === 'zulors_message'">
     <x-form.text-input labelIcon="message-chat-circle" labelIconType="line" name="formData.message_greeting" wire:model="formData.message_greeting"

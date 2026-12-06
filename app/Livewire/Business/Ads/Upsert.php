@@ -146,6 +146,8 @@ class Upsert extends Component
             'daily_budget' => $this->adData->daily_budget,
             'duration_days' => $this->adData->duration_days ?? 7,
             'renew_once' => (bool) $this->adData->renew_once,
+            'delivery_schedule' => array_intersect_key($this->adData->delivery_schedule ?? [], array_flip(['days', 'from', 'until'])),
+            'utm_parameters' => $this->adData->utm_parameters ?? [],
         ];
 
         foreach (['title', 'content', 'cta_text'] as $field) {
@@ -749,6 +751,8 @@ class Upsert extends Component
             'formData.start_at' => ['nullable', 'date_format:Y-m-d\\TH:i'],
             'formData.end_at' => array_filter(['nullable', 'date_format:Y-m-d\\TH:i', filled($this->formData['start_at'] ?? null) ? 'after_or_equal:formData.start_at' : null]),
             'formData.frequency_cap' => ['nullable', 'integer', 'min:1', 'max:100'],
+            ...\App\Services\Ad\CampaignDeliverySchedule::rules('formData.delivery_schedule', complete: ! $draft),
+            ...\App\Services\Ad\AdDestinationResolver::utmRules('formData.utm_parameters'),
             'formData.target_category' => ['nullable', 'string', 'max:120'],
             'formData.cta_text' => [
                 'required',
@@ -1142,6 +1146,8 @@ class Upsert extends Component
             'start_at' => $this->usesBangladeshBudget() ? null : $this->scheduleDate('start_at'),
             'end_at' => $this->usesBangladeshBudget() ? null : $this->scheduleDate('end_at'),
             'frequency_cap' => $this->formData['frequency_cap'] ?: null,
+            'delivery_schedule' => $this->normalizedDeliverySchedule(),
+            'utm_parameters' => $isNoButton ? null : (array_filter($this->formData['utm_parameters'] ?? [], 'filled') ?: null),
             'target_category' => filled($this->formData['target_category'] ?? null) ? trim($this->formData['target_category']) : null,
             'title' => e($product ? str($product->title)->limit(config('ads.ad.validation.title.max'), '')->toString()
                 : ($sourceType === 'post' ? $this->postPreviewTitle($sourcePost) : $this->formData['title'])),
@@ -1227,7 +1233,7 @@ class Upsert extends Component
                 $primary = app(CampaignCreativeList::class)->read($this->adData, $this->editorToken, $manifest)
                     ->first(fn ($row) => ! $row['entry']['reels_only']);
                 $updateData['type'] = $primary['replacement']?->items->first()?->type
-                    ?? $primary['upload']?->items->first()?->type ?? $primary['media']->type->value;
+                    ?? $primary['upload']?->items->first()?->type ?? ($primary['media'] ?? $primary['library'])->type->value;
             }
             $this->adData = app(AdBuilderPersistence::class)->save($this->adData, $updateData, $this->savedVersion, $assets,
                 $this->removeMain || $sourceType === 'post' || (bool) ($updateData['promoted_product_id'] ?? null),
@@ -1246,6 +1252,13 @@ class Upsert extends Component
         $this->removeMain = $this->removeReels = false;
         $this->refreshAdMedia();
         return true;
+    }
+
+    private function normalizedDeliverySchedule(): ?array
+    {
+        $schedule = array_filter($this->formData['delivery_schedule'] ?? []);
+
+        return $schedule === [] ? null : $schedule + ['zone' => $this->scheduleTimezone()];
     }
 
     private function deliveryPresentation(): ?array

@@ -67,11 +67,15 @@ try {
             await second.goto(editUrl, { waitUntil: 'domcontentloaded' });
             await expect(second.locator('[data-ad-visible-step="6"]')).toBeVisible();
             const name = builder.getByLabel('Campaign name', { exact: true });
-            await name.fill('Newest server save');
+            await name.press('ControlOrMeta+a');
+            await name.pressSequentially('Newest server save');
+            await expect.poll(() => name.evaluate(input => window.Alpine.$data(input).$wire.campaignName)).toBe('Newest server save');
             await expect(builder.getByRole('status').filter({ hasText: 'Unsaved changes' })).toBeVisible();
             await builder.getByRole('button', { name: 'Save Draft', exact: true }).click();
             await expect(builder.getByRole('status').filter({ hasText: 'Saved ·' })).toBeVisible();
-            await second.getByLabel('Campaign name', { exact: true }).fill('Preserved conflicting draft');
+            const conflictingName = second.getByLabel('Campaign name', { exact: true });
+            await conflictingName.press('ControlOrMeta+a');
+            await conflictingName.pressSequentially('Preserved conflicting draft');
             await second.getByRole('button', { name: 'Save Draft', exact: true }).click();
             await expect(second.getByRole('button', { name: 'Save as new draft' })).toBeVisible();
             await second.getByRole('button', { name: 'Save as new draft' }).click();

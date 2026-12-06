@@ -83,7 +83,7 @@ class ReconcileMediaPublications extends Command
                 && (! $item->dispatched_at || $item->dispatched_at->lt(now()->subSeconds($staleAfter)))) {
                 $item->update(['dispatched_at' => now()]);
                 if ($publication->kind === 'ad_creative') {
-                    ProcessAdCreative::dispatch($publication->id, $item->generation)->afterCommit();
+                    ProcessAdCreative::dispatch($publication->id, $item->generation, $publication->campaign_media_batch_id !== null)->afterCommit();
                 } else {
                     ProcessPublicationItem::dispatch($item->id, $item->generation)->afterCommit();
                 }

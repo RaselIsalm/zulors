@@ -107,12 +107,13 @@ class AdMessenger
         return DB::table('ad_messenger_attributions')->where(['ad_id' => $adId, 'viewer_id' => $viewerId]);
     }
 
-    public function recordOpen(int $adId, int $viewerId): void
+    public function recordOpen(int $adId, int $viewerId, ?string $deliveryId = null): void
     {
         DB::table('ad_messenger_attributions')->insertOrIgnore([
             'ad_id' => $adId,
             'viewer_id' => $viewerId,
             'opened_at' => now(),
+            'delivery_id' => $deliveryId,
         ]);
     }
 }

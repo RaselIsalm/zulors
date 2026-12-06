@@ -185,8 +185,13 @@ class CampaignRevisions
 
     private function version(Ad $ad): string
     {
+        $settings = $ad->only(array_merge(CampaignDrafts::SETTINGS,
+            ['start_at', 'end_at', 'campaign_name', 'reels_media_id', 'creative_manifest']));
+        foreach (['delivery_schedule', 'utm_parameters'] as $field) {
+            if (($settings[$field] ?? null) === null) unset($settings[$field]);
+        }
         return hash('sha256', json_encode([
-            $ad->only(array_merge(CampaignDrafts::SETTINGS, ['start_at', 'end_at', 'campaign_name', 'reels_media_id', 'creative_manifest'])),
+            $settings,
             $ad->media()->orderBy('id')->pluck('id')->all(),
         ], JSON_THROW_ON_ERROR));
     }

@@ -230,6 +230,41 @@
 .ad-file-button { position: relative; cursor: pointer; }
 .ad-file-button:focus-within { outline: 2px solid var(--color-lab-sc); outline-offset: 3px; }
 .ad-campaign-creative-list { display: grid; gap: 8px; margin-block: 12px; }
+.business-ad-builder .ad-goals { margin-block-end: 20px; }
+.ad-goals .ad-choice { align-items: flex-start; }
+.ad-campaign-library {
+    margin: auto;
+    width: min(680px, calc(100vw - 32px));
+    max-height: min(86dvh, 740px);
+    padding: 16px;
+    border: 1px solid var(--color-bord-pr);
+    border-radius: 16px;
+    background: var(--color-bg-pr);
+    color: var(--color-lab-pr);
+    overflow: auto;
+}
+.ad-campaign-library::backdrop { background: #15171b80; }
+.ad-campaign-library header { justify-content: space-between; margin-bottom: 12px; }
+.ad-campaign-library li button { grid-column: 2; justify-self: start; }
+.ad-campaign-library select { max-width: min(260px, 75vw); }
+.ad-preview-feed-frame { overflow: hidden; }
+.ad-preview-feed-frame :is(img, video) { width: 100%; height: 100%; object-fit: cover; }
+.ad-preview-feed-frame > div { height: 100%; aspect-ratio: auto !important; }
+.ad-reels-crop-controls.is-expanded, .ad-review-preview.ad-preview-fullscreen {
+    position: fixed;
+    inset: 0;
+    z-index: 120;
+    overflow: auto;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+    background: var(--color-bg-pr);
+}
+.ad-review-preview.ad-preview-fullscreen { max-height: 100dvh; margin: 0; border-radius: 0; }
+@media (max-width: 767px) {
+    .ad-campaign-library {
+        width: 100%; height: 100dvh; max-width: none; max-height: none; border-radius: 0;
+        padding-block: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-bottom));
+    }
+}
 .ad-campaign-creative-list li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 8px; padding: 10px; border: 1px solid var(--color-bord-pr); border-radius: 12px; }
 .ad-campaign-creative-thumb { display: grid; width: 44px; height: 44px; place-items: center; overflow: hidden; border-radius: 8px; background: var(--color-fill-fv); }
 .ad-campaign-creative-thumb img { width: 100%; height: 100%; object-fit: cover; }

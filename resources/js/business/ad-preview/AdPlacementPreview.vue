@@ -18,10 +18,19 @@
                 <button type="button" class="ad-button" :aria-pressed="safeZone" @click="safeZone = !safeZone">{{ labels.safe_zone }}</button>
                 <p v-if="safeZone" class="ad-help">{{ labels.safe_zone_help }}</p>
             </div>
+            <div v-if="item === 'feed'" class="ad-options" :aria-label="labels.feed">
+                <button v-for="ratio in ['4:5', '1:1']" :key="ratio" type="button" class="ad-button"
+                    :aria-pressed="feedFrame === ratio" @click="feedFrame = feedFrame === ratio ? null : ratio">{{ ratio }}</button>
+            </div>
             <div class="ad-preview-card" :class="'is-' + item">
                 <AdFeedCreative v-if="item === 'feed'" :ad-data="data" preview :labels="labels" @activate="openDestination">
                     <template #media>
-                        <AdCreativeMedia v-if="data.creative_items?.length" :items="data.creative_items" :alt="data.headline" :labels="labels">
+                        <div v-if="feedFrame && feedFrameAsset" class="ad-preview-feed-frame" :style="{ aspectRatio: feedFrame.replace(':', ' / ') }">
+                            <AdPreviewVideo v-if="feedFrameAsset.type === 'video'" :key="feedFrameAsset.source_url" ref="players"
+                                :source="feedFrameAsset.source_url" :poster="feedFrameAsset.thumbnail_url" :metadata="feedFrameAsset.metadata" :labels="labels" />
+                            <img v-else :src="feedFrameAsset.source_url" :alt="data.headline">
+                        </div>
+                        <AdCreativeMedia v-else-if="data.creative_items?.length" :items="data.creative_items" :alt="data.headline" :labels="labels">
                             <template #video="{ item }">
                                 <AdPreviewVideo :key="item.id" ref="players" :source="item.source_url"
                                     :poster="item.thumbnail_url" :metadata="item.metadata" :labels="labels" />
@@ -97,6 +106,7 @@ const panelId = item => `${id}-${item}-panel`;
 const available = computed(() => ['feed', 'reels', 'sidebar', 'stories'].filter(item => props.data.placements.includes(item)));
 const placement = ref(available.value.includes(props.initialPlacement) ? props.initialPlacement : available.value[0]);
 const safeZone = ref(false);
+const feedFrame = ref(null);
 const dialog = ref(null);
 const players = ref([]);
 const deviceQuery = window.matchMedia('(min-width: 1024px)');
@@ -113,6 +123,9 @@ const images = computed(() => {
     }
     return [];
 });
+const feedFrameAsset = computed(() => props.data.creative_items?.[0] || (props.data.media_url && {
+    type: props.data.media_type, source_url: props.data.media_url, thumbnail_url: props.data.thumbnail_url, metadata: props.data.media_metadata,
+}));
 const messageCard = computed(() => ({
     title: props.data.headline,
     description: props.data.primary_text,

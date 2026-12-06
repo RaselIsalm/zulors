@@ -103,6 +103,18 @@ Route::prefix('/ads/{adId}/advanced')->whereNumber('adId')->controller(App\Http\
     Route::post('/variants/{variantId}/experiment', 'experiment')->whereNumber('variantId')->name('business.ads.advanced.experiment');
 });
 
+Route::prefix('/ads/media-library')->middleware('throttle:240,1')
+    ->controller(\App\Http\Controllers\Business\Ads\CampaignMediaLibraryController::class)->group(function () {
+        Route::get('/', 'index')->name('business.ads.media-library');
+        Route::get('/batches', 'batches');
+        Route::post('/batches', 'create');
+        Route::get('/batches/{token}', 'show')->whereUuid('token');
+        Route::patch('/batches/{token}', 'update')->whereUuid('token');
+        Route::post('/batches/{token}/files', 'register')->whereUuid('token');
+        Route::get('/batches/{token}/files/{id}/{action}', 'transfer')->whereUuid(['token', 'id'])->whereIn('action', ['status']);
+        Route::post('/batches/{token}/files/{id}/{action}', 'transfer')->whereUuid(['token', 'id'])->whereIn('action', ['resume', 'complete', 'retry']);
+    });
+
 Route::prefix('/ads/{adId}/creative-upload')->whereNumber('adId')->middleware('throttle:120,1')->group(function () {
     Route::get('/', [\App\Http\Controllers\Business\Ads\AdCreativeUploadController::class, 'status'])->name('business.ads.creative.status');
     foreach (['start', 'resume', 'complete', 'retry', 'remove'] as $action) {

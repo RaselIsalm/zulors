@@ -6,6 +6,7 @@ use App\Enums\Ad\AdStatus;
 use App\Http\Controllers\Controller;
 use App\Jobs\Media\ProcessAdCreative;
 use App\Models\Ad;
+use App\Models\MediaPublication;
 use App\Services\Ad\AdCreativeTransfer;
 use App\Services\Media\Publication\PublicationService;
 use Illuminate\Http\Request;
@@ -41,19 +42,10 @@ final class AdCreativeUploadController extends Controller
 
     public function start(Request $request, string $adId)
     {
-        $file = $request->validate([
-            'client_uid' => ['required', 'uuid'], 'type' => ['required', Rule::in(['image', 'video'])],
-            'name' => ['required', 'string', 'max:255'], 'mime' => ['required', Rule::in(array_keys(self::EXTENSIONS))],
-            'size' => ['required', 'integer', 'min:1'],
-            'duration_seconds' => ['nullable', 'numeric', 'gt:0', 'max:'.config('ads.ad.validation.video.max_duration_seconds', 30)],
-            'file_identity' => ['nullable', 'string', 'size:64', 'regex:/\A[a-f0-9]{64}\z/'],
+        $file = $request->validate(self::fileRules() + [
             'replaces' => ['nullable', 'uuid'], 'append' => ['sometimes', 'boolean'],
         ]);
-        $limit = $file['type'] === 'video' ? (int) config('media.uploads.video.max_bytes') : AdCreativeTransfer::imageLimit();
-        if ($file['size'] > $limit || ! str_starts_with($file['mime'], $file['type'].'/')
-            || ! in_array(strtolower(pathinfo($file['name'], PATHINFO_EXTENSION)), self::EXTENSIONS[$file['mime']], true)) {
-            throw ValidationException::withMessages(['creative' => __('business/ads.builder.invalid_media')]);
-        }
+        self::validateFile($file);
         if (Str::isUuid($adId)) {
             $append = $file['append'] ?? false;
             unset($file['replaces'], $file['append']);
@@ -65,6 +57,31 @@ final class AdCreativeUploadController extends Controller
             return response()->json($this->transfer->uploadStatus($upload));
         }
 
+        return $this->startForDraft($request, $adId, $file);
+    }
+
+    public static function fileRules(): array
+    {
+        return [
+            'client_uid' => ['required', 'uuid'], 'type' => ['required', Rule::in(['image', 'video'])],
+            'name' => ['required', 'string', 'max:255'], 'mime' => ['required', Rule::in(array_keys(self::EXTENSIONS))],
+            'size' => ['required', 'integer', 'min:1'],
+            'duration_seconds' => ['nullable', 'numeric', 'gt:0', 'max:'.config('ads.ad.validation.video.max_duration_seconds', 30)],
+            'file_identity' => ['nullable', 'string', 'size:64', 'regex:/\A[a-f0-9]{64}\z/'],
+        ];
+    }
+
+    public static function validateFile(array $file): void
+    {
+        $limit = $file['type'] === 'video' ? (int) config('media.uploads.video.max_bytes') : AdCreativeTransfer::imageLimit();
+        if ($file['size'] > $limit || ! str_starts_with($file['mime'], $file['type'].'/')
+            || ! in_array(strtolower(pathinfo($file['name'], PATHINFO_EXTENSION)), self::EXTENSIONS[$file['mime']], true)) {
+            throw ValidationException::withMessages(['creative' => __('business/ads.builder.invalid_media')]);
+        }
+    }
+
+    private function startForDraft(Request $request, string $adId, array $file)
+    {
         $state = DB::transaction(function () use ($adId, $file, $request) {
             $ad = $this->owned($adId, true);
             abort_unless($ad->status === AdStatus::DRAFT && ! $ad->creative_submitted_at, 409);
@@ -98,12 +115,7 @@ final class AdCreativeUploadController extends Controller
 
     public function complete(Request $request, string $adId)
     {
-        $data = $request->validate([
-            'generation' => ['required', 'integer', 'min:1'],
-            'parts' => ['present', 'array', 'max:10000'],
-            'parts.*.part_number' => ['required', 'integer', 'min:1', 'max:10000', 'distinct'],
-            'parts.*.etag' => ['required', 'string', 'max:128'],
-        ]);
+        $data = $request->validate(self::completionRules());
         $upload = $this->checkedUpload($request, $adId);
         $this->publications->complete($upload, $upload->items->first()->id, $data['generation'], $data['parts']);
 
@@ -112,21 +124,36 @@ final class AdCreativeUploadController extends Controller
             : $this->status($request, $adId);
     }
 
+    public static function completionRules(): array
+    {
+        return [
+            'generation' => ['required', 'integer', 'min:1'],
+            'parts' => ['present', 'array', 'max:10000'],
+            'parts.*.part_number' => ['required', 'integer', 'min:1', 'max:10000', 'distinct'],
+            'parts.*.etag' => ['required', 'string', 'max:128'],
+        ];
+    }
+
     public function retry(Request $request, string $adId)
     {
         $upload = $this->checkedUpload($request, $adId);
+        $this->retryProcessing($upload);
+
+        return Str::isUuid($adId) || data_get($upload->payload, 'append')
+            ? response()->json($this->transfer->uploadStatus($upload->fresh()))
+            : $this->status($request, $adId);
+    }
+
+    public function retryProcessing(MediaPublication $upload): void
+    {
         $this->publications->locked($upload->id, function ($upload) {
             if (in_array($upload->status, ['processing', 'ready'], true)) return;
             abort_unless($upload->status === 'failed' && $upload->error === 'processing_failed', 409);
             $item = $upload->items()->firstOrFail();
             $item->update(['status' => 'uploaded', 'generation' => $item->generation + 1, 'dispatched_at' => now()]);
             $upload->update(['status' => 'processing', 'error' => null, 'expires_at' => now()->addHours(72)]);
-            ProcessAdCreative::dispatch($upload->id, $item->generation)->afterCommit();
+            ProcessAdCreative::dispatch($upload->id, $item->generation, $upload->campaign_media_batch_id !== null)->afterCommit();
         });
-
-        return Str::isUuid($adId) || data_get($upload->payload, 'append')
-            ? response()->json($this->transfer->uploadStatus($upload->fresh()))
-            : $this->status($request, $adId);
     }
 
     public function remove(Request $request, int $adId)

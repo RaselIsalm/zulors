@@ -1,14 +1,14 @@
 import { PublicationDatabase } from '../spa/kernel/services/media/publications/database.js';
 import { transferItem } from '../spa/kernel/services/media/publications/transfer.js';
 
-const fileTypes = {
+export const fileTypes = {
     jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
     mp4: 'video/mp4', m4v: 'video/x-m4v', mov: 'video/quicktime', webm: 'video/webm',
     avi: 'video/x-msvideo', mkv: 'video/x-matroska', mpg: 'video/mpeg', mpeg: 'video/mpeg',
     '3gp': 'video/3gpp', '3g2': 'video/3gpp2',
 };
 
-async function fingerprint(file) {
+export async function fingerprint(file) {
     const sample = 65536;
     const middle = Math.max(0, Math.floor((file.size - sample) / 2));
     const bytes = new Blob([String(file.size), file.slice(0, sample), file.slice(middle, middle + sample), file.slice(-sample)]);
@@ -35,7 +35,7 @@ function videoDuration(url) {
 }
 
 window.addEventListener('alpine:init', () => {
-    Alpine.data('campaignCreatives', ({ manifest, initial, staging, saved, account, limits, messages }) => {
+    Alpine.data('campaignCreatives', ({ manifest, initial, staging, saved, account, limits, messages, placementRotation }) => {
         const files = new PublicationDatabase(globalThis.indexedDB, 'zulors-campaign-files-v1');
         const controllers = new Map();
         const selectedFiles = new Map();
@@ -101,23 +101,49 @@ window.addEventListener('alpine:init', () => {
             },
 
             notify(initializing = false) {
-                const items = this.rows.filter(row => row.entry.media_id || row.upload?.id).map(row => {
-                    const { id, reels_only, media_id } = row.entry;
-                    return { id, reels_only, ...(media_id ? { media_id } : { upload_id: row.upload.id }),
+                const items = this.rows.filter(row => row.entry.media_id || row.entry.library_id || row.upload?.id).map(row => {
+                    const { id, reels_only, media_id, library_id, placements } = row.entry;
+                    const reference = media_id ? { media_id } : library_id ? { library_id } : { upload_id: row.upload.id };
+                    return { id, reels_only, ...reference,
+                        ...(placements ? { placements } : {}),
                         ...(row.replacement?.id ? { replacement_id: row.replacement.id } : {}) };
                 });
                 this.$dispatch('ad-campaign-creatives', {
                     manifest: { items, reels_id: this.reelsId },
                     rows: this.rows.map(row => ({
-                        id: row.entry.id, reelsOnly: row.entry.reels_only, asset: this.asset(row),
+                        id: row.entry.id, reelsOnly: row.entry.reels_only, asset: this.asset(row), placements: row.entry.placements,
                         selectedUpload: row.replacement?.id ?? row.upload?.id ?? null,
                         status: this.status(row)?.status ?? 'ready',
-                        name: this.status(row)?.name,
+                        name: this.status(row)?.name || row.name,
                         statusText: this.statusText(row),
-                        valid: Boolean(row.entry.media_id || row.upload && !['failed', 'cancelled'].includes(row.upload.status)),
+                        valid: Boolean(row.entry.media_id || row.entry.library_id || row.upload && !['failed', 'cancelled'].includes(row.upload.status)),
                     })),
                     initializing,
                 });
+            },
+
+            addLibraryAsset(item) {
+                if (!item?.asset || this.rows.some(row => row.entry.library_id === item.id)) return;
+                const reelsOnly = this.$wire.formData.source_type === 'post';
+                if (reelsOnly && item.asset.type !== 'video') return;
+                const id = crypto.randomUUID();
+                this.rows.push({ entry: { id, library_id: item.id, reels_only: reelsOnly,
+                    ...(placementRotation && !reelsOnly ? { placements: ['feed', 'sidebar'] } : {}) },
+                    name: item.name, asset: item.asset, upload: null, replacement: null });
+                if (reelsOnly) this.reelsId = id;
+                this.notify();
+            },
+
+            togglePlacement(row, placement, enabled) {
+                const selections = row.entry.placements ?? ['feed', 'sidebar'];
+                row.entry.placements = enabled ? [...new Set([...selections, placement])] : selections.filter(value => value !== placement);
+                this.notify();
+            },
+
+            canRotateInReels(row) {
+                const asset = this.asset(row);
+                const dimensions = asset?.metadata?.display_dimensions ?? asset?.metadata?.dimensions;
+                return asset?.type === 'video' && dimensions?.height > 0 && Math.abs(dimensions.width / dimensions.height - 9 / 16) < 0.035;
             },
 
             async request(upload, action = '', data, signal) {
@@ -143,7 +169,9 @@ window.addEventListener('alpine:init', () => {
                 const selected = Array.from(input.files);
                 input.value = '';
                 for (const file of selected) {
-                    const row = { entry: { id: crypto.randomUUID(), reels_only: reelsOnly }, asset: { type }, upload: null, replacement: null };
+                    const row = { entry: { id: crypto.randomUUID(), reels_only: reelsOnly,
+                        ...(placementRotation && !reelsOnly ? { placements: ['feed', 'sidebar'] } : {}) },
+                    asset: { type }, upload: null, replacement: null };
                     this.rows.push(row);
                     void this.register(this.rows.at(-1), 'upload', file, type);
                     if (reelsOnly) this.selectReels(row.entry.id);
@@ -156,7 +184,7 @@ window.addEventListener('alpine:init', () => {
                 if (!file) return;
                 const current = this.status(row);
                 const type = current?.type || this.asset(row)?.type;
-                const key = row.entry.media_id || row.upload?.id ? 'replacement' : 'upload';
+                const key = row.entry.media_id || row.entry.library_id || row.upload?.id ? 'replacement' : 'upload';
                 if (row[key]) this.discard(row[key]);
                 void this.register(row, key, file, type);
             },
@@ -277,6 +305,7 @@ window.addEventListener('alpine:init', () => {
                 if (row.replacement?.status !== 'ready') return;
                 if (row.upload) this.discard(row.upload);
                 delete row.entry.media_id;
+                delete row.entry.library_id;
                 row.upload = row.replacement;
                 row.replacement = null;
                 this.notify();

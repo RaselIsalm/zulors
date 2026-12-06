@@ -54,6 +54,18 @@ Build frontend assets from a checkout whose sources are visible to Tailwind. A s
 
 The staging Apache document root relies on its server-managed root `.htaccess` to route requests into `public/` and proxy `/app` to Reverb. The deploy script copies this file from the current release and protects it from `rsync --delete`; keep it in place on the server. If promotion health checks fail, rollback restores the previous prepared release and clears its maintenance marker without rerunning release setup.
 
+### Campaign release checks
+
+Use a test advertiser and viewer for upload, approval, delivery, and analytics checks. Verify the previous release manifest and record the deployed commit before changing the staging app. Apply the campaign migrations without removing legacy columns. Run `npm run test:campaign`, the frontend build verifier, and logged-in browser checks against the release candidate.
+
+Enable `ADS_CAMPAIGN_MEDIA_LIBRARY` after verifying that the staging Redis worker consumes `media-campaign-library` and that both original cleanup and lost-job reconciliation run. Enable `ADS_CAMPAIGN_CREATIVE_DELIVERY` after verifying preview and delivery parity. For safety when rolling back to a release that has no placement rotation, pause campaigns whose approved creative manifest has `placement_rotation` set before restoring that release.
+
+Use `ADS_CAMPAIGN_RANKING_PILOT_USERS` for approved staging viewer IDs. Start with `ADS_CAMPAIGN_RANKING_SHADOW=true` and `ADS_CAMPAIGN_RANKING_V2=false`. Check eligibility, latency, spend, and negative feedback before enabling the fixed 10% pilot. Turn the V2 flag off to restore the existing selector. The pilot flags only run on staging and test environments.
+
+The latency probe is `node tests/browser/campaign-staging-latency.mjs`. Supply a private JSON file with the test account's `login` and `password` through `CAMPAIGN_QA_ACCOUNT`. The account needs a saved draft named `QA editor latency`. Keep its credentials outside Git. Use `CAMPAIGN_QA_DELAY_MS=4000` for the delayed response check at 320, 390, and 1440 pixels.
+
+After the web checks pass, build the Android staging APK with `APP_MODE=local ARTIFACT_TYPE=apk BUILD_TYPE=debug APP_ID=com.zulors.campaignstaging APP_LABEL='Zulors Campaign Staging' APP_URL=https://testing.zulors.com/ TRUSTED_HOST=testing.zulors.com USES_CLEARTEXT=false ALLOW_HTTP_APP_URL=false ALLOW_MIXED_CONTENT=false bash android/LocalAndroidPreview/build-local.sh`. Use the same staging advertiser in Chrome and WebView to verify the full campaign flow and foreground upload recovery.
+
 ## Live Media Storage Lock
 
 Uploaded user files must live outside disposable release folders. The live deploy script stores public uploads in:

@@ -114,8 +114,7 @@ try {
   assert.equal(await choice.getAttribute('aria-pressed'), 'true');
   assert.equal(await responsiveness.getByLabel('Ad headline *', { exact: true }).isVisible(), false);
   await responsiveness.getByRole('button', { name: /Create new ad/ }).click();
-  await responsiveness.locator('#ad-picker-objective').click();
-  await responsiveness.getByRole('dialog', { name: 'Objective' }).getByRole('button', { name: 'Messages' }).click();
+  await responsiveness.locator('#ad-picker-objective').getByRole('button', { name: /^Messages/ }).click();
   assert.equal(requests, 0, 'Source and objective change immediately without a Livewire request');
   const captureNextRequest = () => { heldRequest = new Promise(resolve => { releaseRequest = resolve; }); };
   const builder = responsiveness.locator('[data-ad-builder]');

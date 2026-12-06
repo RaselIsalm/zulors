@@ -385,6 +385,7 @@ class AdsController extends Controller
                 'cta_clicks' => $clicks, 'chat_opens' => $opens, 'first_ad_messages' => $replies,
                 'landing_visits' => $placements->sum('landing_visits'),
                 'placements' => $placements,
+                'creatives' => app(\App\Services\Ad\CampaignCreativeAnalytics::class)->forCampaign($adData, $window),
             ],
         ]);
     }

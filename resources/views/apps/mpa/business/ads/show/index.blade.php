@@ -213,6 +213,28 @@
                         </x-line-table.row>
                     @endforeach
                 </x-line-table.table>
+                @if($adAnalytics['creatives']->isNotEmpty())
+                    <details class="mt-4">
+                        <summary>{{ __('Creative performance') }}</summary>
+                        <x-line-table.table>
+                            @foreach($adAnalytics['creatives'] as $creative)
+                                <x-line-table.row>
+                                    <x-slot:labelText>
+                                        {{ ucfirst($creative->placement) }} · {{ __('Asset :id', ['id' => $creative->creative_asset_id]) }}
+                                        @if($creative->experiment_arm) · {{ __('Variant :id', ['id' => $creative->campaign_variant_id]) }} ({{ $creative->experiment_arm }}) @endif
+                                    </x-slot:labelText>
+                                    <x-slot:labelValue>
+                                        {{ __(':views viewable · :watch watch seconds · :completed completed · :clicks CTA clicks · :negative hide/report', [
+                                            'views' => $creative->viewable, 'watch' => number_format((float) $creative->watch_seconds, 1),
+                                            'completed' => (int) $creative->completions, 'clicks' => $creative->clicks, 'negative' => (int) $creative->hide_report,
+                                        ]) }}
+                                        · {{ $creative->outcomes === null ? __('Verified outcomes unavailable') : __(':total goal outcomes', ['total' => $creative->outcomes]) }}
+                                    </x-slot:labelValue>
+                                </x-line-table.row>
+                            @endforeach
+                        </x-line-table.table>
+                    </details>
+                @endif
             </div>
             <div class="mb-8">
                 <x-line-table.table>

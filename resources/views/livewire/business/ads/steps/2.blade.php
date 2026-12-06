@@ -43,10 +43,17 @@
     <p class="ad-help" role="status" x-show="reelsMediaUrl && !campaignReelsPending && !reelsFramingRequired">{{ __('Your 9:16 video is ready for Reels.') }}</p>
     <button type="button" class="ad-button" x-show="$wire.formData.placement_flags.length > 1"
         x-on:click="turnOffReels()">{{ __('Turn off Reels') }}</button>
-    <div x-show="reelsFramingRequired">
+    <div x-show="reelsFramingRequired" x-data="{ expanded: false }" x-on:keydown.escape.stop="expanded = false">
+    <button type="button" class="ad-button ad-mobile-crop-button" x-show="!previewDesktop" x-on:click="expanded = true; $nextTick(() => $refs.closeCrop.focus())">
+        {{ __('Review Reels crop') }}
+    </button>
+    <div class="ad-reels-crop-controls" x-show="previewDesktop || expanded"
+        :class="{ 'is-expanded': !previewDesktop && expanded }" :role="!previewDesktop && expanded ? 'dialog' : null"
+        :aria-modal="!previewDesktop && expanded ? 'true' : null" aria-label="{{ __('business/ads.builder.crop_title') }}">
+    <button type="button" class="ad-button" x-ref="closeCrop" x-show="!previewDesktop" x-on:click="expanded = false">{{ __('Close') }}</button>
     <p class="ad-help">{{ __('business/ads.builder.crop_help') }}</p>
     <div class="ad-preview ad-preview-media ad-reels-crop" style="max-width:280px">
-        <template x-if="visibleStep === 2 && reelsFramingRequired">
+        <template x-if="visibleStep === 2 && reelsFramingRequired && (previewDesktop || expanded)">
             <video :src="reelsMediaUrl" controls muted playsinline preload="metadata" :style="{ objectPosition: x + '% ' + y + '%' }"></video>
         </template>
     </div>
@@ -54,8 +61,9 @@
     <input id="reels-crop-x" type="range" min="0" max="100" :value="x" @input="setCrop(Number($event.target.value), Number(y))">
     <label class="ad-field-label" for="reels-crop-y">{{ __('business/ads.builder.crop_vertical') }}</label>
     <input id="reels-crop-y" type="range" min="0" max="100" :value="y" @input="setCrop(Number(x), Number($event.target.value))">
-    <button type="button" class="ad-button" @click="setCrop(Number(x), Number(y), true)"
+    <button type="button" class="ad-button" @click="setCrop(Number(x), Number(y), true); expanded = false"
         :aria-pressed="String(reelsFramingApproved)">{{ __('Use this framing') }}</button>
+    </div>
     </div>
     @error('formData.media_presentation')<p role="alert" class="ad-error" data-creative-error>{{ $message }}</p>@enderror
     @error('reelsCreative')<p role="alert" class="ad-error" data-creative-error>{{ $message }}</p>@enderror

@@ -90,6 +90,7 @@ class PublicationService
                     'id' => (string) Str::uuid(), 'user_id' => $user->id, 'client_uid' => $payload['client_uid'],
                     'request_hash' => $hash, 'kind' => $payload['kind'], 'status' => $campaignQueue ? 'queued' : 'uploading',
                     'has_video' => $hasVideo, 'payload' => $payload, 'profile' => $profile,
+                    'campaign_media_batch_id' => $payload['campaign_media_batch_id'] ?? null,
                     'expires_at' => now()->addHours(72),
                 ]);
                 foreach($payload['items'] as $position => $item) {
@@ -111,10 +112,19 @@ class PublicationService
         return $value;
     }
 
-    private function assertCapacity(User $user, bool $video, ?string $excludeId = null, bool $campaignQueue = false): void
+    private function assertCapacity(User $user, bool $video, ?string $excludeId = null, bool $campaignQueue = false, bool $library = false): void
     {
         $pending = MediaPublication::whereNotIn('status', ['published', 'cancelled'])->where('expires_at', '>', now());
         if($excludeId) $pending->whereKeyNot($excludeId);
+        if ($library) {
+            $active = $pending->whereNotNull('campaign_media_batch_id')->whereIn('status', ['uploading', 'processing']);
+            if ((clone $active)->count() >= 20 || (clone $active)->where('user_id', $user->id)->count() >= 8) {
+                throw new MediaAdmissionException('video_capacity_full', 'Campaign library processing is busy. The batch will continue when capacity is available.');
+            }
+
+            return;
+        }
+        $pending->whereNull('campaign_media_batch_id');
         $managed = fn ($query) => $query->where('kind', 'ad_creative')
             ->whereNotNull('payload->append')->where('payload->append', true);
         $account = (clone $pending)->where('user_id', $user->id)->whereNot($managed);
@@ -146,7 +156,8 @@ class PublicationService
                 if ($current->status !== 'queued') return;
                 abort_if($current->expires_at->isPast(), 410, 'This upload has expired.');
                 $this->assertMayPublish($current->user, $current->payload);
-                $this->assertCapacity($current->user, $current->has_video, $current->id, campaignQueue: true);
+                $this->assertCapacity($current->user, $current->has_video, $current->id, campaignQueue: true,
+                    library: $current->campaign_media_batch_id !== null);
                 $current->update(['status' => 'uploading']);
             });
         });
@@ -165,6 +176,7 @@ class PublicationService
         $previous = MediaPublication::query()
             ->where('user_id', $user->id)
             ->where('kind', 'ad_creative')
+            ->whereNull('campaign_media_batch_id')
             ->where('payload->editor', $payload['editor'])
             ->whereNull('payload->ad_id')
             ->where('client_uid', '!=', $payload['client_uid'])
@@ -246,7 +258,7 @@ class PublicationService
             $item->update(['status' => 'uploaded', 'progress' => 100, 'dispatched_at' => now(), 'queued_at' => now()]);
             $publication->update(['status' => 'processing', 'error' => null]);
             if ($publication->kind === 'ad_creative') {
-                ProcessAdCreative::dispatch($publication->id, $generation)->afterCommit();
+                ProcessAdCreative::dispatch($publication->id, $generation, $publication->campaign_media_batch_id !== null)->afterCommit();
 
                 return $publication->load('items');
             }
@@ -304,6 +316,7 @@ class PublicationService
                 $publication = MediaPublication::query()
                     ->where('user_id', $user->id)
                     ->where('kind', 'ad_creative')
+                    ->whereNull('campaign_media_batch_id')
                     ->where('payload->editor', $editor)
                     ->where('client_uid', $clientUid)
                     ->lockForUpdate()

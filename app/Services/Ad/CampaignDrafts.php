@@ -21,6 +21,7 @@ class CampaignDrafts
         'total_budget', 'price_per_view', 'target_topics', 'target_url', 'media_presentation',
         'daily_budget', 'duration_days', 'billing_policy_version', 'country_code', 'renew_once',
         'promoted_product_id', 'promoted_media_id',
+        'delivery_schedule', 'utm_parameters',
     ];
 
     public function duplicate(int $ownerId, int $sourceId, string $token, ?array $draftValues = null, array $assets = [], bool $removeMain = false, bool $removeReels = false, ?string $editor = null, ?string $stagedUpload = null, ?array $manifest = null): Ad
@@ -115,7 +116,9 @@ class CampaignDrafts
             $id = (string) Str::uuid();
             $upload = $row['replacement'] ?? $row['upload'];
             $media = CampaignCreativeList::readyMedia($upload) ?? $row['media'];
-            if ($media) {
+            if ($row['library'] && ! $upload) {
+                $items[] = ['id' => $id, 'library_id' => $entry['library_id'], 'reels_only' => $entry['reels_only']];
+            } elseif ($media) {
                 $asset = $media->replicate(['mediaable_id', 'mediaable_type'])->getAttributes();
                 $asset['metadata'] = $media->metadata;
                 $mediaId = $copy->media()->create($this->copyAsset($asset, $files))->id;
@@ -126,6 +129,7 @@ class CampaignDrafts
             } else {
                 continue;
             }
+            if (isset($entry['placements'])) $items[array_key_last($items)]['placements'] = $entry['placements'];
             if ($manifest['reels_id'] === $entry['id']) $reelsId = $id;
         }
         if ($staged) app(AdCreativeTransfer::class)->attachMany($copy, $editor, $staged);

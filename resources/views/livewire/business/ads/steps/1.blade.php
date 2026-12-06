@@ -17,9 +17,3 @@
         @endif
     </div>
 </fieldset>
-
-<div class="ad-campaign-fields">
-    <x-ads.picker field="objective" :value="$formData['objective']" :label="__('business/ads.form.objective')" icon="cursor-02"
-        :options="__('business/ads.form.objectives')"
-        :icons="['traffic' => 'cursor-02', 'message' => 'message-chat-circle', 'booking' => 'calendar-01', 'offer' => 'tag-03', 'awareness' => 'announcement-03']" />
-</div>

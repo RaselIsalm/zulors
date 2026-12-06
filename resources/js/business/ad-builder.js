@@ -58,6 +58,24 @@ window.addEventListener('alpine:init', () => {
             if (this.$wire.formData.product_mode) return [];
             return this.campaignRows.filter(row => this.$wire.formData.source_type === 'creative' || row.reelsOnly);
         },
+        placementReady(placement) {
+            const form = this.$wire.formData;
+            if (form.product_mode) return placement === 'feed' && Boolean(form.product_id);
+            if (placement === 'reels') return Boolean(this.reelsMediaUrl && !this.campaignReelsPending
+                && (!this.reelsNeedsCrop || this.reelsFramingApproved));
+            if (form.source_type === 'post') return Boolean(form.source_post_id);
+            if (this.campaignItems !== null) {
+                return this.campaignItems.some(row => !row.reelsOnly && row.status === 'ready'
+                    && (row.placements ?? ['feed', 'sidebar']).includes(placement));
+            }
+            return Boolean(this.previewAsset?.media_url);
+        },
+        addReadyPlacements() {
+            const current = this.$wire.formData.placement_flags ?? [];
+            const ready = ['feed', 'reels', 'sidebar'].filter(placement => this.placementReady(placement));
+            this.$wire.$set('formData.placement_flags', [...new Set([...current, ...ready])], false);
+            this.markDirty();
+        },
         get campaignReels() {
             const selected = this.$wire.creativeList?.reels_id;
             if (selected) {
@@ -70,12 +88,13 @@ window.addEventListener('alpine:init', () => {
         },
         get campaignReelsPending() { return Boolean(this.campaignReels && this.campaignReels.status !== 'ready'); },
         get reelsEnabled() { return this.$wire.formData.placement_flags.includes('reels'); },
-        get reelsFramingRequired() {
-            if (!this.reelsEnabled || !this.reelsMediaUrl || this.campaignReelsPending) return false;
+        get reelsNeedsCrop() {
+            if (!this.reelsMediaUrl || this.campaignReelsPending) return false;
             const metadata = this.previewAsset?.reels_metadata;
             const size = metadata?.display_dimensions ?? metadata?.dimensions;
             return !(size?.height > 0 && Math.abs(size.width / size.height - 9 / 16) < 0.035);
         },
+        get reelsFramingRequired() { return this.reelsEnabled && this.reelsNeedsCrop; },
         get reelsFramingApproved() {
             const crop = this.$wire.formData.media_presentation?.reels;
             return Boolean(crop?.approved && (crop.asset ?? null) === (this.previewAsset?.reels_framing_key ?? null));
@@ -387,6 +406,37 @@ window.addEventListener('alpine:init', () => {
             return '';
         },
 
+        get suggestedCta() {
+            return { traffic: 'VISIT_WEBSITE', message: 'SEND_MESSAGE', booking: 'BOOK_NOW',
+                offer: 'GET_OFFER', awareness: 'NO_BUTTON' }[this.$wire.formData.objective] ?? 'LEARN_MORE';
+        },
+
+        applyGoalTemplate() {
+            this.setCta(this.suggestedCta);
+            this.markDirty();
+        },
+
+        setStartMode(mode) {
+            this.$wire.$set('formData.schedule_mode', mode, false);
+            if (mode === 'automatic') this.$wire.$set('formData.start_at', null, false);
+            this.markDirty();
+        },
+
+        setDeliveryDay(day, selected) {
+            const schedule = this.$wire.formData.delivery_schedule;
+            const days = (schedule.days ?? []).map(Number);
+            this.$wire.$set('formData.delivery_schedule', { ...schedule, days: selected ? [...new Set([...days, day])] : days.filter(value => value !== day) }, false);
+            this.markDirty();
+        },
+
+        testDestination() {
+            const form = this.$wire.formData;
+            const target = form.target_url || this.previewAsset?.target_url;
+            if (!target || !this.validDestination(target)) return;
+            const address = /^[a-z][a-z\d+.-]*:\/\//i.test(target.trim()) ? target.trim() : 'https://' + target.trim();
+            window.open(address, '_blank', 'noopener,noreferrer');
+        },
+
         validDestination(value) {
             const input = value.trim();
             try {
@@ -674,10 +724,14 @@ window.addEventListener('alpine:init', () => {
             };
             if (this.campaignItems !== null && !form.product_mode) {
                 if (creative) {
-                    const items = this.campaignItems.filter(row => !row.reelsOnly && row.asset?.source_url)
+                    const assets = this.campaignItems.filter(row => !row.reelsOnly && row.asset?.source_url);
+                    const rotatable = assets.some(row => row.placements);
+                    const items = assets.filter(row => !rotatable || (row.placements ?? ['feed', 'sidebar']).includes('feed'))
                         .map(row => ({ ...row.asset, id: row.id }));
                     const primary = items[0];
-                    const compact = items.find(item => item.type === 'image' || item.type === 'gif') ?? primary;
+                    const compact = rotatable
+                        ? assets.find(row => (row.placements ?? ['feed', 'sidebar']).includes('sidebar'))?.asset
+                        : items.find(item => item.type === 'image' || item.type === 'gif') ?? primary;
                     Object.assign(preview, {
                         creative_items: items, media_items: items.filter(item => ['image', 'gif'].includes(item.type)), media_type: primary?.type ?? 'text',
                         media_url: primary?.source_url, thumbnail_url: primary?.thumbnail_url, media_metadata: primary?.metadata,
@@ -727,6 +781,15 @@ window.addEventListener('alpine:init', () => {
                         behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'auto' });
                 }
             }));
+        },
+
+        async goToIssue(key) {
+            const field = key.replace(/^formData\./, '');
+            const group = field.split('.')[0];
+            const step = Object.keys(settings.steps).find(step => settings.steps[step].includes(group))
+                ?? (['creative', 'reelsCreative', 'creativeList'].includes(group) ? 2 : this.visibleStep);
+            if (Number(step) !== this.visibleStep) await this.act('editStep', Number(step));
+            this.focusStep(true, field);
         },
     }));
 });

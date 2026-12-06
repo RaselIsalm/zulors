@@ -23,6 +23,7 @@ class TargetedAdService
 
     public function selectForRequest(Request $request): ?Ad
     {
+        $started = hrtime(true);
         $user = $request->user() ?: auth()->user();
         $viewerKey = $this->fingerprint($request, $user);
         $placement = $this->placement($request);
@@ -47,8 +48,10 @@ class TargetedAdService
                     ->orWhereJsonLength('placement_flags', 0)))
             ->get();
         $rollout = hexdec(substr(hash('sha256', $viewerKey.'|campaign-ranking-rollout'), 0, 7)) % 100;
-        $rankV2 = config('ads.campaign_ranking_v2') && $rollout < min(100, max(0, config('ads.campaign_ranking_v2_percent')));
-        $shadow = config('ads.campaign_ranking_shadow') && $rollout < 5;
+        $pilot = $user && app()->environment('staging', 'testing')
+            && in_array((string) $user->id, array_map('strval', config('ads.campaign_ranking_pilot_users', [])), true);
+        $rankV2 = $pilot && config('ads.campaign_ranking_v2') && $rollout < min(10, max(0, config('ads.campaign_ranking_v2_percent')));
+        $shadow = $pilot && config('ads.campaign_ranking_shadow');
         $budgetTime = now();
         $fixedIds = $ads->where('billing_policy_version', BangladeshAdBudget::VERSION)->modelKeys();
         $dailySpend = $fixedIds && $inBangladesh ? DB::table('ad_daily_spend')
@@ -78,14 +81,14 @@ class TargetedAdService
         $holdout = ! $rankingEnabled || $hash < (int) config('ads.personalization.holdout_percent', 10);
         $laneHash = hexdec(substr(hash('sha256', $viewerKey . '|' . now()->format('Y-m-d-H-i')), 0, 7)) % 100;
         $lane = $holdout ? 'control' : ($laneHash < 80 ? 'relevance' : ($laneHash < 95 ? 'contextual' : 'exploration'));
+        if (! $this->interests->isEnabled($user)) $lane = 'contextual';
         $userScores = $user && ! $holdout && $lane === 'relevance' ? $this->interests->scores($user) : [];
 
-        $recent = ($rankV2 || $shadow) && ! $holdout ? $this->recentResults($ads->modelKeys(), $placement) : [];
-        $ranked = $ads->map(function(Ad $ad) use ($userScores, $context, $lane, $holdout, $dailySpend, $recent) {
+        $ranked = $ads->map(function(Ad $ad) use ($userScores, $context, $lane, $holdout, $dailySpend) {
             $score = $this->scoreAd($ad, $userScores, $context, $holdout, (int) ($dailySpend[$ad->id] ?? 0));
             $ad->setAttribute('selection_lane', $lane);
             $ad->setAttribute('selection_reasons', $this->reasonCodes($ad, $userScores, $context));
-            return [$ad, $score, $score + $this->resultScore($ad, $recent[$ad->id] ?? [])];
+            return [$ad, $score];
         });
 
         if($lane === 'contextual' && $context) {
@@ -93,17 +96,24 @@ class TargetedAdService
             if($contextual->isNotEmpty()) $ranked = $contextual;
         }
 
-        $winner = $lane === 'exploration' ? $ranked->values()->random()[0]
-            : $ranked->sortByDesc(fn ($row) => $row[$rankV2 ? 2 : 1])->first()[0];
-        $winner->setAttribute('selection_model_version', $holdout ? 'control-v1' : ($rankV2 ? 'rules-v2' : 'rules-v1'));
-
-        if ($shadow && $lane !== 'exploration' && ! $holdout) {
-            logger()->info('Campaign ranking shadow comparison', [
-                'placement' => $placement, 'eligible' => $ranked->count(),
-                'winner_changed' => $ranked->sortByDesc(fn ($row) => $row[1])->first()[0]->id
-                    !== $ranked->sortByDesc(fn ($row) => $row[2])->first()[0]->id,
+        $base = $ranked->sortByDesc(fn ($row) => $row[1])->values();
+        $winner = $lane === 'exploration' ? $ranked->values()->random()[0] : $base->first()[0];
+        $model = $holdout ? 'control-v1' : 'rules-v1';
+        if (($shadow || $rankV2) && $lane !== 'exploration') {
+            $shortlist = $base->take(50);
+            $recent = $this->recentResults($shortlist->map(fn ($row) => $row[0]->id)->all(), $placement);
+            $challenger = $shortlist->sortByDesc(fn ($row) => $row[1] + $this->resultScore($row[0], $recent[$row[0]->id] ?? []))->first()[0];
+            if ($rankV2) {
+                $winner = $challenger;
+                $model = 'rules-v2';
+            }
+            logger()->info('Campaign ranking pilot', [
+                'placement' => $placement, 'eligible' => $ranked->count(), 'shortlist' => $shortlist->count(),
+                'winner_changed' => $base->first()[0]->id !== $challenger->id, 'model' => $model,
+                'selection_ms' => round((hrtime(true) - $started) / 1e6, 2),
             ]);
         }
+        $winner->setAttribute('selection_model_version', $model);
 
         return $winner->load([
             'user', 'media', 'reelsMedia', 'sourcePost' => fn ($query) => $query->timelineFormatPosts(), 'promotedProduct.media',
@@ -114,12 +124,14 @@ class TargetedAdService
     {
         $counts = AdEvent::query()->whereIntegerInRaw('ad_id', $ids)->where('placement', $placement)
             ->where('created_at', '>=', now()->subDays(14))
-            ->whereIn('event_type', ['impression', 'cta_click', 'completed_view', 'landing_visit'])
+            ->whereIn('event_type', ['impression', 'cta_click', 'completed_view', 'landing_visit', 'hide', 'report'])
             ->selectRaw('ad_id, event_type, COUNT(DISTINCT delivery_id) as total')
             ->groupBy('ad_id', 'event_type')->get()->groupBy('ad_id')
             ->map(fn ($events) => $events->pluck('total', 'event_type')->all())->all();
         $messages = DB::table('ad_messenger_attributions')->whereIntegerInRaw('ad_messenger_attributions.ad_id', $ids)
             ->join('messages', 'messages.id', '=', 'ad_messenger_attributions.first_message_id')
+            ->join('ad_deliveries', 'ad_deliveries.delivery_id', '=', 'ad_messenger_attributions.delivery_id')
+            ->where('ad_deliveries.placement', $placement)
             ->where('messages.created_at', '>=', now()->subDays(14))
             ->selectRaw('ad_messenger_attributions.ad_id, COUNT(*) as total')
             ->groupBy('ad_messenger_attributions.ad_id')->pluck('total', 'ad_id');
@@ -137,11 +149,12 @@ class TargetedAdService
             'awareness' => (int) ($counts['completed_view'] ?? 0),
             'traffic' => (int) $traffic,
             'message' => (int) ($counts['first_message'] ?? 0),
-            'booking', 'offer' => (int) ($counts['cta_click'] ?? 0),
             default => 0,
         };
 
-        return min(120, 400 * min($results, $views) / ($views + 30));
+        $negative = (int) ($counts['hide'] ?? 0) + (int) ($counts['report'] ?? 0);
+
+        return min(120, 400 * min($results, $views) / ($views + 30)) - min(80, 400 * $negative / ($views + 30));
     }
 
     private function filterFrequency(\Illuminate\Database\Eloquent\Collection $ads, string $viewerKey): \Illuminate\Database\Eloquent\Collection
@@ -245,6 +258,7 @@ class TargetedAdService
             && (empty($ad->placement_flags) ? $placement === 'sidebar' : in_array($placement, $ad->placement_flags, true))
             && (! $ad->start_at || ! $ad->start_at->isFuture())
             && (! $ad->end_at || ! $ad->end_at->isPast())
+            && CampaignDeliverySchedule::allows($ad)
             && $ad->isSourceAvailableForPlacement($placement);
     }
 

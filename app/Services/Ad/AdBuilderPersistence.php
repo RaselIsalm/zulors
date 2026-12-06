@@ -18,9 +18,9 @@ class AdBuilderPersistence
     public const STEP_FIELDS = [
         1 => ['source_type', 'objective', 'product_mode'],
         2 => ['source_post_id', 'product_id', 'media_type', 'media_presentation'],
-        3 => ['title', 'content', 'cta_type', 'cta_text', 'destination_type', 'target_url', 'cta_message', 'message_greeting'],
+        3 => ['title', 'content', 'cta_type', 'cta_text', 'destination_type', 'target_url', 'cta_message', 'message_greeting', 'utm_parameters'],
         4 => ['placement_flags', 'total_budget', 'price_per_view', 'target_category', 'target_topics', 'daily_budget'],
-        5 => ['duration_days', 'start_at', 'end_at', 'frequency_cap', 'schedule_mode', 'start_date', 'start_time', 'renew_once'],
+        5 => ['duration_days', 'start_at', 'end_at', 'frequency_cap', 'schedule_mode', 'start_date', 'start_time', 'renew_once', 'delivery_schedule'],
     ];
 
     public function patchDraft(Ad $ad, array $patch): Ad
@@ -95,6 +95,8 @@ class AdBuilderPersistence
             'form.target_topics' => ['nullable', 'string', 'max:'.config('ads.targeting.topics_max_length', 320)],
             'form.schedule_mode' => [Rule::in(['automatic', 'scheduled'])],
             'form.renew_once' => ['boolean'],
+            ...CampaignDeliverySchedule::rules('form.delivery_schedule', complete: false),
+            ...AdDestinationResolver::utmRules('form.utm_parameters'),
             ...array_fill_keys(array_map(fn ($key) => 'form.'.$key,
                 ['total_budget', 'price_per_view', 'start_at', 'end_at', 'frequency_cap', 'daily_budget', 'duration_days', 'start_date', 'start_time']),
                 ['nullable', static function ($key, $value, $fail) {
@@ -112,7 +114,8 @@ class AdBuilderPersistence
         $attributes = collect($ad->getRawOriginal())->except([
             'updated_at', 'views_count', 'clicks_count', 'spent_budget', 'last_show_at', 'last_charge_at', 'funding_metadata',
             'creative_upload_id', 'creative_upload_ids',
-        ])->sortKeys()->all();
+        ])->reject(fn ($value, $key) => $value === null && in_array($key, ['delivery_schedule', 'utm_parameters'], true))
+            ->sortKeys()->all();
         $mediaIds ??= $ad->media()->orderBy('id')->pluck('id')->all();
         return hash('sha256', json_encode([$attributes, $mediaIds]));
     }

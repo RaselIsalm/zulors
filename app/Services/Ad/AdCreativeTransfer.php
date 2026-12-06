@@ -74,7 +74,7 @@ final class AdCreativeTransfer
     {
         if (! $ids) return collect();
         $attached = $this->uploadIds($ad);
-        $uploads = MediaPublication::where('user_id', $ad->user_id)->where('kind', 'ad_creative')->whereIn('id', $ids)
+        $uploads = MediaPublication::where('user_id', $ad->user_id)->where('kind', 'ad_creative')->whereNull('campaign_media_batch_id')->whereIn('id', $ids)
             ->where(function ($query) use ($attached, $editor) {
                 $query->whereIn('id', $attached);
                 if ($editor !== '') {
@@ -87,7 +87,8 @@ final class AdCreativeTransfer
 
     private function editorUploads(string $editor)
     {
-        return MediaPublication::where('user_id', me()->id)->where('kind', 'ad_creative')->where('payload->editor', $editor);
+        return MediaPublication::where('user_id', me()->id)->where('kind', 'ad_creative')
+            ->whereNull('campaign_media_batch_id')->where('payload->editor', $editor);
     }
 
     /** Called under the campaign row lock as part of an explicit save or submission. */

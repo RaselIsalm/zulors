@@ -26,6 +26,7 @@ return [
     'queues' => [
         'video' => env('MEDIA_VIDEO_QUEUE', env('MEDIA_VIDEO_NORMAL_QUEUE', 'media-video-normal')),
         'video_high' => env('MEDIA_VIDEO_HIGH_QUEUE', 'media-video-high'),
+        'campaign_library' => env('MEDIA_CAMPAIGN_LIBRARY_QUEUE', 'media-campaign-library'),
         'video_normal' => env('MEDIA_VIDEO_NORMAL_QUEUE', env('MEDIA_VIDEO_QUEUE', 'media-video-normal')),
         'audio' => env('MEDIA_AUDIO_QUEUE', 'media-audio'),
         'image' => env('MEDIA_IMAGE_QUEUE', 'media-image'),

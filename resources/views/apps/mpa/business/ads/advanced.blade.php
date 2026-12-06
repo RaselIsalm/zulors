@@ -52,11 +52,31 @@
                             <button class="ad-button" type="submit">{{ __('Submit variant for review') }}</button>
                         </form>
                     </details>
+                    @php($testAssets = collect($set->is_default ? $ad->placement_flags : $set->placements)
+                        ->filter(fn ($placement) => $ad->rotatesPlacementCreative($placement))
+                        ->flatMap(fn ($placement) => $ad->placementMedia($placement)->skip(1))->unique('id'))
+                    @if($testAssets->isNotEmpty())
+                        <details class="my-4">
+                            <summary>{{ __('Test another approved asset') }}</summary>
+                            <form method="POST" action="{{ route('business.ads.advanced.variant.store', [$ad, $set]) }}" class="ad-field-grid">
+                                @csrf
+                                <label>{{ __('Asset for variant B') }}
+                                    <select class="ad-button" name="creative_asset_id" required>
+                                        @foreach($testAssets as $asset)
+                                            <option value="{{ $asset->id }}">{{ __('Asset :id', ['id' => $asset->id]) }} · {{ $asset->type->value }}</option>
+                                        @endforeach
+                                    </select>
+                                </label>
+                                <button class="ad-button" type="submit">{{ __('Submit variant for review') }}</button>
+                            </form>
+                        </details>
+                    @endif
                 @endunless
                 @foreach($set->variants as $variant)
                     @php($sample = ($comparisons[$variant->id] ?? collect())->all())
                     <article class="ad-subsection">
                         <h3>{{ $variant->headline }}</h3>
+                        @if($variant->creative_asset_id)<p>{{ __('Asset :id', ['id' => $variant->creative_asset_id]) }}</p>@endif
                         <p>{{ $variant->caption }}</p>
                         <p>{{ __(ucfirst($variant->state)) }} @if($variant->rejection_reason) · {{ $variant->rejection_reason }} @endif</p>
                         @if($variant->state === 'approved' && ! $variant->experiment_ended_at)
@@ -80,7 +100,7 @@
                                 @endforeach
                             </dl>
                             <p>{{ $variant->experiment_ended_at
-                                ? (($winner = app(\App\Services\Ad\CampaignExperiments::class)->result($sample)) ? __('Winner :arm', ['arm' => $winner]) : __('No clear winner'))
+                                ? (($winner = app(\App\Services\Ad\CampaignExperiments::class)->result($sample)) ? __('Winner :arm', ['arm' => $winner]) : __('Inconclusive'))
                                 : __('Collecting results') }}</p>
                         @endif
                     </article>

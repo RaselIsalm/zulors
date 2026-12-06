@@ -23,6 +23,8 @@ class Ad extends Model
         'placement_flags' => 'array',
         'creative_upload_ids' => 'array',
         'creative_manifest' => 'array',
+        'delivery_schedule' => 'array',
+        'utm_parameters' => 'array',
         'media_presentation' => 'array',
         'funding_metadata' => 'array',
         'renew_once' => 'boolean',
@@ -254,6 +256,7 @@ class Ad extends Model
             return false;
         }
         if ($this->promoted_product_id) return $placement === 'feed';
+        if ($this->rotatesPlacementCreative($placement)) return $this->placementMedia($placement)->isNotEmpty();
 
         if ($placement === 'stories') {
             return config('ads.campaign_story_ads') && ! $this->isPostSourced()
@@ -277,6 +280,31 @@ class Ad extends Model
         }
 
         return ! $this->isPostSourced() || $media->type->isVideo();
+    }
+
+    public function rotatesPlacementCreative(string $placement): bool
+    {
+        return config('ads.campaign_creative_delivery') && ($this->creative_manifest['placement_rotation'] ?? false)
+            && in_array($placement, ['feed', 'sidebar', 'reels'], true);
+    }
+
+    public function placementMedia(string $placement): \Illuminate\Support\Collection
+    {
+        $media = $this->media->keyBy('id');
+        $manifest = $this->creative_manifest;
+
+        return collect($manifest['items'] ?? [])->map(function ($entry) use ($media, $placement, $manifest) {
+            $asset = $media->get($entry['media_id'] ?? null);
+
+            return $asset?->status->isProcessed()
+                && \App\Services\Ad\CampaignCreativeList::assignedTo($entry, $asset, $placement, $manifest['reels_id']) ? $asset : null;
+        })->filter()->take(\App\Services\Ad\CampaignCreativeList::MAX_PLACEMENT_ASSETS)->values();
+    }
+
+    public function approvedCreativeVersion(): string
+    {
+        return hash('sha256', json_encode([$this->id, $this->creative_manifest, $this->reels_media_id,
+            $this->media_presentation, $this->title, $this->content, $this->target_url, $this->cta_type]));
     }
 
     public static function supportsStoryMedia(?Media $media): bool

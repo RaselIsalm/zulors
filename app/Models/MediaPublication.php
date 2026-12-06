@@ -16,5 +16,7 @@ class MediaPublication extends Model
 
     public function user() { return $this->belongsTo(User::class); }
     public function items() { return $this->hasMany(MediaPublicationItem::class, 'publication_id')->orderBy('position'); }
+    public function campaignMediaBatch() { return $this->belongsTo(CampaignMediaBatch::class); }
+    public function campaignLibraryMedia() { return $this->belongsTo(Media::class, 'campaign_library_media_id'); }
     public function terminal(): bool { return in_array($this->status, ['published', 'cancelled'], true); }
 }

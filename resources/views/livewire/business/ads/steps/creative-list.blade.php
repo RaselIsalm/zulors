@@ -16,6 +16,7 @@
         'staging' => route('business.ads.creative.staging', $editorToken),
         'saved' => $adData->exists ? route('business.ads.creative.status', $adData) : null,
         'account' => $adData->user_id,
+        'placementRotation' => config('ads.campaign_creative_delivery'),
         'limits' => [
             'image' => $imageLimit, 'video' => $videoLimit, 'duration' => $videoDuration,
         ],
@@ -43,6 +44,9 @@
             <input type="file" class="sr-only" accept="{{ $videoAccept }}" aria-describedby="campaign-video-limits" x-on:change="add($event.target, 'video', true)">
         </label>
     </div>
+    @if(config('ads.campaign_media_library'))
+        @include('livewire.business.ads.steps.media-library')
+    @endif
     <p class="ad-help" id="campaign-image-limits" x-show="$wire.formData.source_type === 'creative' && !$wire.formData.product_mode">
         {{ __('Images: :formats, up to :size per file.', ['formats' => $extensions('image')->implode(', '), 'size' => \Illuminate\Support\Number::fileSize($imageLimit)]) }}
     </p>
@@ -64,10 +68,21 @@
                     </template>
                 </div>
                 <div class="ad-campaign-creative-status">
-                    <strong x-text="status(row)?.name || (asset(row)?.type === 'video' ? @js(__('Video')) : @js(__('Image')))"></strong>
+                    <strong x-text="status(row)?.name || row.name || (asset(row)?.type === 'video' ? @js(__('Video')) : @js(__('Image')))"></strong>
                     <small x-show="row.entry.reels_only">{{ __('Reels only') }}</small>
                     <span role="status" x-text="statusText(row)"></span>
                     <progress x-show="status(row)?.status === 'uploading'" max="100" :value="status(row)?.progress || 0" aria-label="{{ __('Upload progress') }}"></progress>
+                    @if(config('ads.campaign_creative_delivery'))
+                        <div class="ad-options" x-show="!row.entry.reels_only">
+                            @foreach(['feed', 'reels', 'sidebar'] as $placement)
+                                <label @if($placement === 'reels') x-show="canRotateInReels(row) && reelsId !== row.entry.id" @endif>
+                                    <input type="checkbox" :checked="(row.entry.placements ?? ['feed', 'sidebar']).includes(@js($placement))"
+                                        x-on:change="togglePlacement(row, @js($placement), $event.target.checked)">
+                                    {{ __('business/ads.form.'.$placement) }}
+                                </label>
+                            @endforeach
+                        </div>
+                    @endif
                 </div>
                 <div class="ad-options ad-campaign-creative-actions">
                     <button type="button" class="ad-button" x-show="status(row)?.status === 'failed' && !status(row)?.needs_file"

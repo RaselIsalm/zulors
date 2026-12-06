@@ -32,6 +32,12 @@ class AdDeliveryService
     {
         $viewerKey = $this->targetedAds->fingerprint($request, $request->user());
         $placement = $this->placement($request);
+        $assignment = app(CampaignExperiments::class)->assignment($ad, $placement, $viewerKey, $request);
+        $variant = isset($assignment['campaign_variant_id']) ? CampaignCreativeVariant::find($assignment['campaign_variant_id']) : null;
+        $asset = $this->selectAsset($ad, $placement, $viewerKey, $variant, $assignment['experiment_arm'] ?? null);
+        $ad->setRelation('deliveryAsset', $asset);
+        $ad->setRelation('deliveryVariant', ($assignment['experiment_arm'] ?? null) === 'B' ? $variant : null);
+
         return AdDelivery::query()->create([
             'delivery_id' => (string) Str::uuid(),
             'ad_id' => $ad->id,
@@ -42,8 +48,26 @@ class AdDeliveryService
             'model_version' => (string) ($ad->selection_model_version ?: 'rules-v1'),
             'reason_codes' => $reasons,
             'served_at' => now(),
-            ...app(CampaignExperiments::class)->assignment($ad, $placement, $viewerKey, $request),
+            'creative_asset_id' => $asset?->id,
+            'approved_creative_version' => $ad->approvedCreativeVersion(),
+            ...$assignment,
         ]);
+    }
+
+    private function selectAsset(Ad $ad, string $placement, string $viewerKey, ?CampaignCreativeVariant $variant, ?string $arm): ?\App\Models\Media
+    {
+        if (! $ad->rotatesPlacementCreative($placement)) {
+            return $placement === 'reels' && $ad->reelsMedia ? $ad->reelsMedia : $ad->displayMedia();
+        }
+
+        $candidates = $ad->placementMedia($placement);
+        if ($candidates->isEmpty()) return null;
+        if ($variant?->creative_asset_id && $candidates->contains('id', $variant->creative_asset_id)) {
+            return $arm === 'B' ? $candidates->firstWhere('id', $variant->creative_asset_id) : $candidates->first();
+        }
+        $seed = hash('sha256', implode('|', [$viewerKey, $ad->id, $placement, now()->format('Y-m-d-H')]));
+
+        return $candidates[hexdec(substr($seed, 0, 7)) % $candidates->count()];
     }
 
     public function markViewable(AdDelivery $delivery, Request $request): AdDelivery
@@ -67,9 +91,15 @@ class AdDeliveryService
             ])->firstOrFail();
 
             abort_unless($this->isEligibleNow($ad, $delivery->placement), 404);
+            abort_if($delivery->approved_creative_version && $delivery->approved_creative_version !== $ad->approvedCreativeVersion(), 409,
+                'A newer creative has been approved.');
             $fixed = $ad->billing_policy_version === BangladeshAdBudget::VERSION;
-            $media = $delivery->placement === 'reels' && $ad->reelsMedia ? $ad->reelsMedia : $ad->displayMedia();
-            $isVideo = $fixed ? ($media ? $media->type->isVideo() : $ad->type === 'video') : $request->boolean('is_video');
+            $media = $ad->rotatesPlacementCreative($delivery->placement)
+                ? $ad->placementMedia($delivery->placement)->firstWhere('id', $delivery->creative_asset_id)
+                : ($delivery->placement === 'reels' && $ad->reelsMedia ? $ad->reelsMedia : $ad->displayMedia());
+            $isVideo = $ad->rotatesPlacementCreative($delivery->placement)
+                ? $delivery->placement !== 'sidebar' && ($media?->type->isVideo() ?? false)
+                : ($fixed ? ($media ? $media->type->isVideo() : $ad->type === 'video') : $request->boolean('is_video'));
             $threshold = $isVideo ? self::VIDEO_VIEWABLE_SECONDS : self::IMAGE_VIEWABLE_SECONDS;
             $eligibleView = $ratio >= self::VIEWABLE_RATIO && $ratio <= 1 && $seconds >= $threshold;
             if ($fixed) {
@@ -129,9 +159,6 @@ class AdDeliveryService
             (array) ($ad->selection_reasons ?: []),
         );
         $ad->setAttribute('delivery_id', $delivery->delivery_id);
-        $ad->setRelation('deliveryVariant', $delivery->experiment_arm === 'B' && $delivery->campaign_variant_id
-            ? CampaignCreativeVariant::find($delivery->campaign_variant_id) : null);
-
         return $delivery;
     }
 
@@ -171,6 +198,7 @@ class AdDeliveryService
         if($ad->start_at?->isFuture() || $ad->end_at?->lte(now())) {
             return false;
         }
+        if (! CampaignDeliverySchedule::allows($ad)) return false;
         if((float) $ad->spent_budget >= (float) $ad->total_budget) {
             return false;
         }

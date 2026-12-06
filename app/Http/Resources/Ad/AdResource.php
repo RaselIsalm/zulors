@@ -38,19 +38,22 @@ class AdResource extends JsonResource
         }
         $ctaIcon = AdDestinationResolver::icon($this->destination_type);
         $useReelsAsset = $placement === 'reels' && $this->reels_media_id && $this->reelsMedia;
-        $placementMedia = $useReelsAsset ? $this->reelsMedia : $this->displayMedia();
+        $rotation = $this->resource->rotatesPlacementCreative($placement) && $this->resource->relationLoaded('deliveryAsset');
+        $placementMedia = $rotation ? $this->resource->getRelation('deliveryAsset') : ($useReelsAsset ? $this->reelsMedia : $this->displayMedia());
         $creative = ($this->creative_manifest !== null || $this->reviewed_post_snapshot) && ! $this->promoted_product_id
             ? $this->campaignMedia() : collect();
+        if ($rotation) $creative = collect([$placementMedia])->filter();
         $compact = $creative->first(fn ($item) => $item->type->isImage()) ?? $this->displayMedia();
         $placementSourceType = $useReelsAsset ? 'asset' : ($sourceType === 'post' ? 'post' : 'asset');
         $variant = $this->resource->relationLoaded('deliveryVariant') ? $this->resource->getRelation('deliveryVariant') : null;
-        $headline = $variant?->headline ?? $this->display_title;
-        $caption = $variant?->caption ?? $this->display_content;
+        $headline = $variant && ! $variant->creative_asset_id ? $variant->headline : $this->display_title;
+        $caption = $variant && ! $variant->creative_asset_id ? $variant->caption : $this->display_content;
 
         return [
             'id' => $this->id,
             'campaign_id' => $this->id,
             'creative_id' => $this->id,
+            'creative_asset_id' => $placementMedia?->id,
             'creative_variant_id' => $variant?->id,
             'title' => $headline,
             'headline' => $headline,
@@ -97,18 +100,19 @@ class AdResource extends JsonResource
             'media_presentation' => $this->media_presentation,
             'cta_type' => $legacyCtaType,
             'destination_type' => $this->destination_type ?: 'external_url',
-            'media_srcset' => \App\Services\Ad\AdImageVariants::srcset($this->displayMedia()?->metadata ?? [], $this->display_media_url),
-            'media_metadata' => $this->displayMedia()?->metadata ?? [],
-            'media_type' => $this->display_media_type,
+            'media_srcset' => \App\Services\Ad\AdImageVariants::srcset(($rotation ? $placementMedia : $this->displayMedia())?->metadata ?? [], $rotation ? $placementMedia?->source_url : $this->display_media_url),
+            'media_metadata' => ($rotation ? $placementMedia : $this->displayMedia())?->metadata ?? [],
+            'media_type' => $rotation ? $placementMedia?->type->value : $this->display_media_type,
             'media_items' => $placement === 'feed' ? $creative->filter(fn ($item) => $item->type->isImage())
                 ->values()->map(\App\Services\Ad\CampaignCreativeList::presentation(...))->all() : [],
             'creative_items' => $placement === 'feed' ? $creative->map(\App\Services\Ad\CampaignCreativeList::presentation(...))->all() : [],
             'compact_media_url' => $creative->isEmpty() ? null : ($compact?->type->isVideo()
                 ? ($compact->thumbnail_url ?: $this->preview_image_url)
                 : ($compact?->source_url ?: $this->preview_image_url)),
-            'media_url' => $this->display_media_url,
-            'video_url' => $this->display_media_type === 'video' ? $this->display_media_url : null,
-            'thumbnail_url' => $this->display_thumbnail_url,
+            'media_url' => $rotation ? $placementMedia?->source_url : $this->display_media_url,
+            'video_url' => $rotation ? ($placementMedia?->type->isVideo() ? $placementMedia->source_url : null)
+                : ($this->display_media_type === 'video' ? $this->display_media_url : null),
+            'thumbnail_url' => $rotation ? $placementMedia?->thumbnail_url : $this->display_thumbnail_url,
             'preview_image_url' => $this->preview_image_url,
             'engagement_counts' => [
                 'likes' => $this->engagements()->where('type', 'like')->count(),

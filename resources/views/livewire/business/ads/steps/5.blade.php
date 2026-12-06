@@ -43,6 +43,7 @@
     @include('livewire.business.ads.steps.schedule-summary')
     <details class="ad-schedule-advanced" @if($errors->has('formData.frequency_cap')) open @endif>
         <summary>{{ __('business/ads.schedule.advanced') }}</summary>
+        @include('livewire.business.ads.steps.delivery-window')
         <x-form.text-input labelIcon="settings-01" labelIconType="line" name="formData.frequency_cap" wire:model="formData.frequency_cap"
             :labelText="__('business/ads.form.frequency_cap')" inputType="number" min="1" max="100">
             <x-slot:feedbackInfo>{{ __('business/ads.schedule.frequency') }}</x-slot:feedbackInfo>
@@ -51,15 +52,31 @@
 </div>
 @else
 <p class="ad-notice ad-inline-note"><x-ads.icon name="calendar-01" type="line" /><span>{{ __('business/ads.builder.timezone', ['zone' => config('app.timezone', 'UTC'), 'offset' => now(config('app.timezone', 'UTC'))->format('P')]) }}</span></p>
+<fieldset class="ad-schedule-modes">
+    <legend class="ad-field-label">{{ __('business/ads.schedule.mode') }}</legend>
+    @foreach(['automatic', 'scheduled'] as $mode)
+        <label>
+            <input type="radio" name="formData.schedule_mode" value="{{ $mode }}"
+                :checked="$wire.formData.schedule_mode === @js($mode)" x-on:change="setStartMode(@js($mode))">
+            <span>{{ __('business/ads.schedule.'.$mode) }}</span>
+        </label>
+    @endforeach
+</fieldset>
 <div class="ad-field-grid">
+<div x-show="$wire.formData.schedule_mode === 'scheduled'">
 <x-form.text-input labelIcon="calendar-01" labelIconType="line" name="formData.start_at" wire:model="formData.start_at" labelText="{{ __('business/ads.form.start_at') }}" inputType="datetime-local" >
 
 </x-form.text-input>
+</div>
 <x-form.text-input labelIcon="calendar-01" labelIconType="line" name="formData.end_at" wire:model="formData.end_at" labelText="{{ __('business/ads.form.end_at') }}" inputType="datetime-local" >
 
 </x-form.text-input>
 </div><p class="ad-help">{{ __('business/ads.builder.schedule_help') }}</p>
+<details class="ad-schedule-advanced" @if($errors->has('formData.frequency_cap')) open @endif>
+<summary>{{ __('business/ads.schedule.advanced') }}</summary>
+@include('livewire.business.ads.steps.delivery-window')
 <x-form.text-input labelIcon="settings-01" labelIconType="line" name="formData.frequency_cap" wire:model="formData.frequency_cap" labelText="{{ __('business/ads.form.frequency_cap') }}" inputType="number" min="1" max="100">
  <x-slot:feedbackInfo>{{ __('business/ads.builder.frequency_help') }}</x-slot:feedbackInfo>
 </x-form.text-input>
+</details>
 @endif

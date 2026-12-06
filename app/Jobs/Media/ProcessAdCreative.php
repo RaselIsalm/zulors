@@ -30,10 +30,10 @@ final class ProcessAdCreative implements ShouldQueue
     public int $timeout = 1800;
     public array $backoff = [20, 120];
 
-    public function __construct(public string $uploadId, public int $generation)
+    public function __construct(public string $uploadId, public int $generation, bool $library = false)
     {
         $this->onConnection(config('media.queue_connection'));
-        $this->onQueue(config('media.queues.video_high'));
+        $this->onQueue(config($library ? 'media.queues.campaign_library' : 'media.queues.video_high'));
     }
 
     public function middleware(): array
@@ -86,6 +86,14 @@ final class ProcessAdCreative implements ShouldQueue
 
                     $currentItem->update(['output' => $asset + ['type' => $item->type, 'status' => MediaStatus::PROCESSED->value],
                         'status' => 'processed', 'progress' => 100]);
+                    if ($current->campaign_media_batch_id) {
+                        $media = $current->campaignMediaBatch->media()->createQuietly($currentItem->output);
+                        $current->update(['status' => 'published', 'error' => null,
+                            'campaign_library_media_id' => $media->id, 'published_at' => now()]);
+                        CleanupPublication::dispatch($current->id)->afterCommit();
+
+                        return true;
+                    }
                     $current->update(['status' => 'ready', 'error' => null, 'expires_at' => $ad ? now()->addDays(30) : now()->addDay()]);
                     if ($ad?->creative_submitted_at && $ad->source_type === 'creative' && $ad->type === $item->type) {
                         $transfer->submitReady($ad, $current);

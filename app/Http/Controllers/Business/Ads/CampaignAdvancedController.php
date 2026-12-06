@@ -62,10 +62,24 @@ class CampaignAdvancedController extends Controller
     {
         $ad = $this->campaign($adId);
         abort_if($ad->isPostSourced() || $ad->promoted_product_id, 409);
-        $data = $request->validate(['headline' => ['required', 'string', 'max:120'], 'caption' => ['required', 'string', 'max:2000']]);
+        $data = $request->validate([
+            'headline' => ['required_without:creative_asset_id', 'nullable', 'string', 'max:120'],
+            'caption' => ['required_without:creative_asset_id', 'nullable', 'string', 'max:2000'],
+            'creative_asset_id' => ['nullable', 'integer', 'min:1'],
+        ]);
         DB::transaction(function () use ($ad, $setId, $data) {
+            $ad = Ad::query()->lockForUpdate()->findOrFail($ad->id);
             $set = $ad->adSets()->lockForUpdate()->findOrFail($setId);
             abort_if($set->variants()->count() >= 10, 422, __('An ad set supports up to ten creative variants.'));
+            if (isset($data['creative_asset_id'])) {
+                $assetId = (int) $data['creative_asset_id'];
+                $hasPlacement = collect($set->is_default ? $ad->placement_flags : $set->placements)
+                    ->contains(fn ($placement) => $ad->rotatesPlacementCreative($placement)
+                        && $ad->placementMedia($placement)->skip(1)->contains('id', $assetId));
+                abort_unless($hasPlacement, 422, __('Choose another approved creative in this ad set.'));
+                $data['headline'] = $ad->display_title;
+                $data['caption'] = $ad->display_content;
+            }
             $set->variants()->create($data);
         }, 3);
 

@@ -8,7 +8,10 @@ return [
     'campaign_ranking_v2' => env('ADS_CAMPAIGN_RANKING_V2', false),
     'campaign_ranking_shadow' => env('ADS_CAMPAIGN_RANKING_SHADOW', false),
     'campaign_ranking_v2_percent' => (int) env('ADS_CAMPAIGN_RANKING_V2_PERCENT', 10),
+    'campaign_ranking_pilot_users' => array_filter(explode(',', (string) env('ADS_CAMPAIGN_RANKING_PILOT_USERS', ''))),
     'campaign_advanced' => env('ADS_CAMPAIGN_ADVANCED', false),
+    'campaign_media_library' => env('ADS_CAMPAIGN_MEDIA_LIBRARY', false),
+    'campaign_creative_delivery' => env('ADS_CAMPAIGN_CREATIVE_DELIVERY', false),
 	'messenger_enabled' => env('ADS_MESSENGER_ENABLED', false),
 	'name' => env('ADS_NAME', 'ZulorsAds'),
 	'document_links' => [

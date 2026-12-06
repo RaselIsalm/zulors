@@ -48,6 +48,8 @@ class CampaignExperiments
         }
 
         $variant = $selected->variants->first();
+        if ($variant?->creative_asset_id && (! $ad->rotatesPlacementCreative($placement)
+            || ! $ad->placementMedia($placement)->skip(1)->contains('id', $variant->creative_asset_id))) $variant = null;
         return [
             'campaign_ad_set_id' => $selected->id,
             'campaign_variant_id' => $variant?->id,
