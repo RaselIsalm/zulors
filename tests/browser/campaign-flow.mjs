@@ -44,7 +44,7 @@ try {
     }
     assert.equal(serverReady, true, 'PHP fixture server did not return a healthy response at startup');
     browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
-    for (const width of process.env.CAMPAIGN_BATCH_ONLY ? [] : [320, 390, 1440]) {
+    for (const width of process.env.CAMPAIGN_BATCH_ONLY ? [] : [320, 390, 768, 1440]) {
         const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 768 });
         const page = await context.newPage();
         const errors = [];
@@ -380,20 +380,29 @@ try {
         await expect(page.locator('[data-business-refresh-region]')).not.toHaveAttribute('aria-busy', 'true');
 
         const moreStatuses = page.locator('[data-campaign-status-trigger]');
-        await moreStatuses.click();
+        await moreStatuses.focus();
+        await page.keyboard.press('Enter');
         const statusDialog = page.getByRole('dialog', { name: 'More statuses' });
         await expect(statusDialog).toBeVisible();
+        const scheduled = statusDialog.getByRole('link', { name: /^Scheduled/ });
+        await expect(scheduled).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(statusDialog.getByRole('link', { name: /^Paused/ })).toBeFocused();
         assert.equal(await statusDialog.evaluate(element => element.matches(':modal')), width < 681,
             'Status options should be a desktop popover and a modal sheet on mobile');
-        await statusDialog.locator('.campaign-status-option').filter({ hasText: 'Scheduled' }).click();
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Enter');
         await expect.poll(() => new URL(page.url()).searchParams.get('type')).toBe('scheduled');
         await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe('Independent ' + width);
         await expect(page.getByRole('button', { name: 'More statuses: Scheduled' })).toHaveAttribute('aria-expanded', 'false');
+        await expect(moreStatuses).toBeFocused();
         assert.equal(documents.length, documentsBeforeCampaignFilters, 'Secondary filters should use shell navigation');
 
         await page.evaluate(() => history.back());
         await expect.poll(() => new URL(page.url()).searchParams.get('type')).toBe('all');
         await expect(page.getByRole('row').filter({ hasText: 'Independent ' + width })).toBeVisible();
+        await page.goForward();
+        await expect(moreStatuses).toHaveAttribute('aria-label', 'More statuses: Scheduled');
         for (const [label, type] of [
             ['Paused', 'paused'],
             ['Completed', 'completed'],
@@ -410,16 +419,21 @@ try {
             await expect(page.locator('.campaign-status').filter({ hasText: label })).toHaveCount(0);
             await expect(page.locator('.business-ads-empty')).toBeVisible();
         }
-        if (width >= 681) {
-            await moreStatuses.click();
-            await expect(statusDialog).toBeVisible();
-            await page.mouse.click(300, 500);
-            await expect(moreStatuses).toHaveAttribute('aria-expanded', 'false');
-        }
+        await moreStatuses.click();
+        await expect(statusDialog).toBeVisible();
+        await expect(statusDialog.getByRole('link', { name: /^Recently deleted/ })).toHaveAttribute('aria-current', 'page');
+        await expect(statusDialog.locator('.campaign-status-check')).toHaveCount(1);
+        const dialogBounds = await statusDialog.boundingBox();
+        await page.mouse.click(8, Math.max(8, dialogBounds.y - 12));
+        await expect(moreStatuses).toHaveAttribute('aria-expanded', 'false');
         await moreStatuses.click();
         await expect(statusDialog).toBeVisible();
         await page.keyboard.press('Escape');
         await expect(moreStatuses).toHaveAttribute('aria-expanded', 'false');
+        await expect(moreStatuses).toBeFocused();
+        await page.getByRole('link', { name: 'Clear search', exact: true }).click();
+        await expect(page).toHaveURL(origin + '/business/ads?type=deleted');
+        await expect(campaignSearch.getByRole('searchbox', { name: 'Campaign name or ID' })).toHaveValue('');
         await campaignTabs.getByRole('link', { name: /^All Campaigns/ }).click();
         await expect(page).toHaveURL(/type=all/);
         await expect(page.locator('[data-business-refresh-region]')).not.toHaveAttribute('aria-busy', 'true');
@@ -522,6 +536,28 @@ try {
         assert.deepEqual(errors, []);
         console.log(width + 'px: local navigation, draft saves, popup, resume and submission passed');
         await context.close();
+    }
+    if (!process.env.CAMPAIGN_BATCH_ONLY) {
+        for (const theme of ['light', 'dark']) {
+            for (const width of [320, 390, 768, 1440]) {
+                const page = await browser.newPage({ viewport: { width, height: 900 } });
+                await page.goto(origin + '/__ad-builder/start?entry=campaign-list&theme=' + theme);
+                await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+                const list = page.locator('.business-ads-page');
+                const empty = list.locator('.business-ads-empty');
+                await expect(empty).toContainText('No campaigns found');
+                await expect(empty.getByRole('link', { name: 'Create campaign' }).locator('svg')).toBeVisible();
+                const selected = list.locator('.campaign-filter-tab[aria-current]');
+                await expect(selected).toHaveCSS('background-color', theme === 'dark' ? 'rgb(48, 49, 53)' : 'rgb(237, 237, 238)');
+                await expect(selected).toHaveCSS('box-shadow', 'none');
+                await expect(list.locator('.campaign-filter-tab svg')).toHaveCount(5);
+                await expect.poll(async () => (await empty.boundingBox())?.height ?? Infinity).toBeLessThan(240);
+                assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${theme} Campaigns layout fits ${width}px`);
+                assert.ok(await list.locator('.campaign-filter-label').evaluateAll(labels => labels.every(label => label.scrollWidth <= label.clientWidth + 1)), 'Filter labels fit their controls');
+                await page.close();
+            }
+        }
+        console.log('Campaigns layout: empty state, filter icons and both themes at 320, 390, 768 and 1440px passed');
     }
     const context = await browser.newContext({ viewport: { width: 390, height: 900 },
         extraHTTPHeaders: { 'X-Campaign-Browser-Fixture': 'creative-batch' } });

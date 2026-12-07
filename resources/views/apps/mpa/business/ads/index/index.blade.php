@@ -4,7 +4,7 @@
     <div class="business-ads-page">
         @php
             $searchQuery = request('q');
-            $currentSearch = is_string($searchQuery) ? $searchQuery : '';
+            $currentSearch = is_string($searchQuery) ? trim($searchQuery) : '';
             $primaryFilters = [
                 'all' => ['label' => __('All Campaigns'), 'icon' => 'grid-01'],
                 'active' => ['label' => __('Active'), 'icon' => 'play'],
@@ -20,6 +20,7 @@
                 'deleted' => ['label' => __('Recently deleted'), 'icon' => 'trash-04'],
             ];
             $selectedMoreFilter = $moreFilters[$type] ?? null;
+            $emptyIcon = $currentSearch !== '' ? 'search-lg' : ($primaryFilters[$type]['icon'] ?? $selectedMoreFilter['icon'] ?? 'grid-01');
             $emptyMessage = match (true) {
                 $type === 'all' && $currentSearch !== '' => __('business/ads.empty.search', ['query' => $currentSearch]),
                 $type === 'all' => __('No campaigns found'),
@@ -39,7 +40,7 @@
 
         <div class="business-ads-header">
             <x-page-title :titleText="$type === 'draft' ? __('Saved Drafts') : __('Campaigns')" />
-            @include('business::ads.parts.create-draft')
+            @include('business::ads.parts.create-draft', ['withIcon' => true])
         </div>
 
         <p class="ad-notice" data-campaign-action-feedback role="status" @unless(session('campaign-action')) hidden @endunless>{{ session('campaign-action') }}</p>
@@ -51,8 +52,8 @@
                     @endphp
                     <a class="campaign-filter-tab{{ $activeFilter ? ' is-active' : '' }}" href="{{ $filterUrl($filter) }}"
                         @if($activeFilter) aria-current="page" @endif>
-                        <x-ui-icon :name="$option['icon']" type="line" aria-hidden="true" />
-                        <span>{{ $option['label'] }}</span>
+                        <span class="campaign-control-icon"><x-ui-icon :name="$option['icon']" type="line" aria-hidden="true" /></span>
+                        <span class="campaign-filter-label">{{ $option['label'] }}</span>
                         <span class="campaign-filter-count" data-campaign-count-for="{{ $filter }}">{{ number_format($campaignCounts[$filter]) }}</span>
                     </a>
                 @endforeach
@@ -63,7 +64,7 @@
                     aria-haspopup="dialog" aria-expanded="false" aria-controls="campaign-status-dialog"
                     aria-label="{{ $selectedMoreFilter ? __('More statuses: :status', ['status' => $selectedMoreFilter['label']]) : __('More statuses') }}"
                     data-campaign-status-trigger>
-                    <x-ui-icon :name="$selectedMoreFilter['icon'] ?? 'filter'" type="line" aria-hidden="true" />
+                    <span class="campaign-control-icon"><x-ui-icon :name="$selectedMoreFilter['icon'] ?? 'filter'" type="line" aria-hidden="true" /></span>
                     <span>{{ $selectedMoreFilter['label'] ?? __('More statuses') }}</span>
                     <x-ui-icon name="chevron-right" type="line" aria-hidden="true" class="campaign-filter-chevron" />
                 </button>
@@ -77,23 +78,19 @@
                             </button>
                         </header>
 
-                        <form method="GET" action="{{ route('business.ads.index') }}" class="campaign-status-form" data-campaign-status-form>
-                            <input type="hidden" name="q" value="{{ $currentSearch }}">
-                            <fieldset>
-                                <legend class="sr-only">{{ __('Choose campaign status') }}</legend>
-                                @foreach($moreFilters as $filter => $option)
-                                    <label class="campaign-status-option{{ $type === $filter ? ' is-selected' : '' }}">
-                                        <input class="campaign-status-radio" type="radio" name="type" value="{{ $filter }}"
-                                            @checked($type === $filter) data-campaign-filter-radio data-label="{{ $option['label'] }}">
-                                        <x-ui-icon :name="$option['icon']" type="line" aria-hidden="true" />
-                                        <span>{{ $option['label'] }}</span>
-                                        <span class="campaign-status-count" data-campaign-count-for="{{ $filter }}">{{ number_format($campaignCounts[$filter]) }}</span>
+                        <nav class="campaign-status-options" aria-label="{{ __('Choose campaign status') }}">
+                            @foreach($moreFilters as $filter => $option)
+                                <a class="campaign-status-option" href="{{ $filterUrl($filter) }}"
+                                    @if($type === $filter) aria-current="page" @endif>
+                                    <span class="campaign-control-icon"><x-ui-icon :name="$option['icon']" type="line" aria-hidden="true" /></span>
+                                    <span class="campaign-status-label">{{ $option['label'] }}</span>
+                                    <span class="campaign-status-count" data-campaign-count-for="{{ $filter }}">{{ number_format($campaignCounts[$filter]) }}</span>
+                                    @if($type === $filter)
                                         <x-ui-icon name="check-circle" type="line" aria-hidden="true" class="campaign-status-check" />
-                                    </label>
-                                @endforeach
-                            </fieldset>
-                            <noscript><button type="submit" class="ad-button">{{ __('Apply filter') }}</button></noscript>
-                        </form>
+                                    @endif
+                                </a>
+                            @endforeach
+                        </nav>
                     </div>
                 </dialog>
             </div>
@@ -101,15 +98,24 @@
 
         <form method="GET" action="{{ route('business.ads.index') }}" class="campaign-search">
             <input type="hidden" name="type" value="{{ $type }}">
-            <input type="search" name="q" value="{{ is_string(request('q')) ? request('q') : '' }}" maxlength="120" aria-label="{{ __('Campaign name or ID') }}" placeholder="{{ __('Campaign name or ID') }}">
+            <input type="search" name="q" value="{{ $currentSearch }}" maxlength="120" aria-label="{{ __('Campaign name or ID') }}" placeholder="{{ __('Campaign name or ID') }}">
             <button type="submit" class="ad-button"><x-ui-icon name="search-lg" type="solid" aria-hidden="true" /><span>{{ __('Search') }}</span></button>
         </form>
 
         @if($adsList->isEmpty())
             <div class="business-ads-empty">
+                <span class="business-ads-empty-icon"><x-ui-icon :name="$emptyIcon" :type="$currentSearch !== '' ? 'solid' : 'line'" aria-hidden="true" /></span>
                 <strong>{{ $emptyMessage }}</strong>
                 @if($currentSearch !== '' && ! in_array($type, ['all', 'draft'], true))
                     <p class="campaign-empty-search">{{ __('business/ads.empty.search_context', ['query' => $currentSearch]) }}</p>
+                @endif
+                @if($currentSearch !== '')
+                    <a href="{{ route('business.ads.index', ['type' => $type]) }}" class="ad-button" data-campaign-clear-search>
+                        <x-ui-icon name="x-close" type="line" aria-hidden="true" />{{ __('business/ads.empty.clear_search') }}
+                    </a>
+                @elseif($type === 'all' && $adsList->total() === 0)
+                    <p>{{ __('business/ads.empty.get_started') }}</p>
+                    @include('business::ads.parts.create-draft', ['withIcon' => true])
                 @endif
             </div>
         @else
@@ -139,16 +145,20 @@
                         $thumbnail = $ad->campaign_thumbnail_url;
                         $uploadStatus = $ad->creativePublication?->status;
                         $status = $deleted ? __('Recently deleted') : $ad->campaign_status->label();
+                        $statusFilter = match ($ad->campaign_status->value) {
+                            'in_review' => 'review',
+                            'needs_attention' => 'attention',
+                            default => $ad->campaign_status->value,
+                        };
+                        $statusIcon = $deleted ? $moreFilters['deleted']['icon'] : ($primaryFilters[$statusFilter]['icon'] ?? $moreFilters[$statusFilter]['icon'] ?? 'flag-02');
                     @endphp
                     <div class="campaign-row" role="row" data-campaign-row="{{ $ad->id }}">
                         <div role="cell" class="campaign-label">
-                            <span class="campaign-art" aria-hidden="true" style="display:grid;width:44px;height:44px;min-width:44px;min-height:44px;flex:0 0 44px;place-items:center;overflow:hidden">
-                                <span style="display:grid;grid-area:1/1;width:20px;height:20px;min-width:20px;min-height:20px">
-                                    <x-ui-icon :name="$icon" type="line" style="display:block;width:20px;height:20px;min-width:20px;min-height:20px;max-width:20px;max-height:20px" />
-                                </span>
+                            <span class="campaign-art" aria-hidden="true">
+                                <x-ui-icon :name="$icon" type="line" />
                                 @if($thumbnail)
                                     <img src="{{ $thumbnail }}" alt="" width="44" height="44" loading="lazy" decoding="async"
-                                        style="grid-area:1/1;width:44px;height:44px;min-width:44px;min-height:44px;object-fit:cover" onerror="this.hidden = true">
+                                        onerror="this.hidden = true">
                                 @endif
                             </span>
                             <div>
@@ -160,8 +170,8 @@
                                 <small>#{{ $ad->id }}</small>
                             </div>
                         </div>
-                        <div role="cell">
-                            <span class="campaign-status">{{ $status }}</span>
+                        <div role="cell" class="campaign-row-state">
+                            <span class="campaign-status"><x-ui-icon :name="$statusIcon" type="line" aria-hidden="true" />{{ $status }}</span>
                             @if($ad->campaign_status === \App\Enums\Ad\CampaignStatus::NEEDS_ATTENTION)
                                 <small>{{ $ad->rejection_reason ?? ($ad->pause_reason ? __('business/ads.pause_reasons.'.$ad->pause_reason) : '') }}</small>
                             @elseif($draft && in_array($uploadStatus, ['uploading', 'processing', 'failed', 'cancelled'], true))
@@ -185,22 +195,25 @@
                             @if($deleted)
                                 <form method="POST" action="{{ route('business.ads.drafts.restore', [$ad, ...request()->only('type', 'q', 'page')]) }}" data-campaign-list-action>
                                     @csrf
-                                    <button type="submit" class="ad-button">{{ __('Restore') }}</button>
+                                    <button type="submit" class="ad-button"><x-ui-icon name="refresh-cw-04" type="line" aria-hidden="true" />{{ __('Restore') }}</button>
                                 </form>
                             @else
                             <a href="{{ $draft || $ad->approval->isRejected() ? $edit : $show }}" class="ad-button campaign-continue"
-                                @if($draft) data-campaign-name="{{ $ad->campaign_label }}" @endif>{{ $draft ? __('Continue') : ($ad->approval->isRejected() ? __('Fix & resubmit') : __('View results')) }}</a>
+                                @if($draft) data-campaign-name="{{ $ad->campaign_label }}" @endif>
+                                <x-ui-icon :name="$draft || $ad->approval->isRejected() ? 'edit-03' : 'arrow-up-right'" type="line" aria-hidden="true" />
+                                {{ $draft ? __('Continue') : ($ad->approval->isRejected() ? __('Fix & resubmit') : __('View results')) }}
+                            </a>
                             <button type="button" class="ad-button campaign-more" x-ref="trigger" aria-haspopup="dialog"
                                 aria-controls="campaign-actions-{{ $ad->id }}" aria-label="{{ __('More actions for :campaign', ['campaign' => $ad->campaign_label]) }}"
                                 x-on:click="panel = 'actions'; $refs.dialog.showModal()"><x-ui-icon name="dots-horizontal" type="solid" aria-hidden="true" /></button>
-                            <dialog class="campaign-dialog" style="inset:0;margin:auto;width:min(calc(100% - 32px), 400px)" id="campaign-actions-{{ $ad->id }}" x-ref="dialog"
+                            <dialog class="campaign-dialog" id="campaign-actions-{{ $ad->id }}" x-ref="dialog"
                                 aria-labelledby="campaign-actions-title-{{ $ad->id }}"
                                 x-on:click.self="$refs.dialog.close()" x-on:close="$refs.trigger.focus({ preventScroll: true })">
                                 <div class="campaign-dialog-panel">
                                     <header class="campaign-dialog-header">
-                                        <span class="campaign-art" aria-hidden="true" style="display:grid;width:44px;height:44px;place-items:center;overflow:hidden"><span style="width:20px;height:20px"><x-ui-icon :name="$icon" type="line" /></span></span>
+                                        <span class="campaign-art" aria-hidden="true"><x-ui-icon :name="$icon" type="line" /></span>
                                         <button type="button" class="campaign-dialog-close" x-ref="close" x-on:click="$refs.dialog.close()"
-                                            aria-label="{{ __('labels.close') }}" autofocus><span aria-hidden="true">×</span></button>
+                                            aria-label="{{ __('labels.close') }}" autofocus><x-ui-icon name="x-close" type="line" aria-hidden="true" /></button>
                                     </header>
                                     <h2 id="campaign-actions-title-{{ $ad->id }}">{{ $ad->campaign_label }}</h2>
                                     <div class="campaign-dialog-options" x-show="panel === 'actions'">
@@ -222,14 +235,14 @@
                                             @if(config('ads.campaign_revisions_enabled') && $ad->approval->isApproved() && ! $ad->working_updates_count)
                                                 <form method="POST" action="{{ route('business.ads.revisions.start', $ad) }}">
                                                     @csrf
-                                                    <button type="submit" class="campaign-option">{{ __('Edit') }}</button>
+                                                    <button type="submit" class="campaign-option"><x-ui-icon name="edit-03" type="line" aria-hidden="true" />{{ __('Edit') }}</button>
                                                 </form>
                                             @else
-                                                <a href="{{ $edit }}" class="campaign-option">{{ __('Edit') }}</a>
+                                                <a href="{{ $edit }}" class="campaign-option"><x-ui-icon name="edit-03" type="line" aria-hidden="true" />{{ __('Edit') }}</a>
                                             @endif
                                             <form method="POST" action="{{ $ad->archived_at ? route('business.ads.archive.restore', [$ad, ...request()->only('type', 'q', 'page')]) : route('business.ads.archive', [$ad, ...request()->only('type', 'q', 'page')]) }}" data-campaign-list-action>
                                                 @csrf
-                                                <button type="submit" class="campaign-option">{{ $ad->archived_at ? __('Restore') : __('Archive') }}</button>
+                                                <button type="submit" class="campaign-option"><x-ui-icon :name="$ad->archived_at ? 'refresh-cw-04' : 'file-attachment-05'" type="line" aria-hidden="true" />{{ $ad->archived_at ? __('Restore') : __('Archive') }}</button>
                                             </form>
                                         @endif
                                     </div>

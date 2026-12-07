@@ -48,6 +48,8 @@ return [
     ],
 
     'empty' => [
+        'clear_search' => 'Clear search',
+        'get_started' => 'Create your first campaign to get started.',
         'search' => 'No campaigns match “:query”.',
         'draft_search' => 'No saved drafts match “:query”.',
         'search_context' => 'Search: “:query”',

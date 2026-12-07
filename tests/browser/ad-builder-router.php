@@ -15,6 +15,9 @@ $loginRoute = Illuminate\Support\Facades\Route::middleware('web')->get('/__ad-bu
     $user->update(['theme' => request('theme') === 'dark' ? 'dark' : 'light']);
     $user->wallet()->create(['wallet_number' => 'TEST-' . $user->id, 'balance' => 0, 'currency' => 'USD']);
     Illuminate\Support\Facades\Auth::guard('web')->login($user);
+    if (request('entry') === 'campaign-list') {
+        return redirect()->route('business.ads.index');
+    }
     for ($index = 1; $index <= min(100, request()->integer('picker')); $index++) {
         $user->posts()->create([
             'title' => "Picker post $index",
