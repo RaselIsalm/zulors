@@ -16,6 +16,7 @@
         'jobs' => __('business/ads.form.jobs'),
         'sidebar' => __('business/ads.form.sidebar'),
         'placement' => __('business/ads.builder.placement_preview'),
+        'no_placement' => __('business/ads.builder.required_placements'),
         'only' => __('business/ads.builder.preview_only'),
         'error' => __('business/ads.builder.preview_error'),
         'video' => __('business/ads.builder.video_preview'),

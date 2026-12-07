@@ -1,7 +1,7 @@
 <template>
     <p class="ad-field-label" :id="placementLabel">{{ labels.placement }}</p>
     <p v-if="data.upload_status" role="status" class="ad-help">{{ labels[data.upload_status] }}</p>
-    <div class="ad-preview-placements" role="tablist" :aria-labelledby="placementLabel" @keydown="moveTabFocus">
+    <div v-if="available.length" class="ad-preview-placements" role="tablist" :aria-labelledby="placementLabel" @keydown="moveTabFocus">
         <button v-for="item in available" :key="item" type="button" role="tab"
             :id="tabId(item)" :aria-controls="panelId(item)" :aria-selected="placement === item" :tabindex="placement === item ? 0 : -1"
             class="ad-button ad-preview-placement" @click="select(item)">
@@ -12,6 +12,7 @@
             <template v-else>{{ labels[item] }}</template>
         </button>
     </div>
+    <p v-else role="status" class="ad-help">{{ labels.no_placement }}</p>
     <div v-for="item in available" :key="item" role="tabpanel" :id="panelId(item)" :aria-labelledby="tabId(item)" :hidden="placement !== item" :tabindex="placement === item ? 0 : -1">
         <template v-if="item === placement">
             <div v-if="item === 'reels' || item === 'stories'" class="ad-reel-preview-tools">

@@ -16,7 +16,6 @@
         <div><dt>Available ad balance</dt><dd>{{ $budgetBalance['formatted'] }}</dd></div>
         <div><dt>Daily qualified view capacity</dt><dd x-text="number(capacity)"></dd></div>
         <div><dt>Estimated daily qualified views</dt><dd x-text="estimate"></dd></div>
-        <div><dt>Placements</dt><dd x-text="placements"></dd></div>
     </dl>
     <p class="ad-help" x-show="!estimateAvailable">Actual views depend on eligible traffic. A range appears when matching campaigns have enough history.</p>
     <p class="ad-help">You’re charged for qualified views. Button clicks don’t add a charge.</p>

@@ -535,12 +535,12 @@ window.addEventListener('alpine:init', () => {
                 ? `${form.duration_days} ${settings.schedule.days}`
                 : (form.end_at || settings.schedule?.noEnd);
             switch (step) {
-                case 1: return [source, objective].filter(Boolean).join(' · ');
+                case 1: return [source, objective, ...placements].filter(Boolean).join(' · ');
                 case 2: return form.product_mode ? this.$root.querySelector('[data-selected-product]')?.textContent : form.source_type === 'post' ? this.$root.querySelector('[data-ad-selected-post] strong')?.textContent ?? settings.messages.boostPost
                     : this.campaignItems !== null ? this.campaignItems.map(row => row.asset?.type === 'video' ? settings.messages.oneVideo : settings.messages.oneImage).join(' · ')
                         : form.media_type === 'video' ? settings.messages.oneVideo : settings.messages.oneImage;
                 case 3: return form.cta_type === 'NO_BUTTON' ? settings.ctas.NO_BUTTON : form.cta_text;
-                case 4: return [...placements, ...(audience.length ? [audience.join(', ')] : []), budget].filter(Boolean).join(' · ') || settings.messages.broadAudience;
+                case 4: return [audience.join(', '), budget].filter(Boolean).join(' · ') || settings.messages.broadAudience;
                 case 5: return [start, end, form.frequency_cap ? settings.messages.frequency.replace('__COUNT__', form.frequency_cap) : null].filter(Boolean).join(' · ');
                 default: return '';
             }
@@ -648,7 +648,7 @@ window.addEventListener('alpine:init', () => {
                     return;
                 }
 
-                const field = key.replace(/^formData\./, '');
+                const field = key.replace(/^formData\./, '').split('.')[0];
                 const controls = section?.querySelectorAll('input, select, textarea, button, [data-creative-control]');
                 const targets = [...(controls ?? [])].filter(control =>
                     control.name === key || control.name === 'formData.' + field || control.getAttribute('wire:model') === key ||
@@ -744,10 +744,6 @@ window.addEventListener('alpine:init', () => {
         get estimate() {
             if (!this.estimateAvailable) return 'Limited history';
             return this.history.map(value => this.number(Math.min(this.capacity, value))).join('–');
-        },
-        get placements() {
-            const labels = { feed: 'Feed', reels: 'Reels', sidebar: 'Sidebar' };
-            return (this.$wire.formData.placement_flags ?? []).map(placement => labels[placement]).filter(Boolean).join(', ') || '—';
         },
         number(value) { return new Intl.NumberFormat().format(value); },
         money(cents) { return new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' }).format(cents / 100); },

@@ -101,6 +101,43 @@ try {
         }
         await openStep(1);
         await expect(section(1)).toContainText('Ad source');
+        const placementOptions = section(1).getByRole('group', { name: 'Placements *', exact: true });
+        const feedChoice = placementOptions.getByRole('checkbox', { name: 'Feed', exact: true });
+        const reelsChoice = placementOptions.getByRole('checkbox', { name: 'Reels', exact: true });
+        const sidebarChoice = placementOptions.getByRole('checkbox', { name: 'Sidebar', exact: true });
+        const preview = builder.locator('zulors-ad-preview');
+        const feedTab = preview.getByRole('tab', { name: 'Feed', exact: true });
+        const reelsTab = preview.getByRole('tab', { name: 'Reels', exact: true });
+        const sidebarTab = preview.getByRole('tab', { name: width < 1024 ? 'Mobile Explore Card' : 'Sidebar', exact: true });
+        const placementTitles = placementOptions.locator('.ad-placement-title');
+        await expect(placementTitles).toHaveCount(3);
+        assert.ok(await placementTitles.evaluateAll(titles => titles.every(title => {
+            const range = document.createRange();
+            range.selectNodeContents(title);
+            return range.getClientRects().length === 1;
+        })), 'Placement titles stay on one line at ' + width + 'px');
+        await reelsChoice.check();
+        await reelsTab.click();
+        await expect(reelsTab).toHaveAttribute('aria-selected', 'true');
+        await expect(preview.locator('.ad-reel-preview-placeholder:visible')).toBeVisible();
+        await reelsChoice.uncheck();
+        await expect(reelsTab).toHaveCount(0);
+        await expect(feedTab).toHaveAttribute('aria-selected', 'true');
+        await feedChoice.uncheck();
+        await expect(sidebarTab).toHaveAttribute('aria-selected', 'true');
+        await sidebarChoice.uncheck();
+        await expect(preview.getByRole('tablist')).toHaveCount(0);
+        await expect(preview.getByText('Select at least one placement.', { exact: true })).toBeVisible();
+        if (width === 390) {
+            await openStep(6);
+            await section(6).getByRole('button', { name: 'Submit for review', exact: true }).click();
+            await expect(feedChoice).toBeFocused();
+            await expect(placementOptions.getByRole('alert')).toHaveText('Select at least one placement.');
+        }
+        await placementOptions.getByRole('button', { name: 'Add recommended placements' }).click();
+        await expect(feedChoice).toBeChecked();
+        await expect(sidebarChoice).toBeChecked();
+        await expect(reelsChoice).not.toBeChecked();
         await section(1).getByRole('button', { name: 'Continue', exact: true }).click();
         await expect(section(2).getByRole('heading', { name: 'Creative', exact: true })).toBeFocused();
         await expect(section(1)).toBeHidden();
@@ -110,14 +147,7 @@ try {
         await openStep(3);
         await expect(section(3).getByLabel('Ad caption *', { exact: true })).toBeVisible();
         await openStep(4);
-        await expect(section(4)).toContainText('Placements *');
-        const placementTitles = section(4).locator('.ad-placement-title');
-        await expect(placementTitles).toHaveCount(3);
-        assert.ok(await placementTitles.evaluateAll(titles => titles.every(title => {
-            const range = document.createRange();
-            range.selectNodeContents(title);
-            return range.getClientRects().length === 1;
-        })), 'Placement titles stay on one line at ' + width + 'px');
+        await expect(section(4)).not.toContainText('Placements');
         await openStep(5);
         await expect(section(5)).toContainText('When to start');
         await openStep(6);
@@ -152,9 +182,9 @@ try {
         const reviewRows = section(6).locator('.ad-review-rows .ad-review-row');
         await expect(reviewRows).toHaveCount(5);
         await expect(reviewRows.nth(0)).toContainText('Offers');
-        await expect(reviewRows.nth(0)).not.toContainText('Feed');
-        await expect(reviewRows.nth(3)).toContainText('Feed');
-        await expect(reviewRows.nth(3)).toContainText('Sidebar');
+        await expect(reviewRows.nth(0)).toContainText('Feed');
+        await expect(reviewRows.nth(0)).toContainText('Sidebar');
+        await expect(reviewRows.nth(3)).not.toContainText(/Feed|Sidebar/);
         await expect(reviewRows.nth(4)).toContainText('After approval and funding');
         await expect(reviewRows.nth(4)).toContainText(/No fixed end|days/);
 
@@ -222,6 +252,8 @@ try {
             await expect(builder.getByRole('status').filter({ hasText: 'Saved ·' })).toBeVisible();
         }
 
+        await openStep(1);
+        await sidebarChoice.uncheck();
         await builder.getByLabel('Campaign name', { exact: true }).fill('Independent ' + width);
         const saveAndExit = builder.getByRole('button', { name: 'Save & Exit', exact: true });
         await saveAndExit.evaluate(button => button.scrollIntoView({ block: 'center' }));
@@ -278,7 +310,10 @@ try {
         await expect(page).toHaveURL(editUrl);
         await expect(nav).toBeVisible();
         if (width < 1024) await builder.locator('details.ad-review-preview > summary').click();
-        await expect(builder.getByRole('tab', { name: 'Feed', exact: true })).toBeVisible();
+        await expect(feedTab).toBeVisible();
+        await expect(sidebarTab).toHaveCount(0);
+        await openStep(1);
+        await expect(sidebarChoice).not.toBeChecked();
         await expect(objective).toContainText('Offers');
         await page.unroute(draftRoute, delayedDraft);
         if (width === 390) {

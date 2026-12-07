@@ -1,27 +1,3 @@
-<fieldset class="ad-subsection">
-    <legend class="ad-field-label"><x-ads.icon name="grid-01" type="line" />{{ __('business/ads.form.placements') }} *</legend>
-    <div class="ad-options ad-placement-options">
-        @foreach(\App\Services\Ad\AdDeliveryService::placements() as $placement)
-            @php($icon = ['feed' => 'file-02', 'reels' => 'film-02', 'sidebar' => 'layout-alt-02', 'stories' => 'film-02', 'marketplace' => 'shopping-bag-03', 'jobs' => 'briefcase-01'][$placement])
-            <label class="ad-choice">
-                <x-ads.icon :name="$icon" type="line" class="ad-choice-icon" />
-                <span class="ad-choice-text">
-                    <span class="ad-placement-title" id="ad-placement-{{ $placement }}-title">{{ __('business/ads.form.' . $placement) }}</span>
-                    @if(in_array($placement, ['marketplace', 'jobs'], true))
-                        <small id="ad-placement-{{ $placement }}-help">{{ __('Requires an active Zulors listing URL in Content & CTA.') }}</small>
-                    @elseif($placement !== 'stories')
-                        <small id="ad-placement-{{ $placement }}-help" x-text="placementReady(@js($placement)) ? @js(__('Ready')) : @js($placement === 'reels' ? __('Needs a ready Reels video') : __('Needs a ready creative'))"></small>
-                    @endif
-                </span>
-                <input type="checkbox" name="formData.placement_flags" wire:model="formData.placement_flags" value="{{ $placement }}"
-                    aria-labelledby="ad-placement-{{ $placement }}-title" @if($placement !== 'stories') aria-describedby="ad-placement-{{ $placement }}-help" @endif
-                    x-bind:disabled="$wire.formData.product_mode && @js($placement !== 'feed')">
-            </label>
-        @endforeach
-    </div>
-    <button type="button" class="ad-button" x-on:click="addReadyPlacements()">{{ __('Add recommended placements') }}</button>
-    <x-ads.error field="formData.placement_flags" />
-</fieldset>
 @if($fixedBudget)
     @include('livewire.business.ads.steps.audience-bangladesh')
 @else

@@ -103,10 +103,10 @@ return [
         'sections' => 'Campaign sections',
         'step_of' => 'Step :step of :total', 'progress' => 'Campaign setup progress',
         'steps' => [
-            1 => ['title' => 'Campaign information', 'help' => 'Choose a goal and the source of your ad.', 'icon' => 'briefcase-01'],
+            1 => ['title' => 'Campaign information', 'help' => 'Choose your ad source, goal and placements.', 'icon' => 'briefcase-01'],
             2 => ['title' => 'Creative', 'help' => 'Required · Add your media or choose a published post.', 'icon' => 'image-05'],
             3 => ['title' => 'Content & CTA', 'help' => 'Write your message and choose an optional action.', 'icon' => 'file-02'],
-            4 => ['title' => 'Audience & budget', 'help' => 'Choose who sees the ad, where it appears and how much to spend.', 'icon' => 'users-01'],
+            4 => ['title' => 'Audience & budget', 'help' => 'Choose who sees the ad and how much to spend.', 'icon' => 'users-01'],
             5 => ['title' => 'Schedule & duration', 'help' => 'Choose when delivery starts and how long the campaign runs.', 'icon' => 'calendar-01'],
             6 => ['title' => 'Review & preview', 'help' => 'Check the campaign before submitting.', 'icon' => 'eye'],
         ],

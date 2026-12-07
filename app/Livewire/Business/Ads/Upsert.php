@@ -299,9 +299,9 @@ class Upsert extends Component
         if ($this->editorToken) return $fields;
 
         // Pre-existing server-driven callers use the original field order.
-        $fields[1] = [...$fields[1], 'title', 'placement_flags'];
+        $fields[1] = [...$fields[1], 'title'];
         $fields[3] = array_diff($fields[3], ['title']);
-        $fields[4] = [...array_diff($fields[4], ['placement_flags']), 'duration_days'];
+        $fields[4] = [...$fields[4], 'duration_days'];
         $fields[5] = array_diff($fields[5], ['duration_days']);
 
         return $fields;
@@ -570,7 +570,10 @@ class Upsert extends Component
                 $fields = $this->stepFields()[$step] ?? [];
                 $rules = array_filter($rules, fn($key) => in_array((str_starts_with($key, 'targetTopicChips') ? 'target_topics' : (explode('.', $key)[1] ?? '')), $fields, true), ARRAY_FILTER_USE_KEY);
             }
-            $this->validate($rules, attributes: collect($this->formData)->mapWithKeys(fn($value, $key) => ['formData.' . $key => str_replace('_', ' ', $key)])->all());
+            $this->validate($rules, [
+                'formData.placement_flags.required' => __('business/ads.builder.required_placements'),
+                'formData.placement_flags.min' => __('business/ads.builder.required_placements'),
+            ], attributes: collect($this->formData)->mapWithKeys(fn($value, $key) => ['formData.' . $key => str_replace('_', ' ', $key)])->all());
             if (($step === null || $step === 5) && ! $this->usesBangladeshBudget()) {
                 foreach (['start_at', 'end_at'] as $field) {
                     $date = $this->scheduleDate($field);
@@ -633,7 +636,7 @@ class Upsert extends Component
                 && (float) $this->formData['total_budget'] !== (float) $this->adData->total_budget) {
                 throw ValidationException::withMessages(['formData.total_budget' => __('business/ads.form.budget_edit')]);
             }
-            if (! $draft && ($step === null || $step === 4) && ($this->formData['product_mode'] ?? false)
+            if (! $draft && ($step === null || $step === 1) && ($this->formData['product_mode'] ?? false)
                 && $this->formData['placement_flags'] !== ['feed']) {
                 throw ValidationException::withMessages(['formData.placement_flags' => __('Product ads use the Feed placement.')]);
             }
