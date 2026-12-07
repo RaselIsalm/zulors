@@ -14,6 +14,9 @@ const origin = 'http://127.0.0.1:' + port;
 const scratch = await mkdtemp(path.join(tmpdir(), 'zulors-campaign-e2e-'));
 const database = path.join(scratch, 'testing.sqlite');
 await writeFile(database, '');
+const ffmpeg = process.env.AD_TEST_FFMPEG || 'ffmpeg';
+const ffprobe = process.env.AD_TEST_FFPROBE || 'ffprobe';
+const videoFixture = path.join(scratch, 'public', 'landscape.mp4');
 const env = {
     ...process.env, APP_ENV: 'testing', APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
     APP_URL: origin, DB_CONNECTION: 'sqlite', DB_DATABASE: database, AD_BUILDER_TEST_DIR: scratch,
@@ -21,6 +24,15 @@ const env = {
     MAIL_MAILER: 'array', BACKUP_EMAIL: 'tests@example.test', MAIL_FROM_ADDRESS: 'tests@example.test',
 };
 execFileSync('php', ['tests/browser/ad-builder-setup.php'], { env, stdio: 'inherit' });
+let videoChecksAvailable = false;
+try {
+    execFileSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=12',
+        '-t', '2', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', videoFixture], { stdio: 'ignore' });
+    execFileSync(ffprobe, ['-version'], { stdio: 'ignore' });
+    videoChecksAvailable = true;
+} catch (error) {
+    if (process.env.CI || process.env.AD_TEST_FFMPEG || process.env.AD_TEST_FFPROBE) throw error;
+}
 const server = spawn('php', [
     '-d', 'memory_limit=512M', '-d', 'opcache.enable_cli=0', '-d', 'display_errors=stderr',
     '-d', 'log_errors=1', '-d', 'error_log=/dev/stderr',
@@ -564,6 +576,7 @@ try {
             await expect(page).toHaveURL(origin + '/business/ads/create');
             await builder.getByLabel('Campaign name', { exact: true }).fill('Fresh campaign with image');
             await openStep(2);
+            await expect(builder.locator('zulors-ad-preview').getByRole('tab', { name: 'Feed', exact: true })).toBeVisible({ timeout: 15_000 });
             const image = section(2).locator('#ad-file-creative');
             await image.setInputFiles(path.join(scratch, 'public', 'portrait.png'));
             await expect(builder.locator('zulors-ad-preview [role="tabpanel"] img[src^="blob:"]:visible')).toBeVisible();
@@ -576,8 +589,9 @@ try {
             await page.reload();
             await openStep(3);
             await expect(builder.locator('zulors-ad-preview img:visible').first()).toBeVisible();
-            await other.reload({ waitUntil: 'domcontentloaded' });
             const draftRow = other.getByRole('row').filter({ hasText: 'Fresh campaign with image' });
+            await other.reload({ waitUntil: 'commit' });
+            await expect(draftRow).toBeVisible({ timeout: 30_000 });
             const draftTab = other.getByRole('link', { name: /^Drafts/ });
             const draftCountBadge = draftTab.locator('[data-campaign-count-for="draft"]');
             const draftCount = Number(await draftCountBadge.innerText());
@@ -729,26 +743,30 @@ try {
     }
     const videos = builder.getByLabel('Add videos', { exact: true });
     await expect(videos).toBeEnabled();
-    await videos.setInputFiles(path.resolve('.local/creative-release-qa/landscape.mp4'));
-    await expect(list.locator('li')).toHaveCount(1);
-    await expect(list.getByText('Ready', { exact: true })).toBeVisible({ timeout: 30_000 });
-    await expect(builder.getByLabel('Add images', { exact: true })).toBeDisabled();
-    await builder.getByRole('navigation', { name: 'Campaign sections' })
-        .getByRole('button', { name: 'Campaign information', exact: true }).click();
-    await expect(reelsPlacement).toBeEnabled();
-    await reelsPlacement.check();
-    const reelTab = builder.locator('zulors-ad-preview').getByRole('tab', { name: 'Reels', exact: true });
-    await expect(reelTab).toBeVisible();
-    await reelTab.click();
-    await expect(reelTab).toHaveAttribute('aria-selected', 'true');
-    const reelPreview = builder.locator('zulors-ad-preview [role="tabpanel"]');
-    await expect(reelPreview.locator('.ad-preview-video video')).toHaveCount(1);
-    await expect(reelPreview.getByRole('button', { name: 'Play video', exact: true })).toBeVisible();
+    if (videoChecksAvailable) {
+        await videos.setInputFiles(videoFixture);
+        await expect(list.locator('li')).toHaveCount(1);
+        await expect(list.getByText('Ready', { exact: true })).toBeVisible({ timeout: 30_000 });
+        await expect(builder.getByLabel('Add images', { exact: true })).toBeDisabled();
+        await builder.getByRole('navigation', { name: 'Campaign sections' })
+            .getByRole('button', { name: 'Campaign information', exact: true }).click();
+        await expect(reelsPlacement).toBeEnabled();
+        await reelsPlacement.check();
+        const reelTab = builder.locator('zulors-ad-preview').getByRole('tab', { name: 'Reels', exact: true });
+        await expect(reelTab).toBeVisible();
+        await reelTab.click();
+        await expect(reelTab).toHaveAttribute('aria-selected', 'true');
+        const reelPreview = builder.locator('zulors-ad-preview [role="tabpanel"]');
+        await expect(reelPreview.locator('.ad-preview-video video')).toHaveCount(1);
+        await expect(reelPreview.getByRole('button', { name: 'Play video', exact: true })).toBeVisible();
 
-    await builder.getByRole('navigation', { name: 'Campaign sections' })
-        .getByRole('button', { name: 'Creative', exact: true }).click();
-    await expect(videos).toBeDisabled();
-    await expect(list.locator('li')).toHaveCount(1);
+        await builder.getByRole('navigation', { name: 'Campaign sections' })
+            .getByRole('button', { name: 'Creative', exact: true }).click();
+        await expect(videos).toBeDisabled();
+        await expect(list.locator('li')).toHaveCount(1);
+    } else {
+        console.log('Campaign video/Reels browser check skipped: ffmpeg and ffprobe are unavailable.');
+    }
     assert.deepEqual(adEvents, []);
     assert.deepEqual(errors, []);
     await context.close();

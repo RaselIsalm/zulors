@@ -150,7 +150,10 @@ jobs:
       - name: Run isolated campaign workflow checks
         env:
           CAMPAIGN_PERFORMANCE_LIMIT_MS: 150
-        run: npm run test:campaign
+        run: |
+          export AD_TEST_FFMPEG="$(command -v ffmpeg)"
+          export AD_TEST_FFPROBE="$(command -v ffprobe)"
+          npm run test:campaign
 
       - name: Check isolated Messenger staging test configuration
         id: messenger_staging
