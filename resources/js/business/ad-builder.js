@@ -131,6 +131,7 @@ window.addEventListener('alpine:init', () => {
             this.autosaveEnabled = Boolean(this.$root.dataset.draftRecovery);
             this.recoveryKey = this.$root.dataset.draftRecovery || null;
             if (this.recoveryKey) this.restoreRecovery();
+            this.activeSection = this.draftStep;
             this.observeChanges();
             this.$watch?.('$wire.formData', () => this.observeChanges());
             this.$watch?.('$wire.targetTopicChips', () => this.observeChanges());
@@ -393,7 +394,6 @@ window.addEventListener('alpine:init', () => {
         },
 
         goToSection(section) {
-            this.activeSection = section;
             this.focusSection(section);
         },
 
@@ -638,10 +638,13 @@ window.addEventListener('alpine:init', () => {
         },
 
         focusSection(number, key = '') {
+            this.activeSection = number;
             this.$nextTick(() => requestAnimationFrame(() => {
+                if (this.activeSection !== number) return;
                 const section = this.$root.querySelector(`[data-ad-step="${number}"]`);
                 if (!key) {
-                    this.scrollToControl(section?.querySelector('h2, h3'));
+                    section?.querySelector('h2')?.focus({ preventScroll: true });
+                    this.$root.querySelector('.ad-section-nav')?.scrollIntoView({ block: 'start' });
                     return;
                 }
 

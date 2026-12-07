@@ -220,7 +220,6 @@
 .ad-options { display: flex; flex-wrap: wrap; gap: 10px; }
 .business-ad-builder .ad-choice { display: flex; align-items: center; flex: 1 1 180px; gap: 12px; padding: 14px; min-height: 48px; border: 1px solid var(--color-bord-pr); border-radius: 12px; text-align: left; }
 .ad-choice small { display: block; margin-top: 5px; color: var(--color-lab-sc); line-height: 1.5; }
-.ad-placement-options .ad-choice { flex-basis: 100px; }
 .ad-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .ad-upload, .ad-subsection { padding: 16px; border: 1px solid var(--color-bord-pr); border-radius: 12px; background: var(--color-fill-fv); }
 .business-ad-builder .ad-upload input[type=file] { margin-top: 12px; padding: 4px; font-size: 14px; }
@@ -452,6 +451,19 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
     overflow-wrap: anywhere;
 }
 
+.ad-section-nav {
+    scroll-margin-block-start: calc(96px + var(--business-safe-top, 0px));
+}
+
+.ad-step-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-block-start: 16px;
+    border-block-start: 1px solid var(--color-bord-pr);
+}
+
 .ad-section,
 .ad-review-panel {
     border-radius: 18px;
@@ -502,7 +514,7 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
 }
 
 .ad-placement-options {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr));
 }
 
 .business-ad-builder .ad-choice {
@@ -528,6 +540,9 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
     flex: 1;
     min-width: 0;
 }
+
+.ad-placement-title { display: block; }
+.ad-placement-options + .ad-button { margin-block-start: 10px; }
 
 .business-ad-builder .ad-choice-check {
     visibility: hidden;

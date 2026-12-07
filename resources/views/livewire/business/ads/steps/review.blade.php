@@ -1,4 +1,4 @@
-<section class="ad-section ad-review-section" data-ad-step="6" aria-labelledby="ad-review-title" wire:key="ad-step-6">
+<section class="ad-section ad-review-section" data-ad-step="6" aria-labelledby="ad-review-title" wire:key="ad-step-6" x-show="activeSection === 6" x-cloak>
     <div class="ad-section-heading">
         <x-ads.icon name="eye" type="line" class="ad-section-icon" />
         <div>

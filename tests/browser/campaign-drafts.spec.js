@@ -18,8 +18,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         await expect(page).not.toHaveURL(/\/auth\/login/);
         await page.goto(new URL('/business/ads/create', base).href);
         const name = `Manual draft ${Date.now()}`;
+        const sections = page.getByRole('navigation', { name: 'Campaign sections' });
+        const openStep = name => sections.getByRole('button', { name, exact: true }).click();
 
         await page.getByLabel('Campaign name').fill(name);
+        await openStep('Content & CTA');
         await page.locator('input[name="formData.title"]').fill('Independent campaign');
         await page.getByRole('button', { name: 'Save Draft', exact: true }).click();
         await expect(page.locator('.campaign-save-bar [role="status"]')).toContainText('Saved ·');
@@ -37,20 +40,23 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         await page.getByRole('link', { name, exact: true }).click();
         await expect(page).toHaveURL(firstUrl);
         await expect(page.locator('input[name="formData.title"]')).toHaveValue('Independent campaign');
-        const sections = page.getByRole('navigation', { name: 'Campaign sections' });
-        await sections.getByRole('button', { name: 'Creative', exact: true }).click();
+        await openStep('Creative');
         await expect(page.getByRole('heading', { name: 'Creative', exact: true })).toBeFocused();
         await page.reload();
         await expect(page.locator('input[name="formData.title"]')).toHaveValue('Independent campaign');
 
         if (viewport.width > 1000) {
+            await openStep('Creative');
             const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAFklEQVQ4jWNgGAWjYBSMglEwCoYPAAAG2AABAbqyDAAAAABJRU5ErkJggg==', 'base64');
             await page.locator('#ad-file-creative').setInputFiles({ name: 'creative.png', mimeType: 'image/png', buffer: png });
             await expect(page.getByText('creative.png', { exact: true }).or(page.getByText('Saved creative', { exact: true }))).toBeVisible();
+            await openStep('Content & CTA');
             await page.locator('textarea[name="formData.content"]').fill('A test campaign caption.');
             await page.locator('#ad-picker-cta_type').click();
             await page.getByRole('button', { name: 'No button', exact: true }).click();
+            await openStep('Audience & budget');
             await page.locator('input[name="formData.total_budget"]').fill('20');
+            await openStep('Review & preview');
             await page.getByRole('button', { name: 'Submit for review', exact: true }).click();
             await page.getByRole('button', { name: 'Confirm submission' }).click();
             await expect(page).toHaveURL(/\/business\/ads$/);

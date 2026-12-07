@@ -50,6 +50,8 @@ for (const width of [320, 390, 430, 1440]) {
         });
 
         await page.goto(new URL(draft, base).href);
+        const reviewStep = page.getByRole('navigation', { name: 'Campaign sections' }).getByRole('button', { name: 'Review & preview', exact: true });
+        await reviewStep.click();
         if (width === 430) {
             await page.evaluate(() => {
                 document.documentElement.dataset.theme = 'dark';
@@ -130,6 +132,7 @@ for (const width of [320, 390, 430, 1440]) {
         await review.getByRole('button', { name: 'Edit Schedule & duration' }).click();
         await expect(page.locator('[data-ad-step="5"] h2')).toBeFocused();
         await expect(sidebar).toHaveAttribute('aria-selected', 'true');
+        await reviewStep.click();
         await review.getByRole('button', { name: 'Submit for review', exact: true }).click();
         await expect(review.getByRole('button', { name: 'Confirm submission' })).toBeVisible();
         await expect(review).toContainText('More funds needed');

@@ -98,7 +98,7 @@
             @endif
         </div>
     @endif
-    <nav aria-label="{{ __('business/ads.builder.sections') }}">
+    <nav class="ad-section-nav" aria-label="{{ __('business/ads.builder.sections') }}">
         <ul class="ad-progress">
             @foreach(__('business/ads.builder.steps') as $number => $step)
                 <li>
@@ -139,16 +139,22 @@
                     x-text="fullPreview ? @js(__('Close full screen')) : @js(__('Open full screen'))"></button>
                 <x-ads.preview :data="$previewData" :placements="$formData['placement_flags']" :advertiser="$adData->user" remember-placement />
             </details>
-            <div class="ad-sections ad-review-summary" x-on:focusin="activeSection = Number($event.target.closest('[data-ad-step]')?.dataset.adStep) || activeSection">
+            <div class="ad-sections ad-review-summary">
                 @foreach(array_slice(__('business/ads.builder.steps'), 0, 5, true) as $number => $step)
-                    <section class="ad-section" data-ad-step="{{ $number }}"
-                        wire:key="ad-step-{{ $number }}">
+                    <section class="ad-section" data-ad-step="{{ $number }}" aria-labelledby="ad-step-title-{{ $number }}"
+                        wire:key="ad-step-{{ $number }}" x-show="activeSection === {{ $number }}" x-cloak>
                         <div class="ad-section-heading">
                             <x-ads.icon :name="$step['icon']" type="line" class="ad-section-icon" />
-                            <div><h2 tabindex="-1">{{ $step['title'] }}</h2><p>{{ $step['help'] }}</p></div>
+                            <div><h2 id="ad-step-title-{{ $number }}" tabindex="-1">{{ $step['title'] }}</h2><p>{{ $step['help'] }}</p></div>
                         </div>
                         <div class="ad-section-body">
                             @include('livewire.business.ads.steps.' . $number)
+                            <div class="ad-step-actions">
+                                @if($number > 1)
+                                    <button type="button" class="ad-button" x-on:click="goToSection({{ $number - 1 }})">{{ __('business/ads.builder.back') }}</button>
+                                @endif
+                                <button type="button" class="ad-button ad-primary" x-on:click="goToSection({{ $number + 1 }})">{{ __('business/ads.builder.continue') }}</button>
+                            </div>
                         </div>
                     </section>
                 @endforeach

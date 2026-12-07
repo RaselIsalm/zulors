@@ -51,6 +51,9 @@ async function seePreview(page) {
   }
   await page.locator('.ad-preview-card').waitFor();
 }
+async function openStep(page, name) {
+  await page.getByRole('navigation', { name: 'Campaign sections' }).getByRole('button', { name, exact: true }).click();
+}
 async function bounds(page, width) {
   const play = page.locator('.ad-preview-card').getByRole('button', { name: 'Play video', exact: true });
   const video = page.locator('.ad-preview-card video');
@@ -88,9 +91,13 @@ try {
   const source = responsiveness.getByRole('button', { name: /Boost existing post/ });
   await source.click();
   await expect(source).toHaveAttribute('aria-pressed', 'true');
+  await openStep(responsiveness, 'Content & CTA');
   await expect(responsiveness.getByLabel('Ad headline *', { exact: true })).toBeHidden();
+  await openStep(responsiveness, 'Campaign information');
   await responsiveness.getByRole('button', { name: /Create new ad/ }).click();
+  await openStep(responsiveness, 'Content & CTA');
   await expect(responsiveness.getByLabel('Ad headline *', { exact: true })).toBeVisible();
+  await openStep(responsiveness, 'Campaign information');
   const objective = responsiveness.locator('#ad-picker-objective');
   await objective.click();
   await responsiveness.getByRole('dialog', { name: 'Objective' }).getByRole('button', { name: /^Messages/ }).click();
@@ -107,6 +114,7 @@ try {
     });
     await start(picker, `kind=portrait&theme=${theme}&picker=${postCount}`);
     await picker.getByRole('button', { name: /Boost existing post/ }).click();
+    await openStep(picker, 'Creative');
     const trigger = picker.getByRole('button', { name: /^Select post/ });
     const dialog = picker.getByRole('dialog', { name: 'All active posts' });
     const results = dialog.locator('[data-ad-post-result]');
@@ -207,6 +215,7 @@ try {
         await picker.getByRole('button', { name: 'Save Draft' }).click();
         await expect(picker.locator('.campaign-save-bar [role="status"]')).toContainText('Saved ·');
         await picker.reload();
+        await openStep(picker, 'Creative');
         await expect(selectedCard).toContainText('Picker post 1');
         await seePreview(picker);
         await expect(picker.locator('.ad-preview-card')).toContainText('Published caption 1');
@@ -267,6 +276,7 @@ try {
       const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
       page.on('pageerror', error => errors.push(error.message));
       await start(page, `entry=edit&theme=${theme}&kind=vertical`);
+      await openStep(page, 'Review & preview');
       await seePreview(page);
       await expect(page.locator('.ad-preview-card').getByText(/^(Like|Comment|Share|Save)$/)).toHaveCount(0);
       const order = await page.evaluate(() => {
@@ -293,13 +303,16 @@ try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   page.on('pageerror', error => errors.push(error.message));
   await start(page, 'kind=empty');
+  await openStep(page, 'Review & preview');
   await page.getByRole('button', { name: 'Submit for review', exact: true }).click();
   await page.locator('.ad-error-summary').waitFor();
+  await openStep(page, 'Content & CTA');
   await page.getByLabel('Ad headline *').fill('Resumable campaign');
   await page.getByRole('button', { name: 'Save Draft', exact: true }).click();
   await expect(page.locator('.campaign-save-bar [role="status"]')).toContainText('Saved ·');
   await page.reload();
   assert.equal(await page.getByLabel('Ad headline *').inputValue(), 'Resumable campaign');
+  await openStep(page, 'Creative');
   await expect(page.getByText('Reels video (optional)', { exact: true })).toBeHidden();
   const image = page.locator('#ad-file-creative').first();
   await image.setInputFiles(path.join(scratch, 'public', 'portrait.png'));
@@ -308,13 +321,16 @@ try {
   await expect(uploadImage).toBeVisible();
   await expect(uploadImage).toHaveJSProperty('naturalWidth', 400);
   await expect(uploadImage).toHaveJSProperty('naturalHeight', 500);
+  await openStep(page, 'Content & CTA');
   await page.getByLabel('Ad caption *', { exact: true }).fill('A caption for a new advertisement.');
-  await page.getByLabel('Total budget *', { exact: true }).fill('20');
   await page.locator('#ad-picker-cta_type').click();
   await page.getByRole('dialog', { name: 'Button action (Call to action)' })
     .getByRole('button', { name: 'No button', exact: true }).click();
+  await openStep(page, 'Audience & budget');
+  await page.getByLabel('Total budget *', { exact: true }).fill('20');
   await seePreview(page);
   await expect(page.locator('.ad-preview-card .media-image-gallery img').first()).toBeVisible();
+  await openStep(page, 'Review & preview');
   await page.getByRole('button', { name: 'Submit for review', exact: true }).click();
   await page.getByRole('button', { name: 'Confirm submission', exact: true }).click();
   await page.waitForURL('**/business/ads');
@@ -324,7 +340,7 @@ try {
   for (const kind of ['square', 'landscape', ...(env.AD_TEST_FFMPEG ? ['video'] : [])]) {
     const p = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     p.on('pageerror', error => errors.push(error.message));
-    await start(p, `entry=edit&kind=${kind}`); await seePreview(p); await bounds(p, 1440);
+    await start(p, `entry=edit&kind=${kind}`); await openStep(p, 'Review & preview'); await seePreview(p); await bounds(p, 1440);
     if (kind !== 'video') {
       const card = p.locator('.ad-preview-card');
       await p.getByRole('tablist', { name: 'Preview placement' }).getByRole('tab', { name: 'Sidebar' }).click();
@@ -349,15 +365,18 @@ try {
     const video = await browser.newPage({ viewport: { width: 390, height: 844 } });
     video.on('pageerror', error => errors.push(error.message));
     await start(video, 'entry=edit&kind=square');
+    await openStep(video, 'Creative');
     await video.getByRole('button', { name: 'Video', exact: true }).click();
     await expect(video.locator('#ad-file-creative')).toHaveJSProperty('multiple', false);
     await video.locator('#ad-file-creative').setInputFiles(path.join(scratch, 'public/vertical.mp4'));
     await video.getByText('vertical.mp4', { exact: true }).waitFor();
+    await openStep(video, 'Review & preview');
     await seePreview(video);
     await bounds(video, 390);
     await video.getByRole('button', { name: 'Save Draft', exact: true }).click();
     await expect(video.locator('.campaign-save-bar [role="status"]')).toContainText('Saved ·');
     await video.reload();
+    await openStep(video, 'Review & preview');
     await seePreview(video);
     await bounds(video, 390);
     const dimensions = await video.locator('.ad-preview-media video').evaluate(element => [element.videoWidth, element.videoHeight]);
