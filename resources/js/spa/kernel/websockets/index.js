@@ -11,7 +11,6 @@ import {
 window.ColibriBRConnected = null;
 window.ColibriBRState = createConnectionSnapshot();
 window.Pusher = Pusher;
-window.Echo = Echo;
 Pusher.logToConsole = import.meta.env.PUSHER_DEBUG_CONSOLE;
 let realtimeInitializationAttempted = false;
 
@@ -88,6 +87,8 @@ const ensureRealtimeConnection = () => {
                 enabledTransports: ['ws', 'wss'],
                 cluster: false
             });
+            // Livewire reads the active connection to add its socket ID to requests.
+            window.Echo = window.ColibriBRD;
 
             setWSConnectionStatus({
                 connected: false,
