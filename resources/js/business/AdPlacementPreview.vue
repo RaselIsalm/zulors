@@ -30,7 +30,7 @@
                     :metadata="ad.reels_metadata" :crop="cropStyle" :labels="labels" reel />
                 <img v-else-if="ad.reels_media_url" class="absolute inset-0 size-full object-contain"
                     :style="cropStyle" :src="ad.reels_media_url" :alt="ad.headline" @error="mediaFailed = true">
-                <AdReelOverlay :ad-data="ad" preview @preview-message="openMessenger" />
+                <AdReelOverlay :ad-data="ad" :labels="labels" preview @preview-message="openMessenger" />
             </div>
             <p v-if="mediaFailed || (!videoUrl && !ad.reels_media_url)" class="ad-preview-media-error" role="status">{{ labels.error }}</p>
         </template>

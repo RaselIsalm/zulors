@@ -146,6 +146,15 @@ final class CampaignCreativeList
                 throw ValidationException::withMessages(['creative' => __('Wait for every retained creative to finish, or remove the unfinished file.')]);
             }
         }
+        if ($requiresMain) {
+            $types = $rows->map(fn ($row) => $this->rowMedia($row)?->type->isVideo() ? 'video' : 'image');
+            $videoCount = $types->filter(fn ($type) => $type === 'video')->count();
+            if ($videoCount > 1 || ($videoCount === 1 && $types->count() > 1)) {
+                throw ValidationException::withMessages([
+                    'creative' => __('business/ads.builder.image_or_video'),
+                ]);
+            }
+        }
         if ($requiresMain && self::usesPlacementRotation($manifest)) {
             foreach (array_intersect($placements, ['feed', 'reels', 'sidebar']) as $placement) {
                 $count = $rows->filter(fn ($row) => self::assignedTo(

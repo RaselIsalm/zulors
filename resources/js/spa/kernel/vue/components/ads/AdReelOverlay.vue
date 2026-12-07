@@ -15,6 +15,7 @@
                 <div v-else class="flex min-w-0 items-center gap-2">
                     <img v-if="advertiser.avatar_url" class="size-8 shrink-0 rounded-full object-cover ring-1 ring-white/30" :src="advertiser.avatar_url" alt="">
                     <span class="truncate text-sm font-semibold">{{ advertiser.name }}</span>
+                    <VerificationBadge v-if="advertiser.verified" size="xs" />
                 </div>
                 <button v-if="!preview && canFollow" type="button" class="pointer-events-auto shrink-0 rounded-lg border border-white/70 px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-60" v-bind:disabled="followLoading" v-on:click.stop="toggleFollow">{{ followLabel }}</button>
             </div>
@@ -23,7 +24,7 @@
                 <button v-if="caption.length > 90" type="button" class="pointer-events-auto font-semibold text-white" :aria-expanded="expanded" v-on:click.stop="expanded = !expanded">{{ expanded ? 'See less' : 'See more' }}</button>
             </div>
             <div class="flex items-center gap-1 text-[11px] font-semibold text-white/75">
-                <span>Ad</span>
+                <span>{{ labels.ad || 'Ad' }} · {{ labels.sponsored || 'Sponsored' }}</span>
                 <AdDisclosureMenu v-if="!preview" class="pointer-events-auto" v-bind:adData="adData" placement="reels" v-on:hide="$emit('hide')"></AdDisclosureMenu>
             </div>
         </div>
@@ -36,8 +37,9 @@ import AdPlacementCta from './AdPlacementCta.vue';
 import { computed, ref } from 'vue';
 import { colibriFollow } from '@/kernel/services/follows/index.js';
 import AdDisclosureMenu from './AdDisclosureMenu.vue';
+import VerificationBadge from '@/kernel/vue/components/general/badges/VerificationBadge.vue';
 
-const props = defineProps({ adData: { type: Object, required: true }, preview: Boolean });
+const props = defineProps({ adData: { type: Object, required: true }, preview: Boolean, labels: { type: Object, default: () => ({}) } });
 const emit = defineEmits(['hide', 'activate']);
 const navigation = props.preview ? null : useAdMessageNavigation();
 
@@ -45,7 +47,9 @@ function activate(event) {
     if (props.preview) emit('activate', event);
     else navigation.openMessage(event, props.adData);
 }
-const advertiser = computed(() => props.adData.advertiser || {});
+const advertiser = computed(() => props.preview && props.adData.source_type === 'post'
+    ? (props.adData.post_author || props.adData.source_post?.relations?.user || props.adData.advertiser || {})
+    : (props.adData.advertiser || {}));
 const caption = computed(() => props.adData.primary_text || props.adData.content || props.adData.source_post?.content || props.adData.title || '');
 const follow = ref({ ...advertiser.value.meta?.relationship?.follow });
 const followLoading = ref(false);

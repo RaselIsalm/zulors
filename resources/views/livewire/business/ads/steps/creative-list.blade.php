@@ -26,17 +26,23 @@
             'duration' => __('This video exceeds the allowed duration.'),
             'reselect' => __('Select this file again to continue.'),
             'sameFile' => __('Select the original file to resume, or choose a replacement.'),
+            'mediaMode' => __('business/ads.builder.image_or_video_help'),
+            'singleVideo' => __('business/ads.builder.one_video_only'),
         ],
     ]))">
+    <p class="ad-help" x-show="$wire.formData.source_type === 'creative'">{{ __('business/ads.builder.image_or_video_help') }}</p>
+    <p class="ad-error" x-show="notice" x-text="notice" role="alert"></p>
     <div class="ad-options" x-show="!$wire.formData.product_mode">
         <label class="ad-button ad-file-button" x-show="$wire.formData.source_type === 'creative'">
             <x-ads.icon name="image-05" type="line" />{{ __('Add images') }}
             <input id="ad-file-creative" type="file" class="sr-only" multiple accept="{{ $imageAccept }}"
+                :disabled="mediaMode === 'video' || mediaMode === 'mixed'"
                 x-on:change="add($event.target, 'image')">
         </label>
         <label class="ad-button ad-file-button" x-show="$wire.formData.source_type === 'creative'">
             <x-ads.icon name="film-02" type="line" />{{ __('Add videos') }}
-            <input type="file" class="sr-only" multiple accept="{{ $videoAccept }}" x-on:change="add($event.target, 'video')">
+            <input type="file" class="sr-only" accept="{{ $videoAccept }}"
+                :disabled="mediaMode !== null" x-on:change="add($event.target, 'video')">
         </label>
     </div>
     <ol class="ad-campaign-creative-list" x-show="!$wire.formData.product_mode && rows.length">

@@ -66,6 +66,19 @@ window.addEventListener('alpine:init', () => {
             }
             return Boolean(this.previewAsset?.media_url);
         },
+        placementAllowed(placement) {
+            if (placement !== 'reels') return true;
+            const form = this.$wire.formData;
+            if (!form || form.product_mode) return false;
+            if (!form.source_post_id && form.source_type === 'post') return true;
+            if (form.source_type === 'post') return this.previewAsset?.reels_media_type === 'video';
+            if (this.campaignItems !== null) {
+                const types = new Set(this.campaignItems.filter(row => !row.reelsOnly)
+                    .map(row => row.asset?.type).filter(type => type === 'image' || type === 'video'));
+                return types.size === 0 || (types.size === 1 && types.has('video'));
+            }
+            return !this.previewAsset?.media_url || this.previewAsset.media_type === 'video';
+        },
         get campaignReels() {
             const form = this.$wire.formData;
             if (!form) return null;
@@ -523,7 +536,7 @@ window.addEventListener('alpine:init', () => {
             const fallback = this.fallbackMedia.creative;
             const localUrl = creative && !form.product_mode && (upload.previewType === form.media_type ? upload.preview
                 : fallback?.type === form.media_type ? fallback.url : null);
-            const reelsUrl = (form.media_type === 'video' ? localUrl : null) || this.fallbackMedia.reelsCreative?.url;
+            const reelsUrl = form.media_type === 'video' ? localUrl : null;
             const useAsset = sourceMatches && (!creative || (base.media_type === form.media_type && !this.$wire.removeMain
                 && (!base.upload_id || base.upload_id === (this.$wire.directCreativeId ?? null))));
             const noButton = form.cta_type === 'NO_BUTTON';
@@ -537,6 +550,7 @@ window.addEventListener('alpine:init', () => {
             const preview = {
                 ...base,
                 placements: form.placement_flags ?? [],
+                source_type: creative ? 'creative' : 'post',
                 title,
                 content,
                 headline: title,

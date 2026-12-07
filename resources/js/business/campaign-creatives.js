@@ -60,6 +60,13 @@ window.addEventListener('alpine:init', () => {
             rows: initial.map(row => ({ ...row, upload: row.upload.id ? { ...row.upload, attached: true } : null,
                 replacement: row.replacement ? { ...row.replacement, attached: true } : null })),
             reelsId: manifest.reels_id,
+            notice: '',
+
+            get mediaMode() {
+                const types = new Set(this.rows.map(row => this.status(row)?.type || this.asset(row)?.type)
+                    .filter(type => type === 'image' || type === 'video'));
+                return types.size > 1 ? 'mixed' : (types.values().next().value ?? null);
+            },
 
             init() {
                 this.notify(true);
@@ -143,6 +150,16 @@ window.addEventListener('alpine:init', () => {
             add(input, type) {
                 const selected = Array.from(input.files);
                 input.value = '';
+                if (!selected.length) return;
+                if (this.mediaMode === 'mixed' || (this.mediaMode && this.mediaMode !== type)) {
+                    this.notice = messages.mediaMode;
+                    return;
+                }
+                if (type === 'video' && (selected.length > 1 || this.mediaMode === 'video')) {
+                    this.notice = messages.singleVideo;
+                    return;
+                }
+                this.notice = '';
                 for (const file of selected) {
                     const row = { entry: { id: crypto.randomUUID(), reels_only: false },
                     asset: { type }, upload: null, replacement: null };
@@ -316,6 +333,7 @@ window.addEventListener('alpine:init', () => {
                 if (row.upload) this.discard(row.upload);
                 if (row.replacement) this.discard(row.replacement);
                 this.rows.splice(this.rows.indexOf(row), 1);
+                this.notice = '';
                 if (this.reelsId === row.entry.id) this.reelsId = null;
                 this.$dispatch('ad-creative-change');
                 this.notify();

@@ -66,7 +66,7 @@ class CampaignCreativeListTest extends TestCase
         $this->assertDatabaseHas('media_publications', ['id' => $ids[2], 'status' => 'uploading']);
     }
 
-    public function test_draft_retains_pending_media_and_submission_keeps_order_reels_and_legacy_fields(): void
+    public function test_draft_retains_pending_gallery_media_and_submission_keeps_image_order(): void
     {
         Queue::fake();
         Storage::fake('public');
@@ -77,22 +77,19 @@ class CampaignCreativeListTest extends TestCase
         $component = Livewire::actingAs($owner)->test(Upsert::class, ['adData' => $ad, 'upsertType' => 'create', 'manual' => true]);
         $editor = $component->get('editorToken');
         $photo = $this->start($editor, (string) Str::uuid(), 'image')['id'];
-        $clip = $this->start($editor, (string) Str::uuid(), 'video')['id'];
-        $secondClip = $this->start($editor, (string) Str::uuid(), 'video')['id'];
-        $reel = $this->start($editor, (string) Str::uuid(), 'video')['id'];
+        $secondPhoto = $this->start($editor, (string) Str::uuid(), 'image')['id'];
+        $pendingPhoto = $this->start($editor, (string) Str::uuid(), 'image')['id'];
         $this->ready($photo, 'image', 'campaign-photo.png');
-        $this->ready($reel, 'video', 'campaign-reel.mp4', 640, 360);
-        $this->ready($secondClip, 'video', 'campaign-second-clip.mp4', 640, 360);
+        $this->ready($secondPhoto, 'image', 'campaign-second-photo.png');
         $manifest = ['items' => [
             ['id' => 'photo', 'upload_id' => $photo, 'reels_only' => false],
-            ['id' => 'clip', 'upload_id' => $clip, 'reels_only' => false],
-            ['id' => 'second-clip', 'upload_id' => $secondClip, 'reels_only' => false],
-            ['id' => 'reel', 'upload_id' => $reel, 'reels_only' => true],
-        ], 'reels_id' => 'reel'];
+            ['id' => 'second-photo', 'upload_id' => $secondPhoto, 'reels_only' => false],
+            ['id' => 'pending-photo', 'upload_id' => $pendingPhoto, 'reels_only' => false],
+        ], 'reels_id' => null];
         $form = array_replace($component->get('formData'), [
             'title' => 'Ordered assets', 'content' => 'A campaign with multiple creative files',
             'cta_type' => 'VISIT_WEBSITE', 'cta_text' => 'Visit', 'target_url' => 'example.com',
-            'total_budget' => 20, 'price_per_view' => .05, 'placement_flags' => ['feed', 'reels', 'sidebar'],
+            'media_type' => 'image', 'total_budget' => 20, 'price_per_view' => .05, 'placement_flags' => ['feed', 'sidebar'],
             'media_presentation' => ['reels' => ['x' => 20, 'y' => 60, 'approved' => true, 'asset' => str_repeat('0', 64)]],
         ]);
         $component->call('saveManualDraft', 6, 5, $component->get('savedVersion'), (string) Str::uuid(), [
@@ -100,17 +97,17 @@ class CampaignCreativeListTest extends TestCase
         ])->assertHasNoErrors();
         $ad->refresh();
         $this->assertSame($manifest, $ad->creative_manifest);
-        $this->assertSame([$photo, $clip, $secondClip, $reel], $ad->creative_upload_ids);
-        $this->getJson(route('business.ads.creative.status', $ad).'?id='.$clip)
-            ->assertOk()->assertJsonPath('id', $clip)->assertJsonPath('status', 'queued');
+        $this->assertSame([$photo, $secondPhoto, $pendingPhoto], $ad->creative_upload_ids);
+        $this->getJson(route('business.ads.creative.status', $ad).'?id='.$pendingPhoto)
+            ->assertOk()->assertJsonPath('id', $pendingPhoto)->assertJsonPath('status', 'queued');
 
         $version = app(AdBuilderPersistence::class)->version($ad);
         $component = Livewire::test(Upsert::class, ['adData' => $ad, 'upsertType' => 'create', 'manual' => true])
             ->assertSet('creativeList', $manifest)
             ->call('prepareReview', $version)->assertHasErrors('creative');
-        $this->ready($clip, 'video', 'campaign-clip.mp4');
+        $this->ready($pendingPhoto, 'image', 'campaign-pending-photo.png');
         $reordered = $manifest;
-        $reordered['items'] = [$manifest['items'][2], $manifest['items'][0], $manifest['items'][1], $manifest['items'][3]];
+        $reordered['items'] = [$manifest['items'][1], $manifest['items'][0], $manifest['items'][2]];
         $component->set('creativeList', $reordered)
             ->call('prepareReview', $version)
             ->assertHasNoErrors()->call('confirmSave')->assertHasNoErrors()->assertRedirect();
@@ -118,22 +115,20 @@ class CampaignCreativeListTest extends TestCase
         $ad->refresh();
         $this->assertSame(AdStatus::PUBLISHED, $ad->status);
         $this->assertSame('https://example.com', $ad->target_url);
-        $this->assertSame(['campaign-second-clip.mp4', 'campaign-photo.png', 'campaign-clip.mp4'], $ad->campaignMedia()->pluck('source_path')->all());
-        $this->assertSame('campaign-second-clip.mp4', $ad->reelsMedia->source_path);
+        $this->assertSame(['campaign-second-photo.png', 'campaign-photo.png', 'campaign-pending-photo.png'], $ad->campaignMedia()->pluck('source_path')->all());
+        $this->assertNull($ad->reelsMedia);
         $feed = (new AdResource($ad))->toArray(Request::create('/?placement=feed'));
-        $reels = (new AdResource($ad))->toArray(Request::create('/?placement=reels'));
         $sidebar = (new AdResource($ad))->toArray(Request::create('/?placement=sidebar'));
-        $this->assertSame('video', $feed['media_type']);
-        $this->assertSame(['video', 'image', 'video'], array_column($feed['creative_items'], 'type'));
-        $this->assertStringEndsWith('campaign-photo.png', $feed['compact_media_url']);
+        $this->assertSame('image', $feed['media_type']);
+        $this->assertSame(['image', 'image', 'image'], array_column($feed['creative_items'], 'type'));
+        $this->assertStringEndsWith('campaign-second-photo.png', $feed['compact_media_url']);
         $this->assertSame($feed['compact_media_url'], $sidebar['compact_media_url']);
-        $this->assertStringEndsWith('campaign-second-clip.mp4', $reels['placement_creative']['video_url']);
         $this->assertNull($ad->media_presentation);
 
         $admin = AdBuilderFixtures::createUser('campaign-ordered-admin');
         $admin->update(['role' => UserRole::ADMIN]);
         $this->actingAs($admin)->get(route('admin.ads.show', $ad))
-            ->assertOk()->assertSee('campaign-second-clip.mp4')->assertSee('campaign-photo.png');
+            ->assertOk()->assertSee('campaign-second-photo.png')->assertSee('campaign-photo.png');
         $this->post(route('admin.ads.approve', $ad))->assertRedirect();
         $this->assertSame(AdApproval::APPROVED, $ad->refresh()->approval);
 
@@ -141,8 +136,6 @@ class CampaignCreativeListTest extends TestCase
         $this->getJson('/api/ads/ad?placement=feed')->assertOk()
             ->assertJsonPath('data.id', $ad->id)
             ->assertJsonPath('data.creative_items.0.source_url', $feed['creative_items'][0]['source_url']);
-        $this->getJson('/api/ads/ad?placement=reels')->assertOk()
-            ->assertJsonPath('data.placement_creative.video_url', $reels['placement_creative']['video_url']);
         $this->getJson('/api/ads/ad?placement=sidebar')->assertOk()
             ->assertJsonPath('data.compact_media_url', $sidebar['compact_media_url']);
     }
@@ -167,23 +160,20 @@ class CampaignCreativeListTest extends TestCase
         $ad = $owner->advertising()->create(['status' => AdStatus::DRAFT]);
         $component = Livewire::test(Upsert::class, ['adData' => $ad, 'upsertType' => 'create', 'manual' => true]);
         $editor = $component->get('editorToken');
-        $photo = $this->start($editor, (string) Str::uuid(), 'image')['id'];
         $clip = $this->start($editor, (string) Str::uuid(), 'video')['id'];
         $unused = $this->start($editor, (string) Str::uuid(), 'video')['id'];
-        $this->ready($photo, 'image', 'vertical-companion.png');
         $this->ready($clip, 'video', 'vertical-main.mp4');
         $component->set('creativeList', ['items' => [
-            ['id' => 'photo', 'upload_id' => $photo, 'reels_only' => false],
             ['id' => 'clip', 'upload_id' => $clip, 'reels_only' => false],
             ['id' => 'unused', 'upload_id' => $unused, 'reels_only' => true],
         ], 'reels_id' => null])->set('formData', array_replace($component->get('formData'), [
-            'title' => 'Vertical campaign', 'content' => 'An image and a vertical clip for our campaign.',
+            'title' => 'Vertical campaign', 'content' => 'A vertical video for our campaign.', 'media_type' => 'video',
             'cta_type' => 'NO_BUTTON', 'total_budget' => 20, 'price_per_view' => .05, 'placement_flags' => ['feed', 'reels'],
         ]))->call('prepareReview', $component->get('savedVersion'))->assertHasNoErrors()
             ->call('confirmSave')->assertHasNoErrors()->assertRedirect();
 
         $ad->refresh();
-        $this->assertSame('vertical-companion.png', $ad->displayMedia()->source_path);
+        $this->assertSame('vertical-main.mp4', $ad->displayMedia()->source_path);
         $this->assertSame('vertical-main.mp4', $ad->reelsMedia->source_path);
         $this->assertNull($ad->media_presentation);
     }

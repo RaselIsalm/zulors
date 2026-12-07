@@ -567,11 +567,9 @@ class AdBuilderWorkflowTest extends TestCase
     {
         $builder = $this->validBuilder();
         $builder->set('formData.placement_flags', ['feed', 'reels', 'sidebar'])
-            ->call('nextStep')->call('nextStep')->assertHasNoErrors()
-            ->assertSet('currentStep', 3)
-            ->assertSet('formData.placement_flags', ['feed', 'reels', 'sidebar'])
-            ->call('nextStep')->call('nextStep')->call('nextStep')
-            ->assertHasErrors(['creative' => __('business/ads.builder.reels_required')])
+            ->call('nextStep')->assertHasNoErrors()->assertSet('currentStep', 2)
+            ->call('nextStep')->assertHasErrors(['creative' => __('business/ads.builder.reels_required')])
+            ->assertSet('currentStep', 2)
             ->assertSet('formData.placement_flags', ['feed', 'reels', 'sidebar']);
         $this->assertSame(AdStatus::DRAFT, $this->ad->fresh()->status);
     }

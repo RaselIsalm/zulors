@@ -48,7 +48,8 @@
                 </span>
                 <input type="checkbox" name="formData.placement_flags" wire:model="formData.placement_flags" value="{{ $placement }}"
                     aria-labelledby="ad-placement-{{ $placement }}-title" @if($placement !== 'stories') aria-describedby="ad-placement-{{ $placement }}-help" @endif
-                    x-bind:disabled="$wire.formData.product_mode && @js($placement !== 'feed')">
+                    x-bind:disabled="($wire.formData.product_mode && @js($placement !== 'feed'))
+                        || (!placementAllowed(@js($placement)) && !$wire.formData.placement_flags.includes(@js($placement)))">
             </label>
         @endforeach
     </div>

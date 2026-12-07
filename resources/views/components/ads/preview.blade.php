@@ -1,7 +1,11 @@
 @props(['data', 'placements', 'advertiser', 'rememberPlacement' => false])
 @php
     $preview = $data + [
-        'advertiser' => ['name' => $advertiser->name, 'avatar_url' => $advertiser->avatar_url],
+        'advertiser' => [
+            'name' => $advertiser->name,
+            'avatar_url' => $advertiser->avatar_url,
+            'verified' => $advertiser->isVerified(),
+        ],
     ];
     $preview['placements'] = array_values(array_unique($placements));
     $labels = \Illuminate\Support\Arr::only(__('business/ads.review'), [
@@ -9,6 +13,11 @@
         'buffering', 'retry', 'close', 'messenger', 'destination', 'gallery', 'open_image',
         'previous_image', 'next_image', 'empty_preview',
     ]) + [
+        'like' => __('business/ads.builder.like'),
+        'comment' => __('business/ads.builder.comment'),
+        'share' => __('business/ads.builder.share'),
+        'save' => __('business/ads.builder.save'),
+        'sponsored' => __('business/ads.builder.sponsored'),
         'feed' => __('business/ads.form.feed'),
         'reels' => __('business/ads.form.reels'),
         'stories' => __('business/ads.form.stories'),

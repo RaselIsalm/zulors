@@ -57,14 +57,14 @@
                     <div class="ad-reel-preview-rail" aria-hidden="true">
                         <SvgIcon v-for="icon in ['heart-rounded', 'message-circle-02', 'share-06']" :key="icon" :name="icon" type="line" classes="size-6" />
                     </div>
-                    <AdReelOverlay :ad-data="data" preview @activate="openDestination" />
+                    <AdReelOverlay :ad-data="data" :labels="labels" preview @activate="openDestination" />
                 </div>
                 <div v-else-if="item === 'stories'" class="ad-reel-preview-frame" :class="{ 'has-safe-zone': safeZone }">
                     <AdPreviewVideo v-if="data.media_type === 'video' && data.media_url" :key="data.media_url"
                         ref="players" :source="data.media_url" :poster="data.thumbnail_url" :metadata="data.media_metadata" :labels="labels" reel />
                     <img v-else-if="data.media_url" :src="data.media_url" :alt="data.headline" class="size-full object-cover" decoding="async">
                     <p v-else class="ad-reel-preview-placeholder">{{ labels.empty_preview }}</p>
-                    <AdReelOverlay :ad-data="data" preview @activate="openDestination" />
+                    <AdReelOverlay :ad-data="data" :labels="labels" preview @activate="openDestination" />
                 </div>
                 <AdCompactCreative v-else :ad-data="data" :desktop="desktop" :ad-label="labels[item] || labels.ad" preview @activate="openDestination">
                     <template #media>
