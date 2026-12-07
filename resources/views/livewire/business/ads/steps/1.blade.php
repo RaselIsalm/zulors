@@ -29,7 +29,6 @@
             'offer' => __('Measure verified offer redemptions when available.'),
             'awareness' => __('Measure people reached and video completions.'),
         ]" />
-    <button type="button" class="ad-button ad-goal-template" x-on:click="applyGoalTemplate()">{{ __('Use goal template') }}</button>
 </div>
 
 <fieldset class="ad-subsection">
@@ -53,6 +52,5 @@
             </label>
         @endforeach
     </div>
-    <button type="button" class="ad-button" x-on:click="addReadyPlacements()">{{ __('Add recommended placements') }}</button>
     <x-ads.error field="formData.placement_flags" />
 </fieldset>

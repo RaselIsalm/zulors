@@ -514,7 +514,8 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
 }
 
 .ad-placement-options {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
 }
 
 .business-ad-builder .ad-choice {
@@ -542,7 +543,6 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
 }
 
 .ad-placement-title { display: block; }
-.ad-placement-options + .ad-button { margin-block-start: 10px; }
 
 .business-ad-builder .ad-choice-check {
     visibility: hidden;
@@ -567,6 +567,36 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
 .ad-placement-options input {
     flex-shrink: 0;
     margin-inline-start: auto;
+}
+
+@media (max-width: 767px) {
+    .ad-placement-options {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .business-ad-builder .ad-placement-options .ad-choice {
+        min-height: 64px;
+        gap: 8px;
+        padding: 8px;
+    }
+
+    .business-ad-builder .ad-placement-options .ad-choice-icon {
+        width: 30px;
+        height: 30px;
+        flex-basis: 30px;
+    }
+
+    .ad-placement-options .ad-choice-text small {
+        margin-top: 3px;
+        font-size: 11px;
+        line-height: 1.35;
+    }
+}
+
+@media (max-width: 350px) {
+    .ad-placement-options {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 
 .ad-conditional-fields {
@@ -836,6 +866,18 @@ html:has(.ad-picker-dialog[open]) {
         justify-content: center;
         text-align: center;
         gap: 3px;
+    }
+}
+
+@container (max-width: 540px) {
+    .ad-placement-options {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 350px) {
+    .ad-placement-options {
+        grid-template-columns: minmax(0, 1fr);
     }
 }
 

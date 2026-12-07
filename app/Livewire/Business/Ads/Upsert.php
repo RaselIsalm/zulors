@@ -121,7 +121,7 @@ class Upsert extends Component
             'product_mode' => (bool) $this->adData->promoted_product_id,
             'product_id' => $this->adData->promoted_product_id,
             'objective' => $this->adData->objective ?: 'traffic',
-            'placement_flags' => $this->adData->placement_flags ?? ['feed'],
+            'placement_flags' => $this->adData->placement_flags ?? ['feed', 'reels', 'sidebar'],
             'cta_type' => $ctaType,
             'destination_type' => $this->adData->destination_type ?: 'external_url',
             'start_at' => $this->adData->start_at?->setTimezone(config('app.timezone', 'UTC'))->format('Y-m-d\\TH:i'),

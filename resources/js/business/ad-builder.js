@@ -68,12 +68,6 @@ window.addEventListener('alpine:init', () => {
             }
             return Boolean(this.previewAsset?.media_url);
         },
-        addReadyPlacements() {
-            const current = this.$wire.formData.placement_flags ?? [];
-            const ready = ['feed', 'reels', 'sidebar'].filter(placement => this.placementReady(placement));
-            this.$wire.$set('formData.placement_flags', [...new Set([...current, ...ready])], false);
-            this.markDirty();
-        },
         get campaignReels() {
             const form = this.$wire.formData;
             if (!form) return null;

@@ -65,6 +65,36 @@ try {
             if (request.resourceType() === 'document') documents.push(request.url());
             if (/\/api\/(?:ads|.*messenger|.*wallet)\//.test(new URL(request.url()).pathname)) adEvents.push(request.url());
         });
+        const defaultsContext = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 768 });
+        const defaultsPage = await defaultsContext.newPage();
+        await defaultsPage.goto(origin + '/__ad-builder/start?entry=create&kind=empty', { waitUntil: 'domcontentloaded' });
+        const defaultsBuilder = defaultsPage.locator('[data-ad-builder]');
+        const defaultsStep = defaultsBuilder.locator('[data-ad-step="1"]');
+        const defaultsPlacements = defaultsStep.getByRole('group', { name: 'Placements *', exact: true });
+        const defaultsFeed = defaultsPlacements.getByRole('checkbox', { name: 'Feed', exact: true });
+        const defaultsReels = defaultsPlacements.getByRole('checkbox', { name: 'Reels', exact: true });
+        const defaultsSidebar = defaultsPlacements.getByRole('checkbox', { name: 'Sidebar', exact: true });
+        await expect(defaultsStep).toBeVisible();
+        await expect(defaultsFeed).toBeChecked();
+        await expect(defaultsReels).toBeChecked();
+        await expect(defaultsSidebar).toBeChecked();
+        await expect(defaultsStep.getByRole('button', { name: 'Use goal template', exact: true })).toHaveCount(0);
+        await expect(defaultsPlacements.getByRole('button', { name: 'Add recommended placements', exact: true })).toHaveCount(0);
+        const defaultGridMetrics = await defaultsPlacements.locator('.ad-placement-options').evaluate(grid => ({
+            columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+            template: getComputedStyle(grid).gridTemplateColumns,
+            display: getComputedStyle(grid).display,
+            width: grid.getBoundingClientRect().width,
+            viewport: window.innerWidth,
+            mobileQuery: matchMedia('(max-width: 767px)').matches,
+        }));
+        assert.equal(defaultGridMetrics.columns, width < 351 ? 1 : width < 768 ? 2 : 3, 'Default placement grid is compact at ' + width + 'px: ' + JSON.stringify(defaultGridMetrics));
+        await defaultsReels.uncheck();
+        await expect(defaultsBuilder.locator('zulors-ad-preview').getByRole('tab', { name: 'Reels', exact: true })).toHaveCount(0);
+        await defaultsReels.check();
+        await expect(defaultsReels).toBeChecked();
+        await defaultsContext.close();
+
         await page.goto(origin + '/__ad-builder/start?entry=edit&theme=' + (width === 390 ? 'dark' : 'light'), { waitUntil: 'domcontentloaded' });
         const editUrl = page.url();
         await expect(section(6)).toBeVisible();
@@ -110,7 +140,15 @@ try {
         const reelsTab = preview.getByRole('tab', { name: 'Reels', exact: true });
         const sidebarTab = preview.getByRole('tab', { name: width < 1024 ? 'Mobile Explore Card' : 'Sidebar', exact: true });
         const placementTitles = placementOptions.locator('.ad-placement-title');
+        const placementGrid = placementOptions.locator('.ad-placement-options');
         await expect(placementTitles).toHaveCount(3);
+        await expect(feedChoice).toBeChecked();
+        await expect(reelsChoice).not.toBeChecked();
+        await expect(sidebarChoice).toBeChecked();
+        await expect(section(1).getByRole('button', { name: 'Use goal template', exact: true })).toHaveCount(0);
+        await expect(placementOptions.getByRole('button', { name: 'Add recommended placements', exact: true })).toHaveCount(0);
+        const placementColumns = await placementGrid.evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length);
+        assert.equal(placementColumns, width < 351 ? 1 : width < 768 ? 2 : 3, 'Placement cards use a compact responsive grid at ' + width + 'px');
         assert.ok(await placementTitles.evaluateAll(titles => titles.every(title => {
             const range = document.createRange();
             range.selectNodeContents(title);
@@ -134,10 +172,11 @@ try {
             await expect(feedChoice).toBeFocused();
             await expect(placementOptions.getByRole('alert')).toHaveText('Select at least one placement.');
         }
-        await placementOptions.getByRole('button', { name: 'Add recommended placements' }).click();
+        await feedChoice.check();
+        await sidebarChoice.check();
         await expect(feedChoice).toBeChecked();
-        await expect(sidebarChoice).toBeChecked();
         await expect(reelsChoice).not.toBeChecked();
+        await expect(sidebarChoice).toBeChecked();
         await section(1).getByRole('button', { name: 'Continue', exact: true }).click();
         await expect(section(2).getByRole('heading', { name: 'Creative', exact: true })).toBeFocused();
         await expect(section(1)).toBeHidden();
@@ -172,8 +211,8 @@ try {
         await objectiveDialog.getByRole('button', { name: /^Offers/ }).click();
         await expect(objective).toContainText('Offers');
         await expect(objective).toBeFocused();
-        await section(1).getByRole('button', { name: 'Use goal template' }).click();
         await openStep(3);
+        await section(3).getByRole('button', { name: 'Use suggested CTA', exact: true }).click();
         await expect(section(3).locator('#ad-picker-cta_type')).toContainText('Get offer');
         await section(3).locator('#ad-picker-cta_type').click();
         await builder.getByRole('dialog', { name: 'Button action (Call to action)' }).getByRole('button', { name: 'No button', exact: true }).click();
