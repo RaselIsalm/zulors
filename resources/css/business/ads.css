@@ -943,10 +943,10 @@ html:has(.ad-picker-dialog[open]) {
 .business-ad-builder .ad-preview-card.is-feed :is(.content-image-frame, .ad-preview-video, .ad-preview-feed-frame) {
     max-height: min(25rem, 54svh);
 }
-.ad-preview-post-images { position: relative; width: min(100%, 20rem); margin-inline: auto; }
-.ad-preview-post-images [role=img], .ad-preview-post-images img { max-height: min(25rem, 54svh); }
+.ad-preview-post-images { position: relative; isolation: isolate; width: min(100%, 20rem); margin-inline: auto; }
+.ad-preview-post-images img { max-height: min(25rem, 54svh); }
 .ad-preview-enlarge {
-    position: absolute; z-index: 2; inset: .5rem .5rem auto auto;
+    position: absolute; z-index: 20; inset: .5rem .5rem auto auto;
     display: grid; place-items: center; min-width: 44px;
     background: rgb(0 0 0 / 75%); color: white;
 }
