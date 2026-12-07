@@ -63,6 +63,7 @@ class AdBuilderWorkflowTest extends TestCase
         $this->existingMedia();
         return $this->builder($mode)->set('formData.title', 'A clear campaign headline')
             ->set('formData.content', 'A useful offer for our community.')
+            ->set('formData.placement_flags', ['feed'])
             ->set('formData.cta_type', 'NO_BUTTON')->set('formData.total_budget', 20)->set('formData.price_per_view', .05);
     }
 
@@ -193,6 +194,7 @@ class AdBuilderWorkflowTest extends TestCase
         ]);
         $component = Livewire::actingAs($this->owner)->test(Upsert::class, ['upsertType' => 'create', 'manual' => true])
             ->set('formData.source_type', 'post')->set('formData.source_post_id', $post->id)
+            ->set('formData.placement_flags', ['feed'])
             ->set('formData.cta_type', 'NO_BUTTON')->set('formData.total_budget', 20);
         $component->call('prepareReview', null)->assertHasNoErrors()->assertSet('confirming', true);
         $this->assertSame(1, $this->owner->advertising()->count());
@@ -234,7 +236,7 @@ class AdBuilderWorkflowTest extends TestCase
         $version = $builder->version($this->ad->fresh());
         $saved = $this->patchJson(route('business.ads.drafts.update', $this->ad), [
             'version' => $version, 'mutation' => (string) Str::uuid(), 'step' => 6, 'completed' => 5,
-            'form' => ['title' => 'Saved headline', 'content' => 'Saved offer', 'total_budget' => '20',
+            'form' => ['title' => 'Saved headline', 'content' => 'Saved offer', 'total_budget' => '20', 'placement_flags' => ['feed'],
                 'price_per_view' => '.05', 'cta_type' => 'NO_BUTTON', 'cta_text' => 'No button'],
         ])->assertOk()->json('version');
         $component->call('prepareReview', $version)->assertHasErrors('save')->assertSet('confirming', false);
@@ -253,7 +255,7 @@ class AdBuilderWorkflowTest extends TestCase
         $version = app(AdBuilderPersistence::class)->version($this->ad->fresh());
         $saved = $this->patchJson(route('business.ads.drafts.update', $this->ad), [
             'version' => $version, 'mutation' => (string) Str::uuid(), 'step' => 6, 'completed' => 5,
-            'form' => ['title' => 'Dhaka campaign', 'content' => 'Offer for the Dhaka campaign.',
+            'form' => ['title' => 'Dhaka campaign', 'content' => 'Offer for the Dhaka campaign.', 'placement_flags' => ['feed'],
                 'cta_type' => 'NO_BUTTON', 'cta_text' => 'No button', 'daily_budget' => '7.25', 'duration_days' => '2',
                 'schedule_mode' => 'scheduled', 'start_date' => '2030-04-11', 'start_time' => '14:30', 'renew_once' => true],
         ])->assertOk()->json('version');
@@ -569,7 +571,7 @@ class AdBuilderWorkflowTest extends TestCase
             ->assertSet('currentStep', 3)
             ->assertSet('formData.placement_flags', ['feed', 'reels', 'sidebar'])
             ->call('nextStep')->call('nextStep')->call('nextStep')
-            ->assertHasErrors('reelsCreative')
+            ->assertHasErrors(['creative' => __('business/ads.builder.reels_required')])
             ->assertSet('formData.placement_flags', ['feed', 'reels', 'sidebar']);
         $this->assertSame(AdStatus::DRAFT, $this->ad->fresh()->status);
     }

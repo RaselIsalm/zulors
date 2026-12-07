@@ -10,7 +10,6 @@ use App\Http\Resources\Ad\AdResource;
 use App\Livewire\Business\Ads\Upsert;
 use App\Models\MediaPublication;
 use App\Services\Ad\AdBuilderPersistence;
-use App\Services\Ad\CampaignCreativeList;
 use App\Services\Media\Cloudflare\R2DirectUploadService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
@@ -83,7 +82,7 @@ class CampaignCreativeListTest extends TestCase
         $reel = $this->start($editor, (string) Str::uuid(), 'video')['id'];
         $this->ready($photo, 'image', 'campaign-photo.png');
         $this->ready($reel, 'video', 'campaign-reel.mp4', 640, 360);
-        $this->ready($secondClip, 'video', 'campaign-second-clip.mp4');
+        $this->ready($secondClip, 'video', 'campaign-second-clip.mp4', 640, 360);
         $manifest = ['items' => [
             ['id' => 'photo', 'upload_id' => $photo, 'reels_only' => false],
             ['id' => 'clip', 'upload_id' => $clip, 'reels_only' => false],
@@ -112,9 +111,7 @@ class CampaignCreativeListTest extends TestCase
         $this->ready($clip, 'video', 'campaign-clip.mp4');
         $reordered = $manifest;
         $reordered['items'] = [$manifest['items'][2], $manifest['items'][0], $manifest['items'][1], $manifest['items'][3]];
-        $component->set('creativeList', $reordered)->call('prepareReview', $version)->assertHasErrors('formData.media_presentation');
-        $reelMedia = CampaignCreativeList::readyMedia(MediaPublication::with('items')->findOrFail($reel));
-        $component->set('formData.media_presentation.reels.asset', CampaignCreativeList::framingKey($reelMedia))
+        $component->set('creativeList', $reordered)
             ->call('prepareReview', $version)
             ->assertHasNoErrors()->call('confirmSave')->assertHasNoErrors()->assertRedirect();
 
@@ -122,7 +119,7 @@ class CampaignCreativeListTest extends TestCase
         $this->assertSame(AdStatus::PUBLISHED, $ad->status);
         $this->assertSame('https://example.com', $ad->target_url);
         $this->assertSame(['campaign-second-clip.mp4', 'campaign-photo.png', 'campaign-clip.mp4'], $ad->campaignMedia()->pluck('source_path')->all());
-        $this->assertSame('campaign-reel.mp4', $ad->reelsMedia->source_path);
+        $this->assertSame('campaign-second-clip.mp4', $ad->reelsMedia->source_path);
         $feed = (new AdResource($ad))->toArray(Request::create('/?placement=feed'));
         $reels = (new AdResource($ad))->toArray(Request::create('/?placement=reels'));
         $sidebar = (new AdResource($ad))->toArray(Request::create('/?placement=sidebar'));
@@ -130,13 +127,13 @@ class CampaignCreativeListTest extends TestCase
         $this->assertSame(['video', 'image', 'video'], array_column($feed['creative_items'], 'type'));
         $this->assertStringEndsWith('campaign-photo.png', $feed['compact_media_url']);
         $this->assertSame($feed['compact_media_url'], $sidebar['compact_media_url']);
-        $this->assertStringEndsWith('campaign-reel.mp4', $reels['placement_creative']['video_url']);
-        $this->assertSame(20, $reels['media_presentation']['reels']['x']);
+        $this->assertStringEndsWith('campaign-second-clip.mp4', $reels['placement_creative']['video_url']);
+        $this->assertNull($ad->media_presentation);
 
         $admin = AdBuilderFixtures::createUser('campaign-ordered-admin');
         $admin->update(['role' => UserRole::ADMIN]);
         $this->actingAs($admin)->get(route('admin.ads.show', $ad))
-            ->assertOk()->assertSee('campaign-second-clip.mp4')->assertSee('campaign-reel.mp4');
+            ->assertOk()->assertSee('campaign-second-clip.mp4')->assertSee('campaign-photo.png');
         $this->post(route('admin.ads.approve', $ad))->assertRedirect();
         $this->assertSame(AdApproval::APPROVED, $ad->refresh()->approval);
 
@@ -145,8 +142,7 @@ class CampaignCreativeListTest extends TestCase
             ->assertJsonPath('data.id', $ad->id)
             ->assertJsonPath('data.creative_items.0.source_url', $feed['creative_items'][0]['source_url']);
         $this->getJson('/api/ads/ad?placement=reels')->assertOk()
-            ->assertJsonPath('data.placement_creative.video_url', $reels['placement_creative']['video_url'])
-            ->assertJsonPath('data.media_presentation.reels.x', 20);
+            ->assertJsonPath('data.placement_creative.video_url', $reels['placement_creative']['video_url']);
         $this->getJson('/api/ads/ad?placement=sidebar')->assertOk()
             ->assertJsonPath('data.compact_media_url', $sidebar['compact_media_url']);
     }

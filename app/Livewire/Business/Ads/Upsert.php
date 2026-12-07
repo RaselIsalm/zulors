@@ -121,7 +121,7 @@ class Upsert extends Component
             'product_mode' => (bool) $this->adData->promoted_product_id,
             'product_id' => $this->adData->promoted_product_id,
             'objective' => $this->adData->objective ?: 'traffic',
-            'placement_flags' => $this->adData->placement_flags ?? ['feed', 'reels', 'sidebar'],
+            'placement_flags' => $this->adData->placement_flags ?? ($this->adData->exists ? ['feed'] : ['feed', 'reels', 'sidebar']),
             'cta_type' => $ctaType,
             'destination_type' => $this->adData->destination_type ?: 'external_url',
             'start_at' => $this->adData->start_at?->setTimezone(config('app.timezone', 'UTC'))->format('Y-m-d\\TH:i'),
@@ -508,14 +508,25 @@ class Upsert extends Component
         $list = app(CampaignCreativeList::class);
         $manifest = $list->validate($this->creativeList);
         if ($this->formData['product_mode'] ?? false) return ['items' => [], 'reels_id' => null];
-        if (($this->formData['source_type'] ?? '') === 'post') {
+        $source = $this->formData['source_type'] ?? '';
+        if ($source === 'post') {
             $manifest['items'] = array_values(array_filter($manifest['items'], fn ($item) => $item['reels_only']));
             if (! collect($manifest['items'])->contains('id', $manifest['reels_id'])) $manifest['reels_id'] = null;
+        } elseif ($source === 'creative') {
+            $manifest['items'] = array_map(function ($item) {
+                unset($item['placements']);
+
+                return $item;
+            }, $manifest['items']);
         }
         if (in_array('reels', $this->formData['placement_flags'] ?? [], true)) {
-            if ($manifest['reels_id'] === null && ($this->formData['source_type'] ?? '') === 'creative') {
-                $row = $list->reelsRow($list->read($this->adData, $this->editorToken, $manifest), null);
-                $manifest['reels_id'] = $row['entry']['id'] ?? null;
+            if ($source === 'creative') {
+                $rows = $list->read($this->adData, $this->editorToken, $manifest);
+                $row = $list->reelsRow($rows, null);
+                $legacy = $rows->firstWhere('entry.id', $manifest['reels_id']);
+                $manifest['reels_id'] = $row['entry']['id']
+                    ?? ($legacy && $legacy['entry']['reels_only'] && $list->rowMedia($legacy)?->type->isVideo()
+                        ? $legacy['entry']['id'] : null);
             }
         } else {
             $manifest['reels_id'] = null;
@@ -628,7 +639,7 @@ class Upsert extends Component
                 $placements = $this->formData['placement_flags'] ?? [];
                 if (in_array('reels', $placements, true) && $manifest['reels_id'] === null
                     && ($requiresMain || ! CampaignCreativeList::postReelsMedia($this->selectedSourcePost()))) {
-                    throw ValidationException::withMessages(['reelsCreative' => __('business/ads.builder.reels_required')]);
+                    throw ValidationException::withMessages(['creative' => __('business/ads.builder.reels_required')]);
                 }
                 $list->assertReady($this->adData, $this->editorToken, $manifest, $placements, $requiresMain);
             }
@@ -670,25 +681,14 @@ class Upsert extends Component
                 && in_array('reels', $this->formData['placement_flags'] ?? [], true)
                 && ($this->formData['source_type'] ?? '') === 'creative' && $this->formData['media_type'] !== 'video'
                 && ! $this->reelsCreative && ($this->removeReels || ! $this->adData->reels_media_id)) {
-                throw ValidationException::withMessages(['reelsCreative' => __('business/ads.builder.reels_required')]);
-            }
-            if (! $draft && $step === null && in_array('reels', $this->formData['placement_flags'] ?? [], true)
-                && ($this->adData->status === AdStatus::DRAFT || data_get($this->formData, 'media_presentation.reels'))) {
-                $media = $this->reelsMediaForReview($manifest ?? null);
-                $crop = data_get($this->formData, 'media_presentation.reels', []);
-                $approved = ($crop['approved'] ?? false) && ($media && isset($crop['asset'])
-                    ? hash_equals(CampaignCreativeList::framingKey($media), $crop['asset'])
-                    : ($manifest ?? null) === null && (! $this->editorToken || $this->reelsCreative || $this->creative));
-                if (! ($media?->type->isVideo() && Ad::supportsStoryMedia($media)) && ! $approved) {
-                    throw ValidationException::withMessages(['formData.media_presentation' => __('business/ads.builder.crop_required')]);
-                }
+                throw ValidationException::withMessages(['creative' => __('business/ads.builder.reels_required')]);
             }
             if ($this->creativeList === null && ! $draft && ($step === null || $step === 2) && ($this->formData['source_type'] ?? '') === 'post'
                 && in_array('reels', $this->formData['placement_flags'] ?? [], true)) {
                 $source = $this->selectedSourcePost();
                 if ($source && ! CampaignCreativeList::postReelsMedia($source)
                     && ! $this->reelsCreative && ($this->removeReels || ! $this->adData->reels_media_id)) {
-                    throw ValidationException::withMessages(['reelsCreative' => __('business/ads.builder.reels_required')]);
+                    throw ValidationException::withMessages(['creative' => __('business/ads.builder.reels_required')]);
                 }
             }
         } catch (ValidationException $e) {

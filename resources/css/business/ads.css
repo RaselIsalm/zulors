@@ -246,7 +246,7 @@
 .ad-preview-feed-frame { overflow: hidden; }
 .ad-preview-feed-frame :is(img, video) { width: 100%; height: 100%; object-fit: cover; }
 .ad-preview-feed-frame > div { height: 100%; aspect-ratio: auto !important; }
-.ad-reels-crop-controls.is-expanded, .ad-review-preview.ad-preview-fullscreen {
+.ad-review-preview.ad-preview-fullscreen {
     position: fixed;
     inset: 0;
     z-index: 120;
@@ -886,10 +886,6 @@ html:has(.ad-picker-dialog[open]) {
 .ad-upload-local-preview :is(video, img) { width: auto; height: auto; max-width: 100%; max-height: 440px; }
 .ad-preview-media { background: transparent; min-height: 0; }
 .ad-preview-media :is(img, video) { width: 100%; height: auto; max-height: none; }
-.ad-preview-media.ad-reels-crop { aspect-ratio: 9 / 16; overflow: hidden; }
-.ad-preview-media.ad-reels-crop :is(img, video) { width: 100%; height: 100%; object-fit: cover; }
-
-.ad-preview-media.ad-reels-crop :is(img, video) { object-position: var(--ad-crop-x, 50%) var(--ad-crop-y, 50%); }
 
 .campaign-search, .campaign-actions, .campaign-label { display: flex; gap: 8px; align-items: center; }
 .campaign-search { margin-block: 16px; }
@@ -943,6 +939,17 @@ html:has(.ad-picker-dialog[open]) {
 .ad-preview-desktop-label { display: none; }
 .ad-preview [role=tabpanel][hidden] { display: none; }
 .ad-preview-card.is-reels { max-width: 25rem; margin-inline: auto; }
+.business-ad-builder .ad-preview-card.is-reels { max-width: min(16rem, 34svh); width: 100%; }
+.business-ad-builder .ad-preview-card.is-feed :is(.content-image-frame, .ad-preview-video, .ad-preview-feed-frame) {
+    max-height: min(25rem, 54svh);
+}
+.ad-preview-post-images { position: relative; width: min(100%, 20rem); margin-inline: auto; }
+.ad-preview-post-images [role=img], .ad-preview-post-images img { max-height: min(25rem, 54svh); }
+.ad-preview-enlarge {
+    position: absolute; z-index: 2; inset: .5rem .5rem auto auto;
+    display: grid; place-items: center; min-width: 44px;
+    background: rgb(0 0 0 / 75%); color: white;
+}
 .ad-reel-preview-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .ad-reel-preview-frame { position: relative; isolation: isolate; aspect-ratio: 9 / 16; background: #171717; color: white; }
 .ad-reel-preview-placeholder { display: grid; place-items: center; height: 100%; padding: 1rem; }

@@ -181,6 +181,7 @@ try {
         await expect(section(2).getByRole('heading', { name: 'Creative', exact: true })).toBeFocused();
         await expect(section(1)).toBeHidden();
         await expect(section(2)).toContainText('Media type');
+        await expect(section(2)).not.toContainText(/Add Reels video|Media Library|Reels framing|Turn off Reels/);
         await section(2).getByRole('button', { name: 'Back', exact: true }).click();
         await expect(section(1)).toBeVisible();
         await openStep(3);
@@ -663,6 +664,9 @@ try {
     await builder.getByRole('navigation', { name: 'Campaign sections' }).getByRole('button', { name: 'Creative', exact: true }).click();
     const list = builder.locator('.ad-campaign-creative-list');
     const photos = builder.locator('#ad-file-creative');
+    await expect(builder.getByLabel('Add images', { exact: true })).toHaveAttribute('multiple', '');
+    await expect(builder.getByLabel('Add videos', { exact: true })).toHaveAttribute('multiple', '');
+    await expect(builder.locator('[data-ad-step="2"]')).not.toContainText(/Add Reels video|Media Library|Reels framing|Turn off Reels/);
     await photos.setInputFiles([path.join(scratch, 'public', 'landscape.png'), path.join(scratch, 'public', 'vertical.png')]);
     await expect(list.locator('li')).toHaveCount(3);
     await expect(list.getByText('Uploading', { exact: true }).first()).toBeVisible();
@@ -707,6 +711,7 @@ try {
     await page.unroute(startUpload, failUpload);
     await builder.getByRole('button', { name: 'Review & preview', exact: true }).click();
     await builder.locator('details.ad-review-preview > summary').click();
+    await expect(builder.locator('.ad-preview-post-images img:not([aria-hidden="true"])')).toHaveCount(12);
     await builder.getByRole('button', { name: 'Enlarge image', exact: true }).first().click();
     const gallery = builder.getByRole('dialog', { name: 'Image preview' });
     await expect(gallery).toBeVisible();

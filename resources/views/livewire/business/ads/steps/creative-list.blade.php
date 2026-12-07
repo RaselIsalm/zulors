@@ -16,7 +16,6 @@
         'staging' => route('business.ads.creative.staging', $editorToken),
         'saved' => $adData->exists ? route('business.ads.creative.status', $adData) : null,
         'account' => $adData->user_id,
-        'placementRotation' => config('ads.campaign_creative_delivery'),
         'limits' => [
             'image' => $imageLimit, 'video' => $videoLimit, 'duration' => $videoDuration,
         ],
@@ -32,27 +31,14 @@
     <div class="ad-options" x-show="!$wire.formData.product_mode">
         <label class="ad-button ad-file-button" x-show="$wire.formData.source_type === 'creative'">
             <x-ads.icon name="image-05" type="line" />{{ __('Add images') }}
-            <input id="ad-file-creative" type="file" class="sr-only" multiple accept="{{ $imageAccept }}" aria-describedby="campaign-image-limits"
+            <input id="ad-file-creative" type="file" class="sr-only" multiple accept="{{ $imageAccept }}"
                 x-on:change="add($event.target, 'image')">
         </label>
         <label class="ad-button ad-file-button" x-show="$wire.formData.source_type === 'creative'">
             <x-ads.icon name="film-02" type="line" />{{ __('Add videos') }}
-            <input type="file" class="sr-only" multiple accept="{{ $videoAccept }}" aria-describedby="campaign-video-limits" x-on:change="add($event.target, 'video')">
-        </label>
-        <label class="ad-button ad-file-button">
-            <x-ads.icon name="film-02" type="line" />{{ __('Add Reels video') }}
-            <input type="file" class="sr-only" accept="{{ $videoAccept }}" aria-describedby="campaign-video-limits" x-on:change="add($event.target, 'video', true)">
+            <input type="file" class="sr-only" multiple accept="{{ $videoAccept }}" x-on:change="add($event.target, 'video')">
         </label>
     </div>
-    @if(config('ads.campaign_media_library'))
-        @include('livewire.business.ads.steps.media-library')
-    @endif
-    <p class="ad-help" id="campaign-image-limits" x-show="$wire.formData.source_type === 'creative' && !$wire.formData.product_mode">
-        {{ __('Images: :formats, up to :size per file.', ['formats' => $extensions('image')->implode(', '), 'size' => \Illuminate\Support\Number::fileSize($imageLimit)]) }}
-    </p>
-    <p class="ad-help" id="campaign-video-limits" x-show="!$wire.formData.product_mode">
-        {{ __('Videos: :formats, up to :size and :seconds seconds per file.', ['formats' => $extensions('video')->implode(', '), 'size' => \Illuminate\Support\Number::fileSize($videoLimit), 'seconds' => $videoDuration]) }}
-    </p>
     <ol class="ad-campaign-creative-list" x-show="!$wire.formData.product_mode && rows.length">
         <template x-for="(row, index) in rows" :key="row.entry.id">
             <li x-show="row.entry.reels_only || $wire.formData.source_type === 'creative'">
@@ -69,20 +55,8 @@
                 </div>
                 <div class="ad-campaign-creative-status">
                     <strong x-text="status(row)?.name || row.name || (asset(row)?.type === 'video' ? @js(__('Video')) : @js(__('Image')))"></strong>
-                    <small x-show="row.entry.reels_only">{{ __('Reels only') }}</small>
                     <span role="status" x-text="statusText(row)"></span>
                     <progress x-show="status(row)?.status === 'uploading'" max="100" :value="status(row)?.progress || 0" aria-label="{{ __('Upload progress') }}"></progress>
-                    @if(config('ads.campaign_creative_delivery'))
-                        <div class="ad-options" x-show="!row.entry.reels_only">
-                            @foreach(['feed', 'reels', 'sidebar'] as $placement)
-                                <label @if($placement === 'reels') x-show="canRotateInReels(row) && reelsId !== row.entry.id" @endif>
-                                    <input type="checkbox" :checked="(row.entry.placements ?? ['feed', 'sidebar']).includes(@js($placement))"
-                                        x-on:change="togglePlacement(row, @js($placement), $event.target.checked)">
-                                    {{ __('business/ads.form.'.$placement) }}
-                                </label>
-                            @endforeach
-                        </div>
-                    @endif
                 </div>
                 <div class="ad-options ad-campaign-creative-actions">
                     <button type="button" class="ad-button" x-show="status(row)?.status === 'failed' && !status(row)?.needs_file"
@@ -104,15 +78,5 @@
             </li>
         </template>
     </ol>
-    <label x-show="!$wire.formData.product_mode && ($wire.formData.placement_flags.includes('reels') || videos.length)" class="ad-field-label">
-        {{ __('Reels video') }}
-        <select :value="reelsId || ''" x-on:change="selectReels($event.target.value)">
-            <option value="">{{ __('Automatically choose a video') }}</option>
-            <template x-for="(row, index) in videos.filter(row => row.entry.reels_only || $wire.formData.source_type === 'creative')" :key="row.entry.id">
-                <option :value="row.entry.id" :selected="row.entry.id === reelsId" x-text="status(row)?.name || @js(__('Video')) + ' ' + (index + 1)"></option>
-            </template>
-        </select>
-    </label>
-    <p class="ad-help" x-show="reelsEnabled && !reelsId && reelsMediaUrl" x-text="campaignReels?.name || ($wire.formData.source_type === 'post' ? @js(__('Using the selected video post for Reels.')) : @js(__('Using the first ready campaign video for Reels.')))"></p>
 </div>
 @error('creative')<p role="alert" class="ad-error" data-creative-error data-creative-control tabindex="-1">{{ $message }}</p>@enderror

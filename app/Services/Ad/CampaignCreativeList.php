@@ -160,7 +160,7 @@ final class CampaignCreativeList
         }
         if (in_array('reels', $placements, true) && $manifest['reels_id'] !== null
             && ! $this->rowMedia($rows->firstWhere('entry.id', $manifest['reels_id']) ?? [])?->type->isVideo()) {
-            throw ValidationException::withMessages(['reelsCreative' => __('business/ads.builder.reels_required')]);
+            throw ValidationException::withMessages(['creative' => __('business/ads.builder.reels_required')]);
         }
     }
 

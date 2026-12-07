@@ -35,7 +35,7 @@ function videoDuration(url) {
 }
 
 window.addEventListener('alpine:init', () => {
-    Alpine.data('campaignCreatives', ({ manifest, initial, staging, saved, account, limits, messages, placementRotation }) => {
+    Alpine.data('campaignCreatives', ({ manifest, initial, staging, saved, account, limits, messages }) => {
         const files = new PublicationDatabase(globalThis.indexedDB, 'zulors-campaign-files-v1');
         const controllers = new Map();
         const selectedFiles = new Map();
@@ -90,7 +90,6 @@ window.addEventListener('alpine:init', () => {
                 this.notify();
             },
 
-            get videos() { return this.rows.filter(row => this.asset(row)?.type === 'video'); },
             asset(row) { return preview(row.upload, row.asset); },
             status(row) { return row.replacement ?? row.upload; },
             statusText(row) {
@@ -101,51 +100,25 @@ window.addEventListener('alpine:init', () => {
             },
 
             notify(initializing = false) {
+                const creativeSource = this.$wire.formData.source_type === 'creative';
                 const items = this.rows.filter(row => row.entry.media_id || row.entry.library_id || row.upload?.id).map(row => {
-                    const { id, reels_only, media_id, library_id, placements } = row.entry;
+                    const { id, media_id, library_id, reels_only } = row.entry;
                     const reference = media_id ? { media_id } : library_id ? { library_id } : { upload_id: row.upload.id };
                     return { id, reels_only, ...reference,
-                        ...(placements ? { placements } : {}),
+                        ...(!creativeSource && row.entry.placements ? { placements: row.entry.placements } : {}),
                         ...(row.replacement?.id ? { replacement_id: row.replacement.id } : {}) };
                 });
                 this.$dispatch('ad-campaign-creatives', {
                     manifest: { items, reels_id: this.reelsId },
                     rows: this.rows.map(row => ({
-                        id: row.entry.id, reelsOnly: row.entry.reels_only, asset: this.asset(row), placements: row.entry.placements,
-                        selectedUpload: row.replacement?.id ?? row.upload?.id ?? null,
-                        status: this.status(row)?.status ?? 'ready',
+                        id: row.entry.id, reelsOnly: row.entry.reels_only, asset: this.asset(row),
+                        status: this.status(row)?.status ?? row.asset?.upload_status ?? 'ready',
                         name: this.status(row)?.name || row.name,
                         statusText: this.statusText(row),
                         valid: Boolean(row.entry.media_id || row.entry.library_id || row.upload && !['failed', 'cancelled'].includes(row.upload.status)),
                     })),
                     initializing,
                 });
-            },
-
-            addLibraryAsset(item) {
-                if (!item?.asset || this.rows.some(row => row.entry.library_id === item.id)) return;
-                const reelsOnly = this.$wire.formData.source_type === 'post';
-                if (reelsOnly && item.asset.type !== 'video') return;
-                const id = crypto.randomUUID();
-                this.rows.push({ entry: { id, library_id: item.id, reels_only: reelsOnly,
-                    ...(placementRotation && !reelsOnly ? { placements: ['feed', 'sidebar'] } : {}) },
-                    name: item.name, asset: item.asset, upload: null, replacement: null });
-                if (reelsOnly) this.reelsId = id;
-                this.$dispatch('ad-creative-change');
-                this.notify();
-            },
-
-            togglePlacement(row, placement, enabled) {
-                const selections = row.entry.placements ?? ['feed', 'sidebar'];
-                row.entry.placements = enabled ? [...new Set([...selections, placement])] : selections.filter(value => value !== placement);
-                this.$dispatch('ad-creative-change');
-                this.notify();
-            },
-
-            canRotateInReels(row) {
-                const asset = this.asset(row);
-                const dimensions = asset?.metadata?.display_dimensions ?? asset?.metadata?.dimensions;
-                return asset?.type === 'video' && dimensions?.height > 0 && Math.abs(dimensions.width / dimensions.height - 9 / 16) < 0.035;
             },
 
             async request(upload, action = '', data, signal) {
@@ -167,16 +140,14 @@ window.addEventListener('alpine:init', () => {
                 return result;
             },
 
-            add(input, type, reelsOnly = false) {
+            add(input, type) {
                 const selected = Array.from(input.files);
                 input.value = '';
                 for (const file of selected) {
-                    const row = { entry: { id: crypto.randomUUID(), reels_only: reelsOnly,
-                        ...(placementRotation && !reelsOnly ? { placements: ['feed', 'sidebar'] } : {}) },
+                    const row = { entry: { id: crypto.randomUUID(), reels_only: false },
                     asset: { type }, upload: null, replacement: null };
                     this.rows.push(row);
                     void this.register(this.rows.at(-1), 'upload', file, type);
-                    if (reelsOnly) this.selectReels(row.entry.id);
                 }
             },
 
@@ -223,6 +194,7 @@ window.addEventListener('alpine:init', () => {
                     return;
                 }
                 void this.rememberFile(uid, file);
+                if (key === 'upload') this.notify();
                 const [identity, duration] = await Promise.all([
                     fingerprint(file).catch(() => null),
                     type === 'video' ? videoDuration(urls.get(uid)) : null,
@@ -361,12 +333,6 @@ window.addEventListener('alpine:init', () => {
                 if (to < 0 || to >= this.rows.length) return;
                 this.rows.splice(from, 1);
                 this.rows.splice(to, 0, row);
-                this.$dispatch('ad-creative-change');
-                this.notify();
-            },
-
-            selectReels(id) {
-                this.reelsId = id || null;
                 this.$dispatch('ad-creative-change');
                 this.notify();
             },

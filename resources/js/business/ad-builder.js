@@ -59,12 +59,10 @@ window.addEventListener('alpine:init', () => {
             const form = this.$wire.formData;
             if (!form) return false;
             if (form.product_mode) return placement === 'feed' && Boolean(form.product_id);
-            if (placement === 'reels') return Boolean(this.reelsMediaUrl && !this.campaignReelsPending
-                && (!this.reelsNeedsCrop || this.reelsFramingApproved));
+            if (placement === 'reels') return Boolean(this.reelsMediaUrl && !this.campaignReelsPending);
             if (form.source_type === 'post') return Boolean(form.source_post_id);
             if (this.campaignItems !== null) {
-                return this.campaignItems.some(row => !row.reelsOnly && row.status === 'ready'
-                    && (row.placements ?? ['feed', 'sidebar']).includes(placement));
+                return this.campaignItems.some(row => !row.reelsOnly && row.status === 'ready');
             }
             return Boolean(this.previewAsset?.media_url);
         },
@@ -72,27 +70,15 @@ window.addEventListener('alpine:init', () => {
             const form = this.$wire.formData;
             if (!form) return null;
             const selected = this.$wire.creativeList?.reels_id;
-            if (selected) {
-                const row = this.campaignItems?.find(item => item.id === selected);
-                if (row || form.source_type !== 'post') return row;
-            }
+            const legacy = selected && this.campaignItems?.find(item => item.id === selected && item.reelsOnly);
             if (form.source_type === 'creative') {
-                return this.campaignItems?.find(row => !row.reelsOnly && row.status === 'ready' && row.asset?.type === 'video');
+                return this.campaignItems?.find(row => !row.reelsOnly && row.status === 'ready' && row.asset?.type === 'video')
+                    ?? (legacy?.status === 'ready' && legacy.asset?.type === 'video' ? legacy : null);
             }
+            return legacy || null;
         },
         get campaignReelsPending() { return Boolean(this.campaignReels && this.campaignReels.status !== 'ready'); },
         get reelsEnabled() { return this.$wire.formData?.placement_flags?.includes('reels') ?? false; },
-        get reelsNeedsCrop() {
-            if (!this.reelsMediaUrl || this.campaignReelsPending) return false;
-            const metadata = this.previewAsset?.reels_metadata;
-            const size = metadata?.display_dimensions ?? metadata?.dimensions;
-            return !(size?.height > 0 && Math.abs(size.width / size.height - 9 / 16) < 0.035);
-        },
-        get reelsFramingRequired() { return this.reelsEnabled && this.reelsNeedsCrop; },
-        get reelsFramingApproved() {
-            const crop = this.$wire.formData?.media_presentation?.reels;
-            return Boolean(crop?.approved && (crop.asset ?? null) === (this.previewAsset?.reels_framing_key ?? null));
-        },
         get unfinishedCreatives() {
             return (this.campaignItems ?? []).filter(row => row.status !== 'ready'
                 && (!row.reelsOnly || (this.reelsEnabled && row.id === this.campaignReels?.id)));
@@ -101,7 +87,6 @@ window.addEventListener('alpine:init', () => {
             if (this.unfinishedCreatives.length || this.campaignReelsPending
                 || ['uploading', 'processing'].includes(this.creativeTransfer.status)) return settings.messages.creativesPending;
             if (this.reelsEnabled && !this.reelsMediaUrl) return settings.messages.reelsRequired;
-            if (this.reelsFramingRequired && !this.reelsFramingApproved) return settings.messages.reelsFramingRequired;
             return '';
         },
         get reviewReady() { return this.reviewSnapshot !== null && this.reviewSnapshot === this.snapshot(); },
@@ -230,17 +215,10 @@ window.addEventListener('alpine:init', () => {
         },
 
         onCampaignCreatives({ manifest, rows, initializing }) {
-            const previousReels = this.campaignReels;
-            const previousId = this.$wire.creativeList?.reels_id;
             this.campaignRows = rows;
             if (!sameValue(this.$wire.creativeList, manifest)) this.$wire.$set('creativeList', manifest, false);
             if (initializing) {
                 if (this.saved) this.saved.creatives = manifest;
-                return;
-            }
-            if (previousId !== manifest.reels_id || previousReels?.selectedUpload !== this.campaignReels?.selectedUpload
-                || (previousReels?.status === 'ready' && this.campaignReels?.status !== 'ready')) {
-                this.$wire.$set('formData.media_presentation', null, false);
             }
         },
 
@@ -315,19 +293,6 @@ window.addEventListener('alpine:init', () => {
                 this.$wire.$set('formData.target_url', null, false);
                 this.setCta('SEND_MESSAGE');
             }
-        },
-
-        setCrop(x, y, approved = false) {
-            const asset = this.previewAsset?.reels_framing_key ?? null;
-            this.$wire.$set('formData.media_presentation', { reels: { x, y, approved, asset } }, false);
-            this.markDirty();
-        },
-
-        turnOffReels() {
-            const placements = this.$wire.formData.placement_flags.filter(placement => placement !== 'reels');
-            if (!placements.length) return;
-            this.$wire.$set('formData.placement_flags', placements, false);
-            this.markDirty();
         },
 
         observeChanges() {
@@ -558,7 +523,7 @@ window.addEventListener('alpine:init', () => {
             const fallback = this.fallbackMedia.creative;
             const localUrl = creative && !form.product_mode && (upload.previewType === form.media_type ? upload.preview
                 : fallback?.type === form.media_type ? fallback.url : null);
-            const reelsUrl = this.fallbackMedia.reelsCreative?.url;
+            const reelsUrl = (form.media_type === 'video' ? localUrl : null) || this.fallbackMedia.reelsCreative?.url;
             const useAsset = sourceMatches && (!creative || (base.media_type === form.media_type && !this.$wire.removeMain
                 && (!base.upload_id || base.upload_id === (this.$wire.directCreativeId ?? null))));
             const noButton = form.cta_type === 'NO_BUTTON';
@@ -588,22 +553,18 @@ window.addEventListener('alpine:init', () => {
                 media_url: localUrl || (useAsset ? base.media_url : null),
                 thumbnail_url: localUrl || !useAsset ? null : base.thumbnail_url,
                 media_items: !localUrl && useAsset ? base.media_items : [],
-                reels_media_type: reelsUrl ? 'video' : localUrl ? form.media_type : useAsset ? base.reels_media_type : 'text',
-                reels_media_url: reelsUrl || localUrl || (useAsset ? base.reels_media_url : null),
-                reels_thumbnail_url: reelsUrl || localUrl || !useAsset ? null : base.reels_thumbnail_url,
+                reels_media_type: reelsUrl ? 'video' : localUrl ? 'text' : useAsset ? base.reels_media_type : 'text',
+                reels_media_url: reelsUrl || (!localUrl && useAsset ? base.reels_media_url : null),
+                reels_thumbnail_url: localUrl || reelsUrl || !useAsset ? null : base.reels_thumbnail_url,
                 reels_framing_key: sourceMatches ? base.reels_framing_key : null,
                 media_presentation: form.media_presentation,
             };
             if (this.campaignItems !== null && !form.product_mode) {
                 if (creative) {
                     const assets = this.campaignItems.filter(row => !row.reelsOnly && row.asset?.source_url);
-                    const rotatable = assets.some(row => row.placements);
-                    const items = assets.filter(row => !rotatable || (row.placements ?? ['feed', 'sidebar']).includes('feed'))
-                        .map(row => ({ ...row.asset, id: row.id }));
+                    const items = assets.map(row => ({ ...row.asset, id: row.id }));
                     const primary = items[0];
-                    const compact = rotatable
-                        ? assets.find(row => (row.placements ?? ['feed', 'sidebar']).includes('sidebar'))?.asset
-                        : items.find(item => item.type === 'image' || item.type === 'gif') ?? primary;
+                    const compact = items.find(item => item.type === 'image' || item.type === 'gif') ?? primary;
                     Object.assign(preview, {
                         creative_items: items, media_items: items.filter(item => ['image', 'gif'].includes(item.type)), media_type: primary?.type ?? 'text',
                         media_url: primary?.source_url, thumbnail_url: primary?.thumbnail_url, media_metadata: primary?.metadata,
@@ -621,7 +582,9 @@ window.addEventListener('alpine:init', () => {
                 preview.upload_status = this.campaignItems.find(row => ['registering', 'queued', 'uploading', 'processing'].includes(row.status))?.status;
             }
             const crop = form.media_presentation?.reels;
-            if (crop && (crop.asset ?? null) !== (preview.reels_framing_key ?? null)) preview.media_presentation = null;
+            if (localUrl || (crop && (crop.asset ?? null) !== (preview.reels_framing_key ?? null))) {
+                preview.media_presentation = null;
+            }
             if (!sameValue(this.previewAsset, preview)) this.previewAsset = preview;
             element.liveData = preview;
         },
