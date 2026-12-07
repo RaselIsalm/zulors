@@ -53,30 +53,34 @@ async function seePreview(page) {
 }
 async function openStep(page, name) {
   await page.getByRole('navigation', { name: 'Campaign sections' }).getByRole('button', { name, exact: true }).click();
+  await expect(page.locator('.ad-sections > [data-ad-step]:visible')).toHaveCount(1);
+  await expect(page.locator('.ad-sections > [data-ad-step]:visible > .ad-section-heading h2')).toHaveText(name, { ignoreCase: true });
 }
 async function bounds(page, width) {
   const play = page.locator('.ad-preview-card').getByRole('button', { name: 'Play video', exact: true });
   const video = page.locator('.ad-preview-card video');
+  const mediaSelector = '.media-image-gallery img:not(.content-image-backdrop), .ad-preview-media img:not(.content-image-backdrop), video';
   if (await video.count() && await video.getAttribute('src') === null) {
     await play.click();
   }
-  await page.waitForFunction(() => {
-    const media = document.querySelector('zulors-ad-preview .ad-preview-card img:not(.ad-preview-profile img), zulors-ad-preview .ad-preview-card video');
-    return media && (media.tagName === 'VIDEO' ? media.readyState >= 1 : media.naturalWidth > 0);
-  });
-  const box = await page.evaluate(() => {
+  await page.waitForFunction(selector => {
+    const media = document.querySelector('zulors-ad-preview .ad-preview-card')?.querySelector(selector);
+    return media && (media.tagName === 'VIDEO' ? media.readyState >= 1 : media.complete && media.naturalWidth > 0);
+  }, mediaSelector);
+  const box = await page.evaluate(selector => {
     const card = document.querySelector('.ad-preview-card');
-    const media = card?.querySelector('.media-image-gallery img:not(.content-image-backdrop), .ad-preview-media img:not(.content-image-backdrop), video');
+    const media = card?.querySelector(selector);
     const footer = document.querySelector('.ad-action-footer');
     const rect = card?.getBoundingClientRect();
+    const panel = card?.closest('.ad-review-preview').getBoundingClientRect();
     const footerTop = footer?.getBoundingClientRect().top;
-    return { overflow: document.documentElement.scrollWidth - innerWidth, width: rect?.width, height: rect?.height, viewport: innerHeight,
+    return { overflow: document.documentElement.scrollWidth - innerWidth, fitsPanel: rect.left >= panel.left && rect.right <= panel.right + 1,
       footerBelow: footerTop >= document.querySelector('#ad-review-budget').getBoundingClientRect().bottom,
       mediaFit: media ? getComputedStyle(media).objectFit : null, footerPosition: footer ? getComputedStyle(footer).position : null,
       broken: media?.tagName === 'IMG' ? !media.complete || !media.naturalWidth : false };
-  });
+  }, mediaSelector);
   assert.ok(box.overflow <= 1, `No horizontal overflow at ${width}: ${JSON.stringify(box)}`);
-  assert.ok(box.width <= 440 && box.width <= width, `Preview stays within its column at ${width}`);
+  assert.ok(box.fitsPanel, `Preview stays within its column at ${width}`);
   await expect(page.locator('.ad-preview-card')).toHaveCSS('overflow-y', 'clip');
   assert.equal(box.broken, false, 'Media loads');
   assert.equal(box.footerPosition, 'static');
@@ -286,8 +290,6 @@ try {
       });
       if (width < 880) assert.ok(order.previewTop < order.detailsTop, 'Preview comes before Edit cards on narrow screens');
       if (width === 1440) assert.ok(order.previewLeft >= order.detailsRight, 'Preview is beside Edit cards on desktop');
-      await page.locator('.ad-preview-media img').waitFor();
-      await page.waitForFunction(() => document.querySelector('.ad-preview-media img')?.naturalWidth > 0);
       await bounds(page, width);
       assert.notEqual(await page.locator('[data-ad-builder]').getAttribute('data-ad-dirty'), 'true', 'Review navigation does not change data');
       await page.screenshot({ path: path.join(screenshots, `${theme}-${width}.png`), fullPage: true });
