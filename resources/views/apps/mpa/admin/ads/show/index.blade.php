@@ -25,24 +25,49 @@
                 @endif
             </section>
         @endif
-        <dl class="grid gap-3 md:grid-cols-2">
-            <div><dt>{{ __('Objective') }}</dt><dd>{{ __('business/ads.form.objectives.'.$adData->objective) }}</dd></div>
-            <div><dt>{{ __('Placements') }}</dt><dd>{{ implode(', ', $adData->placement_flags ?: ['sidebar']) }}</dd></div>
-            <div><dt>{{ __('Target audience') }}</dt><dd>{{ $adData->target_category ?: __('Broad') }} · {{ $adData->target_topics_text ?: __('Contextual') }}
+        <dl class="grid gap-3 rounded-2xl border border-bord-pr bg-bg-pr p-4 text-lab-pr md:grid-cols-2 md:p-5">
+            <div class="min-w-0 rounded-xl border border-bord-pr bg-bg-sc p-4">
+                <dt class="text-sm font-medium text-lab-sc">{{ __('Objective') }}</dt>
+                <dd class="mt-1 break-words font-semibold leading-snug text-lab-pr">{{ __('business/ads.form.objectives.'.$adData->objective) }}</dd>
+            </div>
+            <div class="min-w-0 rounded-xl border border-bord-pr bg-bg-sc p-4">
+                <dt class="text-sm font-medium text-lab-sc">{{ __('Placements') }}</dt>
+                <dd class="mt-1 break-words font-semibold leading-snug text-lab-pr">{{ implode(', ', $adData->placement_flags ?: ['sidebar']) }}</dd>
+            </div>
+            <div class="min-w-0 rounded-xl border border-bord-pr bg-bg-sc p-4">
+                <dt class="text-sm font-medium text-lab-sc">{{ __('Target audience') }}</dt>
+                <dd class="mt-1 break-words font-semibold leading-snug text-lab-pr">{{ $adData->target_category ?: __('Broad') }} · {{ $adData->target_topics_text ?: __('Contextual') }}
                 @foreach($adData->campaign_audience ?? [] as $filter => $value)
-                    <small class="block">{{ __(ucfirst(str_replace('_', ' ', $filter))) }} · {{ $value }}</small>
+                    <small class="mt-1 block font-normal text-lab-pr2">{{ __(ucfirst(str_replace('_', ' ', $filter))) }} · {{ $value }}</small>
                 @endforeach
             </dd></div>
-            <div><dt>{{ __('Daily budget') }}</dt><dd>{{ $adData->daily_budget ? \App\Support\Num::currency($adData->daily_budget) : __('Campaign budget') }}</dd></div>
-            <div><dt>{{ __('Schedule') }}</dt><dd>{{ $adData->start_at?->copy()->setTimezone(\App\Services\Ad\CampaignDeliverySchedule::zone($adData))->format('M j, Y H:i T') ?? __('After approval') }}
+            <div class="min-w-0 rounded-xl border border-bord-pr bg-bg-sc p-4">
+                <dt class="text-sm font-medium text-lab-sc">{{ __('Daily budget') }}</dt>
+                <dd class="mt-1 break-words font-semibold leading-snug text-lab-pr">{{ $adData->daily_budget ? \App\Support\Num::currency($adData->daily_budget) : __('Campaign budget') }}</dd>
+            </div>
+            <div class="min-w-0 rounded-xl border border-bord-pr bg-bg-sc p-4">
+                <dt class="text-sm font-medium text-lab-sc">{{ __('Schedule') }}</dt>
+                <dd class="mt-1 break-words font-semibold leading-snug text-lab-pr">{{ $adData->start_at?->copy()->setTimezone(\App\Services\Ad\CampaignDeliverySchedule::zone($adData))->format('M j, Y H:i T') ?? __('After approval') }}
                 – {{ $adData->end_at?->copy()->setTimezone(\App\Services\Ad\CampaignDeliverySchedule::zone($adData))->format('M j, Y H:i T') ?? __('Until budget is spent') }}</dd></div>
-            <div><dt>{{ __('Destination') }}</dt><dd class="break-all">{{ $adData->target_url ?: $adData->destination_type }}</dd></div>
-            <div><dt>{{ __('Available ad funds') }}</dt><dd>{{ $walletSummary['balance']['formatted'] ?? $walletSummary['balance']['raw'] }}</dd></div>
+            <div class="min-w-0 rounded-xl border border-bord-pr bg-bg-sc p-4">
+                <dt class="text-sm font-medium text-lab-sc">{{ __('Destination') }}</dt>
+                <dd class="mt-1 break-all font-semibold leading-snug text-lab-pr">{{ $adData->target_url ?: $adData->destination_type }}</dd>
+            </div>
+            <div class="min-w-0 rounded-xl border border-bord-pr bg-bg-sc p-4">
+                <dt class="text-sm font-medium text-lab-sc">{{ __('Available ad funds') }}</dt>
+                <dd class="mt-1 break-words font-semibold leading-snug text-lab-pr">{{ $walletSummary['balance']['formatted'] ?? $walletSummary['balance']['raw'] }}</dd>
+            </div>
             @if($adData->approved_at)
-                <div><dt>{{ __('Approved') }}</dt><dd>{{ $adData->approved_at }} · #{{ $adData->approved_by }}</dd></div>
+                <div class="min-w-0 rounded-xl border border-bord-pr bg-bg-sc p-4">
+                    <dt class="text-sm font-medium text-lab-sc">{{ __('Approved') }}</dt>
+                    <dd class="mt-1 break-words font-semibold leading-snug text-lab-pr">{{ $adData->approved_at }} · #{{ $adData->approved_by }}</dd>
+                </div>
             @endif
             @if($adData->rejection_reason || $adData->pause_reason)
-                <div><dt>{{ __('Reason') }}</dt><dd>{{ $adData->rejection_reason ?? __('business/ads.pause_reasons.'.$adData->pause_reason) }}</dd></div>
+                <div class="min-w-0 rounded-xl border border-bord-pr bg-bg-sc p-4">
+                    <dt class="text-sm font-medium text-lab-sc">{{ __('Reason') }}</dt>
+                    <dd class="mt-1 break-words font-semibold leading-snug text-lab-pr">{{ $adData->rejection_reason ?? __('business/ads.pause_reasons.'.$adData->pause_reason) }}</dd>
+                </div>
             @endif
         </dl>
         @unless($isInReview)
