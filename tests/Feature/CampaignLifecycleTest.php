@@ -87,6 +87,74 @@ class CampaignLifecycleTest extends TestCase
         $this->assertEquals(15, $wallet->refresh()->balance->getAmount());
     }
 
+    public function test_campaign_review_actions_record_the_selected_decision_and_reject_stale_submissions(): void
+    {
+        $owner = AdBuilderFixtures::createUser('campaign-decision-owner');
+        $admin = AdBuilderFixtures::createUser('campaign-decision-admin');
+        $admin->update(['role' => UserRole::ADMIN]);
+        $this->actingAs($admin);
+
+        $changesCampaign = $owner->advertising()->create([
+            'campaign_name' => 'Campaign needing a revision',
+            'status' => AdStatus::PUBLISHED,
+            'approval' => AdApproval::PENDING,
+            'total_budget' => 20,
+        ]);
+        $changesVersion = $changesCampaign->reviewSubmissionVersion();
+        $reason = 'Please correct the destination before approval.';
+
+        $this->post(route('admin.ads.reject', $changesCampaign), [
+            'decision' => 'changes_requested',
+            'reason' => $reason,
+            'version' => $changesVersion,
+        ])->assertRedirect()->assertSessionHas('flashMessage', fn (array $flash) =>
+            $flash['content'] === __('admin/flash.ad.changes_requested_success'));
+
+        $this->assertSame(AdApproval::REJECTED, $changesCampaign->fresh()->approval);
+        $this->assertSame(CampaignStatus::NEEDS_ATTENTION, $changesCampaign->fresh()->campaign_status);
+        $this->assertSame($reason, $changesCampaign->fresh()->rejection_reason);
+        $this->assertDatabaseHas('ad_campaign_activity', [
+            'ad_id' => $changesCampaign->id,
+            'action' => 'changes_requested',
+            'reason' => $reason,
+        ]);
+        $this->assertSame(1, $owner->notifications()->count());
+
+        $rejectedCampaign = $owner->advertising()->create([
+            'campaign_name' => 'Rejected campaign',
+            'status' => AdStatus::PUBLISHED,
+            'approval' => AdApproval::PENDING,
+            'total_budget' => 20,
+        ]);
+        $rejectedVersion = $rejectedCampaign->reviewSubmissionVersion();
+        $this->post(route('admin.ads.reject', $rejectedCampaign), [
+            'decision' => 'rejected',
+            'reason' => 'This campaign violates the ad policy.',
+            'version' => $rejectedVersion,
+        ])->assertRedirect()->assertSessionHas('flashMessage', fn (array $flash) =>
+            $flash['content'] === __('admin/flash.ad.reject_success'));
+
+        $this->assertDatabaseHas('ad_campaign_activity', [
+            'ad_id' => $rejectedCampaign->id,
+            'action' => 'rejected',
+            'reason' => 'This campaign violates the ad policy.',
+        ]);
+        $this->assertSame(2, $owner->notifications()->count());
+
+        $staleCampaign = $owner->advertising()->create([
+            'campaign_name' => 'Stale review submission',
+            'status' => AdStatus::PUBLISHED,
+            'approval' => AdApproval::PENDING,
+            'total_budget' => 20,
+        ]);
+        $this->postJson(route('admin.ads.reject', $staleCampaign), [
+            'decision' => 'rejected',
+            'reason' => 'A stale review must not be applied.',
+            'version' => str_repeat('0', 64),
+        ])->assertConflict();
+        $this->assertSame(AdApproval::PENDING, $staleCampaign->fresh()->approval);
+    }
+
     public function test_draft_search_delete_restore_and_owner_boundary(): void
     {
         $owner = AdBuilderFixtures::createUser('campaign-lifecycle-owner');

@@ -4,6 +4,12 @@
 			<form x-bind:action="$store.confirmModal.formAction" x-on:submit="isSubmitting = true" method="POST">
 				@csrf
 				@method('POST')
+				<template x-if="$store.confirmModal.content.version">
+					<input type="hidden" name="version" x-bind:value="$store.confirmModal.content.version">
+				</template>
+				<template x-if="$store.confirmModal.content.decisionValue">
+					<input type="hidden" name="decision" x-bind:value="$store.confirmModal.content.decisionValue">
+				</template>
 				<template x-if="$store.confirmModal.content.reasonRequired">
 					<div class="px-6 pt-5">
 						<label class="block text-left text-par-m font-medium text-lab-pr" x-text="$store.confirmModal.content.reasonLabel"></label>

@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use App\Actions\Ad\DeleteAdAction;
 use App\Http\Controllers\Controller;
 use App\Enums\Ad\CampaignStatus;
+use App\Enums\Flash\FlashType;
 use App\Services\Ad\CampaignLifecycle;
 
 class AdController extends Controller
@@ -141,9 +142,15 @@ class AdController extends Controller
     public function approve(int $adId, Request $request, CampaignLifecycle $campaigns)
     {
         $data = $request->validate(['version' => ['sometimes', 'string', 'size:64']]);
-        $campaigns->moderate($adId, 'approved', version: $data['version'] ?? null);
+        $result = $campaigns->moderate($adId, 'approved', version: $data['version'] ?? null);
+        $message = match (true) {
+            $result === 'creative_unavailable' => __('admin/flash.ad.approval_blocked_creative'),
+            Ad::query()->findOrFail($adId)->pause_reason === 'insufficient_funds' => __('admin/flash.ad.approve_waiting_for_funds'),
+            default => __('admin/flash.ad.approve_success'),
+        };
 
-        return back()->with('flashMessage', (new Flash(content: __('admin/flash.ad.approve_success')))->get());
+        return back()->with('flashMessage', (new Flash(content: $message,
+            type: $result === 'creative_unavailable' ? FlashType::ERROR : FlashType::SUCCESS))->get());
     }
 
     public function reject(int $adId, Request $request, CampaignLifecycle $campaigns)
@@ -154,9 +161,13 @@ class AdController extends Controller
             'decision' => ['sometimes', 'in:rejected,changes_requested'],
             'version' => ['sometimes', 'string', 'size:64'],
         ]);
-        $campaigns->moderate($adId, $data['decision'] ?? 'rejected', $data['reason'], $data['version'] ?? null);
+        $decision = $data['decision'] ?? 'rejected';
+        $campaigns->moderate($adId, $decision, $data['reason'], $data['version'] ?? null);
+        $message = $decision === 'changes_requested'
+            ? __('admin/flash.ad.changes_requested_success')
+            : __('admin/flash.ad.reject_success');
 
-        return back()->with('flashMessage', (new Flash(content: __('admin/flash.ad.reject_success')))->get());
+        return back()->with('flashMessage', (new Flash(content: $message))->get());
     }
 
     public function control(int $adId, Request $request, CampaignLifecycle $campaigns)

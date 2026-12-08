@@ -22,7 +22,10 @@ return [
 	'ad' => [
 		'delete_success' => 'Ad deleted successfully!',
 		'approve_success' => 'Ad approved successfully!',
+		'approve_waiting_for_funds' => 'Ad approved. Delivery will start when the advertiser adds funds.',
+		'approval_blocked_creative' => 'The ad was not approved because its creative is unavailable for one or more selected placements. The advertiser was asked to update it.',
 		'reject_success' => 'Ad rejected successfully!',
+		'changes_requested_success' => 'Changes requested. The advertiser has been notified.',
 	],
 	'story' => [
 		'delete_success' => 'Story deleted successfully!',

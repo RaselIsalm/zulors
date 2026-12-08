@@ -23,6 +23,10 @@ return [
 		'description' => 'Are you sure you want to reject this ad? Author will be able to update the ad and resubmit it for approval.',
 		'confirm_btn_text' => 'Yes, reject',
 	],
+	'request_changes_ad' => [
+		'title' => 'Request changes?',
+		'description' => 'Tell the advertiser what needs to change before this ad can be approved.',
+	],
 	'delete_story' => [
 		'title' => 'Delete story?',
 		'description' => 'Are you sure you want to delete this story? This action cannot be undone.',

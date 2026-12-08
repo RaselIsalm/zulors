@@ -5,6 +5,8 @@
     <x-page-title titleText=" {{ __('admin/ads.show_title') }}"></x-page-title>
 
     <section id="campaign-{{ $adData->id }}" class="my-6 space-y-4">
+        @php($isInReview = $adData->campaign_status === \App\Enums\Ad\CampaignStatus::IN_REVIEW)
+        @php($reviewVersion = $isInReview ? $adData->reviewSubmissionVersion() : null)
         <h2 class="font-semibold">{{ $adData->campaign_label }} · {{ $adData->campaign_status->label() }}</h2>
         @if(filled($adData->display_title) || filled($adData->display_content))
             <section aria-labelledby="campaign-creative-copy-title" class="rounded-2xl border border-bord-pr bg-bg-pr p-5 text-lab-pr">
@@ -43,24 +45,7 @@
                 <div><dt>{{ __('Reason') }}</dt><dd>{{ $adData->rejection_reason ?? __('business/ads.pause_reasons.'.$adData->pause_reason) }}</dd></div>
             @endif
         </dl>
-        @if($adData->campaign_status === \App\Enums\Ad\CampaignStatus::IN_REVIEW)
-            @php($reviewVersion = $adData->reviewSubmissionVersion())
-            <form method="post" action="{{ route('admin.ads.approve', $adData) }}">
-                @csrf
-                <input type="hidden" name="version" value="{{ $reviewVersion }}">
-                <button class="font-semibold underline" type="submit">{{ __('Approve') }}</button>
-            </form>
-            <form method="post" action="{{ route('admin.ads.reject', $adData) }}" class="space-y-2">
-                @csrf
-                <input type="hidden" name="version" value="{{ $reviewVersion }}">
-                <label class="block">{{ __('Reason shown to the advertiser') }}
-                    <textarea name="reason" required maxlength="1000" class="block w-full"></textarea>
-                </label>
-                @error('reason') <p role="alert">{{ $message }}</p> @enderror
-                <button class="underline mr-4" name="decision" value="changes_requested">{{ __('Request changes') }}</button>
-                <button class="underline" name="decision" value="rejected">{{ __('Reject') }}</button>
-            </form>
-        @else
+        @unless($isInReview)
             @unless($adData->campaign_status === \App\Enums\Ad\CampaignStatus::DRAFT)
                 <form method="post" action="{{ route('admin.ads.control', $adData) }}" class="flex flex-wrap gap-4">
                     @csrf
@@ -76,6 +61,13 @@
                     @endif
                 </form>
             @endunless
+        @endunless
+        @if($isInReview)
+            <form id="approve-campaign-form-{{ $adData->id }}" method="post" action="{{ route('admin.ads.approve', $adData) }}" class="hidden" aria-hidden="true">
+                @csrf
+                <input type="hidden" name="version" value="{{ $reviewVersion }}">
+                <button type="submit" tabindex="-1" aria-hidden="true"></button>
+            </form>
         @endif
     </section>
     @if($pendingUpdate)
@@ -143,7 +135,17 @@
 								<x-ui-icon type="line" name="user-02"></x-ui-icon>
 							</x-slot:itemIcon>
 						</x-ui.dropdown.item>
-						<x-div></x-div>
+						@if($isInReview)
+							<x-ui.dropdown.item tag="button" type="button" x-on:click="close(); approveAd()" itemText="{{ __('admin/dd.ad.approve') }}">
+								<x-slot:itemIcon><x-ui-icon type="line" name="shield-tick"></x-ui-icon></x-slot:itemIcon>
+							</x-ui.dropdown.item>
+							<x-ui.dropdown.item tag="button" type="button" x-on:click="close(); requestChangesAd()" itemText="{{ __('admin/dd.ad.request_changes') }}">
+								<x-slot:itemIcon><x-ui-icon type="line" name="edit-02"></x-ui-icon></x-slot:itemIcon>
+							</x-ui.dropdown.item>
+							<x-ui.dropdown.item tag="button" type="button" :danger="true" x-on:click="close(); rejectAd()" itemText="{{ __('admin/dd.ad.reject') }}">
+								<x-slot:itemIcon><x-ui-icon type="solid" name="slash-circle-01"></x-ui-icon></x-slot:itemIcon>
+							</x-ui.dropdown.item>
+						@endif
 						<x-div></x-div>
 						<x-ui.dropdown.item :danger="true" x-on:click="deleteAd" itemText="{{ __('admin/dd.ad.delete') }}">
 							<x-slot:itemIcon>
@@ -341,21 +343,30 @@
 					});
 				},
 				approveAd: () => {
+					document.getElementById(@json('approve-campaign-form-'.$adData->id))?.requestSubmit();
+				},
+				requestChangesAd: () => {
 					Alpine.store('confirmModal').open({
-						title: "{{ __('admin/prompt.approve_ad.title') }}",
-						desc: "{{ __('admin/prompt.approve_ad.description') }}",
-						formAction: "{{ route('admin.ads.approve', $adData->id) }}",
-						confirmButtonText: "{{ __('admin/prompt.approve_ad.confirm_btn_text') }}"
+						title: @json(__('admin/prompt.request_changes_ad.title')),
+						desc: @json(__('admin/prompt.request_changes_ad.description')),
+						formAction: @json(route('admin.ads.reject', $adData->id)),
+						confirmButtonText: @json(__('admin/dd.ad.request_changes')),
+						reasonRequired: true,
+						reasonLabel: @json(__('Reason shown to the advertiser')),
+						decisionValue: 'changes_requested',
+						version: @json($reviewVersion)
 					});
 				},
 				rejectAd: () => {
 					Alpine.store('confirmModal').open({
-						title: "{{ __('admin/prompt.reject_ad.title') }}",
-						desc: "{{ __('admin/prompt.reject_ad.description') }}",
-						formAction: "{{ route('admin.ads.reject', $adData->id) }}",
-						confirmButtonText: "{{ __('admin/prompt.reject_ad.confirm_btn_text') }}",
+						title: @json(__('admin/prompt.reject_ad.title')),
+						desc: @json(__('admin/prompt.reject_ad.description')),
+						formAction: @json(route('admin.ads.reject', $adData->id)),
+						confirmButtonText: @json(__('admin/prompt.reject_ad.confirm_btn_text')),
 						reasonRequired: true,
-						reasonLabel: "{{ __('Rejection reason') }}"
+						reasonLabel: @json(__('Reason shown to the advertiser')),
+						decisionValue: 'rejected',
+						version: @json($reviewVersion)
 					});
 				},
 

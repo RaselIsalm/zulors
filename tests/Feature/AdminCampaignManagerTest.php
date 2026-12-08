@@ -34,7 +34,13 @@ class AdminCampaignManagerTest extends TestCase
             ->assertSee('Content')
             ->assertSee('First caption line.')
             ->assertSee('Second caption line.')
-            ->assertSee('Request changes');
+            ->assertSee('Approve Ad')
+            ->assertSee('Request changes')
+            ->assertSee('Reject Ad')
+            ->assertSee('x-on:click="close(); approveAd()"', false)
+            ->assertSee('x-on:click="close(); requestChangesAd()"', false)
+            ->assertSee('x-on:click="close(); rejectAd()"', false)
+            ->assertSee('id="approve-campaign-form-'.$campaign->id.'"', false);
     }
 
     public function test_admin_status_tabs_only_show_campaigns_in_the_selected_lifecycle_state(): void

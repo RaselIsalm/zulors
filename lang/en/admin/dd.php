@@ -27,6 +27,7 @@ return [
 		'approve' => 'Approve Ad',
 		'delete' => 'Delete Ad',
 		'reject' => 'Reject Ad',
+		'request_changes' => 'Request changes',
 	],
 	'story' => [
 		'delete' => 'Delete story',

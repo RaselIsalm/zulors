@@ -37,9 +37,9 @@ class CampaignLifecycle
         return DB::query()->fromSub($items, 'pending');
     }
 
-    public function moderate(int $id, string $decision, ?string $reason = null, ?string $version = null): void
+    public function moderate(int $id, string $decision, ?string $reason = null, ?string $version = null): string
     {
-        DB::transaction(function () use ($id, $decision, $reason, $version) {
+        return DB::transaction(function () use ($id, $decision, $reason, $version) {
             $ad = Ad::query()->campaigns()->lockForUpdate()->findOrFail($id);
             abort_unless($ad->campaign_status === CampaignStatus::IN_REVIEW, 409);
             abort_if($version && ! hash_equals($ad->reviewSubmissionVersion(), $version), 409,
@@ -51,7 +51,7 @@ class CampaignLifecycle
                         'pause_reason' => 'creative_unavailable', 'rejection_reason' => __('Replace the unavailable campaign creative and submit again.')]);
                     $ad->recordCampaignActivity('changes_requested', $ad->rejection_reason);
                     $ad->user->notify(new CampaignReviewDecision($ad, 'changes_requested', $ad->rejection_reason));
-                    return;
+                    return 'creative_unavailable';
                 }
                 $this->funds->activate($ad, approve: true);
                 $ad->refresh()->update(['approved_by' => auth()->id(), 'approved_at' => now()]);
@@ -65,6 +65,8 @@ class CampaignLifecycle
             }
 
             $ad->user->notify(new CampaignReviewDecision($ad, $decision, $reason));
+
+            return $decision;
         }, 3);
     }
 
