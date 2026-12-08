@@ -7,21 +7,75 @@ use App\Database\Configs\Table;
 use App\Enums\Ad\AdApproval;
 use App\Enums\Ad\AdStatus;
 use App\Enums\NotificationType;
+use App\Enums\Post\PostStatus;
 use App\Enums\User\UserRole;
 use App\Enums\User\UserStatus;
 use App\Enums\User\UserType;
+use App\Livewire\Admin\Config\Wallet as AdminWalletSettings;
+use App\Livewire\Business\Wallet\Overview as BusinessWalletOverview;
 use App\Models\Ad;
 use App\Models\User;
 use App\Models\UserNotificationSettings;
+use App\Providers\SettingsServiceProvider;
 use App\Services\Ad\AdRewardService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 class AdRewardCreditTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_admin_can_hide_monthly_reward_and_disable_claims_until_reenabled(): void
+    {
+        $admin = $this->createUser('monthly-reward-admin', verified: true);
+        $admin->update(['role' => UserRole::ADMIN]);
+        $user = $this->createUser('monthly-reward-eligible', verified: true);
+        $user->forceFill(['created_at' => now()->subDays(8)])->save();
+        $this->createWallet($user, 50);
+
+        for ($post = 1; $post <= 7; $post++) {
+            $user->posts()->create([
+                'content' => "Monthly task post {$post}",
+                'type' => 'text',
+                'status' => PostStatus::ACTIVE,
+            ]);
+        }
+
+        $this->actingAs($user)->getJson('/api/wallet/data')
+            ->assertOk()
+            ->assertJsonPath('data.reward_progress.status', 'ready');
+        $businessWallet = Livewire::test(BusinessWalletOverview::class)->assertSee('Claim Reward');
+
+        $this->saveMonthlyRewardSetting($admin, false);
+        $this->actingAs($user)->getJson('/api/wallet/data')
+            ->assertOk()
+            ->assertJsonPath('data.reward_progress', null)
+            ->assertJsonPath('data.balance.raw', 50);
+        $businessWallet->call('$refresh')->assertDontSee('Monthly Reward');
+
+        $disabledMessage = __('api/wallet.monthly_reward_disabled');
+        $this->postJson('/api/wallet/reward/claim')->assertUnprocessable()->assertJsonPath('message', $disabledMessage);
+        $this->post(route('business.wallet.reward.claim'))
+            ->assertRedirectToRoute('business.wallet.index')
+            ->assertSessionHas('errorMessage', $disabledMessage);
+        $this->assertDatabaseCount(Table::AD_REWARD_ACCOUNTS, 0);
+
+        $this->saveMonthlyRewardSetting($admin, true);
+        $this->actingAs($user)->getJson('/api/wallet/data')
+            ->assertOk()
+            ->assertJsonPath('data.reward_progress.status', 'ready')
+            ->assertJsonPath('data.reward_progress.posts_completed', 7);
+        $businessWallet->call('$refresh')->assertSee('Claim Reward');
+
+        $this->postJson('/api/wallet/reward/claim')
+            ->assertOk()
+            ->assertJsonPath('data.reward_progress.status', 'claimed')
+            ->assertJsonPath('data.wallet.ads_reward_credit.raw', 300);
+        $this->assertDatabaseCount(Table::AD_REWARD_ACCOUNTS, 1);
+    }
 
     public function test_verified_user_wallet_summary_includes_campaign_only_reward_credit(): void
     {
@@ -121,6 +175,7 @@ class AdRewardCreditTest extends TestCase
             'available_amount' => 0,
         ]);
 
+        config(['wallet.ads_reward.enabled' => false]);
         (new DeleteAdAction($ad->refresh()))->execute();
 
         $this->assertSame(550.0, $user->wallet->refresh()->balance->getAmount());
@@ -128,6 +183,10 @@ class AdRewardCreditTest extends TestCase
             'user_id' => $user->id,
             'available_amount' => 50,
         ]);
+        $this->assertSame(0.0, app(AdRewardService::class)->getAvailableCredit($user));
+
+        config(['wallet.ads_reward.enabled' => true]);
+        $this->assertSame(50.0, app(AdRewardService::class)->getAvailableCredit($user));
     }
 
     public function test_current_grant_does_not_overwrite_existing_credit_and_next_reset_uses_saved_amount(): void
@@ -193,6 +252,18 @@ class AdRewardCreditTest extends TestCase
         ]);
 
         Carbon::setTestNow();
+    }
+
+    private function saveMonthlyRewardSetting(User $admin, bool $enabled): void
+    {
+        Livewire::actingAs($admin)->test(AdminWalletSettings::class)
+            ->set('formData.ads_reward_enabled', $enabled)
+            ->call('submitForm')
+            ->assertHasNoErrors()
+            ->assertRedirectToRoute('admin.config.wallet');
+
+        // Apply the saved settings the way the next request bootstraps them.
+        $this->app->getProvider(SettingsServiceProvider::class)->boot();
     }
 
     private function createUser(string $username, bool $verified): User

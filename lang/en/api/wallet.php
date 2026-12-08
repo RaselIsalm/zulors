@@ -5,6 +5,7 @@ return [
 	'current_balance' => 'Total balance',
 	'cash_balance' => 'Cash balance',
 	'ads_reward_credit' => 'Ads reward credit',
+	'monthly_reward_disabled' => 'Monthly Reward is currently turned off.',
 	'available_to_transfer' => 'Available to transfer: {amount}',
 	'wallet_address' => 'Wallet address',
 	'add_money_to_wallet' => 'Add money to your wallet',

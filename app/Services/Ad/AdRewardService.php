@@ -43,8 +43,12 @@ class AdRewardService
         return $createdAt->copy()->addMonthsNoOverflow($months)->format('Y-m-d');
     }
 
-    public function getRewardProgress(User $user): array
+    public function getRewardProgress(User $user): ?array
     {
+        if (! $this->isEnabled()) {
+            return null;
+        }
+
         $user->loadMissing('wallet');
         $requiredPosts = 7;
         $cycleKey = $this->currentCycleKey($user);
@@ -82,6 +86,10 @@ class AdRewardService
         return DB::transaction(function () use ($user) {
             $user = User::whereKey($user->id)->lockForUpdate()->firstOrFail();
             $progress = $this->getRewardProgress($user);
+            if ($progress === null) {
+                throw new \RuntimeException(__('api/wallet.monthly_reward_disabled'));
+            }
+
             if (! $progress['eligible']) {
                 throw new \RuntimeException('Complete email verification, account age, and monthly post requirements first.');
             }
@@ -121,7 +129,12 @@ class AdRewardService
 
     public function isEligible(User $user): bool
     {
-        if (! $this->isEnabled() || ! $user->isVerified()) {
+        return $this->isEnabled() && $this->isVerifiedRewardUser($user);
+    }
+
+    private function isVerifiedRewardUser(User $user): bool
+    {
+        if (! $user->isVerified()) {
             return false;
         }
 
@@ -604,7 +617,7 @@ class AdRewardService
                 $account = $spendTransaction?->account()->lockForUpdate()->first();
                 $user = $ad->user()->first();
 
-                if($account && $user && $account->period_month === $this->currentPeriod() && $this->isEligible($user) && $account->status === 'active') {
+                if($account && $user && $account->period_month === $this->currentPeriod() && $this->isVerifiedRewardUser($user) && $account->status === 'active') {
                     $account->update([
                         'available_amount' => round(((float) $account->available_amount + $rewardRefund), 2),
                         'used_amount' => max(0, round(((float) $account->used_amount - $rewardRefund), 2)),
@@ -657,7 +670,7 @@ class AdRewardService
                 if (!$unused) continue;
 
                 $account = $entry->account()->lockForUpdate()->first();
-                if (!$account || $account->period_month !== $this->currentPeriod() || !$this->isEligible($user) || $account->status !== 'active') continue;
+                if (!$account || $account->period_month !== $this->currentPeriod() || !$this->isVerifiedRewardUser($user) || $account->status !== 'active') continue;
 
                 $account->update([
                     'available_amount' => (BangladeshAdBudget::cents($account->available_amount) + $unused) / 100,

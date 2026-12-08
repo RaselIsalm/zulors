@@ -15,7 +15,7 @@
                     <span class="text-par-s font-semibold">{{ walletStore.walletData.reward_progress.status === 'claimed' ? 'Claimed' : 'View tasks' }}</span>
                 </div>
             </div>
-            <div v-if="rewardModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" v-on:click.self="rewardModalOpen = false">
+            <div v-if="rewardModalOpen && walletStore.walletData?.reward_progress" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" v-on:click.self="rewardModalOpen = false">
                 <div class="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-3xl bg-bg-pr p-5 sm:p-6 shadow-xl">
                     <div class="flex items-start justify-between gap-4">
                         <div><h3 class="text-xl font-bold text-lab-pr2">Monthly Reward</h3><p class="mt-1 text-par-s text-lab-sc">Complete these tasks to unlock your ${{ walletStore.walletData.reward_progress.reward_amount }} reward.</p></div>
@@ -64,6 +64,7 @@
                 }
                 catch(error) {
                     toastError(error?.response?.data?.message || 'Reward is not ready to claim.');
+                    await walletStore.fetchWalletData({ silent: true });
                 }
             };
 
@@ -108,14 +109,27 @@
                 });
             };
 
-            useInstantRevalidation(refreshWallet, {
+            useInstantRevalidation(async (reason) => {
+                if (reason === 'interval') {
+                    if (!document.hidden) {
+                        await walletStore.fetchWalletData({ silent: true });
+                    }
+                    return;
+                }
+
+                await refreshWallet();
+            }, {
                 routeKey: () => route.fullPath,
-                minDelay: 1500
+                minDelay: 1500,
+                interval: 15000
             });
 
             onMounted(handlePaymentReturn);
 
             watch(() => route.query.payment, handlePaymentReturn);
+            watch(() => walletStore.walletData?.reward_progress, (progress) => {
+                if (!progress) rewardModalOpen.value = false;
+            });
 
             return {
                 walletStore,

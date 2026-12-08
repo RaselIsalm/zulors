@@ -18,11 +18,11 @@ const useWalletStore = defineStore('wallet_store', {
     getters: {
     },
     actions: {
-		fetchWalletData: async function() {
+		fetchWalletData: async function({ silent = false } = {}) {
 			await colibriAPI().wallet().getFrom('data').then((response) => {
 				this.walletData = response.data.data;
 			}).catch((error) => {
-				if(error.response) {
+				if(! silent && error.response) {
 					alert(error.response.data.message);
 				}
 			});

@@ -88,7 +88,7 @@
 						<span class="text-par-s font-semibold">{{ walletData.reward_progress.status === 'claimed' ? 'Claimed' : 'View tasks' }}</span>
 					</div>
 				</div>
-				<div v-if="state.isRewardModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" v-on:click.self="state.isRewardModalOpen = false">
+				<div v-if="state.isRewardModalOpen && walletData.reward_progress" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" v-on:click.self="state.isRewardModalOpen = false">
 					<div class="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-3xl bg-bg-pr p-5 shadow-xl">
 						<div class="flex items-start justify-between gap-4"><div><h3 class="text-xl font-bold text-lab-pr2">Monthly Reward</h3><p class="mt-1 text-par-s text-lab-sc">Complete these tasks to unlock your ${{ walletData.reward_progress.reward_amount }} reward.</p></div><button type="button" class="text-2xl text-lab-sc" v-on:click="state.isRewardModalOpen = false">&times;</button></div>
 						<div class="mt-5 space-y-3 text-par-s"><div class="flex justify-between"><span>Account age</span><strong>{{ walletData.reward_progress.account_age_days }}/{{ walletData.reward_progress.account_age_required }} days</strong></div><div class="flex justify-between"><span>Valid posts this cycle</span><strong>{{ walletData.reward_progress.posts_completed }}/{{ walletData.reward_progress.required_posts }}</strong></div></div>
@@ -455,6 +455,7 @@
 				}
 				catch(error) {
 					toastError(error?.response?.data?.message || 'Reward is not ready to claim.');
+					await walletStore.fetchWalletData().catch(() => {});
 				}
 			};
 
@@ -538,9 +539,19 @@
 				});
 			};
 
-			useInstantRevalidation(loadWalletData, {
+			useInstantRevalidation(async (reason) => {
+				if (reason === 'interval') {
+					if (!document.hidden) {
+						await walletStore.fetchWalletData();
+					}
+					return;
+				}
+
+				await loadWalletData();
+			}, {
 				routeKey: () => route.fullPath,
-				minDelay: 1500
+				minDelay: 1500,
+				interval: 15000
 			});
 
 			const clearSheets = () => {
@@ -591,6 +602,10 @@
 				if(! state.isLoading) {
 					handlePaymentReturn();
 				}
+			});
+
+			watch(() => walletData.value.reward_progress, (progress) => {
+				if (!progress) state.isRewardModalOpen = false;
 			});
 
 			onBeforeUnmount(() => {

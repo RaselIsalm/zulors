@@ -45,7 +45,7 @@ class WalletController extends Controller
                 'wallet_number' => $wallet->wallet_number,
                 'currency' => $fiatCurrencyService->getCurrencyData($wallet->currency)->toArray()
             ])
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function claimReward()

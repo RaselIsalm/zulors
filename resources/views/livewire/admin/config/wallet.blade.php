@@ -106,6 +106,7 @@
             wire:model="formData.ads_reward_enabled"
             name="formData.ads_reward_enabled">
         </x-form.switcher>
+        <p class="mt-2 text-par-s text-lab-sc">{{ __('admin/wallet.form.ads_reward_enabled_helper') }}</p>
     </x-form.group>
     <x-form.group cols="grid-cols-2">
         <x-form.text-input

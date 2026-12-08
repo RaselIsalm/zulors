@@ -23,13 +23,8 @@ class WalletController extends Controller
 {
     public function index()
     {
-        $cashouts = me()->cashouts()->latest()->paginate(10);
-
         return view('business::wallet.overview.index', [
-            'walletData' => me()->wallet,
-            'walletSummary' => app(AdRewardService::class)->getWalletSummary(me()),
-            'rewardProgress' => app(AdRewardService::class)->getRewardProgress(me()),
-            'cashouts' => $cashouts
+            'cashouts' => me()->cashouts()->latest()->paginate(10),
         ]);
     }
 
