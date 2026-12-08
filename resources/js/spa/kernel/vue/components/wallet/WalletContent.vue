@@ -1,0 +1,131 @@
+<template>
+    <div v-if="loading" role="status" class="space-y-3">
+        <span class="sr-only">{{ $t('labels.loading') }}</span>
+        <div class="skeleton h-36 rounded-xl"></div>
+        <div class="skeleton h-56 rounded-xl"></div>
+    </div>
+    <template v-else>
+        <div v-if="wallet" class="space-y-3">
+            <WalletBalance :formatted-balance="wallet.balance.formatted" :address="wallet.wallet_number" />
+            <WalletActions :active="panel" @open="panel = $event" />
+            <WalletReward v-if="wallet.reward_progress" :progress="wallet.reward_progress" :claim-reward="claimReward" />
+        </div>
+        <div v-else class="rounded-xl border border-bord-pr p-3">
+            <p class="mb-2 text-par-s text-lab-sc" role="status">{{ $t('wallet.load_failed') }}</p>
+            <WalletButton :label="$t('wallet.try_again')" @click="load" />
+        </div>
+        <section class="mt-5">
+            <h2 class="mb-2 flex items-center gap-2 text-par-l font-medium text-lab-pr">
+                <SvgIcon name="receipt" type="line" classes="size-5 text-lab-sc" aria-hidden="true" />
+                {{ $t('wallet.transactions_history') }}
+            </h2>
+            <div v-if="groups.length" class="space-y-3">
+                <section v-for="group in groups" :key="group.key">
+                    <h3 class="mb-1 px-1 text-par-s font-medium text-lab-sc">{{ $t(group.label) }}</h3>
+                    <div class="divide-y divide-bord-pr overflow-hidden rounded-xl border border-bord-pr bg-bg-pr">
+                        <WalletTransactionRow v-for="transaction in group.items" :key="transaction.id" :transaction="transaction"
+                            @select="selectedTransaction = $event" />
+                    </div>
+                </section>
+            </div>
+            <p v-else class="rounded-xl border border-bord-pr px-3 py-4 text-par-s text-lab-sc">{{ $t('empty_state.wallet.transactions') }}</p>
+        </section>
+    </template>
+
+    <WalletDeposit v-if="wallet && panel === 'deposit'" :wallet-store="walletStore" @close="panel = ''" />
+    <WalletTransfer v-if="wallet && panel === 'transfer'" :wallet-store="walletStore" @close="panel = ''" />
+    <WalletInfo v-if="wallet && panel === 'info'" :address="wallet.wallet_number" :currency="wallet.currency" @close="panel = ''" />
+    <WalletTransactionDetails v-if="selectedTransaction" :transaction="selectedTransaction" @close="selectedTransaction = null" />
+</template>
+
+<script setup>
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
+import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
+import WalletActions from './WalletActions.vue';
+import WalletBalance from './WalletBalance.vue';
+import WalletButton from './WalletButton.vue';
+import WalletReward from './WalletReward.vue';
+import WalletTransactionRow from './WalletTransactionRow.vue';
+
+const WalletDeposit = defineAsyncComponent(() => import('./WalletDeposit.vue'));
+const WalletTransfer = defineAsyncComponent(() => import('./WalletTransfer.vue'));
+const WalletInfo = defineAsyncComponent(() => import('./WalletInfo.vue'));
+const WalletTransactionDetails = defineAsyncComponent(() => import('./WalletTransactionDetails.vue'));
+
+const props = defineProps({ walletStore: { type: Object, required: true } });
+const route = useRoute();
+const router = useRouter();
+const loading = ref(true);
+const panel = ref('');
+const selectedTransaction = ref(null);
+const handledPayment = ref('');
+const wallet = computed(() => props.walletStore.walletData);
+const groups = computed(() => [
+    { key: 'today', label: 'wallet.today' },
+    { key: 'thisWeek', label: 'wallet.this_week' },
+    { key: 'thisMonth', label: 'wallet.this_month' },
+    { key: 'other', label: 'wallet.other' },
+].map(group => ({ ...group, items: props.walletStore.transactions?.[group.key] ?? [] })).filter(group => group.items.length));
+
+async function refresh() {
+    const results = await Promise.allSettled([props.walletStore.fetchWalletData(), props.walletStore.fetchTransactions()]);
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) toastError(failure.reason?.response?.data?.message || failure.reason?.message || __t('wallet.load_failed'));
+}
+
+async function load() {
+    loading.value = true;
+    try {
+        await refresh();
+    } finally {
+        loading.value = false;
+    }
+}
+
+async function claimReward() {
+    try {
+        await props.walletStore.claimReward();
+        toastSuccess(__t('wallet.reward_claim_success'));
+    } catch (error) {
+        toastError(error?.response?.data?.message || __t('wallet.reward_claim_failed'));
+        await Promise.allSettled([props.walletStore.fetchWalletData({ silent: true })]);
+    }
+}
+
+onMounted(load);
+useInstantRevalidation(async (reason) => {
+    if (loading.value) return;
+    if (reason === 'interval') {
+        if (!document.hidden) await props.walletStore.fetchWalletData({ silent: true });
+        return;
+    }
+    await refresh();
+}, { routeKey: () => route.path, minDelay: 1500, interval: 15000 });
+
+watch([loading, () => route.query.action], ([isLoading, requested]) => {
+    if (isLoading) return;
+    const action = String(requested || '').toLowerCase();
+    if (action === 'deposit' || action === 'transfer') panel.value = action;
+});
+
+watch([loading, () => route.query.payment], async ([isLoading, requested]) => {
+    if (isLoading) return;
+    const status = String(requested || '').toLowerCase();
+    if (!status) {
+        handledPayment.value = '';
+        return;
+    }
+    if (handledPayment.value === status) return;
+    handledPayment.value = status;
+    if (['success', 'pending'].includes(status)) toastSuccess(__t('toast.wallet.deposit.' + status));
+    if (['cancelled', 'failed'].includes(status)) toastError(__t('toast.wallet.deposit.' + status));
+    await refresh();
+    if (route.name === 'wallet_index' && route.query.payment === requested) {
+        const query = { ...route.query };
+        delete query.payment;
+        await router.replace({ path: route.path, query, hash: route.hash });
+    }
+});
+</script>

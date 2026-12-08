@@ -50,6 +50,7 @@
 			business_jobs_index: "{{ route('business.jobs.index') }}",
 			business_jobs_create: "{{ route('business.jobs.create') }}",
 			business_wallet_cashouts: "{{ route('business.wallet.cashouts') }}",
+			business_wallet_create_cashout: "{{ route('business.wallet.create-cashout') }}",
 			user_auth_index: "{{ route('user.auth.index') }}",
 			terms_of_use: "{{ route('document.terms.index') }}",
 			privacy_policy: "{{ route('document.privacy.index') }}",

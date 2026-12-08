@@ -1,0 +1,104 @@
+<template>
+    <WalletDialog :title="$t('wallet.deposit_money')" icon="coins-stacked-01" :busy="submitting" @close="$emit('close')">
+        <form :id="formId" @submit.prevent="submit">
+            <fieldset :disabled="submitting" class="min-w-0 space-y-4">
+                <WalletField v-model="amount" decimal icon="coins-stacked-01" :label="$t('wallet.deposit_amount')"
+                    :placeholder="amountPlaceholder" :errors="amountErrors">
+                    {{ $t('wallet.deposit_amount_limits', { min_amount: min, max_amount: max }) }}
+                </WalletField>
+                <fieldset class="min-w-0" :aria-describedby="providerErrors.length ? formId + '-provider-error' : undefined">
+                    <legend class="mb-1 flex items-center gap-2 text-par-m text-lab-pr">
+                        <SvgIcon name="credit-card-up" type="line" classes="size-4 text-lab-sc" aria-hidden="true" />
+                        {{ $t('labels.provider') }}
+                    </legend>
+                    <p v-if="loading" class="py-2 text-par-s text-lab-sc" role="status">{{ $t('labels.loading') }}</p>
+                    <p v-else-if="!providers.length" class="py-2 text-par-s text-lab-sc" role="status">{{ $t('wallet.no_payment_providers') }}</p>
+                    <div v-else class="space-y-1">
+                        <label v-for="provider in providers" :key="provider.id"
+                            class="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-brand-900"
+                            :class="selected === provider.id ? 'border-edge-pr bg-fill-qt' : 'border-transparent hover:bg-fill-fv'">
+                            <input v-model="selected" class="sr-only" type="radio" :name="formId + '-provider'" :value="provider.id" @change="providerErrors = []">
+                            <img v-if="provider.logo" :src="provider.logo" alt="" class="size-8 shrink-0 rounded-md bg-bg-pr object-contain p-0.5">
+                            <SvgIcon v-else name="credit-card-up" type="line" classes="size-5 shrink-0 text-lab-sc" aria-hidden="true" />
+                            <span class="min-w-0 flex-1 wrap-anywhere text-par-m">{{ provider.name }}</span>
+                            <span class="inline-flex size-4 shrink-0 items-center justify-center rounded-full border" :class="selected === provider.id ? 'border-lab-pr2' : 'border-edge-pr'" aria-hidden="true">
+                                <SvgIcon v-if="selected === provider.id" name="check" classes="size-3" />
+                            </span>
+                        </label>
+                    </div>
+                    <p v-if="providerErrors.length" :id="formId + '-provider-error'" class="mt-1 text-par-s text-red-900" role="alert">{{ providerErrors[0] }}</p>
+                </fieldset>
+                <p class="text-par-s leading-relaxed text-lab-sc" v-html="$t('wallet.tos_agree', { tos_link: $getRoute('terms_of_use') })"></p>
+            </fieldset>
+        </form>
+        <template #footer>
+            <WalletButton secondary :label="$t('labels.cancel')" :disabled="submitting" @click="$emit('close')" />
+            <WalletButton type="submit" :form="formId" icon="coins-stacked-01" :label="$t('labels.continue')" :busy="submitting" :disabled="!valid" />
+        </template>
+    </WalletDialog>
+</template>
+
+<script setup>
+import { computed, onMounted, ref, useId, watch } from 'vue';
+import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
+import WalletButton from './WalletButton.vue';
+import WalletDialog from './WalletDialog.vue';
+import WalletField from './WalletField.vue';
+
+const props = defineProps({ walletStore: { type: Object, required: true } });
+const emit = defineEmits(['close']);
+const formId = useId();
+const loading = ref(true);
+const submitting = ref(false);
+const amount = ref('');
+const selected = ref(null);
+const amountErrors = ref([]);
+const providerErrors = ref([]);
+const providers = computed(() => props.walletStore.paymentProviders);
+const amountPlaceholder = computed(() => `0.00 ${props.walletStore.walletData?.currency?.symbol || ''}`.trim());
+const min = Number(embedder('config.wallet.deposit.min_amount', 0));
+const max = Number(embedder('config.wallet.deposit.max_amount', 1000000));
+const valid = computed(() => {
+    const value = Number(amount.value);
+    return !loading.value && amount.value.trim() && Number.isFinite(value) && value >= min && value <= max
+        && providers.value.some(provider => provider.id === selected.value);
+});
+
+watch(amount, () => { amountErrors.value = []; });
+
+onMounted(async () => {
+    try {
+        await props.walletStore.fetchPaymentProviders();
+        selected.value = providers.value[0]?.id ?? null;
+    } catch (error) {
+        toastError(error.response?.data?.message || error.message);
+    } finally {
+        loading.value = false;
+    }
+});
+
+async function submit() {
+    if (submitting.value || !valid.value) return;
+    submitting.value = true;
+    amountErrors.value = [];
+    providerErrors.value = [];
+    try {
+        const response = await props.walletStore.createDepositPayment({ amount: amount.value, provider: selected.value });
+        const payment = response.data.data;
+        if (payment?.is_hosted_checkout && payment.checkout_url) {
+            window.location.href = payment.checkout_url;
+            return;
+        }
+        await Promise.allSettled([props.walletStore.fetchWalletData(), props.walletStore.fetchTransactions()]);
+        toastSuccess(__t('toast.wallet.deposit.success'));
+        emit('close');
+    } catch (error) {
+        const response = error.response?.data;
+        amountErrors.value = response?.errors?.amount ?? [];
+        providerErrors.value = response?.errors?.provider ?? [];
+        if (response?.message) toastError(response.message);
+    } finally {
+        submitting.value = false;
+    }
+}
+</script>

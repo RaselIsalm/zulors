@@ -1,0 +1,45 @@
+<template>
+    <WalletDialog :title="$t('wallet.transaction_details')" icon="receipt" @close="$emit('close')">
+        <div class="rounded-xl border border-bord-pr px-3 py-2.5">
+            <p class="wrap-anywhere text-par-m font-medium text-lab-pr">{{ transaction.source?.name || transaction.type?.label }}</p>
+            <p v-if="transaction.source?.name" class="text-par-s text-lab-sc">{{ transaction.type?.label }}</p>
+            <p class="mt-1 wrap-anywhere text-xl font-semibold tabular-nums text-lab-pr">
+                {{ transaction.is_incoming ? '+' : '−' }}{{ transaction.amount.formatted }}
+            </p>
+        </div>
+        <div class="mt-2 divide-y divide-bord-pr">
+            <WalletRow v-for="row in rows" :key="row.label" :icon="row.icon" :label="$t(row.label)" :description="row.value || '—'">
+                <template v-if="row.copy && row.value" #end>
+                    <WalletCopy :value="row.value" :label="$t('wallet.copy_transaction_reference')" />
+                </template>
+            </WalletRow>
+            <WalletRow v-if="transaction.message" icon="message-square-02" :label="$t('labels.message')" :description="transaction.message" />
+        </div>
+        <div class="border-t border-bord-pr pt-3 text-par-s leading-relaxed text-lab-sc">
+            <p>{{ $t('wallet.transaction_helper_text') }}</p>
+            <p v-html="$t('wallet.support_team_email', { email: $embedder('contacts.support_email') })"></p>
+            <a class="text-brand-900 hover:underline" :href="$getRoute('help_center')" target="_blank" rel="noopener noreferrer">{{ $t('labels.help_center') }}</a>
+        </div>
+    </WalletDialog>
+</template>
+
+<script setup>
+import { computed } from 'vue';
+import WalletCopy from './WalletCopy.vue';
+import WalletDialog from './WalletDialog.vue';
+import WalletRow from './WalletRow.vue';
+
+const props = defineProps({ transaction: { type: Object, required: true } });
+defineEmits(['close']);
+const rows = computed(() => {
+    const transaction = props.transaction;
+    return [
+        { icon: 'calendar-check-01', label: 'wallet.transaction_date', value: transaction.date?.formatted },
+        { icon: 'info-circle', label: 'wallet.transaction_status', value: transaction.status?.label },
+        { icon: 'receipt', label: 'wallet.commission', value: transaction.commission?.amount?.formatted },
+        { icon: 'copy-06', label: 'wallet.transaction_tnxid', value: transaction.tnx_id, copy: true },
+        { icon: 'coins-stacked-01', label: 'wallet.transaction_currency', value: transaction.currency?.name },
+        { icon: 'wallet-02', label: 'wallet.transaction_total', value: transaction.total?.formatted },
+    ];
+});
+</script>
