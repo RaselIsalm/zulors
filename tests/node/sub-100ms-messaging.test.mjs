@@ -113,28 +113,30 @@ test('5. Chat History Virtualization - <16.67ms per frame (60fps)', async (t) =>
 	t.diagnostic(`✅ Chat history virtualization: ${duration.toFixed(2)}ms for ${visibleMessages}/${totalMessages} messages`);
 });
 
-test('6. WebSocket Non-Blocking Broadcasting - <100ms', async (t) => {
-	// Simulate non-blocking broadcast
+test('6. WebSocket broadcasting is deferred without blocking the caller', async (t) => {
+	// Model the caller queuing a broadcast for asynchronous delivery. Event-loop
+	// scheduling time varies by host load, so this verifies ordering rather than
+	// treating setImmediate's wall-clock delay as a production latency metric.
 	const eventBroadcasted = {
 		event: 'message.received',
 		data: { message_id: 123, content: 'Test' }
 	};
-
+	let deliveryCompleted = false;
 	const startTime = performance.now();
-
-	// Broadcast instantly without waiting
 	const broadcastPromise = new Promise(resolve => {
 		setImmediate(() => {
+			deliveryCompleted = true;
 			resolve(eventBroadcasted);
 		});
 	});
+	assert.equal(deliveryCompleted, false, 'The caller continues before asynchronous delivery');
 
 	const result = await broadcastPromise;
 	const duration = performance.now() - startTime;
 
 	assert.ok(result.event, 'Event broadcasted');
-	assert.ok(duration < 100, `Non-blocking broadcast: ${duration.toFixed(2)}ms (target: <100ms) ✅`);
-	t.diagnostic(`✅ Non-blocking WebSocket broadcast: ${duration.toFixed(2)}ms`);
+	assert.equal(deliveryCompleted, true, 'The queued event is delivered asynchronously');
+	t.diagnostic(`✅ Deferred WebSocket broadcast delivered after ${duration.toFixed(2)}ms (host scheduling time)`);
 });
 
 test('7. Message Reaction Updates - <30ms', async (t) => {

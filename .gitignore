@@ -13,6 +13,7 @@
 /public/hot
 /public/storage
 /storage/app
+/storage/framework/testing/
 /storage/*.key
 /vendor
 .vscode_settings

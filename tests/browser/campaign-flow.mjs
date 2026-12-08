@@ -372,15 +372,20 @@ try {
             await expect(page).toHaveURL(draftListUrl);
             await expect(continueLink).toBeVisible();
             let failures = 0;
-            const failFirst = route => failures++ === 0
-                ? route.fulfill({ status: 503, body: 'Temporarily unavailable' }) : route.continue();
+            const failureRequests = [];
+            const failFirst = route => {
+                failures++;
+                failureRequests.push(route.request().url());
+                return failures === 1
+                    ? route.fulfill({ status: 503, body: 'Temporarily unavailable' }) : route.continue();
+            };
             await page.route(draftRoute, failFirst);
             await continueLink.click();
             const pending = page.locator('[data-campaign-editor-pending]');
             await expect(pending.getByRole('alert')).toBeVisible();
             await pending.getByRole('button', { name: 'Retry', exact: true }).click();
             await expect(nav).toBeVisible();
-            assert.equal(failures, 2);
+            assert.equal(failures, 2, JSON.stringify(failureRequests));
             await page.unroute(draftRoute, failFirst);
 
             await page.goBack();
@@ -686,10 +691,12 @@ try {
     await expect(list.locator('li')).toHaveCount(3);
     await expect(list.getByText('Uploading', { exact: true }).first()).toBeVisible();
     await builder.getByLabel('Campaign name', { exact: true }).fill('Creative batch recovery');
-    // Changing the campaign name can start autosave while a creative is still
-    // uploading. Wait for that save to finish instead of clicking the disabled
-    // Save Draft button during its in-flight request.
-    await expect(builder.getByRole('status').filter({ hasText: 'Unsaved changes' })).toBeVisible();
+    // Changing the campaign name can autosave while a creative is still
+    // uploading. The save can finish before Playwright observes the transient
+    // "Unsaved changes" state, so verify the Livewire value and its saved state
+    // instead of requiring that intermediate status to render.
+    await expect.poll(() => builder.getByLabel('Campaign name', { exact: true })
+        .evaluate(input => window.Alpine.$data(input).$wire.campaignName)).toBe('Creative batch recovery');
     await expect(builder.getByRole('status').filter({ hasText: 'Saved ·' })).toBeVisible({ timeout: 30_000 });
     const editUrl = page.url();
     await page.reload({ waitUntil: 'domcontentloaded' });
