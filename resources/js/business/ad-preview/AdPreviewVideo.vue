@@ -1,10 +1,11 @@
 <template>
     <div ref="frame" class="ad-preview-video" :class="{ 'is-reel': reel }" :style="frameStyle">
-        <img v-if="poster && !reel" class="ad-preview-video-backdrop" :src="poster" alt="" aria-hidden="true"
+        <img v-if="poster" class="ad-preview-video-poster-probe" :src="poster" alt="" aria-hidden="true"
             @load="syncPosterDimensions">
         <video ref="video" :poster="poster || undefined" :style="crop" :aria-label="labels.video"
+            @loadedmetadata="syncTime" @durationchange="syncTime" @timeupdate="syncTime"
             preload="none" muted playsinline
-            @canplay="resumeAttachedStream" @loadedmetadata="syncTime" @durationchange="syncTime" @timeupdate="syncTime"
+            @canplay="resumeAttachedStream"
             @playing="playing = true; waiting = false" @pause="playing = false; waiting = false"
             @waiting="waiting = playing || waiting" @ended="playing = false; waiting = false" @error="fail"
             @volumechange="muted = video.muted"></video>
@@ -69,7 +70,7 @@ const frameStyle = computed(() => {
         ? posterDimensions.value.width / posterDimensions.value.height : 0;
     const ratio = size?.width > 0 && size?.height > 0 ? size.width / size.height
         : Number(props.metadata?.aspect_ratio) || posterRatio || (props.metadata?.is_portrait ? 9 / 16 : 1);
-    const safeRatio = Math.max(1 / 3, Math.min(3, Number.isFinite(ratio) && ratio > 0 ? ratio : 1));
+    const safeRatio = Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
     const width = Number(bounds.value.width || 0);
     const viewportHeight = Number(bounds.value.height || 0);
     const maxHeight = Math.min(400, Math.max(160, window.innerHeight * 0.54), viewportHeight || 400);

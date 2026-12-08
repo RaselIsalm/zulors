@@ -1,12 +1,5 @@
 <template>
-    <div class="content-image-frame relative w-full overflow-hidden bg-fill-tr" v-bind:style="frameStyle">
-        <img
-            v-if="fitToViewport && imageSource"
-            v-bind:src="imageSource"
-            class="content-image-backdrop"
-            alt=""
-            aria-hidden="true"
-        >
+    <div ref="frame" class="content-image-frame relative w-full overflow-hidden bg-fill-tr" v-bind:style="frameStyle">
         <ProgressiveImageLoader
             v-bind:base64Image="base64Image || mediaItem?.lqip_base64"
             v-bind:src="imageSource"
@@ -23,7 +16,7 @@
 </template>
 
 <script>
-    import { computed, defineComponent, ref, watch } from 'vue';
+    import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
     import { getImageAspectRatio } from '@/kernel/services/media/image-presentation.js';
     import ProgressiveImageLoader from '@/kernel/vue/components/media/image/ProgressiveImageLoader.vue';
 
@@ -40,22 +33,71 @@
             fitToViewport: { type: Boolean, default: false },
         },
         setup(props, context) {
+            const frame = ref(null);
             const loadedDimensions = ref({});
+            const bounds = ref({ width: 0, height: 0 });
+            let resizeObserver = null;
+            let observedContainer = null;
             const imageSource = computed(() => props.src
                 || props.mediaItem?.source_url
                 || props.mediaItem?.preview_url
                 || props.mediaItem?.metadata?.preview_url
                 || '');
-            const frameStyle = computed(() => ({
-                aspectRatio: String(getImageAspectRatio(props.mediaItem, loadedDimensions.value)),
-                maxHeight: props.fitToViewport ? '55dvh' : undefined,
-            }));
+            const frameStyle = computed(() => {
+                const ratio = getImageAspectRatio(props.mediaItem, loadedDimensions.value);
+                if(! props.fitToViewport) return { aspectRatio: String(ratio) };
+
+                const width = Number(bounds.value.width || 0);
+                const viewportHeight = Number(bounds.value.height || 0);
+                const windowHeight = typeof window === 'undefined' ? 740 : window.innerHeight;
+                const maxHeight = Math.min(400, Math.max(160, windowHeight * 0.54), viewportHeight || 400);
+                if(width <= 0) return { width: '100%', aspectRatio: String(ratio), maxHeight: 'min(25rem, 54svh)' };
+
+                const fittedWidth = Math.min(width, maxHeight * ratio);
+                return {
+                    width: `${fittedWidth}px`,
+                    height: `${fittedWidth / ratio}px`,
+                    aspectRatio: String(ratio),
+                    marginInline: 'auto',
+                };
+            });
 
             watch(imageSource, () => {
                 loadedDimensions.value = {};
             });
 
+            const stopObservingBounds = () => {
+                resizeObserver?.disconnect();
+                resizeObserver = null;
+                observedContainer = null;
+                if(typeof window !== 'undefined') window.removeEventListener('resize', refreshBounds);
+            };
+            const refreshBounds = () => {
+                if(! props.fitToViewport || typeof window === 'undefined') return;
+                const container = frame.value?.parentElement;
+                if(! container) return;
+                bounds.value = {
+                    width: Math.max(1, container.clientWidth),
+                    height: Math.max(160, window.innerHeight - 340),
+                };
+            };
+            const observeBounds = () => {
+                stopObservingBounds();
+                if(! props.fitToViewport) return;
+                refreshBounds();
+                observedContainer = frame.value?.parentElement || null;
+                if(observedContainer && typeof ResizeObserver !== 'undefined') {
+                    resizeObserver = new ResizeObserver(refreshBounds);
+                    resizeObserver.observe(observedContainer);
+                }
+                window.addEventListener('resize', refreshBounds, { passive: true });
+            };
+            watch(() => props.fitToViewport, () => nextTick(observeBounds));
+            onMounted(observeBounds);
+            onBeforeUnmount(stopObservingBounds);
+
             return {
+                frame,
                 imageSource,
                 frameStyle,
                 captureDimensions: (event) => {
@@ -78,18 +120,6 @@
 <style scoped>
     .content-image-frame {
         aspect-ratio: 4 / 3;
-    }
-
-    .content-image-backdrop {
-        position: absolute;
-        inset: -1rem;
-        display: block;
-        width: calc(100% + 2rem);
-        height: calc(100% + 2rem);
-        object-fit: cover;
-        filter: blur(1rem);
-        opacity: 0.72;
-        pointer-events: none;
     }
 
     .content-image-loader {

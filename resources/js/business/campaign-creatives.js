@@ -214,7 +214,7 @@ window.addEventListener('alpine:init', () => {
                     return;
                 }
                 await this.rememberFile(upload.client_uid, file);
-                if (type === 'video') await this.hydrateVideoPreview(upload, file);
+                if (upload.type === 'video') await this.hydrateVideoPreview(upload, file);
                 upload.needs_file = false;
                 upload.error_message = '';
                 this.notify();
