@@ -6,6 +6,23 @@
 
     <section id="campaign-{{ $adData->id }}" class="my-6 space-y-4">
         <h2 class="font-semibold">{{ $adData->campaign_label }} · {{ $adData->campaign_status->label() }}</h2>
+        @if(filled($adData->display_title) || filled($adData->display_content))
+            <section aria-labelledby="campaign-creative-copy-title" class="rounded-2xl border border-bord-pr bg-bg-pr p-5 text-lab-pr">
+                <h3 id="campaign-creative-copy-title" class="font-semibold">{{ __('Campaign creative') }}</h3>
+                @if(filled($adData->display_title))
+                    <div class="mt-4">
+                        <h4 class="text-sm font-medium text-lab-sc">{{ __('business/ads.form.title') }}</h4>
+                        <p class="mt-1 whitespace-pre-wrap break-words">{{ $adData->display_title }}</p>
+                    </div>
+                @endif
+                @if(filled($adData->display_content))
+                    <div class="mt-4">
+                        <h4 class="text-sm font-medium text-lab-sc">{{ __('business/ads.form.content') }}</h4>
+                        <p class="mt-1 whitespace-pre-wrap break-words">{{ $adData->display_content }}</p>
+                    </div>
+                @endif
+            </section>
+        @endif
         <dl class="grid gap-3 md:grid-cols-2">
             <div><dt>{{ __('Objective') }}</dt><dd>{{ __('business/ads.form.objectives.'.$adData->objective) }}</dd></div>
             <div><dt>{{ __('Placements') }}</dt><dd>{{ implode(', ', $adData->placement_flags ?: ['sidebar']) }}</dd></div>

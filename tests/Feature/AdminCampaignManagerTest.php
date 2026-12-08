@@ -13,6 +13,30 @@ class AdminCampaignManagerTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_admin_campaign_detail_shows_headline_and_full_multiline_copy(): void
+    {
+        $owner = AdBuilderFixtures::createUser('admin-copy-owner');
+        $admin = AdBuilderFixtures::createUser('admin-copy-reviewer');
+        $admin->update(['role' => UserRole::ADMIN]);
+        $campaign = $owner->advertising()->create([
+            'campaign_name' => 'Campaign with readable copy',
+            'title' => 'A clear headline for review',
+            'content' => "First caption line.\nSecond caption line.",
+            'status' => AdStatus::PUBLISHED,
+            'approval' => AdApproval::PENDING,
+        ]);
+
+        $this->actingAs($admin)->get(route('admin.ads.show', $campaign))
+            ->assertOk()
+            ->assertSee('Campaign creative')
+            ->assertSee('Headline')
+            ->assertSee('A clear headline for review')
+            ->assertSee('Content')
+            ->assertSee('First caption line.')
+            ->assertSee('Second caption line.')
+            ->assertSee('Request changes');
+    }
+
     public function test_admin_status_tabs_only_show_campaigns_in_the_selected_lifecycle_state(): void
     {
         $owner = AdBuilderFixtures::createUser('admin-campaign-owner');
