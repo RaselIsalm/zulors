@@ -1,5 +1,6 @@
 <template>
     <div ref="frame" class="ad-preview-video" :class="{ 'is-reel': reel }" :style="frameStyle">
+        <img v-if="poster && !reel" class="ad-preview-video-backdrop" :src="poster" alt="" aria-hidden="true">
         <video ref="video" :poster="poster || undefined" :style="crop" :aria-label="labels.video"
             preload="none" muted playsinline
             @canplay="resumeAttachedStream" @loadedmetadata="syncTime" @durationchange="syncTime" @timeupdate="syncTime"
@@ -33,6 +34,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
 import { buildAdaptiveVideoSource } from '@/kernel/services/media/adaptive-video/index.js';
 import { createAdaptiveVideoPlaybackController } from '@/kernel/services/media/adaptive-video/playback.js';
+import { useMediaPreviewBounds } from '@/kernel/vue/composables/media-preview-bounds.js';
 
 const props = defineProps({
     source: { type: String, required: true },
@@ -45,6 +47,7 @@ const props = defineProps({
 
 const frame = ref(null);
 const video = ref(null);
+const { bounds } = useMediaPreviewBounds(frame, 340);
 const started = ref(false);
 const playing = ref(false);
 const waiting = ref(false);
@@ -61,7 +64,12 @@ const frameStyle = computed(() => {
     if (props.reel) return null;
     const size = dimensions.value || props.metadata?.display_dimensions || props.metadata?.dimensions;
     const ratio = size?.width > 0 && size?.height > 0 ? size.width / size.height : Number(props.metadata?.aspect_ratio);
-    return { aspectRatio: Number.isFinite(ratio) && ratio > 0 ? ratio : '16 / 9' };
+    const safeRatio = Number.isFinite(ratio) && ratio > 0 ? ratio : 16 / 9;
+    const width = Number(bounds.value.width || 0);
+    const viewportHeight = Number(bounds.value.height || 0);
+    const maxHeight = Math.min(400, Math.max(160, window.innerHeight * 0.54), viewportHeight || 400);
+    if (width <= 0) return { aspectRatio: String(safeRatio), maxHeight: 'min(25rem, 54svh)' };
+    return { width: `${width}px`, height: `${Math.min(maxHeight, width / safeRatio)}px` };
 });
 
 function fail() {

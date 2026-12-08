@@ -28,8 +28,8 @@
             <button v-if="caption.length > 150" type="button" class="font-semibold text-lab-sc" :aria-expanded="expanded" v-on:click="expanded = !expanded">{{ expanded ? (labels.see_less || 'See less') : (labels.see_more || 'See more') }}</button>
         </div>
         <slot name="media">
-        <AdCreativeMedia v-if="adData.creative_items?.length" :items="adData.creative_items" :alt="adData.headline || adData.title" />
-        <AdImageViewer v-else-if="adData.media_items?.length > 1" :items="adData.media_items" :alt="adData.headline || adData.title" />
+        <AdCreativeMedia v-if="adData.creative_items?.length" :items="adData.creative_items" :alt="adData.headline || adData.title" :fit-to-viewport="preview" />
+        <AdImageViewer v-else-if="adData.media_items?.length > 1" :items="adData.media_items" :alt="adData.headline || adData.title" post-layout :fit-to-viewport="preview" />
         <div v-else-if="mediaUrl" class="relative w-full overflow-hidden" :style="frameStyle">
             <video v-if="adData.media_type === 'video' && adData.video_url" ref="videoRef" class="relative size-full object-contain" v-bind:src="adData.video_url" v-bind:poster="poster" muted playsinline controls preload="metadata" @loadedmetadata="readDimensions($event.target)"></video>
             <img v-else class="relative size-full object-contain" v-bind:src="mediaUrl" :srcset="adData.media_srcset || undefined" sizes="(max-width: 640px) 100vw, 640px" v-bind:alt="adData.headline || adData.title" @load="readDimensions($event.target)">

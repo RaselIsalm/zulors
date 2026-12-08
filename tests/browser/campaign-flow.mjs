@@ -56,7 +56,8 @@ try {
     }
     assert.equal(serverReady, true, 'PHP fixture server did not return a healthy response at startup');
     browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
-    for (const width of process.env.CAMPAIGN_BATCH_ONLY ? [] : [320, 390, 768, 1440]) {
+    const campaignWidths = process.env.CAMPAIGN_TEST_WIDTH ? [Number(process.env.CAMPAIGN_TEST_WIDTH)] : [320, 390, 768, 1440];
+    for (const width of process.env.CAMPAIGN_BATCH_ONLY ? [] : campaignWidths) {
         const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 768 });
         const page = await context.newPage();
         const errors = [];
@@ -571,6 +572,9 @@ try {
             await expect(section(1)).toBeVisible();
             await expect(section(6)).toBeHidden();
             await expect(builder.getByLabel('Campaign name', { exact: true })).toHaveValue('');
+            if (await builder.locator('details.ad-review-preview').evaluate(element => !element.open)) {
+                await builder.locator('details.ad-review-preview > summary').click();
+            }
             // Give any unintended autosave a chance to run before editing the blank form.
             await new Promise(resolve => setTimeout(resolve, 1100));
             await expect(page).toHaveURL(origin + '/business/ads/create');
@@ -579,7 +583,7 @@ try {
             await expect(builder.locator('zulors-ad-preview').getByRole('tab', { name: 'Feed', exact: true })).toBeVisible({ timeout: 15_000 });
             const image = section(2).locator('#ad-file-creative');
             await image.setInputFiles(path.join(scratch, 'public', 'portrait.png'));
-            await expect(builder.locator('zulors-ad-preview [role="tabpanel"] img[src^="blob:"]:visible')).toBeVisible();
+            await expect(builder.locator('zulors-ad-preview [role="tabpanel"] img[src^="blob:"]:not([aria-hidden="true"]):visible')).toBeVisible();
             await openStep(3);
             const other = await context.newPage();
             await other.goto(origin + '/business/ads?type=draft');
@@ -723,6 +727,13 @@ try {
     await builder.getByRole('button', { name: 'Review & preview', exact: true }).click();
     await builder.locator('details.ad-review-preview > summary').click();
     await expect(builder.locator('.ad-preview-post-images img:not([aria-hidden="true"])')).toHaveCount(12);
+    const imageGridBounds = await builder.locator('zulors-ad-preview .ad-preview-post-images').evaluate(element => ({
+        width: element.getBoundingClientRect().width,
+        cardWidth: element.closest('.ad-preview-card').getBoundingClientRect().width,
+    }));
+    assert.ok(imageGridBounds.width >= imageGridBounds.cardWidth - 3,
+        `Post image grid fills its Feed card: ${JSON.stringify(imageGridBounds)}`);
+    await expect(builder.locator('zulors-ad-preview .ad-options button')).toHaveCount(0);
     await builder.getByRole('button', { name: 'Enlarge image', exact: true }).first().click();
     const gallery = builder.getByRole('dialog', { name: 'Image preview' });
     await expect(gallery).toBeVisible();
@@ -748,6 +759,17 @@ try {
         await expect(list.locator('li')).toHaveCount(1);
         await expect(list.getByText('Ready', { exact: true })).toBeVisible({ timeout: 30_000 });
         await expect(builder.getByLabel('Add images', { exact: true })).toBeDisabled();
+        const feedVideo = builder.locator('zulors-ad-preview .ad-preview-card.is-feed .ad-preview-video');
+        await expect(feedVideo).toHaveCount(1);
+        await expect(feedVideo.getByRole('button', { name: 'Play video', exact: true })).toBeVisible();
+        const feedVideoBounds = await feedVideo.evaluate(element => {
+            const frame = element.getBoundingClientRect();
+            return { width: frame.width, height: frame.height, cardWidth: element.closest('.ad-preview-card').getBoundingClientRect().width };
+        });
+        assert.ok(feedVideoBounds.width <= feedVideoBounds.cardWidth + 1 && feedVideoBounds.height <= 400,
+            `Feed video stays within its responsive bounds: ${JSON.stringify(feedVideoBounds)}`);
+        assert.ok(Math.abs(feedVideoBounds.width / feedVideoBounds.height - 16 / 9) < 0.08,
+            `Feed video retains its source aspect ratio: ${JSON.stringify(feedVideoBounds)}`);
         await builder.getByRole('navigation', { name: 'Campaign sections' })
             .getByRole('button', { name: 'Campaign information', exact: true }).click();
         await expect(reelsPlacement).toBeEnabled();

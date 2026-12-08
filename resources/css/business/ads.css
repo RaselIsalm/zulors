@@ -243,9 +243,6 @@
 .ad-campaign-library header { justify-content: space-between; margin-bottom: 12px; }
 .ad-campaign-library li button { grid-column: 2; justify-self: start; }
 .ad-campaign-library select { max-width: min(260px, 75vw); }
-.ad-preview-feed-frame { overflow: hidden; }
-.ad-preview-feed-frame :is(img, video) { width: 100%; height: 100%; object-fit: cover; }
-.ad-preview-feed-frame > div { height: 100%; aspect-ratio: auto !important; }
 .ad-review-preview.ad-preview-fullscreen {
     position: fixed;
     inset: 0;
@@ -940,11 +937,11 @@ html:has(.ad-picker-dialog[open]) {
 .ad-preview [role=tabpanel][hidden] { display: none; }
 .ad-preview-card.is-reels { max-width: 25rem; margin-inline: auto; }
 .business-ad-builder .ad-preview-card.is-reels { max-width: min(16rem, 34svh); width: 100%; }
-.business-ad-builder .ad-preview-card.is-feed :is(.content-image-frame, .ad-preview-video, .ad-preview-feed-frame) {
+.business-ad-builder .ad-preview-card.is-feed :is(.content-image-frame, .ad-preview-video) {
     max-height: min(25rem, 54svh);
 }
-.ad-preview-post-images { position: relative; isolation: isolate; width: min(100%, 20rem); margin-inline: auto; }
-.ad-preview-post-images img { max-height: min(25rem, 54svh); }
+.ad-preview-post-images { position: relative; isolation: isolate; width: 100%; margin-inline: auto; }
+.business-ad-builder .ad-preview-post-images img { max-height: min(25rem, 54svh); }
 .ad-preview-enlarge {
     position: absolute; z-index: 20; inset: .5rem .5rem auto auto;
     display: grid; place-items: center; min-width: 44px;
@@ -970,6 +967,8 @@ html:has(.ad-picker-dialog[open]) {
 }
 .ad-preview-video { position: relative; container-type: size; background: #171717; color: white; }
 .ad-preview-video.is-reel { position: absolute; inset: 0; }
+.ad-preview-video:not(.is-reel) { margin-inline: auto; }
+.ad-preview-video-backdrop { position: absolute; inset: -1rem; display: block; width: calc(100% + 2rem); height: calc(100% + 2rem); object-fit: cover; filter: blur(1rem); opacity: .72; pointer-events: none; }
 .ad-preview-video video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .ad-video-start, .ad-video-controls { position: absolute; z-index: 2; background: rgb(0 0 0 / 75%); }
 .ad-video-start { inset: 50% auto auto 50%; translate: -50% -50%; display: flex; align-items: center; gap: .5rem; min-height: 44px; padding: .5rem .875rem; border-radius: 9999px; white-space: nowrap; }

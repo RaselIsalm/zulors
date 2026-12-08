@@ -1,7 +1,7 @@
 <template>
     <div v-if="items.length">
         <slot v-if="selected?.type !== 'video' && images.length" name="images" :items="images">
-            <AdImageViewer :items="images" :alt="alt" :title="labels.gallery" :open-label="labels.open_image"
+            <AdImageViewer :items="images" :alt="alt" :title="labels.gallery" post-layout :fit-to-viewport="fitToViewport" :open-label="labels.open_image"
                 :previous-label="labels.previous_image" :next-label="labels.next_image" :close-label="labels.close" />
         </slot>
         <slot v-else-if="selected?.type === 'video'" name="video" :item="selected">
@@ -29,6 +29,7 @@ const props = defineProps({
     items: { type: Array, required: true },
     alt: { type: String, default: '' },
     labels: { type: Object, default: () => ({}) },
+    fitToViewport: Boolean,
 });
 const selectedId = ref(null);
 const selected = computed(() => props.items.find(item => item.id === selectedId.value) ?? props.items[0]);
