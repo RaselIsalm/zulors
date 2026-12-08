@@ -1,9 +1,11 @@
-<a class="block py-2 font-semibold" data-campaign-pending-count href="{{ route('admin.ads.index', ['type' => 'in_review']) }}"
+<a class="mb-4 block rounded-xl border border-bord-pr bg-fill-qt px-4 py-3 font-semibold text-lab-pr hover:text-brand-900" data-campaign-pending-count href="{{ route('admin.ads.index', ['type' => 'in_review']) }}"
     x-data="{
         pending: @js(app(\App\Services\Ad\CampaignLifecycle::class)->pendingCount()),
         timer: null,
         refreshing: false,
+        stale: false,
         async refresh(force = false) {
+            this.stale ||= force;
             if (document.hidden || this.refreshing) return;
             this.refreshing = true;
             try {
@@ -14,12 +16,11 @@
                 const { count } = await response.json();
                 const changed = count !== this.pending;
                 this.pending = count;
+                this.stale ||= changed || force;
                 const results = document.querySelector('[data-campaign-review-results]');
-                if ((!changed && !force) || !results || results.contains(document.activeElement)) return;
-                const page = await fetch(location.href, { cache: 'no-store' });
-                if (!page.ok || page.redirected || results.contains(document.activeElement)) return;
-                const next = new DOMParser().parseFromString(await page.text(), 'text/html').querySelector('[data-campaign-review-results]');
-                if (next) results.replaceWith(next);
+                if (!this.stale || !results || results.contains(document.activeElement)) return;
+                this.stale = false;
+                location.reload();
             } catch {} finally { this.refreshing = false; }
         },
         init() { this.timer = setInterval(() => this.refresh(), 15000); },

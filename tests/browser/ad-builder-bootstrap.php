@@ -13,6 +13,7 @@ $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 if (getenv('AD_BUILDER_TEST_BUILD_DIRECTORY') === 'campaign-qa-build') {
     Illuminate\Support\Facades\Vite::useBuildDirectory('campaign-qa-build');
 }
+Illuminate\Support\Facades\Vite::useHotFile($testDirectory . '/vite.hot');
 config([
     'filesystems.default' => 'local',
     'filesystems.disks.tmp-for-tests' => ['driver' => 'local', 'root' => $testDirectory . '/local', 'throw' => true],

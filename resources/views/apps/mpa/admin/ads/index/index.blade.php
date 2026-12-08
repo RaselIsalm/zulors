@@ -21,24 +21,24 @@
             <input type="hidden" name="type" value="in_review">
             <x-search.searchbar :value="$filters['search']" :cancelUrl="route('admin.ads.index', ['type' => 'in_review'])" />
         </form>
-        <ol class="divide-y divide-bord-pr" aria-label="{{ __('Pending Approval') }}">
+        <ol class="divide-y divide-bord-pr overflow-hidden rounded-xl border border-bord-pr bg-bg-pr text-lab-pr" aria-label="{{ __('Pending Approval') }}">
             @forelse($pending as $item)
                 @php($campaign = $ads->get($item->ad_id))
                 @if($campaign)
-                    <li class="flex flex-wrap justify-between gap-3 py-3">
+                    <li class="flex flex-wrap justify-between gap-3 px-4 py-4">
                         <div>
                             <strong>#{{ $campaign->id }} {{ $campaign->campaign_label }}</strong>
-                            <p class="text-par-s">{{ $campaign->user->name }} · {{ match($item->kind) {
+                            <p class="text-par-s text-lab-sc">{{ $campaign->user->name }} · {{ match($item->kind) {
                                 'update' => __('Campaign update'),
                                 'variant' => __('Creative variant'),
                                 default => __('New campaign'),
                             } }}</p>
                         </div>
-                        <a class="underline" href="{{ route('admin.ads.show', $campaign) . '#' . $item->kind . '-' . $item->review_id }}">{{ __('Review') }}</a>
+                        <a class="font-medium text-brand-900 underline" href="{{ route('admin.ads.show', $campaign) . '#' . $item->kind . '-' . $item->review_id }}">{{ __('Review') }}</a>
                     </li>
                 @endif
             @empty
-                <li class="py-4">{{ __('No campaigns waiting for review.') }}</li>
+                <li class="px-4 py-4 text-lab-sc">{{ __('No campaigns waiting for review.') }}</li>
             @endforelse
         </ol>
         {{ $pending->onEachSide(1)->links('pagination.index') }}

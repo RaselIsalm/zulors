@@ -686,8 +686,10 @@ try {
     await expect(list.locator('li')).toHaveCount(3);
     await expect(list.getByText('Uploading', { exact: true }).first()).toBeVisible();
     await builder.getByLabel('Campaign name', { exact: true }).fill('Creative batch recovery');
-    await builder.getByRole('button', { name: 'Save Draft', exact: true }).click();
-    await expect(builder.getByRole('status').filter({ hasText: 'Saved ·' })).toBeVisible();
+    // Changing the campaign name can start autosave while a creative is still
+    // uploading. Wait for that save to finish instead of clicking the disabled
+    // Save Draft button during its in-flight request.
+    await expect(builder.getByRole('status').filter({ hasText: 'Saved ·' })).toBeVisible({ timeout: 30_000 });
     const editUrl = page.url();
     await page.reload({ waitUntil: 'domcontentloaded' });
     releaseTransfer();

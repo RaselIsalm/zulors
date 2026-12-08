@@ -31,7 +31,7 @@ class CampaignLifecycleTest extends TestCase
     {
         $owner = AdBuilderFixtures::createUser('status-advertiser');
         $admin = AdBuilderFixtures::createUser('status-admin');
-        $admin->update(['role' => UserRole::ADMIN]);
+        $admin->update(['role' => UserRole::ADMIN, 'theme' => 'light']);
         $wallet = $owner->wallet()->create(['wallet_number' => 'STATUS-QA', 'balance' => 25, 'currency' => 'USD']);
         $campaign = $owner->advertising()->create([
             'campaign_name' => 'Lifecycle review example', 'status' => AdStatus::PUBLISHED, 'approval' => AdApproval::PENDING,
@@ -44,7 +44,20 @@ class CampaignLifecycleTest extends TestCase
         $this->get(route('business.ads.edit', $campaign))->assertRedirect(route('business.ads.show', $campaign));
         $this->actingAs($admin)->getJson(route('admin.ads.pending'))->assertJsonPath('count', 1);
         $this->get(route('admin.ads.index', ['type' => 'in_review', 'search' => '#'.$campaign->id]))
-            ->assertOk()->assertSee('Lifecycle review example');
+            ->assertOk()->assertSee('data-theme="light"', false)
+            ->assertSee('data-campaign-pending-count', false)
+            ->assertSee('Lifecycle review example')
+            ->assertSee('bg-bg-pr text-lab-pr', false)
+            ->assertSee('text-lab-sc', false)
+            ->assertSee('text-brand-900 underline', false);
+        $admin->update(['theme' => 'dark']);
+        $this->get(route('admin.ads.index', ['type' => 'in_review', 'search' => '#'.$campaign->id]))
+            ->assertOk()->assertSee('data-theme="dark"', false)
+            ->assertSee('data-campaign-pending-count', false)
+            ->assertSee('Lifecycle review example')
+            ->assertSee('bg-bg-pr text-lab-pr', false)
+            ->assertSee('text-lab-sc', false)
+            ->assertSee('text-brand-900 underline', false);
         $this->get(route('admin.ads.show', $campaign))->assertOk()->assertSee('Request changes');
         $this->post(route('admin.ads.approve', $campaign))->assertRedirect();
         $this->postJson(route('admin.ads.approve', $campaign))->assertConflict();
