@@ -689,6 +689,7 @@ try {
     // Changing the campaign name can start autosave while a creative is still
     // uploading. Wait for that save to finish instead of clicking the disabled
     // Save Draft button during its in-flight request.
+    await expect(builder.getByRole('status').filter({ hasText: 'Unsaved changes' })).toBeVisible();
     await expect(builder.getByRole('status').filter({ hasText: 'Saved ·' })).toBeVisible({ timeout: 30_000 });
     const editUrl = page.url();
     await page.reload({ waitUntil: 'domcontentloaded' });
