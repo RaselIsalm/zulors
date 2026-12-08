@@ -1,6 +1,7 @@
 <template>
     <div ref="frame" class="ad-preview-video" :class="{ 'is-reel': reel }" :style="frameStyle">
-        <img v-if="poster && !reel" class="ad-preview-video-backdrop" :src="poster" alt="" aria-hidden="true">
+        <img v-if="poster && !reel" class="ad-preview-video-backdrop" :src="poster" alt="" aria-hidden="true"
+            @load="syncPosterDimensions">
         <video ref="video" :poster="poster || undefined" :style="crop" :aria-label="labels.video"
             preload="none" muted playsinline
             @canplay="resumeAttachedStream" @loadedmetadata="syncTime" @durationchange="syncTime" @timeupdate="syncTime"
@@ -56,6 +57,7 @@ const muted = ref(true);
 const duration = ref(0);
 const time = ref(0);
 const dimensions = ref(null);
+const posterDimensions = ref(null);
 let observer;
 let playAttempt = 0;
 let playback;
@@ -63,14 +65,25 @@ let waitingForStream = false;
 const frameStyle = computed(() => {
     if (props.reel) return null;
     const size = dimensions.value || props.metadata?.display_dimensions || props.metadata?.dimensions;
-    const ratio = size?.width > 0 && size?.height > 0 ? size.width / size.height : Number(props.metadata?.aspect_ratio);
-    const safeRatio = Number.isFinite(ratio) && ratio > 0 ? ratio : 16 / 9;
+    const posterRatio = posterDimensions.value?.source === props.poster
+        ? posterDimensions.value.width / posterDimensions.value.height : 0;
+    const ratio = size?.width > 0 && size?.height > 0 ? size.width / size.height
+        : Number(props.metadata?.aspect_ratio) || posterRatio || (props.metadata?.is_portrait ? 9 / 16 : 1);
+    const safeRatio = Math.max(1 / 3, Math.min(3, Number.isFinite(ratio) && ratio > 0 ? ratio : 1));
     const width = Number(bounds.value.width || 0);
     const viewportHeight = Number(bounds.value.height || 0);
     const maxHeight = Math.min(400, Math.max(160, window.innerHeight * 0.54), viewportHeight || 400);
-    if (width <= 0) return { aspectRatio: String(safeRatio), maxHeight: 'min(25rem, 54svh)' };
-    return { width: `${width}px`, height: `${Math.min(maxHeight, width / safeRatio)}px` };
+    if (width <= 0) return { width: '100%', aspectRatio: String(safeRatio), maxHeight: 'min(25rem, 54svh)' };
+    const fittedWidth = Math.min(width, maxHeight * safeRatio);
+    return { width: `${fittedWidth}px`, height: `${fittedWidth / safeRatio}px`, aspectRatio: String(safeRatio) };
 });
+
+function syncPosterDimensions(event) {
+    const image = event.target;
+    if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+        posterDimensions.value = { source: props.poster, width: image.naturalWidth, height: image.naturalHeight };
+    }
+}
 
 function fail() {
     waitingForStream = false;

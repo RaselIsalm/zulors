@@ -1,5 +1,7 @@
 import { PublicationDatabase } from '../spa/kernel/services/media/publications/database.js';
 import { transferItem } from '../spa/kernel/services/media/publications/transfer.js';
+import { buildVideoPresentationMetadata } from '../spa/kernel/services/media/video-metadata.js';
+import { captureVideoPoster } from '../spa/kernel/services/media/video-poster.js';
 
 export const fileTypes = {
     jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
@@ -16,22 +18,32 @@ export async function fingerprint(file) {
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function videoDuration(url) {
+function videoMetadata(url) {
     return new Promise(resolve => {
         const video = document.createElement('video');
-        const finish = duration => {
+        const finish = metadata => {
             clearTimeout(timer);
             video.onloadedmetadata = video.onerror = null;
             video.removeAttribute('src');
             video.load();
-            resolve(duration);
+            resolve(metadata);
         };
         const timer = setTimeout(() => finish(null), 1500);
         video.preload = 'metadata';
-        video.onloadedmetadata = () => finish(Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null);
+        video.onloadedmetadata = () => finish(buildVideoPresentationMetadata(
+            video.videoWidth, video.videoHeight, video.duration
+        ));
         video.onerror = () => finish(null);
         video.src = url;
     });
+}
+
+function captureLocalPoster(upload, file, isCurrent, onReady) {
+    void captureVideoPoster(file).then(poster => {
+        if (!poster || !isCurrent()) return;
+        upload.preview_thumbnail_url = poster;
+        onReady();
+    }).catch(() => {});
 }
 
 window.addEventListener('alpine:init', () => {
@@ -52,8 +64,11 @@ window.addEventListener('alpine:init', () => {
             urls.delete(uid);
             void files.transaction(['files'], tx => tx.objectStore('files').delete(cacheKey(uid))).catch(() => {});
         };
-        const preview = (upload, asset) => upload?.asset || (upload?.client_uid && urls.has(upload.client_uid)
-            ? { type: upload.type, source_url: urls.get(upload.client_uid), upload_status: upload.status } : asset);
+        const preview = (upload, asset) => upload?.client_uid && urls.has(upload.client_uid)
+            ? { ...upload.asset, type: upload.type, source_url: urls.get(upload.client_uid), upload_status: upload.status,
+                metadata: upload.preview_metadata || upload.asset?.metadata || asset?.metadata,
+                thumbnail_url: upload.preview_thumbnail_url || upload.asset?.thumbnail_url || asset?.thumbnail_url }
+            : upload?.asset || asset;
         const task = (row, key) => row[key]?.client_uid ? { row, key, upload: row[key] } : null;
 
         return {
@@ -93,8 +108,20 @@ window.addEventListener('alpine:init', () => {
                 if (file) {
                     selectedFiles.set(upload.client_uid, file);
                     urls.set(upload.client_uid, URL.createObjectURL(file));
+                    if (upload.type === 'video') void this.hydrateVideoPreview(upload, file);
                 }
                 this.notify();
+            },
+
+            async hydrateVideoPreview(upload, file) {
+                const uid = upload.client_uid;
+                const metadata = await videoMetadata(urls.get(uid));
+                if (stopped || selectedFiles.get(uid) !== file) return;
+                if (metadata) upload.preview_metadata = metadata;
+                this.notify();
+                captureLocalPoster(upload, file,
+                    () => !stopped && selectedFiles.get(uid) === file,
+                    () => this.notify());
             },
 
             asset(row) { return preview(row.upload, row.asset); },
@@ -187,6 +214,7 @@ window.addEventListener('alpine:init', () => {
                     return;
                 }
                 await this.rememberFile(upload.client_uid, file);
+                if (type === 'video') await this.hydrateVideoPreview(upload, file);
                 upload.needs_file = false;
                 upload.error_message = '';
                 this.notify();
@@ -212,11 +240,19 @@ window.addEventListener('alpine:init', () => {
                 }
                 void this.rememberFile(uid, file);
                 if (key === 'upload') this.notify();
-                const [identity, duration] = await Promise.all([
+                const [identity, metadata] = await Promise.all([
                     fingerprint(file).catch(() => null),
-                    type === 'video' ? videoDuration(urls.get(uid)) : null,
+                    type === 'video' ? videoMetadata(urls.get(uid)) : null,
                 ]);
                 if (stopped || row[key]?.client_uid !== uid || !this.rows.includes(row)) return;
+                if (type === 'video') {
+                    if (metadata) upload.preview_metadata = metadata;
+                    this.notify();
+                    captureLocalPoster(upload, file,
+                        () => !stopped && row[key]?.client_uid === uid && this.rows.includes(row),
+                        () => this.notify());
+                }
+                const duration = Number(metadata?.duration_seconds || 0) || null;
                 if (duration > limits.duration) {
                     Object.assign(upload, { status: 'failed', error_message: messages.duration });
                     forgetFile(uid);
