@@ -305,6 +305,14 @@ class FeedController extends Controller
             if($isSponsoredEntry) {
                 $request->query->set('sponsored_ad_id', $sponsoredAdId);
             }
+            if (config('ads.campaign_topic_matching') && ! $isSponsoredEntry) {
+                $context = collect(array_slice($items, max(0, $insertAt - 3), 3))
+                    ->reject(fn ($item) => data_get($item, 'meta.is_sensitive'))
+                    ->flatMap(fn ($item) => \App\Services\Ad\AdInterestCatalog::matchText(
+                        mb_substr((string) data_get($item, 'content'), 0, 240),
+                    ))->unique()->take(10)->values()->all();
+                if ($context) $request->merge(['context_topics' => $context]);
+            }
 
             $ad = app(TargetedAdService::class)->selectForRequest($request);
 
@@ -321,6 +329,7 @@ class FeedController extends Controller
             }
 
             $delivery = app(\App\Services\Ad\AdDeliveryService::class)->attach($ad, $request);
+            if (! $delivery) return $payload;
 
             $sponsored = [
                 'id' => 'ad-' . $ad->id,

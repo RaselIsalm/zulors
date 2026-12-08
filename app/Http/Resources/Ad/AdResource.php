@@ -66,7 +66,8 @@ class AdResource extends JsonResource
             'target_url' => null,
             'click_url' => $ctaEnabled ? url("{$clickPath}?placement={$placement}" . ($this->delivery_id ? '&delivery_id=' . urlencode($this->delivery_id) : '')) : null,
             'delivery_id' => $this->delivery_id,
-            'qualified_view_billing' => $this->billing_policy_version === \App\Services\Ad\BangladeshAdBudget::VERSION,
+            'qualified_view_billing' => $this->billing_policy_version === \App\Services\Ad\BangladeshAdBudget::VERSION
+                || \App\Services\Ad\FixedViewCampaignBudget::applies($this->resource),
             'selection_lane' => $this->selection_lane,
             'model_version' => $this->selection_model_version,
             'why_this_ad' => $this->selection_reasons ?: ['broad_reach'],

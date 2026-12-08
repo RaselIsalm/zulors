@@ -36,6 +36,8 @@
                 <div><dt>{{ __('business/ads.review.maximum_spend') }}</dt><dd>{{ \App\Support\Num::currency($reviewBudget['total'], $reviewBudget['currency']) }}</dd></div>
                 @if($reviewBudget['daily_budget'] !== null)
                     <div><dt>{{ __('Daily budget') }}</dt><dd>{{ \App\Support\Num::currency($reviewBudget['daily_budget'], $reviewBudget['currency']) }}</dd></div>
+                @endif
+                @if($reviewBudget['duration_days'] !== null)
                     <div><dt>{{ __('Duration (days)') }}</dt><dd>{{ $reviewBudget['duration_days'] }}</dd></div>
                 @endif
                 @if($reviewBudget['renewal_budget'] !== null)
@@ -61,7 +63,7 @@
             <details class="ad-budget-details" x-show="reviewReady">
                 <summary>{{ __('business/ads.review.budget_details') }}</summary>
                 <dl>
-                    <div><dt>{{ __('business/ads.builder.bid') }}</dt><dd>{{ \App\Support\Num::currency($reviewBudget['bid'], $reviewBudget['currency']) }}</dd></div>
+                    <div><dt>{{ $fixedViewBudget ? __('Rate per viewable impression') : __('business/ads.builder.bid') }}</dt><dd>{{ \App\Support\Num::currency($reviewBudget['bid'], $reviewBudget['currency']) }}</dd></div>
                     @if($reviewBudget['max_views'] !== null)
                         <div><dt>{{ __('business/ads.review.possible_views') }}</dt><dd>{{ number_format($reviewBudget['max_views']) }}</dd></div>
                     @endif

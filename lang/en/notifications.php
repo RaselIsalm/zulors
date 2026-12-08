@@ -28,6 +28,7 @@ return [
         'rejected' => 'Your campaign “:title” was rejected. :reason',
         'changes_requested' => 'Your campaign “:title” needs changes. :reason',
         'update_approved' => 'The update to your campaign “:title” was approved.',
+        'funds_available' => 'Funds are available for “:title”. Open the campaign and select Resume to start delivery.',
         'update_rejected' => 'The update to your campaign “:title” was rejected. :reason',
         'renewal_funds_low' => 'Add ad funds before your campaign “:title” renews.',
     ],

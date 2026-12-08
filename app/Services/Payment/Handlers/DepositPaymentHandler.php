@@ -3,6 +3,8 @@
 namespace App\Services\Payment\Handlers;
 
 use Throwable;
+use App\Jobs\Ad\NotifyCampaignFundsAvailable;
+use Illuminate\Support\Facades\DB;
 use App\Models\Payment;
 use App\Enums\Payment\PaymentStatus;
 use App\Enums\Wallet\TransactionType;
@@ -23,43 +25,48 @@ class DepositPaymentHandler implements PaymentHandlerInterface
 
 	public function handleSuccess(): void
 	{
-		try {
-			if ($this->paymentData->status->isPending()) {
-				$walletService = app(WalletService::class);
-				$walletService
-					->setUserData($this->paymentData->user)
-					->addWalletBalance($this->paymentData->amount)
-					->addWalletTransaction([
-						'amount' => $this->paymentData->amount,
-						'transaction_type' => TransactionType::DEPOSIT,
-						'status' => TransactionStatus::COMPLETED,
-						'direction' => TransactionDirection::INCOMING,
-						'currency' => $this->paymentData->currency,
-						'metadata' => [
-							'reference_id' => $this->paymentData->reference_id,
-							'source' => [
-								'name' => $this->paymentData->provider_name
-							]
-						]
-					]);
-				
-				$this->paymentData->user->notify(new DepositSuccessNotification());
-	
-				$this->paymentData->update([
-					'status' => PaymentStatus::COMPLETED
-				]);
-			}
-		} catch (Throwable $th) {
-			payment_log($th->getMessage());
-		}
+		DB::transaction(function () {
+			$payment = Payment::query()->lockForUpdate()->findOrFail($this->paymentData->id);
+			if (! $payment->status->isPending()) return;
+
+			$user = $payment->user;
+			$wallet = $user->wallet()->lockForUpdate()->firstOrFail();
+			$user->setRelation('wallet', $wallet);
+			app(WalletService::class)->setUserData($user)->addWalletBalance($payment->amount)->addWalletTransaction([
+				'amount' => $payment->amount,
+				'transaction_type' => TransactionType::DEPOSIT,
+				'status' => TransactionStatus::COMPLETED,
+				'direction' => TransactionDirection::INCOMING,
+				'currency' => $payment->currency,
+				'metadata' => [
+					'reference_id' => $payment->reference_id,
+					'source' => ['name' => $payment->provider_name],
+				],
+			]);
+			$checkCampaigns = config('ads.campaign_fixed_view_enabled');
+			$payment->update([
+				'status' => PaymentStatus::COMPLETED,
+				...($checkCampaigns ? ['metadata' => array_replace($payment->metadata ?? [], ['campaign_funds_check' => 'pending'])] : []),
+			]);
+			DB::afterCommit(function () use ($user, $payment, $checkCampaigns) {
+				try {
+					if ($checkCampaigns) NotifyCampaignFundsAvailable::dispatch($payment->id);
+					$user->notify(new DepositSuccessNotification());
+				} catch (Throwable $error) {
+					report($error);
+				}
+			});
+		}, 3);
+		$this->paymentData->refresh();
 	}
 
 	public function handleFailure(): void
 	{
-		$this->paymentData->status = PaymentStatus::FAILED;
-		$this->paymentData->save();
-
-		payment_log('Payment with id ' . $this->paymentData->id . ' failed');
+		if (Payment::whereKey($this->paymentData->id)->where('status', PaymentStatus::PENDING)
+			->update(['status' => PaymentStatus::FAILED])) {
+			$this->paymentData->status = PaymentStatus::FAILED;
+			payment_log('Payment with id ' . $this->paymentData->id . ' failed');
+		}
 	}
 
 	public function handleRefund(): void
@@ -90,9 +97,10 @@ class DepositPaymentHandler implements PaymentHandlerInterface
 
 	public function handleExpiration(): void
 	{
-		$this->paymentData->status = PaymentStatus::EXPIRED;
-		$this->paymentData->save();
-
-		payment_log('Payment with id ' . $this->paymentData->id . ' expired');
+		if (Payment::whereKey($this->paymentData->id)->where('status', PaymentStatus::PENDING)
+			->update(['status' => PaymentStatus::EXPIRED])) {
+			$this->paymentData->status = PaymentStatus::EXPIRED;
+			payment_log('Payment with id ' . $this->paymentData->id . ' expired');
+		}
 	}
 }

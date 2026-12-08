@@ -7,6 +7,7 @@ use App\Models\AdDelivery;
 use App\Models\AdEvent;
 use App\Services\Ad\AdDeliveryService;
 use App\Services\Ad\AdRewardService;
+use App\Services\Ad\FixedViewCampaignBudget;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -21,6 +22,7 @@ if (getenv('APP_ENV') !== 'testing' || getenv('DB_CONNECTION') !== 'mysql'
 require dirname(__DIR__, 2).'/vendor/autoload.php';
 $app = require dirname(__DIR__, 2).'/bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
+config(['ads.campaign_fixed_view_enabled' => true]);
 if (DB::connection()->getDatabaseName() !== getenv('DB_DATABASE') || DB::connection()->getDriverName() !== 'mysql') {
     throw new RuntimeException('Laravel did not select the isolated MySQL database.');
 }
@@ -45,21 +47,26 @@ if ($operation) {
         usleep(10_000);
     }
     requireOutcome(is_file($barrier.'.go'), 'The concurrency test did not release both workers.');
-    match ($operation) {
+    try {
+        match ($operation) {
         'approve' => app(AdRewardService::class)->activate(Ad::findOrFail($id), approve: true),
-        'view' => app(AdDeliveryService::class)->markViewable(AdDelivery::findOrFail($id), viewabilityRequest()),
+        'view', 'compete' => app(AdDeliveryService::class)->markViewable(AdDelivery::findOrFail($id), viewabilityRequest()),
         'refund' => app(AdRewardService::class)->refundUnusedAdBudget(Ad::findOrFail($id)),
-    };
+        };
+    } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+        if ($operation !== 'compete' || ! in_array($exception->getStatusCode(), [404, 409], true)) throw $exception;
+    }
     exit(0);
 }
 
-function runConcurrently(string $operation, int $id): void
+function runConcurrently(string $operation, int|array $id): void
 {
     $barrier = tempnam(sys_get_temp_dir(), 'zulors-campaign-race-');
     $workers = [];
     try {
         for ($index = 1; $index <= 2; $index++) {
-            $process = new Process([PHP_BINARY, __FILE__, $operation, (string) $id, $barrier, (string) $index], timeout: 25);
+            $record = is_array($id) ? $id[$index - 1] : $id;
+            $process = new Process([PHP_BINARY, __FILE__, $operation, (string) $record, $barrier, (string) $index], timeout: 25);
             $workers[] = $process;
             $process->start();
         }
@@ -101,4 +108,21 @@ requireOutcome(AdEvent::where('ad_id', $ad->id)->where('event_type', 'billable_i
 runConcurrently('refund', $ad->id);
 requireOutcome((float) $owner->wallet()->firstOrFail()->balance->getAmount() === 99.90,
     'The unused amount must be refunded exactly once.');
-echo "MySQL campaign concurrency passed: approval, viewability and refund.\n";
+$fixed = $owner->advertising()->create([
+    'title' => 'Fixed rate race', 'content' => 'Deliveries compete for one complete billing unit.',
+    'status' => AdStatus::PUBLISHED, 'approval' => AdApproval::PENDING, 'type' => 'image',
+    'placement_flags' => ['feed'], 'total_budget' => 0.15, 'daily_budget' => 0.15,
+    'price_per_view' => 0.10, 'billing_policy_version' => FixedViewCampaignBudget::VERSION,
+]);
+runConcurrently('approve', $fixed->id);
+$fixed->refresh();
+$first = app(AdDeliveryService::class)->create($fixed, viewabilityRequest());
+$second = app(AdDeliveryService::class)->create($fixed, viewabilityRequest());
+AdDelivery::query()->whereKey([$first->id, $second->id])->update(['served_at' => now()->subSeconds(3)]);
+runConcurrently('compete', [$first->id, $second->id]);
+requireOutcome(AdEvent::where('ad_id', $fixed->id)->where('event_type', 'billable_impression')->count() === 1
+    && (float) $fixed->fresh()->spent_budget === 0.10, 'Different deliveries must not overspend the final budget unit.');
+runConcurrently('refund', $fixed->id);
+requireOutcome((float) $owner->wallet()->firstOrFail()->balance->getAmount() === 99.80,
+    'The unusable fixed-rate budget remainder must be refunded exactly once.');
+echo "MySQL campaign concurrency passed: allocation, duplicate views, competing views and refunds.\n";

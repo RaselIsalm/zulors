@@ -2,6 +2,9 @@
 
 return [
     'campaign_draft_writes_enabled' => env('ADS_CAMPAIGN_DRAFT_WRITES_ENABLED', true),
+    'campaign_fixed_view_enabled' => env('ADS_CAMPAIGN_FIXED_VIEW_ENABLED', false),
+    'campaign_fixed_view_builder' => env('ADS_CAMPAIGN_FIXED_VIEW_BUILDER', false),
+    'campaign_topic_matching' => env('ADS_CAMPAIGN_TOPIC_MATCHING', false),
     'campaign_revisions_enabled' => env('ADS_CAMPAIGN_REVISIONS_ENABLED', true),
     'campaign_product_ads' => env('ADS_CAMPAIGN_PRODUCT_ADS', false),
     'campaign_story_ads' => env('ADS_CAMPAIGN_STORY_ADS', false),

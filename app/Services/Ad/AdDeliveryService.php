@@ -97,7 +97,9 @@ class AdDeliveryService
             abort_unless(app(CampaignAudience::class)->matches($ad, $request->user(), $delivery->placement), 404);
             abort_if($delivery->approved_creative_version && $delivery->approved_creative_version !== $ad->approvedCreativeVersion(), 409,
                 'A newer creative has been approved.');
-            $fixed = $ad->billing_policy_version === BangladeshAdBudget::VERSION;
+            $bangladesh = $ad->billing_policy_version === BangladeshAdBudget::VERSION;
+            $fixedView = FixedViewCampaignBudget::applies($ad);
+            $fixed = $bangladesh || $fixedView;
             $media = $ad->rotatesPlacementCreative($delivery->placement)
                 ? $ad->placementMedia($delivery->placement)->firstWhere('id', $delivery->creative_asset_id)
                 : ($delivery->placement === 'reels' && $ad->reelsMedia ? $ad->reelsMedia : $ad->displayMedia());
@@ -107,8 +109,10 @@ class AdDeliveryService
             $isVideo = $isVideo && ! in_array($delivery->placement, CampaignListingDestination::PLACEMENTS, true);
             $threshold = $isVideo ? self::VIDEO_VIEWABLE_SECONDS : self::IMAGE_VIEWABLE_SECONDS;
             $eligibleView = $ratio >= self::VIEWABLE_RATIO && $ratio <= 1 && $seconds >= $threshold;
-            if ($fixed) {
+            if ($bangladesh) {
                 abort_unless($this->bangladesh->isBangladesh($request), 404);
+            }
+            if ($fixed) {
                 $elapsed = $delivery->served_at->diffInMilliseconds(now(), false);
                 $eligibleView = $eligibleView && $elapsed >= $threshold * 1000
                     && $elapsed <= 30 * 60 * 1000 && $seconds * 1000 <= $elapsed + 250;
@@ -116,7 +120,8 @@ class AdDeliveryService
             abort_unless($eligibleView, 422, 'The ad has not met the viewability threshold.');
             abort_unless($this->targetedAds->withinViewCaps($ad, $viewerKey), 409, 'The viewer frequency cap was reached.');
             $beforeCharge = \App\Services\Ad\BangladeshAdBudget::cents($ad->spent_budget);
-            if ($fixed) abort_unless($this->bangladesh->charge($ad), 409);
+            if ($bangladesh) abort_unless($this->bangladesh->charge($ad), 409);
+            if ($fixedView) abort_unless(app(FixedViewCampaignBudget::class)->charge($ad), 409);
             $delivery->viewable_at = now();
             $delivery->save();
 
@@ -155,7 +160,31 @@ class AdDeliveryService
         }, 3);
     }
 
-    public function attach(Ad $ad, Request $request): AdDelivery
+    public function attach(Ad $ad, Request $request): ?AdDelivery
+    {
+        if (! FixedViewCampaignBudget::applies($ad)) return $this->attachEligible($ad, $request);
+
+        return DB::transaction(function () use ($ad, $request) {
+            $current = Ad::query()->lockForUpdate()->find($ad->id);
+            $placement = $this->placement($request);
+            if (! $current || ! $this->isEligibleNow($current, $placement)
+                || $current->approvedCreativeVersion() !== $ad->approvedCreativeVersion()
+                || ! app(CampaignAudience::class)->matches($current, $request->user(), $placement)) {
+                return null;
+            }
+            $budget = app(FixedViewCampaignBudget::class);
+            $now = now();
+            $spend = $budget->dailySpend([$current], $now);
+            if ($budget->blockReason($current, (int) ($spend[$ad->id] ?? 0), $now)
+                || ! $this->targetedAds->withinViewCaps($current, $this->targetedAds->fingerprint($request, $request->user()))) {
+                return null;
+            }
+
+            return $this->attachEligible($ad, $request);
+        }, 3);
+    }
+
+    private function attachEligible(Ad $ad, Request $request): AdDelivery
     {
         $delivery = $this->create(
             $ad,
@@ -167,7 +196,7 @@ class AdDeliveryService
         return $delivery;
     }
 
-    public function linkEvent(Ad $ad, Request $request, string $eventType): ?AdDelivery
+    public function eventDelivery(Ad $ad, Request $request, bool $lock = false): ?AdDelivery
     {
         $deliveryId = $request->string('delivery_id')->toString();
 
@@ -175,9 +204,15 @@ class AdDeliveryService
             return null;
         }
 
-        $delivery = AdDelivery::query()->where('delivery_id', $deliveryId)->where('ad_id', $ad->id)->firstOrFail();
+        $delivery = AdDelivery::query()->where('delivery_id', $deliveryId)->where('ad_id', $ad->id)
+            ->when($lock, fn ($query) => $query->lockForUpdate())->firstOrFail();
         abort_unless($delivery->viewer_key === $this->targetedAds->fingerprint($request, $request->user()), 404);
 
+        return $delivery;
+    }
+
+    public function applyEvent(AdDelivery $delivery, Request $request, string $eventType): void
+    {
         $now = now();
         if($eventType === 'cta_click' && ! $delivery->cta_clicked_at) {
             $delivery->cta_clicked_at = $now;
@@ -191,8 +226,6 @@ class AdDeliveryService
         }
 
         $delivery->save();
-
-        return $delivery;
     }
 
     public function isEligibleNow(Ad $ad, string $placement): bool

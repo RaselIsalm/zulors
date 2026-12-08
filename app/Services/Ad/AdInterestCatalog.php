@@ -15,6 +15,7 @@ final class AdInterestCatalog
         'digital marketing' => ['Digital marketing', 'ডিজিটাল মার্কেটিং', 'business digital marketing facebook marketing ডিজিটাল বিপণন'],
         'education' => ['Education', 'শিক্ষা', 'education shikkha study পড়াশোনা পড়াশোনা'],
         'technology' => ['Technology', 'প্রযুক্তি', 'technology tech projukti আইটি'],
+        'web hosting' => ['Web hosting', 'ওয়েব হোস্টিং', 'web hosting website hosting cpanel ওয়েব হোস্টিং ওয়েব হোস্টিং'],
         'fashion' => ['Fashion', 'ফ্যাশন', 'fashion poshak পোশাক'],
         'travel' => ['Travel', 'ভ্রমণ', 'travel vromon tourism পর্যটন'],
         'food' => ['Food', 'খাবার', 'food khabar cooking রান্না'],
@@ -36,6 +37,9 @@ final class AdInterestCatalog
         'digitalmarketing' => 'digital marketing',
         'শিক্ষা' => 'education', 'shikkha' => 'education',
         'প্রযুক্তি' => 'technology', 'tech' => 'technology', 'projukti' => 'technology',
+        'website hosting' => 'web hosting', 'cpanel hosting' => 'web hosting',
+        'ওয়েব হোস্টিং' => 'web hosting', 'ওয়েব হোস্টিং' => 'web hosting',
+        'ডিজিটাল মার্কেটিং' => 'digital marketing', 'ডিজিটাল বিপণন' => 'digital marketing',
         'ফ্যাশন' => 'fashion', 'পোশাক' => 'fashion',
         'ভ্রমণ' => 'travel', 'vromon' => 'travel',
         'খাবার' => 'food', 'khabar' => 'food',
@@ -49,6 +53,27 @@ final class AdInterestCatalog
     public static function canonical(string $topic): string
     {
         return self::SIGNAL_ALIASES[$topic] ?? $topic;
+    }
+
+    /** Return only catalog matches, with multiword phrases before single words. */
+    public static function matchText(string $text): array
+    {
+        $text = mb_strtolower(html_entity_decode(strip_tags($text), ENT_QUOTES, 'UTF-8'));
+        $text = preg_replace('/[^\p{L}\p{M}\p{N}]+/u', ' ', $text) ?? '';
+        $text = ' '.trim($text).' ';
+        $terms = self::SIGNAL_ALIASES;
+        foreach (self::TOPICS as $key => [$english, $bangla]) {
+            $terms[mb_strtolower($english)] = $key;
+            $terms[mb_strtolower($bangla)] = $key;
+        }
+        uksort($terms, fn ($left, $right) => mb_strlen($right) <=> mb_strlen($left));
+        $matched = [];
+        foreach ($terms as $term => $key) {
+            $term = preg_replace('/[^\p{L}\p{M}\p{N}]+/u', ' ', $term);
+            if (str_contains($text, ' '.$term.' ')) $matched[$key] = true;
+        }
+
+        return array_keys($matched);
     }
 
     public function suggestions(): array

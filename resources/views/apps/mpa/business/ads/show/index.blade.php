@@ -103,7 +103,7 @@
                             </x-slot:dropdownButton>
                             @if($adData->approval->isApproved() && ! $adData->archived_at)
                                 @if($adData->status->isPaused())
-                                    <x-ui.dropdown.item x-on:click="publishAd" itemText="{{ __('business/dd.ad.publish_ad') }}">
+                                    <x-ui.dropdown.item x-on:click="publishAd" itemText="{{ __('Resume') }}">
                                         <x-slot:itemIcon>
                                             <x-ui-icon type="line" name="eye"></x-ui-icon>
                                         </x-slot:itemIcon>
@@ -158,7 +158,9 @@
                     <x-counter.counter-item counterValue="{{ $adData->formatted_views_count }}" captionText="{{ __('labels.views') }}"></x-counter.counter-item>
                     <x-counter.counter-item counterValue="{{ $adData->formatted_clicks_count }}" captionText="{{ __('business/ads.clicks') }}"></x-counter.counter-item>
                 </x-counter.counter>
-                @if($adData->funding_metadata)
+                @if(\App\Services\Ad\FixedViewCampaignBudget::applies($adData))
+                    <x-ads.fixed-view-status :ad="$adData" :advertiser="true" />
+                @elseif($adData->funding_metadata)
                     <dl class="mt-3">
                         <div>{{ __('Allocated funds') }} {{ \App\Support\Num::currency((float) data_get($adData->funding_metadata, 'total_amount', 0) + (float) data_get($adData->funding_metadata, 'renewal.total_amount', 0)) }}</div>
                         <div>{{ __('Refunded funds') }} {{ \App\Support\Num::currency(data_get($adData->funding_metadata, 'refunded_amount', 0)) }}</div>
@@ -172,7 +174,7 @@
                     <label>{{ __('To') }} <input type="date" name="to" value="{{ $analyticsRange['to'] ?? '' }}" class="ad-button" required></label>
                     <button type="submit" class="ad-button">{{ __('Apply dates') }}</button>
                     <a class="ad-button" download href="{{ route('business.ads.show', [$adData, ...request()->only('from', 'to'), 'format' => 'csv']) }}">{{ __('Export CSV') }}</a>
-                    <span>{{ __('Dhaka time') }}</span>
+                    <span>{{ $analyticsTimezone }}</span>
                     @if(!empty($analyticsRange['from']))
                         <a class="ad-button" href="{{ route('business.ads.show', $adData) }}">{{ __('All time') }}</a>
                     @endif
@@ -204,6 +206,17 @@
                         <x-line-table.row>
                             <x-slot:labelText>{{ __('First ad message') }}</x-slot:labelText>
                             <x-slot:labelValue>{{ $adAnalytics['first_ad_messages'] }}</x-slot:labelValue>
+                        </x-line-table.row>
+                    @endif
+                    @if($adAnalytics['outcomes'] !== null)
+                        <x-line-table.row>
+                            <x-slot:labelText>{{ __('Campaign results') }}</x-slot:labelText>
+                            <x-slot:labelValue>
+                                {{ number_format($adAnalytics['outcomes']) }}
+                                @if($adAnalytics['cost_per_outcome'] !== null)
+                                    · {{ \App\Support\Num::currency($adAnalytics['cost_per_outcome'], $adData->user?->wallet?->currency) }} {{ __('per result') }}
+                                @endif
+                            </x-slot:labelValue>
                         </x-line-table.row>
                     @endif
                     @foreach($adAnalytics['placements'] as $placement => $stats)

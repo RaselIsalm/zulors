@@ -495,6 +495,7 @@ class Upsert extends Component
     {
         $post = ($this->formData['source_type'] ?? '') === 'post' ? $this->selectedSourcePost() : null;
         return hash('sha256', json_encode([$this->campaignName, $this->formData, $this->targetTopicChips,
+            $this->usesFixedViewBudget() ? $this->fixedRateCents() : null,
             $this->creative?->getFilename(), $this->reelsCreative?->getFilename(), $this->directCreativeId, $this->removeMain, $this->removeReels,
             $this->creativeList, $post?->only(['id', 'title', 'content']), $post?->media->map(fn (Media $media) => [
                 $media->id, $media->status->value, CampaignCreativeList::framingKey($media),
@@ -753,6 +754,12 @@ class Upsert extends Component
             'selectedBoostPost' => $selectedPost ? $this->boostPostSummary($selectedPost) : null,
             'previewData' => $this->previewData($selectedPost, $selectedProduct),
             'fixedBudget' => $fixedBudget,
+            'fixedViewBudget' => $this->usesFixedViewBudget(),
+            'suggestedTopics' => config('ads.campaign_topic_matching') ? array_values(array_diff(
+                AdInterestCatalog::matchText(($this->formData['target_category'] ?? '').' '
+                    .($selectedPost?->content ?? (($this->formData['title'] ?? '').' '.($this->formData['content'] ?? '')))),
+                $this->targetTopicChips,
+            )) : [],
             'fixedRateCents' => $this->fixedRateCents(),
             'budgetBalance' => $budgetBalance,
             'dailyViewHistory' => $fixedBudget && $this->currentStep === 6
@@ -819,6 +826,13 @@ class Upsert extends Component
         ];
 
         $destinationType = $this->formData['destination_type'] ?? 'external_url';
+        if ($this->usesFixedViewBudget()) {
+            unset($rules['formData.price_per_view']);
+            $rules['formData.total_budget'][] = 'decimal:0,2';
+            $rules['formData.daily_budget'] = [
+                'required', 'numeric', 'decimal:0,2', 'min:'.($this->fixedRateCents() / 100), 'lte:formData.total_budget',
+            ];
+        }
         $hasAdvertiserPhone = filled($this->adData->user?->phone);
         $hasSourcePost = ($this->formData['source_type'] ?? 'creative') === 'post'
             && filled($this->formData['source_post_id'] ?? null);
@@ -1098,17 +1112,31 @@ class Upsert extends Component
 
     private function usesBangladeshBudget(): bool
     {
-        return $this->adData->billing_policy_version === BangladeshAdBudget::VERSION
-            || ($this->isNewCampaign() && config('ads.bangladesh.builder_enabled'));
+        return ! $this->usesFixedViewBudget() && ($this->adData->billing_policy_version === BangladeshAdBudget::VERSION
+            || ($this->isNewCampaign() && config('ads.bangladesh.builder_enabled')));
+    }
+
+    private function usesFixedViewBudget(): bool
+    {
+        return \App\Services\Ad\FixedViewCampaignBudget::applies($this->adData)
+            || ($this->isNewCampaign() && config('ads.campaign_fixed_view_builder'));
     }
 
     private function scheduleTimezone(): string
     {
-        return $this->usesBangladeshBudget() ? BangladeshAdBudget::ZONE : config('app.timezone', 'UTC');
+        if ($this->usesFixedViewBudget() && $this->isNewCampaign()) return 'UTC';
+
+        return $this->usesBangladeshBudget() ? BangladeshAdBudget::ZONE
+            : \App\Services\Ad\CampaignDeliverySchedule::zone($this->adData);
     }
 
     private function fixedRateCents(): int
     {
+        if ($this->usesFixedViewBudget()) {
+            return max(1, BangladeshAdBudget::cents(\App\Services\Ad\FixedViewCampaignBudget::applies($this->adData)
+                ? $this->adData->price_per_view : config('ads.price_per_view')));
+        }
+
         return $this->adData->billing_policy_version === BangladeshAdBudget::VERSION
             ? BangladeshAdBudget::cents($this->adData->price_per_view) : BangladeshAdBudget::rateCents();
     }
@@ -1122,6 +1150,21 @@ class Upsert extends Component
 
     private function billingFields(): array
     {
+        if ($this->usesFixedViewBudget()) {
+            if (! $this->isNewCampaign()) {
+                $original = $this->revisionId ? $this->adData->campaignRevision->ad : $this->adData;
+                return $original->only(['billing_policy_version', 'price_per_view', 'total_budget', 'daily_budget',
+                    'start_at', 'end_at', 'renew_once']);
+            }
+
+            return [
+                'billing_policy_version' => \App\Services\Ad\FixedViewCampaignBudget::VERSION,
+                'price_per_view' => $this->fixedRateCents() / 100,
+                'daily_budget' => BangladeshAdBudget::cents($this->formData['daily_budget']) / 100,
+                'country_code' => null,
+                'renew_once' => false,
+            ];
+        }
         if (! $this->usesBangladeshBudget()) return [];
         $original = $this->revisionId ? $this->adData->campaignRevision->ad : $this->adData;
         if (! $this->isNewCampaign()) {
@@ -1300,9 +1343,9 @@ class Upsert extends Component
 
     private function normalizedDeliverySchedule(): ?array
     {
-        $schedule = array_filter($this->formData['delivery_schedule'] ?? []);
+        $schedule = array_filter(\Illuminate\Support\Arr::only($this->formData['delivery_schedule'] ?? [], ['days', 'from', 'until']));
 
-        return $schedule === [] ? null : $schedule + ['zone' => $this->scheduleTimezone()];
+        return $schedule === [] && ! $this->usesFixedViewBudget() ? null : $schedule + ['zone' => $this->scheduleTimezone()];
     }
 
     private function deliveryPresentation(): ?array

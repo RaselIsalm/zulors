@@ -25,14 +25,12 @@ class AdController extends Controller
 
         // No published ads is a valid empty state for feeds.
 
-        if(! $adData) {
+        if(! $adData || ! $deliveries->attach($adData, $request)) {
             return $this->responseSuccess([
                 'data' => null
             ]);
         }
         
-        $deliveries->attach($adData, $request);
-
         return $this->responseSuccess([
             'data' => AdResource::make($adData)
         ]);
@@ -43,7 +41,11 @@ class AdController extends Controller
         $delivery = \App\Models\AdDelivery::query()->where('delivery_id', $deliveryId)->firstOrFail();
         $delivery = $deliveries->markViewable($delivery, $request);
 
-        return $this->responseSuccess(['data' => ['delivery_id' => $delivery->delivery_id, 'viewable' => (bool) $delivery->viewable_at]]);
+        return $this->responseSuccess(['data' => [
+            'delivery_id' => $delivery->delivery_id,
+            'viewable' => (bool) $delivery->viewable_at,
+            'billable' => $delivery->charged_cents > 0,
+        ]]);
     }
 
     public function click(int $adId, Request $request, TargetedAdService $targetedAdService, AdDestinationResolver $destinationResolver)
@@ -60,8 +62,10 @@ class AdController extends Controller
             $destination = url()->query($destination, ['ad_delivery' => $request->string('delivery_id')->toString()]);
         }
 
-        $targetedAdService->recordEvent($adData, $request->merge(['event_type' => 'cta_click']));
-        $targetedAdService->recordClick($adData, $request);
+        \Illuminate\Support\Facades\DB::transaction(function () use ($targetedAdService, $adData, $request) {
+            $event = $targetedAdService->recordEvent($adData, $request->merge(['event_type' => 'cta_click']));
+            if ($event->wasRecentlyCreated) $targetedAdService->recordClick($adData, $request);
+        }, 3);
 
         return redirect()->away($destination);
     }
@@ -85,6 +89,8 @@ class AdController extends Controller
     {
         $adData = Ad::published()->approved()->findOrFail($adId);
         abort_if($adData->promoted_product_id && in_array($request->input('event_type'), ['landing_visit', 'conversion', 'lead'], true), 422);
+        abort_if(\App\Services\Ad\FixedViewCampaignBudget::applies($adData)
+            && in_array($request->input('event_type'), ['impression', 'unique_impression', 'cta_click', 'landing_visit', 'conversion', 'lead'], true), 422);
         $event = $targetedAdService->recordEvent($adData, $request);
 
         return $this->responseSuccess(['data' => ['id' => $event->id]]);

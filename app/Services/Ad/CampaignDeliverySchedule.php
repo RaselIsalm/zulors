@@ -22,6 +22,8 @@ final class CampaignDeliverySchedule
 
     public static function zone(Ad $ad): string
     {
+        if (FixedViewCampaignBudget::applies($ad)) return $ad->delivery_schedule['zone'] ?? 'UTC';
+
         return $ad->billing_policy_version === BangladeshAdBudget::VERSION
             ? BangladeshAdBudget::ZONE : config('app.timezone', 'UTC');
     }

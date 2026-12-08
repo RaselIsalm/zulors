@@ -297,7 +297,8 @@ class AdsController extends Controller
             'to' => ['nullable', 'required_with:from', 'date_format:Y-m-d', 'after_or_equal:from'],
             'format' => ['nullable', 'in:csv'],
         ]);
-        $zone = \App\Services\Ad\BangladeshAdBudget::ZONE;
+        $fixedView = \App\Services\Ad\FixedViewCampaignBudget::applies($adData);
+        $zone = $fixedView ? 'UTC' : \App\Services\Ad\BangladeshAdBudget::ZONE;
         $window = isset($range['from'], $range['to']) ? [
             \Illuminate\Support\Carbon::parse($range['from'], $zone)->startOfDay()->utc(),
             \Illuminate\Support\Carbon::parse($range['to'], $zone)->addDay()->startOfDay()->utc(),
@@ -355,15 +356,16 @@ class AdsController extends Controller
         $opens = $filter(clone $messenger, 'opened_at')->count();
         $replies = $filter((clone $messenger)->join('messages', 'messages.id', '=', 'ad_messenger_attributions.first_message_id'),
             'messages.created_at')->count();
-        $day = static fn (string $column): string => DB::connection()->getDriverName() === 'sqlite'
-            ? "date($column, '+6 hours')" : "DATE(DATE_ADD($column, INTERVAL 6 HOUR))";
+        $day = static fn (string $column): string => $fixedView ? "DATE($column)"
+            : (DB::connection()->getDriverName() === 'sqlite'
+                ? "date($column, '+6 hours')" : "DATE(DATE_ADD($column, INTERVAL 6 HOUR))");
         $dailyViews = (clone $viewable)->selectRaw($day('viewable_at').' as day, COUNT(*) as total')
             ->groupBy('day')->pluck('total', 'day');
         $dailyClicks = $filter($adData->events()->where('event_type', 'cta_click'), 'created_at')
             ->selectRaw($day('created_at').' as day, COUNT(*) as total')->groupBy('day')->pluck('total', 'day');
         $dailySpend = (clone $viewable)->whereNotNull('charged_cents')
             ->selectRaw($day('viewable_at').' as day, SUM(charged_cents) as total')->groupBy('day')->pluck('total', 'day');
-        if ($adData->billing_policy_version === \App\Services\Ad\BangladeshAdBudget::VERSION) {
+        if ($fixedView || $adData->billing_policy_version === \App\Services\Ad\BangladeshAdBudget::VERSION) {
             $dailySpend = DB::table('ad_daily_spend')->where('ad_id', $adData->id)
                 ->when($window, fn ($query) => $query->whereBetween('day', [$range['from'], $range['to']]))
                 ->pluck('spent_cents', 'day');
@@ -377,11 +379,15 @@ class AdsController extends Controller
         ]);
         $views = $window ? $daily->sum('views') : (int) $adData->views_count;
         $clicks = $window ? $placements->sum('clicks') : (int) $adData->clicks_count;
+        $reach = $fixedView || $window ? $viewable->distinct()->count('viewer_key') : $impressions->distinct()->count('fingerprint');
+        $outcomes = \App\Services\Ad\CampaignOutcome::count($adData, [
+            'reach' => $reach, 'clicks' => $clicks, 'landing_visits' => $placements->sum('landing_visits'), 'first_messages' => $replies,
+        ]);
 
         if (($range['format'] ?? null) === 'csv') {
-            return response()->streamDownload(function () use ($daily) {
+            return response()->streamDownload(function () use ($daily, $zone) {
                 $stream = fopen('php://output', 'w');
-                fputcsv($stream, ['Date (Asia/Dhaka)', 'Viewable impressions', 'CTA clicks', 'Recorded spend'], escape: '');
+                fputcsv($stream, ["Date ($zone)", 'Viewable impressions', 'CTA clicks', 'Recorded spend'], escape: '');
                 foreach ($daily as $row) fputcsv($stream, $row, escape: '');
                 fclose($stream);
             }, 'campaign-'.$adData->id.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
@@ -391,11 +397,15 @@ class AdsController extends Controller
             'adData' => $adData,
             'analyticsRange' => $range,
             'analyticsDays' => $daily,
+            'analyticsTimezone' => $zone,
             'campaignActivity' => DB::table('ad_campaign_activity')->where('ad_id', $adData->id)->latest('id')->limit(50)->get(),
             'recordedSpend' => $dailySpend->isEmpty() ? null : $dailySpend->sum() / 100,
             'adAnalytics' => [
-                'reach' => $window ? $viewable->distinct()->count('viewer_key') : $impressions->distinct()->count('fingerprint'),
+                'reach' => $reach,
                 'ctr' => $views ? round($clicks * 100 / $views, 2) : 0,
+                'outcomes' => $outcomes,
+                'cost_per_outcome' => $outcomes && ($fixedView || $dailySpend->isNotEmpty())
+                    ? $dailySpend->sum() / 100 / $outcomes : null,
                 'views' => $views,
                 'cta_clicks' => $clicks, 'chat_opens' => $opens, 'first_ad_messages' => $replies,
                 'landing_visits' => $placements->sum('landing_visits'),

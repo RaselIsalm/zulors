@@ -92,9 +92,16 @@
                                 @foreach(['A', 'B'] as $arm)
                                     <div><dt>{{ $arm }} · {{ $arm === 'A' ? __('Current ad') : __('Variant') }}</dt>
                                         <dd>{{ number_format($sample[$arm]->views ?? 0) }} {{ __('unique viewers') }}
-                                            · {{ number_format($sample[$arm]->clicks ?? 0) }} {{ __('unique CTA clickers') }}
-                                            @if(!empty($sample[$arm]->clicks) && $sample[$arm]->spent_cents !== null)
-                                                · {{ __('Cost per clicker') }} {{ \App\Support\Num::currency($sample[$arm]->spent_cents / 100 / $sample[$arm]->clicks) }}
+                                            @if(isset($sample[$arm]->outcomes))
+                                                · {{ __(match (\App\Services\Ad\CampaignOutcome::metric($ad)) {
+                                                    'reach' => 'Viewable reach',
+                                                    'landing_visits' => 'Unique landing visitors',
+                                                    'first_messages' => 'Unique first-message senders',
+                                                    default => 'Unique CTA clickers',
+                                                }) }} {{ number_format($sample[$arm]->outcomes) }}
+                                            @endif
+                                            @if(!empty($sample[$arm]->outcomes) && $sample[$arm]->spent_cents !== null)
+                                                · {{ __('Cost per result') }} {{ \App\Support\Num::currency($sample[$arm]->spent_cents / 100 / $sample[$arm]->outcomes) }}
                                             @endif
                                         </dd></div>
                                 @endforeach

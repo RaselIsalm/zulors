@@ -214,3 +214,13 @@ Schedule::call(fn () => app(\App\Services\Ad\BangladeshAdBudget::class)->complet
 
 Schedule::call(fn () => app(\App\Services\Ad\CampaignLifecycle::class)->reconcile())
     ->name('reconcile-campaign-status')->everyMinute()->withoutOverlapping(2);
+
+Schedule::command('ads:audit-fixed-view-spend')->hourly()->withoutOverlapping();
+
+Schedule::call(function () {
+    \App\Models\Payment::query()->where('status', \App\Enums\Payment\PaymentStatus::COMPLETED)
+        ->where('payment_type', \App\Enums\Payment\PaymentType::DEPOSIT)
+        ->where('updated_at', '>=', now()->subDays(7))
+        ->where('metadata->campaign_funds_check', 'pending')->orderBy('id')->limit(100)->pluck('id')
+        ->each(fn ($id) => \App\Jobs\Ad\NotifyCampaignFundsAvailable::dispatch($id));
+})->name('recover-campaign-funding-notifications')->everyFiveMinutes()->withoutOverlapping();

@@ -59,11 +59,22 @@ class CampaignExperiments
 
     public function comparisons(Ad $ad): array
     {
+        $metric = CampaignOutcome::metric($ad);
+        $outcome = match ($metric) {
+            'reach' => 'viewable_at IS NOT NULL',
+            'clicks' => 'cta_clicked_at IS NOT NULL',
+            'landing_visits' => "EXISTS (SELECT 1 FROM ad_events WHERE ad_events.delivery_id = ad_deliveries.delivery_id AND event_type = 'landing_visit')",
+            'first_messages' => 'EXISTS (SELECT 1 FROM ad_messenger_attributions WHERE ad_messenger_attributions.delivery_id = ad_deliveries.delivery_id AND first_message_id IS NOT NULL)',
+            default => null,
+        };
+
         return AdDelivery::query()->where('ad_id', $ad->id)->whereNotNull('campaign_variant_id')
             ->selectRaw('campaign_variant_id, experiment_arm,
+                COUNT(DISTINCT viewer_key) as served_viewers,
                 COUNT(DISTINCT CASE WHEN viewable_at IS NOT NULL THEN viewer_key END) as views,
                 COUNT(DISTINCT CASE WHEN viewable_at IS NOT NULL AND cta_clicked_at IS NOT NULL THEN viewer_key END) as clicks,
                 SUM(charged_cents) as spent_cents')
+            ->selectRaw($outcome ? "COUNT(DISTINCT CASE WHEN ($outcome) THEN viewer_key END) as outcomes" : 'NULL as outcomes')
             ->groupBy('campaign_variant_id', 'experiment_arm')->get()
             ->groupBy('campaign_variant_id')->map(fn ($rows) => $rows->keyBy('experiment_arm'))->all();
     }
@@ -72,10 +83,11 @@ class CampaignExperiments
     {
         $a = $comparison['A'] ?? null;
         $b = $comparison['B'] ?? null;
-        if (! $a || ! $b || min($a->views, $b->views) < 100 || $a->clicks + $b->clicks < 20) return null;
-        $pooled = ($a->clicks + $b->clicks) / ($a->views + $b->views);
-        $difference = $b->clicks / $b->views - $a->clicks / $a->views;
-        $error = sqrt($pooled * (1 - $pooled) * (1 / $a->views + 1 / $b->views));
+        if (! $a || ! $b || $a->outcomes === null || $b->outcomes === null
+            || min($a->served_viewers, $b->served_viewers) < 100 || $a->outcomes + $b->outcomes < 20) return null;
+        $pooled = ($a->outcomes + $b->outcomes) / ($a->served_viewers + $b->served_viewers);
+        $difference = $b->outcomes / $b->served_viewers - $a->outcomes / $a->served_viewers;
+        $error = sqrt($pooled * (1 - $pooled) * (1 / $a->served_viewers + 1 / $b->served_viewers));
         if (! $error || abs($difference) / $error < 1.96) return null;
 
         return $difference > 0 ? 'B' : 'A';

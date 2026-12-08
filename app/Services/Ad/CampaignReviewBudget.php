@@ -15,8 +15,14 @@ class CampaignReviewBudget
         $total = $this->minorUnits($form['total_budget']);
         $bid = $this->minorUnits($form['price_per_view']);
         $remaining = max(0, $total - $this->minorUnits($existing?->spent_budget));
-        $fixed = ($form['billing_policy_version'] ?? null) === BangladeshAdBudget::VERSION;
-        $timezone = $fixed ? BangladeshAdBudget::ZONE : config('app.timezone', 'UTC');
+        $policy = $form['billing_policy_version'] ?? null;
+        $bangladesh = $policy === BangladeshAdBudget::VERSION;
+        $fixed = $bangladesh || $policy === FixedViewCampaignBudget::VERSION;
+        $timezone = match ($policy) {
+            BangladeshAdBudget::VERSION => BangladeshAdBudget::ZONE,
+            FixedViewCampaignBudget::VERSION => CampaignDeliverySchedule::zone($existing ?? $campaign),
+            default => config('app.timezone', 'UTC'),
+        };
         $minutes = $start && $end ? max(0, (int) $start->diffInMinutes($end, false)) : null;
         $funding = 'sufficient';
         $shortfall = 0;
@@ -42,7 +48,7 @@ class CampaignReviewBudget
             'video_viewable_seconds' => AdDeliveryService::VIDEO_VIEWABLE_SECONDS,
             'daily_average' => ! $fixed && $minutes >= 1440 ? round($total * 1440 / $minutes) / 100 : null,
             'daily_budget' => $fixed ? $form['daily_budget'] : null,
-            'duration_days' => $fixed ? $form['duration_days'] : null,
+            'duration_days' => $bangladesh ? $form['duration_days'] : null,
             'renewal_budget' => $fixed && ($form['renew_once'] ?? false) ? $total / 100 : null,
             'duration_minutes' => $minutes,
             'start' => $start?->copy()->setTimezone($timezone)->format('M j, Y · H:i T'),

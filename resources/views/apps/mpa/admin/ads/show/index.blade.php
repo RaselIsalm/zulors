@@ -8,6 +8,9 @@
         @php($isInReview = $adData->campaign_status === \App\Enums\Ad\CampaignStatus::IN_REVIEW)
         @php($reviewVersion = $isInReview ? $adData->reviewSubmissionVersion() : null)
         <h2 class="font-semibold">{{ $adData->campaign_label }} · {{ $adData->campaign_status->label() }}</h2>
+        @if(\App\Services\Ad\FixedViewCampaignBudget::applies($adData))
+            <x-ads.fixed-view-status :ad="$adData" />
+        @endif
         @if(filled($adData->display_title) || filled($adData->display_content))
             <section aria-labelledby="campaign-creative-copy-title" class="rounded-2xl border border-bord-pr bg-bg-pr p-5 text-lab-pr">
                 <h3 id="campaign-creative-copy-title" class="font-semibold">{{ __('Campaign creative') }}</h3>

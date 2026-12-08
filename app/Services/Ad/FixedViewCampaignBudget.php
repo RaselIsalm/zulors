@@ -1,0 +1,146 @@
+<?php
+
+namespace App\Services\Ad;
+
+use App\Enums\Ad\AdStatus;
+use App\Enums\Ad\CampaignStatus;
+use App\Models\Ad;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
+
+final class FixedViewCampaignBudget
+{
+    public const VERSION = 'fixed-view-v1';
+
+    public static function applies(Ad $ad): bool
+    {
+        return $ad->billing_policy_version === self::VERSION;
+    }
+
+    public static function remaining(Ad $ad): int
+    {
+        return max(0, BangladeshAdBudget::cents($ad->total_budget) - BangladeshAdBudget::cents($ad->spent_budget));
+    }
+
+    public function dailySpend(iterable $campaigns, CarbonInterface $at): array
+    {
+        $groups = collect($campaigns)->groupBy(fn (Ad $ad) => $this->day($ad, $at));
+        $spend = [];
+        foreach ($groups as $day => $group) {
+            $spend += DB::table('ad_daily_spend')->where('day', $day)
+                ->whereIn('ad_id', $group->pluck('id'))->pluck('spent_cents', 'ad_id')->all();
+        }
+
+        return $spend;
+    }
+
+    public function blockReason(Ad $ad, int $spentToday, CarbonInterface $at): ?string
+    {
+        $rate = BangladeshAdBudget::cents($ad->price_per_view);
+        $remaining = self::remaining($ad);
+        $reserved = BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'total_amount'));
+        $spent = BangladeshAdBudget::cents($ad->spent_budget);
+
+        return match (true) {
+            ! config('ads.campaign_fixed_view_enabled') => 'billing_disabled',
+            $rate < 1 || $rate > $remaining => 'budget_exhausted',
+            filled(data_get($ad->funding_metadata, 'settled_at')) || $rate > $reserved - $spent => 'insufficient_funds',
+            ! CampaignDeliverySchedule::allows($ad, $at) => 'outside_delivery_hours',
+            $spentToday + $rate > BangladeshAdBudget::cents($ad->daily_budget) => 'daily_limit_reached',
+            default => null,
+        };
+    }
+
+    public function pacingScore(Ad $ad, int $spentToday, CarbonInterface $at): float
+    {
+        $local = $at->copy()->setTimezone(CampaignDeliverySchedule::zone($ad));
+        $start = $local->copy()->startOfDay();
+        $end = $start->copy()->addDay();
+        if ($from = $ad->delivery_schedule['from'] ?? null) $start->setTimeFromTimeString($from);
+        if ($until = $ad->delivery_schedule['until'] ?? null) $end = $local->copy()->setTimeFromTimeString($until);
+        if ($ad->start_at?->gt($start)) $start = $ad->start_at;
+        if ($ad->end_at?->lt($end)) $end = $ad->end_at;
+
+        $elapsed = max(0, min(1, ($at->getTimestamp() - $start->getTimestamp()) / max(1, $end->getTimestamp() - $start->getTimestamp())));
+        $budgetUsed = $spentToday / max(1, BangladeshAdBudget::cents($ad->daily_budget));
+
+        return max(-100, min(100, 200 * ($elapsed - $budgetUsed)));
+    }
+
+    public function status(Ad $ad): array
+    {
+        $at = now();
+        $zone = CampaignDeliverySchedule::zone($ad);
+        $spent = $this->dailySpend([$ad], $at);
+        $reason = $ad->pause_reason;
+        if ($ad->campaign_status === CampaignStatus::ACTIVE) {
+            $reason = $this->blockReason($ad, (int) ($spent[$ad->id] ?? 0), $at);
+        } elseif ($ad->campaign_status === CampaignStatus::COMPLETED) {
+            $reason = self::remaining($ad) < BangladeshAdBudget::cents($ad->price_per_view)
+                ? 'budget_exhausted' : ($ad->end_at?->lte($at) ? 'schedule_expired' : $reason);
+        }
+        $next = match (true) {
+            $ad->campaign_status === CampaignStatus::SCHEDULED => $ad->start_at,
+            $reason === 'daily_limit_reached' => $at->copy()->setTimezone($zone)->addDay()->startOfDay(),
+            $reason === 'outside_delivery_hours' => $at,
+            default => null,
+        };
+        if ($next) $next = $this->nextWindow($ad, $next);
+
+        return [
+            'reason' => $reason,
+            'timezone' => $zone,
+            'next_eligible_at' => $next?->toIso8601String(),
+            'spent_today_cents' => (int) ($spent[$ad->id] ?? 0),
+            'reserved_cents' => BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'total_amount')),
+            'spent_cents' => BangladeshAdBudget::cents($ad->spent_budget),
+            'remaining_cents' => self::remaining($ad),
+            'refunded_cents' => BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'refunded_amount')),
+        ];
+    }
+
+    private function nextWindow(Ad $ad, CarbonInterface $after): ?CarbonInterface
+    {
+        $after = $after->copy()->setTimezone(CampaignDeliverySchedule::zone($ad));
+        $day = $after->copy()->startOfDay();
+        for ($i = 0; $i <= 7; $i++, $day->addDay()) {
+            $start = $day->copy()->setTimeFromTimeString($ad->delivery_schedule['from'] ?? '00:00');
+            $candidate = $start->lt($after) ? $after : $start;
+            if ($ad->end_at?->lte($candidate)) return null;
+            if (CampaignDeliverySchedule::allows($ad, $candidate)) return $candidate;
+        }
+
+        return null;
+    }
+
+    // AdDeliveryService holds the campaign row lock until the delivery receipt commits.
+    public function charge(Ad $ad): bool
+    {
+        $at = now();
+        $day = $this->day($ad, $at);
+        $spentToday = (int) DB::table('ad_daily_spend')->where(['ad_id' => $ad->id, 'day' => $day])->value('spent_cents');
+        if ($this->blockReason($ad, $spentToday, $at) !== null) return false;
+
+        $rate = BangladeshAdBudget::cents($ad->price_per_view);
+        $remaining = self::remaining($ad) - $rate;
+        DB::table('ad_daily_spend')->updateOrInsert(
+            ['ad_id' => $ad->id, 'day' => $day],
+            ['spent_cents' => $spentToday + $rate],
+        );
+        $ad->update([
+            'spent_budget' => (BangladeshAdBudget::cents($ad->spent_budget) + $rate) / 100,
+            'views_count' => $ad->views_count + 1,
+            'last_show_at' => $at,
+            'last_charge_at' => $at,
+            'status' => $remaining < $rate ? AdStatus::COMPLETED : $ad->status,
+        ]);
+        if ($remaining < $rate) $ad->recordCampaignActivity('completed', 'budget_exhausted');
+
+        return true;
+    }
+
+    private function day(Ad $ad, CarbonInterface $at): string
+    {
+        return $at->copy()->setTimezone(CampaignDeliverySchedule::zone($ad))->toDateString();
+    }
+}

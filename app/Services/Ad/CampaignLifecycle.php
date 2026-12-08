@@ -154,6 +154,10 @@ class CampaignLifecycle
                         && ! $this->hasEligibleCreative($ad)) {
                         $ad->update(['status' => AdStatus::PAUSED, 'pause_reason' => 'creative_unavailable']);
                         $ad->recordCampaignActivity('delivery_blocked', $ad->pause_reason);
+                    } elseif ($next === CampaignStatus::ACTIVE && FixedViewCampaignBudget::applies($ad)
+                        && app(FixedViewCampaignBudget::class)->blockReason($ad, 0, now()) === 'insufficient_funds') {
+                        $ad->update(['status' => AdStatus::PAUSED, 'pause_reason' => 'insufficient_funds']);
+                        $ad->recordCampaignActivity('delivery_blocked', 'insufficient_funds');
                     } elseif ($ad->campaign_status !== $next) {
                         $ad->save();
                         $ad->recordCampaignActivity($next->value);

@@ -27,6 +27,9 @@ class UserAdInterestService
     {
         $userModel = $user instanceof User ? $user : User::query()->find($user);
         $normalized = $this->topicPolicy->normalizeAllowed($topic);
+        if ($normalized !== null && config('ads.campaign_topic_matching')) {
+            $normalized = AdInterestCatalog::canonical($normalized);
+        }
 
         if(! $this->isEnabled($userModel) || ! $normalized || $delta == 0.0) {
             return;
@@ -49,6 +52,12 @@ class UserAdInterestService
 
     public function recordSearch(User $user, string $query): ?string
     {
+        if (config('ads.campaign_topic_matching')) {
+            $matches = AdInterestCatalog::matchText($query);
+            foreach ($matches as $match) $this->record($user, $match, 4.0);
+
+            return $matches[0] ?? null;
+        }
         $topic = $this->topicPolicy->normalizeAllowed($query);
         if(! $topic || mb_strlen($topic) < 3) {
             return null;
