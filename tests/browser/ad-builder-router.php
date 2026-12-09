@@ -49,6 +49,14 @@ $loginRoute = Illuminate\Support\Facades\Route::middleware('web')->get('/__ad-bu
         'source_path' => $kind === 'video' ? 'vertical.mp4' : "$kind.png",
         'mime' => $kind === 'video' ? 'video/mp4' : 'image/png',
     ]);
+    if (request('entry') === 'admin') {
+        $admin = Tests\Support\AdBuilderFixtures::createUser('browser-admin-' . bin2hex(random_bytes(5)));
+        $admin->update(['role' => App\Enums\User\UserRole::ADMIN, 'theme' => $user->theme]);
+        $ad->update(['status' => App\Enums\Ad\AdStatus::PUBLISHED, 'approval' => App\Enums\Ad\AdApproval::PENDING]);
+        Illuminate\Support\Facades\Auth::guard('web')->login($admin);
+
+        return redirect()->route('admin.ads.show', $ad);
+    }
     return request('entry') === 'edit'
         ? redirect()->route('business.ads.edit', $ad)
         : redirect()->route('business.ads.create');

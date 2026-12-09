@@ -3,7 +3,7 @@
         <img v-if="poster" class="ad-preview-video-poster-probe" :src="poster" alt="" aria-hidden="true"
             @load="syncPosterDimensions">
         <video ref="video" :poster="poster || undefined" :style="crop" :aria-label="labels.video"
-            @loadedmetadata="syncTime" @durationchange="syncTime" @timeupdate="syncTime"
+            @loadedmetadata="syncTime" @resize="syncTime" @durationchange="syncTime" @timeupdate="syncTime"
             preload="none" muted playsinline
             @canplay="resumeAttachedStream"
             @playing="playing = true; waiting = false" @pause="playing = false; waiting = false"
@@ -36,7 +36,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
 import { buildAdaptiveVideoSource } from '@/kernel/services/media/adaptive-video/index.js';
 import { createAdaptiveVideoPlaybackController } from '@/kernel/services/media/adaptive-video/playback.js';
-import { useMediaPreviewBounds } from '@/kernel/vue/composables/media-preview-bounds.js';
+import { campaignFeedVideoStyle } from '@/kernel/services/media/ad-presentation.js';
+import { normalizeVideoDimensions } from '@/kernel/services/media/video-metadata.js';
 
 const props = defineProps({
     source: { type: String, required: true },
@@ -49,7 +50,6 @@ const props = defineProps({
 
 const frame = ref(null);
 const video = ref(null);
-const { bounds } = useMediaPreviewBounds(frame, 340);
 const started = ref(false);
 const playing = ref(false);
 const waiting = ref(false);
@@ -63,20 +63,11 @@ let observer;
 let playAttempt = 0;
 let playback;
 let waitingForStream = false;
+let localProbe;
 const frameStyle = computed(() => {
     if (props.reel) return null;
-    const size = dimensions.value || props.metadata?.display_dimensions || props.metadata?.dimensions;
-    const posterRatio = posterDimensions.value?.source === props.poster
-        ? posterDimensions.value.width / posterDimensions.value.height : 0;
-    const ratio = size?.width > 0 && size?.height > 0 ? size.width / size.height
-        : Number(props.metadata?.aspect_ratio) || posterRatio || (props.metadata?.is_portrait ? 9 / 16 : 1);
-    const safeRatio = Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
-    const width = Number(bounds.value.width || 0);
-    const viewportHeight = Number(bounds.value.height || 0);
-    const maxHeight = Math.min(400, Math.max(160, window.innerHeight * 0.54), viewportHeight || 400);
-    if (width <= 0) return { width: '100%', aspectRatio: String(safeRatio), maxHeight: 'min(25rem, 54svh)' };
-    const fittedWidth = Math.min(width, maxHeight * safeRatio);
-    return { width: `${fittedWidth}px`, height: `${fittedWidth / safeRatio}px`, aspectRatio: String(safeRatio) };
+    const posterSize = posterDimensions.value?.source === props.poster ? posterDimensions.value : null;
+    return campaignFeedVideoStyle(props.metadata, dimensions.value, posterSize);
 });
 
 function syncPosterDimensions(event) {
@@ -96,6 +87,7 @@ function fail() {
 async function play() {
     if (!video.value) return;
     const player = video.value;
+    releaseLocalProbe();
     const reload = error.value || !started.value;
     started.value = true;
     error.value = false;
@@ -139,7 +131,21 @@ function syncTime() {
     if (!player) return;
     duration.value = Number.isFinite(player.duration) ? player.duration : 0;
     time.value = player.currentTime;
-    if (player.videoWidth && player.videoHeight) dimensions.value = { width: player.videoWidth, height: player.videoHeight };
+    recordDimensions(player);
+}
+
+function recordDimensions(player) {
+    if (!player.videoWidth || !player.videoHeight) return;
+    if (player.videoWidth === dimensions.value?.width && player.videoHeight === dimensions.value?.height) return;
+    dimensions.value = { width: player.videoWidth, height: player.videoHeight };
+}
+
+function releaseLocalProbe() {
+    if (!localProbe) return;
+    localProbe.onloadedmetadata = localProbe.onerror = null;
+    localProbe.removeAttribute('src');
+    localProbe.load();
+    localProbe = null;
 }
 
 function seek(event) {
@@ -151,6 +157,16 @@ function pauseWhenHidden() {
 }
 
 onMounted(() => {
+    if (!props.reel && props.source.startsWith('blob:') && !normalizeVideoDimensions(props.metadata ?? {})) {
+        localProbe = document.createElement('video');
+        localProbe.preload = 'metadata';
+        localProbe.onloadedmetadata = () => {
+            if (!started.value) recordDimensions(localProbe);
+            releaseLocalProbe();
+        };
+        localProbe.onerror = releaseLocalProbe;
+        localProbe.src = props.source;
+    }
     if (window.IntersectionObserver) {
         observer = new IntersectionObserver(([entry]) => {
             if (!entry.isIntersecting || entry.intersectionRatio === 0) pause();
@@ -161,6 +177,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+    releaseLocalProbe();
     observer?.disconnect();
     document.removeEventListener('visibilitychange', pauseWhenHidden);
     pause();

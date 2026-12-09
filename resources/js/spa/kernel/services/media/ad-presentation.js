@@ -1,3 +1,20 @@
+import { getImageAspectRatio } from './image-presentation.js';
+import { normalizeVideoDimensions } from './video-metadata.js';
+
+const campaignFeedAspectStyle = ratio => ({ aspectRatio: String(Math.max(4 / 5, ratio)) });
+
+export function campaignFeedImageStyle(media, dimensions) {
+    return campaignFeedAspectStyle(getImageAspectRatio(media, dimensions || media?.metadata?.display_dimensions, 1));
+}
+
+export function campaignFeedVideoStyle(metadata, dimensions, posterDimensions) {
+    const ratio = normalizeVideoDimensions({ dimensions })?.aspect_ratio
+        ?? normalizeVideoDimensions(metadata ?? {})?.aspect_ratio
+        ?? normalizeVideoDimensions({ dimensions: posterDimensions })?.aspect_ratio
+        ?? 1;
+    return campaignFeedAspectStyle(ratio);
+}
+
 export function reelsCropStyle(presentation) {
     const crop = presentation?.reels;
     if (!crop?.approved) return {};

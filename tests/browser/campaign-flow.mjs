@@ -17,6 +17,33 @@ await writeFile(database, '');
 const ffmpeg = process.env.AD_TEST_FFMPEG || 'ffmpeg';
 const ffprobe = process.env.AD_TEST_FFPROBE || 'ffprobe';
 const videoFixture = path.join(scratch, 'public', 'landscape.mp4');
+const portraitVideoFixture = path.join(scratch, 'public', 'vertical.mp4');
+const imageFixtures = {
+    320: ['vertical', 4 / 5],
+    390: ['portrait', 4 / 5],
+    768: ['square', 1],
+    1440: ['landscape', 16 / 9],
+};
+
+async function expectFullWidthFeedMedia(frame, mediaSelector, ratio) {
+    await expect(frame).toBeVisible();
+    await expect.poll(() => frame.evaluate((element, selector) => {
+        const card = element.closest('.ad-preview-card');
+        const bounds = element.getBoundingClientRect();
+        const media = element.querySelector(selector);
+        if (!media) return null;
+        const mediaBounds = media.getBoundingClientRect();
+        const left = card.getBoundingClientRect().left + card.clientLeft;
+        return {
+            fillsCard: Math.abs(bounds.left - left) <= 1 && Math.abs(bounds.width - card.clientWidth) <= 1,
+            fillsFrame: Math.abs(mediaBounds.width - bounds.width) <= 1 && Math.abs(mediaBounds.height - bounds.height) <= 1,
+            ratio: Math.round(100 * bounds.width / bounds.height) / 100,
+            fit: getComputedStyle(media).objectFit,
+        };
+    }, mediaSelector)).toEqual({
+        fillsCard: true, fillsFrame: true, ratio: Math.round(ratio * 100) / 100, fit: 'cover',
+    });
+}
 const env = {
     ...process.env, APP_ENV: 'testing', APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
     APP_URL: origin, DB_CONNECTION: 'sqlite', DB_DATABASE: database, AD_BUILDER_TEST_DIR: scratch,
@@ -26,8 +53,10 @@ const env = {
 execFileSync('php', ['tests/browser/ad-builder-setup.php'], { env, stdio: 'inherit' });
 let videoChecksAvailable = false;
 try {
-    execFileSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=12',
-        '-t', '2', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', videoFixture], { stdio: 'ignore' });
+    for (const [size, fixture] of [['320x180', videoFixture], ['180x320', portraitVideoFixture]]) {
+        execFileSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `testsrc2=size=${size}:rate=12`,
+            '-t', '2', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', fixture], { stdio: 'ignore' });
+    }
     execFileSync(ffprobe, ['-version'], { stdio: 'ignore' });
     videoChecksAvailable = true;
 } catch (error) {
@@ -56,6 +85,15 @@ try {
     }
     assert.equal(serverReady, true, 'PHP fixture server did not return a healthy response at startup');
     browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
+    if (!process.env.CAMPAIGN_BATCH_ONLY) {
+        const admin = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+        await admin.goto(origin + '/__ad-builder/start?entry=admin&kind=vertical&theme=dark');
+        await expect(admin).toHaveURL(/\/admin\/ads\/show\/\d+/);
+        const frame = admin.locator('zulors-ad-preview .ad-preview-card.is-feed .content-image-frame');
+        await expect.poll(() => frame.locator('img').last().evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
+        await expectFullWidthFeedMedia(frame, 'img', 4 / 5);
+        await admin.close();
+    }
     const campaignWidths = process.env.CAMPAIGN_TEST_WIDTH ? [Number(process.env.CAMPAIGN_TEST_WIDTH)] : [320, 390, 768, 1440];
     for (const width of process.env.CAMPAIGN_BATCH_ONLY ? [] : campaignWidths) {
         const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 768 });
@@ -108,11 +146,15 @@ try {
         await expect(defaultsReels).toBeChecked();
         await defaultsContext.close();
 
-        await page.goto(origin + '/__ad-builder/start?entry=edit&theme=' + (width === 390 ? 'dark' : 'light'), { waitUntil: 'domcontentloaded' });
+        const [imageKind, imageRatio] = imageFixtures[width] || imageFixtures[390];
+        await page.goto(origin + '/__ad-builder/start?entry=edit&kind=' + imageKind + '&theme=' + (width === 390 ? 'dark' : 'light'), { waitUntil: 'domcontentloaded' });
         const editUrl = page.url();
         await expect(section(6)).toBeVisible();
         if (width < 1024) await builder.locator('details.ad-review-preview > summary').click();
         await expect(builder.getByRole('tab', { name: 'Feed', exact: true })).toBeVisible();
+        const imageFrame = builder.locator('zulors-ad-preview .ad-preview-card.is-feed .content-image-frame');
+        await expect.poll(() => imageFrame.locator('img').last().evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
+        await expectFullWidthFeedMedia(imageFrame, 'img', imageRatio);
 
         if (width === 1440) {
             const second = await context.newPage();
@@ -775,14 +817,7 @@ try {
         const feedVideo = builder.locator('zulors-ad-preview .ad-preview-card.is-feed .ad-preview-video');
         await expect(feedVideo).toHaveCount(1);
         await expect(feedVideo.getByRole('button', { name: 'Play video', exact: true })).toBeVisible();
-        const feedVideoBounds = await feedVideo.evaluate(element => {
-            const frame = element.getBoundingClientRect();
-            return { width: frame.width, height: frame.height, cardWidth: element.closest('.ad-preview-card').getBoundingClientRect().width };
-        });
-        assert.ok(feedVideoBounds.width <= feedVideoBounds.cardWidth + 1 && feedVideoBounds.height <= 400,
-            `Feed video stays within its responsive bounds: ${JSON.stringify(feedVideoBounds)}`);
-        assert.ok(Math.abs(feedVideoBounds.width / feedVideoBounds.height - 16 / 9) < 0.08,
-            `Feed video retains its source aspect ratio: ${JSON.stringify(feedVideoBounds)}`);
+        await expectFullWidthFeedMedia(feedVideo, 'video', 16 / 9);
         await builder.getByRole('navigation', { name: 'Campaign sections' })
             .getByRole('button', { name: 'Campaign information', exact: true }).click();
         await expect(reelsPlacement).toBeEnabled();
@@ -799,6 +834,17 @@ try {
             .getByRole('button', { name: 'Creative', exact: true }).click();
         await expect(videos).toBeDisabled();
         await expect(list.locator('li')).toHaveCount(1);
+        await builder.locator('zulors-ad-preview').getByRole('tab', { name: 'Feed', exact: true }).click();
+        await list.locator('li').first().getByLabel('Replace', { exact: true }).setInputFiles(portraitVideoFixture);
+        await expect(list.locator('li')).toContainText('vertical.mp4');
+        await expect(list.getByText('Ready', { exact: true })).toBeVisible({ timeout: 30_000 });
+        await expectFullWidthFeedMedia(feedVideo, 'video', 4 / 5);
+        await feedVideo.getByRole('button', { name: 'Play video', exact: true }).click();
+        await expect.poll(() => feedVideo.locator('video').evaluate(video => video.videoHeight)).toBeGreaterThan(0);
+        await expectFullWidthFeedMedia(feedVideo, 'video', 4 / 5);
+        await expect(feedVideo.getByRole('slider', { name: 'Video position' })).toBeEnabled();
+        await feedVideo.getByRole('button', { name: 'Unmute video' }).click();
+        await expect(feedVideo.getByRole('button', { name: 'Mute video', exact: true })).toBeVisible();
     } else {
         console.log('Campaign video/Reels browser check skipped: ffmpeg and ffprobe are unavailable.');
     }

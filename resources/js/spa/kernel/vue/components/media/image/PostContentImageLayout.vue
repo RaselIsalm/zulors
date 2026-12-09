@@ -30,7 +30,16 @@
         <template v-else>
             <div v-if="imageGroup.length === 1" class="block" v-bind:class="{ 'mt-px': groupIndex > 0 }">
                 <div class="overflow-hidden" v-on:click="selectImage(groupIndex, 0, $event)">
+                    <ContentImage
+                        v-if="sponsoredFeed"
+                        v-bind:mediaItem="imageGroup[0]"
+                        v-bind:isSensitive="isSensitive"
+                        v-bind:loading="isPriority ? 'eager' : 'lazy'"
+                        v-bind:fetchPriority="isPriority ? 'high' : 'auto'"
+                        sponsored-feed
+                    ></ContentImage>
                     <ProgressiveImageLoader
+                        v-else
                         v-bind:base64Image="imageGroup[0].lqip_base64"
                         v-bind:src="imageGroup[0].source_url"
                         v-bind:isSensitive="isSensitive"
@@ -111,6 +120,7 @@
 
 <script>
     import { computed, defineComponent } from 'vue';
+    import ContentImage from './ContentImage.vue';
     import ProgressiveImageLoader from '@/kernel/vue/components/media/image/ProgressiveImageLoader.vue';
 
     export default defineComponent({
@@ -120,6 +130,7 @@
             isSensitive: { type: Boolean, default: false },
             isPriority: { type: Boolean, default: false },
             isSelectable: { type: Boolean, default: false },
+            sponsoredFeed: { type: Boolean, default: false },
             layout: { type: String, default: 'publication', validator: (value) => ['publication', 'quote'].includes(value) },
         },
         setup(props, context) {
@@ -145,6 +156,6 @@
                 },
             };
         },
-        components: { ProgressiveImageLoader },
+        components: { ContentImage, ProgressiveImageLoader },
     });
 </script>

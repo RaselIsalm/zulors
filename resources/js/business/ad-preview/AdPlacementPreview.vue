@@ -24,16 +24,16 @@
                     <template #media>
                         <AdCreativeMedia v-if="data.creative_items?.length" :items="data.creative_items" :alt="data.headline" :labels="labels">
                             <template #images="{ items }">
-                                <AdImageViewer :items="items" :alt="data.headline" :title="labels.gallery" post-layout fit-to-viewport
+                                <AdImageViewer :items="items" :alt="data.headline" :title="labels.gallery" post-layout
                                     :open-label="labels.open_image" :previous-label="labels.previous_image"
                                     :next-label="labels.next_image" :close-label="labels.close" />
                             </template>
                             <template #video="{ item }">
-                                <AdPreviewVideo :key="item.id" ref="players" :source="item.source_url"
+                                <AdPreviewVideo :key="item.source_url" ref="players" :source="item.source_url"
                                     :poster="item.thumbnail_url" :metadata="item.metadata" :labels="labels" />
                             </template>
                         </AdCreativeMedia>
-                        <AdImageViewer v-else-if="images.length" :items="images" :alt="data.headline" :title="labels.gallery" post-layout fit-to-viewport
+                        <AdImageViewer v-else-if="images.length" :items="images" :alt="data.headline" :title="labels.gallery" post-layout
                             :open-label="labels.open_image" :previous-label="labels.previous_image" :next-label="labels.next_image" :close-label="labels.close" />
                         <AdPreviewVideo v-else-if="data.media_type === 'video' && data.media_url" :key="data.media_url" ref="players"
                             :source="data.media_url" :poster="data.thumbnail_url" :metadata="data.media_metadata" :labels="labels" />

@@ -1,11 +1,11 @@
 <template>
     <div v-if="postLayout && items.length > 1" class="ad-preview-post-images">
-        <PostContentImageLayout :post-media="items" is-priority is-selectable @select="open" />
+        <PostContentImageLayout :post-media="items" sponsored-feed is-priority is-selectable @select="open" />
         <button type="button" class="ad-image-control ad-preview-enlarge" :aria-label="openLabel" @click="open(0)">
             <SvgIcon name="image-05" type="line" classes="size-5" aria-hidden="true" />
         </button>
     </div>
-    <MediaImageGallery v-else :media-items="items" is-priority is-selectable :fit-to-viewport="fitToViewport" @select="open">
+    <MediaImageGallery v-else :media-items="items" sponsored-feed is-priority is-selectable @select="open">
         <template #overlay="{ index }">
             <button type="button" class="absolute inset-0 z-10 w-full focus-visible:outline focus-visible:-outline-offset-4" :aria-label="openLabel" @click.stop="open(index)"></button>
         </template>
@@ -30,7 +30,6 @@ import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
 const props = defineProps({
     items: { type: Array, required: true },
     postLayout: Boolean,
-    fitToViewport: Boolean,
     alt: { type: String, default: '' },
     title: { type: String, default: 'Image preview' },
     openLabel: { type: String, default: 'Enlarge image' },

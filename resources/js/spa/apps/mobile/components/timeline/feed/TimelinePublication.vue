@@ -27,7 +27,7 @@
                         </div>
                     </template>
                     <template v-if="PostTypeUtils.isGif(postData.type)">
-                        <PublicationGif v-bind:postMedia="postMedia"></PublicationGif>
+                        <PublicationGif v-bind:postMedia="postMedia" v-bind:sponsoredFeed="Boolean(sponsoredAdData)"></PublicationGif>
                     </template>
                     <template v-else-if="PostTypeUtils.isVideo(postData.type)">
                         <PublicationVideo

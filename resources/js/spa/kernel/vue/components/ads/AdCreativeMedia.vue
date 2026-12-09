@@ -1,12 +1,11 @@
 <template>
     <div v-if="items.length">
         <slot v-if="selected?.type !== 'video' && images.length" name="images" :items="images">
-            <AdImageViewer :items="images" :alt="alt" :title="labels.gallery" post-layout :fit-to-viewport="fitToViewport" :open-label="labels.open_image"
+            <AdImageViewer :items="images" :alt="alt" :title="labels.gallery" post-layout :open-label="labels.open_image"
                 :previous-label="labels.previous_image" :next-label="labels.next_image" :close-label="labels.close" />
         </slot>
         <slot v-else-if="selected?.type === 'video'" name="video" :item="selected">
-            <video :key="selected.id" :src="selected.source_url" :poster="selected.thumbnail_url"
-                class="block w-full object-contain" controls muted playsinline preload="metadata"></video>
+            <AdFeedVideo :key="selected.source_url" :source="selected.source_url" :poster="selected.thumbnail_url" :metadata="selected.metadata" />
         </slot>
         <div v-if="choose" class="flex flex-wrap gap-2 p-2" role="group" :aria-label="labels.media_selection || 'Creative media'">
             <button v-for="(item, index) in items" :key="item.id" type="button"
@@ -24,12 +23,12 @@
 <script setup>
 import { computed, ref } from 'vue';
 import AdImageViewer from './AdImageViewer.vue';
+import AdFeedVideo from './AdFeedVideo.vue';
 
 const props = defineProps({
     items: { type: Array, required: true },
     alt: { type: String, default: '' },
     labels: { type: Object, default: () => ({}) },
-    fitToViewport: Boolean,
 });
 const selectedId = ref(null);
 const selected = computed(() => props.items.find(item => item.id === selectedId.value) ?? props.items[0]);
