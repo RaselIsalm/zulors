@@ -3,6 +3,7 @@
 namespace App\Services\Ad;
 
 use App\Actions\Ad\AdShowAction;
+use App\Enums\Ad\AdEventType;
 use App\Enums\Ad\CampaignStatus;
 use App\Models\Ad;
 use App\Models\AdDelivery;
@@ -132,7 +133,7 @@ class AdDeliveryService
             }
             AdEvent::query()->firstOrCreate([
                 'delivery_id' => $delivery->delivery_id,
-                'event_type' => 'impression',
+                'event_type' => AdEventType::IMPRESSION->value,
             ], [
                 'ad_id' => $ad->id,
                 'campaign_id' => $ad->id,
@@ -148,7 +149,7 @@ class AdDeliveryService
                     'campaign_id' => $ad->id,
                     'user_id' => $request->user()?->id,
                     'delivery_id' => $delivery->delivery_id,
-                    'event_type' => 'billable_impression',
+                    'event_type' => AdEventType::BILLABLE_IMPRESSION->value,
                     'placement' => $delivery->placement,
                     'device' => $request->userAgent() && preg_match('/mobile|android|iphone|ipad/i', $request->userAgent()) ? 'mobile' : 'desktop',
                     'selection_lane' => $delivery->selection_lane,
@@ -214,13 +215,13 @@ class AdDeliveryService
     public function applyEvent(AdDelivery $delivery, Request $request, string $eventType): void
     {
         $now = now();
-        if($eventType === 'cta_click' && ! $delivery->cta_clicked_at) {
+        if($eventType === AdEventType::CTA_CLICK->value && ! $delivery->cta_clicked_at) {
             $delivery->cta_clicked_at = $now;
-        } elseif(in_array($eventType, ['hide', 'report'], true) && ! $delivery->negative_feedback_at) {
+        } elseif(in_array($eventType, [AdEventType::HIDE->value, AdEventType::REPORT->value], true) && ! $delivery->negative_feedback_at) {
             $delivery->negative_feedback_at = $now;
-        } elseif($eventType === 'conversion' && ! $delivery->converted_at) {
+        } elseif($eventType === AdEventType::CONVERSION->value && ! $delivery->converted_at) {
             $delivery->converted_at = $now;
-        } elseif($eventType === 'video_watch') {
+        } elseif($eventType === AdEventType::VIDEO_WATCH->value) {
             $delivery->watch_time_seconds = (float) $delivery->watch_time_seconds + max(0, min(60, (float) $request->input('watch_time_seconds', 0)));
             $delivery->completion_rate = max((float) $delivery->completion_rate, min(1, max(0, (float) $request->input('completion_rate', 0))));
         }

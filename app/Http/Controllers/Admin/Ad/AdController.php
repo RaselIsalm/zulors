@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin\Ad;
 
 use App\Models\Ad;
+use App\Enums\Ad\AdEventType;
 use App\Support\Views\Flash;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -52,7 +53,7 @@ class AdController extends Controller
             ? Ad::with('user')->whereKey($pending->pluck('ad_id')->unique()->values()->all())->get()->keyBy('id')
             : $ads->with(['user', 'media'])->withCount([
                 'revisions as pending_updates_count' => fn ($query) => $query->where('state', 'submitted'),
-                'events as reports_count' => fn ($query) => $query->where('event_type', 'report'),
+                'events as reports_count' => fn ($query) => $query->where('event_type', AdEventType::REPORT->value),
                 'creativeVariants as pending_variants_count' => fn ($query) => $query->where('state', 'pending'),
             ])->latest('id')->paginate(10)->withQueryString();
 

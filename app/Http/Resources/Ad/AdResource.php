@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Ad;
 
+use App\Enums\Ad\AdEventType;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use App\Http\Resources\User\User\UserPreviewResource;
@@ -120,7 +121,7 @@ class AdResource extends JsonResource
             'engagement_counts' => [
                 'likes' => $this->engagements()->where('type', 'like')->count(),
                 'comments' => $this->engagements()->where('type', 'comment')->count(),
-                'shares' => $this->events()->where('event_type', 'share')->count(),
+                'shares' => $this->events()->where('event_type', AdEventType::SHARE->value)->count(),
                 'saves' => $this->engagements()->where('type', 'save')->count(),
             ],
             'viewer_engagement' => [

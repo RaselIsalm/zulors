@@ -7,6 +7,7 @@ use App\Enums\Ad\AdStatus;
 use App\Enums\Ad\CampaignStatus;
 use App\Enums\Payment\PaymentStatus;
 use App\Enums\Payment\PaymentType;
+use App\Enums\Wallet\TransactionType;
 use App\Jobs\Ad\NotifyCampaignFundsAvailable;
 use App\Livewire\Business\Ads\Upsert;
 use App\Models\Ad;
@@ -65,6 +66,10 @@ class FixedViewCampaignBudgetTest extends TestCase
         $this->travel(2)->seconds();
         $this->assertEquals(2, $deliveries->markViewable($first, $request)->charged_cents);
         $this->assertEquals(2, $deliveries->markViewable($first, $request)->charged_cents);
+        $first = $first->refresh();
+        $first->update(['charged_cents' => 1]);
+        $this->artisan('ads:audit-fixed-view-spend')->assertFailed();
+        $first->update(['charged_cents' => 2]);
         $this->assertRejected(fn () => $deliveries->markViewable($second, $request), 409);
         $this->assertNull(app(TargetedAdService::class)->selectForRequest($request));
         $ad = $ad->fresh();
@@ -122,12 +127,14 @@ class FixedViewCampaignBudgetTest extends TestCase
         $first = $events->recordEvent($ad, $request);
         $this->assertSame($first->id, $events->recordEvent($ad, $request)->id);
         $this->assertEquals(3, $delivery->fresh()->watch_time_seconds);
+        $request->merge(['event_type' => 'billable_impression']);
+        $this->assertRejected(fn () => $events->recordEvent($ad, $request), 422);
         $this->assertSame(['web hosting'], AdInterestCatalog::matchText('সস্তা ওয়েব হোস্টিং প্যাকেজ'));
         $this->assertSame(['web hosting'], AdInterestCatalog::matchText('Best cPanel hosting options'));
         $this->assertSame([], AdInterestCatalog::matchText('musicology'));
     }
 
-    public function test_duplicate_topup_credits_once_and_notification_does_not_resume_campaign(): void
+    public function test_duplicate_topup_credits_once_and_auto_resumes_fully_funded_campaign(): void
     {
         Notification::fake();
         config(['ads.campaign_fixed_view_enabled' => true]);
@@ -144,15 +151,19 @@ class FixedViewCampaignBudgetTest extends TestCase
         $handler = new DepositPaymentHandler($payment);
         $handler->handleSuccess();
         $handler->handleSuccess();
-        $this->assertEquals(1, $wallet->refresh()->balance->getAmount());
-        $this->assertSame(1, $wallet->transactions()->count());
-        $this->assertSame(CampaignStatus::NEEDS_ATTENTION, $ad->refresh()->campaign_status);
+        $this->assertEquals(0.95, $wallet->refresh()->balance->getAmount());
+        $this->assertSame(2, $wallet->transactions()->count());
+        $this->assertSame(1, $wallet->transactions()->where('transaction_type', TransactionType::DEPOSIT)->count());
+        $this->assertSame(CampaignStatus::ACTIVE, $ad->refresh()->campaign_status);
 
         $job = new NotifyCampaignFundsAvailable($payment->id);
-        $job->handle($funds);
-        $job->handle($funds);
+        $lifecycle = app(CampaignLifecycle::class);
+        $job->handle($funds, $lifecycle);
+        $job->handle($funds, $lifecycle);
         Notification::assertSentToTimes($owner, CampaignReviewDecision::class, 1);
-        $this->assertNull($ad->refresh()->funding_metadata);
+        $this->assertSame(CampaignStatus::ACTIVE, $ad->refresh()->campaign_status);
+        $this->assertEquals(0.05, data_get($ad->funding_metadata, 'total_amount'));
+        $this->assertEquals(0.95, $wallet->refresh()->balance->getAmount());
     }
 
     public function test_new_builder_snapshots_server_rate_while_legacy_duplicate_gets_new_policy(): void

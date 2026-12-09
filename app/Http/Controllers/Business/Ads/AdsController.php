@@ -17,6 +17,7 @@ namespace App\Http\Controllers\Business\Ads;
 
 use App\Enums\Ad\AdStatus;
 use App\Enums\Ad\AdApproval;
+use App\Enums\Ad\AdEventType;
 use App\Enums\Ad\CampaignStatus;
 use App\Services\Ad\CampaignLifecycle;
 use Illuminate\Http\Request;
@@ -322,10 +323,14 @@ class AdsController extends Controller
             ->selectRaw('placement, COUNT(*) as total')->pluck('total', 'placement');
 
         $eventTypes = [
-            'billable_impressions' => ['billable_impression'], 'hide_report' => ['hide', 'report'],
-            'video_views' => ['video_start'], 'three_second_views' => ['three_second_view'],
-            'completions' => ['completed_view'], 'watch_seconds' => ['video_watch'], 'clicks' => ['cta_click'],
-            'landing_visits' => $adData->promoted_product_id ? ['landing_visit'] : [],
+            'billable_impressions' => AdEventType::values(AdEventType::BILLABLE_IMPRESSION),
+            'hide_report' => AdEventType::values(AdEventType::HIDE, AdEventType::REPORT),
+            'video_views' => AdEventType::values(AdEventType::VIDEO_START),
+            'three_second_views' => AdEventType::values(AdEventType::THREE_SECOND_VIEW),
+            'completions' => AdEventType::values(AdEventType::COMPLETED_VIEW),
+            'watch_seconds' => AdEventType::values(AdEventType::VIDEO_WATCH),
+            'clicks' => AdEventType::values(AdEventType::CTA_CLICK),
+            'landing_visits' => $adData->promoted_product_id ? AdEventType::values(AdEventType::LANDING_VISIT) : [],
         ];
         $events = $filter($adData->events(), 'created_at')->whereIn('event_type', array_merge(...array_values($eventTypes)))
             ->selectRaw('placement, event_type, COUNT(*) as total, SUM(watch_time_seconds) as seconds')
@@ -347,7 +352,7 @@ class AdsController extends Controller
                 'served' => (int) $served->get($placement, 0), 'viewable_impressions' => (int) ($visible?->total ?? 0),
                 'reported_conversions' => (int) $conversions->get($placement, 0),
                 'frequency' => $reach ? round(($visible?->total ?? 0) / $reach, 2) : 0,
-                'watch_seconds' => round((float) ($data->get('video_watch')?->seconds ?? 0), 1),
+                'watch_seconds' => round((float) ($data->get(AdEventType::VIDEO_WATCH->value)?->seconds ?? 0), 1),
                 'ctr' => $count ? round($clicks * 100 / $count, 2) : 0,
             ])];
         });
@@ -361,7 +366,7 @@ class AdsController extends Controller
                 ? "date($column, '+6 hours')" : "DATE(DATE_ADD($column, INTERVAL 6 HOUR))");
         $dailyViews = (clone $viewable)->selectRaw($day('viewable_at').' as day, COUNT(*) as total')
             ->groupBy('day')->pluck('total', 'day');
-        $dailyClicks = $filter($adData->events()->where('event_type', 'cta_click'), 'created_at')
+        $dailyClicks = $filter($adData->events()->where('event_type', AdEventType::CTA_CLICK->value), 'created_at')
             ->selectRaw($day('created_at').' as day, COUNT(*) as total')->groupBy('day')->pluck('total', 'day');
         $dailySpend = (clone $viewable)->whereNotNull('charged_cents')
             ->selectRaw($day('viewable_at').' as day, SUM(charged_cents) as total')->groupBy('day')->pluck('total', 'day');

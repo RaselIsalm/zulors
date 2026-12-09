@@ -2,6 +2,7 @@
 
 namespace App\Services\Ad;
 
+use App\Enums\Ad\AdEventType;
 use App\Models\Ad;
 use App\Models\AdDelivery;
 use App\Models\CampaignAdSet;
@@ -63,7 +64,7 @@ class CampaignExperiments
         $outcome = match ($metric) {
             'reach' => 'viewable_at IS NOT NULL',
             'clicks' => 'cta_clicked_at IS NOT NULL',
-            'landing_visits' => "EXISTS (SELECT 1 FROM ad_events WHERE ad_events.delivery_id = ad_deliveries.delivery_id AND event_type = 'landing_visit')",
+            'landing_visits' => "EXISTS (SELECT 1 FROM ad_events WHERE ad_events.delivery_id = ad_deliveries.delivery_id AND event_type = '".AdEventType::LANDING_VISIT->value."')",
             'first_messages' => 'EXISTS (SELECT 1 FROM ad_messenger_attributions WHERE ad_messenger_attributions.delivery_id = ad_deliveries.delivery_id AND first_message_id IS NOT NULL)',
             default => null,
         };

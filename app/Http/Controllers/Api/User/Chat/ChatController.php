@@ -21,6 +21,7 @@ use App\Constants\Relationship;
 use App\Database\Configs\Table;
 use App\Enums\Chat\ChatType;
 use App\Enums\Chat\MessageType;
+use App\Enums\Ad\AdEventType;
 use App\Enums\Media\MediaStatus;
 use App\Enums\Media\MediaType;
 use App\Enums\User\PrivacyPermit;
@@ -806,7 +807,7 @@ class ChatController extends Controller
                 }
                 $messenger->recordOpen($ad->id, $viewerId, $request->input('delivery_id'));
                 $ads->recordClick($ad, $request);
-                $ads->recordEvent($ad, $request->merge(['event_type' => 'cta_click']));
+                $ads->recordEvent($ad, $request->merge(['event_type' => AdEventType::CTA_CLICK->value]));
 
                 return $chat->chat_id;
             }, 3);

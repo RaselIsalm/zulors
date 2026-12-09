@@ -123,12 +123,15 @@ try {
             await name.pressSequentially('Newest server save');
             await expect.poll(() => name.evaluate(input => window.Alpine.$data(input).$wire.campaignName)).toBe('Newest server save');
             await expect(builder.getByRole('status').filter({ hasText: 'Unsaved changes' })).toBeVisible();
-            await builder.getByRole('button', { name: 'Save Draft', exact: true }).click();
+            // Autosave may begin while Playwright is resolving the manual-save
+            // locator. A clean draft intentionally disables Save Draft, so
+            // wait for the save outcome instead of clicking through that state.
             await expect(builder.getByRole('status').filter({ hasText: 'Saved ·' })).toBeVisible();
             const conflictingName = second.getByLabel('Campaign name', { exact: true });
             await conflictingName.press('ControlOrMeta+a');
             await conflictingName.pressSequentially('Preserved conflicting draft');
-            await second.getByRole('button', { name: 'Save Draft', exact: true }).click();
+            // The second tab has an older version. Its autosave must surface
+            // the version conflict and offer the explicit save-as-new action.
             await expect(second.getByRole('button', { name: 'Save as new draft' })).toBeVisible();
             await second.getByRole('button', { name: 'Save as new draft' }).click();
             await expect(second).not.toHaveURL(editUrl);

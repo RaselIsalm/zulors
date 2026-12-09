@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Ad;
 
+use App\Enums\Ad\AdEventType;
 use App\Models\Ad;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
@@ -63,7 +64,7 @@ class AdController extends Controller
         }
 
         \Illuminate\Support\Facades\DB::transaction(function () use ($targetedAdService, $adData, $request) {
-            $event = $targetedAdService->recordEvent($adData, $request->merge(['event_type' => 'cta_click']));
+            $event = $targetedAdService->recordEvent($adData, $request->merge(['event_type' => AdEventType::CTA_CLICK->value]));
             if ($event->wasRecentlyCreated) $targetedAdService->recordClick($adData, $request);
         }, 3);
 
@@ -88,9 +89,15 @@ class AdController extends Controller
     public function event(int $adId, Request $request, TargetedAdService $targetedAdService)
     {
         $adData = Ad::published()->approved()->findOrFail($adId);
-        abort_if($adData->promoted_product_id && in_array($request->input('event_type'), ['landing_visit', 'conversion', 'lead'], true), 422);
+        $eventType = $request->input('event_type');
+        abort_if($adData->promoted_product_id && in_array($eventType, AdEventType::values(
+            AdEventType::LANDING_VISIT, AdEventType::CONVERSION, AdEventType::LEAD,
+        ), true), 422);
         abort_if(\App\Services\Ad\FixedViewCampaignBudget::applies($adData)
-            && in_array($request->input('event_type'), ['impression', 'unique_impression', 'cta_click', 'landing_visit', 'conversion', 'lead'], true), 422);
+            && in_array($eventType, AdEventType::values(
+                AdEventType::IMPRESSION, AdEventType::UNIQUE_IMPRESSION, AdEventType::CTA_CLICK,
+                AdEventType::LANDING_VISIT, AdEventType::CONVERSION, AdEventType::LEAD,
+            ), true), 422);
         $event = $targetedAdService->recordEvent($adData, $request);
 
         return $this->responseSuccess(['data' => ['id' => $event->id]]);
@@ -109,7 +116,7 @@ class AdController extends Controller
             'counts' => [
                 'likes' => $ad->engagements()->where('type', 'like')->count(),
                 'comments' => $ad->engagements()->where('type', 'comment')->count(),
-                'shares' => $ad->events()->where('event_type', 'share')->count(),
+                'shares' => $ad->events()->where('event_type', AdEventType::SHARE->value)->count(),
                 'saves' => $ad->engagements()->where('type', 'save')->count(),
             ],
             'viewer' => [

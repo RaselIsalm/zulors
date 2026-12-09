@@ -328,6 +328,43 @@ class CampaignLifecycleTest extends TestCase
         $this->getJson('/api/ads/ad?placement=stories')->assertOk()->assertJsonPath('data', null);
     }
 
+    public function test_selector_scans_later_campaign_pages_when_first_page_has_no_usable_creative(): void
+    {
+        $owner = AdBuilderFixtures::createUser('campaign-candidate-page-owner');
+        $viewer = AdBuilderFixtures::createUser('campaign-candidate-page-viewer');
+
+        for ($index = 0; $index < 200; $index++) {
+            $owner->advertising()->create([
+                'campaign_name' => 'Unusable creative '.$index,
+                'status' => AdStatus::PUBLISHED,
+                'approval' => AdApproval::APPROVED,
+                'approved_at' => now(),
+                'source_type' => 'creative',
+                'type' => 'image',
+                'total_budget' => 20,
+                'placement_flags' => ['feed'],
+            ]);
+        }
+
+        $deliverable = $owner->advertising()->create([
+            'campaign_name' => 'Later deliverable campaign',
+            'status' => AdStatus::PUBLISHED,
+            'approval' => AdApproval::APPROVED,
+            'source_type' => 'creative',
+            'type' => 'image',
+            'total_budget' => 20,
+            'placement_flags' => ['feed'],
+        ]);
+        $deliverable->media()->create([
+            'type' => 'image', 'status' => 'processed', 'disk' => 'public', 'source_path' => 'later-candidate.jpg',
+        ]);
+
+        $request = Request::create('/api/ads/ad', 'GET', ['placement' => 'feed']);
+        $request->setUserResolver(fn () => $viewer);
+
+        $this->assertSame($deliverable->id, app(TargetedAdService::class)->selectForRequest($request)?->id);
+    }
+
     public function test_marketplace_landing_visit_is_verified_and_counted_once(): void
     {
         config(['ads.campaign_product_ads' => true]);

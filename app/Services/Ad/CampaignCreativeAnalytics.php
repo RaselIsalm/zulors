@@ -2,6 +2,7 @@
 
 namespace App\Services\Ad;
 
+use App\Enums\Ad\AdEventType;
 use App\Models\Ad;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -11,11 +12,15 @@ final class CampaignCreativeAnalytics
     public function forCampaign(Ad $ad, ?array $window): Collection
     {
         $engagement = DB::table('ad_events')->where('ad_id', $ad->id)->whereNotNull('delivery_id')
-            ->whereIn('event_type', ['completed_view', 'hide', 'report', 'landing_visit'])
-            ->selectRaw("delivery_id,
-                MAX(CASE WHEN event_type = 'completed_view' THEN 1 ELSE 0 END) as completed,
-                MAX(CASE WHEN event_type IN ('hide', 'report') THEN 1 ELSE 0 END) as rejected,
-                MAX(CASE WHEN event_type = 'landing_visit' THEN 1 ELSE 0 END) as landing")
+            ->whereIn('event_type', AdEventType::values(
+                AdEventType::COMPLETED_VIEW, AdEventType::HIDE, AdEventType::REPORT, AdEventType::LANDING_VISIT,
+            ))
+            ->selectRaw('delivery_id,
+                MAX(CASE WHEN event_type = ? THEN 1 ELSE 0 END) as completed,
+                MAX(CASE WHEN event_type IN (?, ?) THEN 1 ELSE 0 END) as rejected,
+                MAX(CASE WHEN event_type = ? THEN 1 ELSE 0 END) as landing', AdEventType::values(
+                    AdEventType::COMPLETED_VIEW, AdEventType::HIDE, AdEventType::REPORT, AdEventType::LANDING_VISIT,
+                ))
             ->groupBy('delivery_id');
         $messages = DB::table('ad_messenger_attributions')->where('ad_id', $ad->id)->whereNotNull('delivery_id')
             ->whereNotNull('first_message_id')->selectRaw('delivery_id, COUNT(*) as total')->groupBy('delivery_id');
