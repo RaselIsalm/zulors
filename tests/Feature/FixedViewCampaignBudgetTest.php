@@ -26,6 +26,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -35,6 +36,31 @@ use Tests\TestCase;
 class FixedViewCampaignBudgetTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_new_fixed_view_campaign_defaults_budgets_and_allows_a_one_dollar_total_cap(): void
+    {
+        config(['ads.campaign_fixed_view_builder' => true]);
+        $owner = AdBuilderFixtures::createUser('fixed-budget-defaults-owner');
+
+        $component = Livewire::actingAs($owner)->test(Upsert::class, ['manual' => true, 'upsertType' => 'create']);
+        $component->assertSet('formData.total_budget', 10)
+            ->assertSet('formData.daily_budget', 4);
+
+        $component->set('formData.total_budget', '1.00')->set('formData.daily_budget', '4.00');
+        $rules = $component->instance()->getRules();
+        $this->assertContains('min:4', $rules['formData.daily_budget']);
+        $this->assertNotContains('lte:formData.total_budget', $rules['formData.daily_budget']);
+
+        $budgetValidator = Validator::make(
+            ['formData' => ['total_budget' => '1.00', 'daily_budget' => '4.00']],
+            [
+                'formData.total_budget' => $rules['formData.total_budget'],
+                'formData.daily_budget' => $rules['formData.daily_budget'],
+            ],
+        );
+
+        $this->assertTrue($budgetValidator->passes(), $budgetValidator->errors()->toJson());
+    }
 
     public function test_reserve_charge_daily_reset_complete_and_refund_remainder(): void
     {

@@ -351,7 +351,7 @@ return [
 		'budget' => 'Budget',
 		'budget_placeholder' => 'Enter budget',
 		'budget_helper' => 'Ad can be submitted for review; delivery starts after approval and available ad balance.',
-		'fixed_budget_helper' => 'This is the campaign spending cap. It is reserved after approval; viewable impressions spend against it and stay within the daily limit.',
+		'fixed_budget_helper' => 'This is the campaign spending cap. It is reserved after approval; viewable impressions spend against it and stay within the daily limit. The campaign stops at this total even if the daily budget is higher.',
 		'price_per_view' => 'Bid per view',
 		'price_per_view_placeholder' => 'Enter bid per view',
 		'price_per_view_helper' => 'Your bid per charged view. Higher bids get stronger delivery priority. Allowed range: :min - :max.',

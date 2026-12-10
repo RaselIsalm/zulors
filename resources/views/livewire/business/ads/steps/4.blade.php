@@ -6,7 +6,7 @@
  <x-slot:feedbackInfo>{{ __('business/ads.form.' . ($fixedViewBudget ? 'fixed_budget_helper' : 'budget_helper')) }}</x-slot:feedbackInfo>
 </x-form.text-input>
 @if($fixedViewBudget)
-    <x-form.text-input labelIcon="wallet-03" labelIconType="line" name="formData.daily_budget" wire:model="formData.daily_budget" labelText="{{ __('Daily budget (USD)') }}" inputType="number" :isReadonly="$upsertType === 'edit' || $revisionId" step="0.01" min="{{ $fixedRateCents / 100 }}" />
+    <x-form.text-input labelIcon="wallet-03" labelIconType="line" name="formData.daily_budget" wire:model="formData.daily_budget" labelText="{{ __('Daily budget (USD)') }}" inputType="number" :isReadonly="$upsertType === 'edit' || $revisionId" step="0.01" min="{{ $dailyBudgetMinimum }}" />
 @else
     <x-form.text-input labelIcon="coins-stacked-01" labelIconType="line" name="formData.price_per_view" wire:model="formData.price_per_view" labelText="{{ __('business/ads.builder.bid') }}" inputType="number" step="0.01" min="{{ config('ads.price_per_view_limits.min') }}" max="{{ config('ads.price_per_view_limits.max') }}" />
 @endif

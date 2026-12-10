@@ -178,6 +178,16 @@ class Upsert extends Component
             && $this->adData->source_type && ! $this->revisionId && ! $this->adData->creative_submitted_at) {
             $this->restoreLegacyProgress();
         }
+        // Keep new campaigns and older incomplete drafts ready to submit with clear budget values.
+        // A campaign total is the hard lifetime cap, so its daily cap may be higher than the remaining total.
+        if ($this->isNewCampaign()) {
+            if (blank($this->formData['total_budget'] ?? null)) {
+                $this->formData['total_budget'] = config('ads.campaign_budget_defaults.total', 10);
+            }
+            if ($this->usesFixedViewBudget() && blank($this->formData['daily_budget'] ?? null)) {
+                $this->formData['daily_budget'] = config('ads.campaign_budget_defaults.daily', 4);
+            }
+        }
         if ($this->adData->creative_submitted_at) {
             $this->currentStep = 2;
             $this->completedStep = 1;
@@ -744,6 +754,7 @@ class Upsert extends Component
                 $this->targetTopicChips,
             )) : [],
             'fixedRateCents' => $this->fixedRateCents(),
+            'dailyBudgetMinimum' => $this->dailyBudgetMinimum(),
             'budgetBalance' => $budgetBalance,
             'dailyViewHistory' => $fixedBudget && $this->currentStep === 6
                 ? app(BangladeshAdBudget::class)->historicalRange($this->formData['objective'], $this->formData['placement_flags'] ?? []) : null,
@@ -813,7 +824,7 @@ class Upsert extends Component
             unset($rules['formData.price_per_view']);
             $rules['formData.total_budget'][] = 'decimal:0,2';
             $rules['formData.daily_budget'] = [
-                'required', 'numeric', 'decimal:0,2', 'min:'.($this->fixedRateCents() / 100), 'lte:formData.total_budget',
+                'required', 'numeric', 'decimal:0,2', 'min:'.$this->dailyBudgetMinimum(),
             ];
         }
         $hasAdvertiserPhone = filled($this->adData->user?->phone);
@@ -1122,6 +1133,16 @@ class Upsert extends Component
 
         return $this->adData->billing_policy_version === BangladeshAdBudget::VERSION
             ? BangladeshAdBudget::cents($this->adData->price_per_view) : BangladeshAdBudget::rateCents();
+    }
+
+    private function dailyBudgetMinimum(): float
+    {
+        $minimum = $this->fixedRateCents() / 100;
+        if ($this->isNewCampaign()) {
+            $minimum = max($minimum, (float) config('ads.campaign_budget_defaults.minimum_daily', 4));
+        }
+
+        return $minimum;
     }
 
     private function plannedStart(): ?Carbon
