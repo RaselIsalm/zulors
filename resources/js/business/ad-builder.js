@@ -108,6 +108,11 @@ window.addEventListener('alpine:init', () => {
             if (this.reelsEnabled && !this.reelsMediaUrl) return 'reels';
             return '';
         },
+        get canRemoveReelsPlacement() {
+            const placements = this.$wire.formData?.placement_flags ?? [];
+            return placements.some(placement => placement !== 'reels'
+                && this.placementAllowed(placement) && this.placementReady(placement));
+        },
         get reviewReady() { return this.reviewSnapshot !== null && this.reviewSnapshot === this.snapshot(); },
         get saving() { return Boolean(this.saveRequest); },
         get saveStatus() {
@@ -296,6 +301,13 @@ window.addEventListener('alpine:init', () => {
             if (this.$wire.formData.media_type === type) return;
             this.$wire.$set('formData.media_type', type, false);
             this.$wire.$set('formData.media_presentation', null, false);
+            this.markDirty();
+        },
+
+        async removeReelsPlacement() {
+            const placements = this.$wire.formData?.placement_flags ?? [];
+            if (!this.canRemoveReelsPlacement) return;
+            await this.$wire.$set('formData.placement_flags', placements.filter(placement => placement !== 'reels'), true);
             this.markDirty();
         },
 

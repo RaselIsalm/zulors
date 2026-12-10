@@ -117,7 +117,7 @@ return [
         'button_label' => 'Button name *',
         'button_name_help' => 'Filled in from your selected action. You can edit the name shown on your ad button. Choosing another action replaces this name.', 'derived_destination' => 'This destination uses your profile, selected post or account phone number.',
         'whatsapp_message' => 'Prefilled WhatsApp message (optional)', 'budget' => 'Total budget *', 'bid' => 'Bid per view *',
-        'edit_placements' => 'Edit placements', 'add_video' => 'Add a video',
+        'edit_placements' => 'Edit placements', 'add_video' => 'Add a video', 'continue_without_reels' => 'Continue without Reels',
         'topics_help' => 'Add interests or keywords with Enter or Add. Use Remove to delete a tag.',
         'timezone' => 'Schedule timezone: :zone (UTC:offset). All dates below use this timezone.',
         'schedule_help' => 'Leave the start empty to begin after approval and funding. Leave the end empty for no fixed end date. End cannot be before start.',
