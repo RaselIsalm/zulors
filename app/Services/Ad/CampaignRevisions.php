@@ -158,7 +158,7 @@ class CampaignRevisions
             $attributes['metadata'] = $source->metadata;
             $media = $ad->media()->create(app(CampaignDrafts::class)->copyAsset($attributes, $files));
             $items[] = ['id' => 'media-'.$media->id, 'media_id' => $media->id, 'reels_only' => false];
-            if (! $reelsMediaId && $source->type->isVideo() && in_array('reels', $ad->placement_flags ?? [], true)) {
+            if (! $reelsMediaId && in_array('reels', $ad->placement_flags ?? [], true)) {
                 $reelsId = 'media-'.$media->id;
                 $reelsMediaId = $media->id;
             }

@@ -13,14 +13,15 @@ class CampaignReviewBudget
     public function summarize(Ad $campaign, ?Ad $existing, array $form, ?Carbon $start, ?Carbon $end): array
     {
         $total = $this->minorUnits($form['total_budget']);
-        $bid = $this->minorUnits($form['price_per_view']);
         $remaining = max(0, $total - $this->minorUnits($existing?->spent_budget));
         $policy = $form['billing_policy_version'] ?? null;
+        $billsClicks = $policy === FixedViewCampaignBudget::CLICK_VERSION;
+        $bid = $this->minorUnits($billsClicks ? $form['price_per_click'] : $form['price_per_view']);
         $bangladesh = $policy === BangladeshAdBudget::VERSION;
-        $fixed = $bangladesh || $policy === FixedViewCampaignBudget::VERSION;
+        $fixed = $bangladesh || in_array($policy, FixedViewCampaignBudget::VERSIONS, true);
         $timezone = match ($policy) {
             BangladeshAdBudget::VERSION => BangladeshAdBudget::ZONE,
-            FixedViewCampaignBudget::VERSION => CampaignDeliverySchedule::zone($existing ?? $campaign),
+            FixedViewCampaignBudget::VERSION, FixedViewCampaignBudget::CLICK_VERSION => CampaignDeliverySchedule::zone($existing ?? $campaign),
             default => config('app.timezone', 'UTC'),
         };
         $minutes = $start && $end ? max(0, (int) $start->diffInMinutes($end, false)) : null;
@@ -42,7 +43,9 @@ class CampaignReviewBudget
             'total' => $total / 100,
             'remaining' => $existing ? $remaining / 100 : null,
             'bid' => $bid / 100,
-            'max_views' => $bid > 0 ? intdiv($remaining + ($fixed ? 0 : $bid - 1), $bid) : null,
+            'bills_clicks' => $billsClicks,
+            'max_views' => ! $billsClicks && $bid > 0 ? intdiv($remaining + ($fixed ? 0 : $bid - 1), $bid) : null,
+            'max_clicks' => $billsClicks && $bid > 0 ? intdiv($remaining, $bid) : null,
             'viewable_percent' => (int) (AdDeliveryService::VIEWABLE_RATIO * 100),
             'image_viewable_seconds' => AdDeliveryService::IMAGE_VIEWABLE_SECONDS,
             'video_viewable_seconds' => AdDeliveryService::VIDEO_VIEWABLE_SECONDS,

@@ -98,6 +98,7 @@ return [
         'max_days' => 90,
     ],
 	'price_per_view' => env('ADS_PRICE_PER_VIEW', 0.01),
+	'price_per_click' => 0.05,
 	'price_per_view_limits' => [
 		'min' => env('ADS_MIN_PRICE_PER_VIEW', 0.01),
 		'max' => env('ADS_MAX_PRICE_PER_VIEW', 1)

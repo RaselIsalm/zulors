@@ -116,7 +116,7 @@ class CampaignCreativeListTest extends TestCase
         $this->assertSame(AdStatus::PUBLISHED, $ad->status);
         $this->assertSame('https://example.com', $ad->target_url);
         $this->assertSame(['campaign-second-photo.png', 'campaign-photo.png', 'campaign-pending-photo.png'], $ad->campaignMedia()->pluck('source_path')->all());
-        $this->assertNull($ad->reelsMedia);
+        $this->assertSame('campaign-second-photo.png', $ad->reelsMedia->source_path);
         $feed = (new AdResource($ad))->toArray(Request::create('/?placement=feed'));
         $sidebar = (new AdResource($ad))->toArray(Request::create('/?placement=sidebar'));
         $this->assertSame('image', $feed['media_type']);

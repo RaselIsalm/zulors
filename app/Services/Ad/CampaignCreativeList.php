@@ -137,7 +137,7 @@ final class CampaignCreativeList
     {
         if ($id !== null) return $rows->firstWhere('entry.id', $id);
 
-        return $rows->first(fn ($row) => ! $row['entry']['reels_only'] && $this->rowMedia($row)?->type->isVideo());
+        return $rows->first(fn ($row) => ! $row['entry']['reels_only'] && $this->rowMedia($row));
     }
 
     public function assertReady(Ad $ad, ?string $editor, array $manifest, array $placements, bool $requiresMain): void
@@ -149,6 +149,13 @@ final class CampaignCreativeList
         foreach ($rows as $row) {
             if (! $this->rowMedia($row)) {
                 throw ValidationException::withMessages(['creative' => __('Wait for every retained creative to finish, or remove the unfinished file.')]);
+            }
+        }
+        if ($requiresMain) {
+            $types = $rows->reject(fn ($row) => $row['entry']['reels_only'])
+                ->map(fn ($row) => $this->rowMedia($row)->type->isVideo())->unique();
+            if ($types->count() > 1) {
+                throw ValidationException::withMessages(['creative' => __('business/ads.builder.image_or_video')]);
             }
         }
         if ($requiresMain) {
@@ -174,7 +181,7 @@ final class CampaignCreativeList
         }
         if (in_array('reels', $placements, true) && $manifest['reels_id'] !== null) {
             $reel = $rows->firstWhere('entry.id', $manifest['reels_id']);
-            if (! $reel || ! $this->rowMedia($reel)->type->isVideo()) {
+            if (! $reel || ! self::supportsMedia($this->rowMedia($reel))) {
                 throw ValidationException::withMessages(['creative' => __('business/ads.builder.reels_required')]);
             }
         }
@@ -183,8 +190,8 @@ final class CampaignCreativeList
     public static function assignedTo(array $entry, Media $media, string $placement, ?string $reelsId): bool
     {
         if ($placement === 'reels') {
-            return ($entry['id'] === $reelsId && $media->type->isVideo())
-                || (! $entry['reels_only'] && in_array('reels', $entry['placements'] ?? [], true) && self::supportsMedia($media));
+            return self::supportsMedia($media) && ($entry['id'] === $reelsId
+                || (! $entry['reels_only'] && in_array('reels', $entry['placements'] ?? [], true)));
         }
 
         return ! $entry['reels_only'] && in_array($placement, $entry['placements'] ?? ['feed', 'sidebar'], true);

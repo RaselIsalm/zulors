@@ -25,6 +25,7 @@ return [
 	],
     'campaign' => [
         'approved' => 'Your campaign “:title” was approved. Open the campaign to check delivery.',
+        'approved_funding_required' => 'Your campaign “:title” was approved. Add funds and select Resume campaign to start delivery.',
         'rejected' => 'Your campaign “:title” was rejected. :reason',
         'changes_requested' => 'Your campaign “:title” needs changes. :reason',
         'update_approved' => 'The update to your campaign “:title” was approved.',

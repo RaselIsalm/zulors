@@ -93,13 +93,13 @@ window.addEventListener('alpine:init', () => {
         get campaignReviewIssue() {
             if (this.unfinishedCreatives.length || this.campaignReelsPending
                 || ['uploading', 'processing'].includes(this.creativeTransfer.status)) return settings.messages.creativesPending;
-            if (this.reelsEnabled && !this.reelsMediaUrl) return settings.messages.reelsRequired;
+            if (this.reelsEnabled && !this.placementReady('reels')) return settings.messages.reelsRequired;
             return '';
         },
         get campaignReviewIssueKind() {
             if (this.unfinishedCreatives.length || this.campaignReelsPending
                 || ['uploading', 'processing'].includes(this.creativeTransfer.status)) return 'creative';
-            if (this.reelsEnabled && !this.reelsMediaUrl) return 'reels';
+            if (this.reelsEnabled && !this.placementReady('reels')) return 'reels';
             return '';
         },
         get reviewReady() { return this.reviewSnapshot !== null && this.reviewSnapshot === this.snapshot(); },

@@ -130,7 +130,17 @@ class AdDeliveryService
             abort_unless($this->targetedAds->withinViewCaps($ad, $viewerKey), 409, 'The viewer frequency cap was reached.');
             $beforeCharge = \App\Services\Ad\BangladeshAdBudget::cents($ad->spent_budget);
             if ($bangladesh) abort_unless($this->bangladesh->charge($ad), 409);
-            if ($fixedView) abort_unless(app(FixedViewCampaignBudget::class)->charge($ad), 409);
+            if ($fixedView) {
+                $budget = app(FixedViewCampaignBudget::class);
+                if (FixedViewCampaignBudget::billsClicks($ad)) {
+                    $at = now();
+                    $daily = (int) ($budget->dailySpend([$ad], $at)[$ad->id] ?? 0);
+                    abort_if($budget->blockReason($ad, $daily, $at) !== null, 409);
+                } else {
+                    abort_unless($budget->charge($ad) > 0, 409);
+                }
+                $ad->update(['views_count' => $ad->views_count + 1, 'last_show_at' => now()]);
+            }
             $delivery->viewable_at = now();
             $delivery->save();
 
@@ -151,7 +161,7 @@ class AdDeliveryService
                 'selection_lane' => $delivery->selection_lane,
                 'model_version' => $delivery->model_version,
             ]);
-            if($charged) {
+            if ($delivery->charged_cents > 0) {
                 AdEvent::query()->create([
                     'ad_id' => $ad->id,
                     'campaign_id' => $ad->id,
@@ -203,6 +213,19 @@ class AdDeliveryService
         );
         $ad->setAttribute('delivery_id', $delivery->delivery_id);
         return $delivery;
+    }
+
+    public function chargeCta(Ad $ad, ?AdDelivery $delivery, Request $request): int
+    {
+        if (! $delivery?->viewable_at || $delivery->served_at->lt(now()->subMinutes(30))
+            || (int) $ad->user_id === (int) $request->user()?->id
+            || ! hash_equals($ad->approvedCreativeVersion(), (string) $delivery->approved_creative_version)
+            || ! $this->isEligibleNow($ad, $delivery->placement)
+            || ! app(CampaignAudience::class)->matches($ad, $request->user(), $delivery->placement)) {
+            return 0;
+        }
+
+        return app(FixedViewCampaignBudget::class)->charge($ad);
     }
 
     public function eventDelivery(Ad $ad, Request $request, bool $lock = false): ?AdDelivery

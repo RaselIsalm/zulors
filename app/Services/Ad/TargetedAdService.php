@@ -45,7 +45,7 @@ class TargetedAdService
             ->when($sponsoredAdId > 0, fn($q) => $q->whereKey($sponsoredAdId))
             ->when($prevAdId > 0, fn($q) => $q->whereKeyNot($prevAdId))
             ->when(! config('ads.campaign_fixed_view_enabled'), fn ($q) => $q->where(fn ($policy) => $policy
-                ->whereNull('billing_policy_version')->orWhere('billing_policy_version', '!=', FixedViewCampaignBudget::VERSION)))
+                ->whereNull('billing_policy_version')->orWhereNotIn('billing_policy_version', FixedViewCampaignBudget::VERSIONS)))
             ->when(! $inBangladesh, fn ($q) => $q->where(fn ($policy) => $policy->whereNull('billing_policy_version')
                 ->orWhere('billing_policy_version', '!=', BangladeshAdBudget::VERSION)))
             ->whereColumn('spent_budget', '<', 'total_budget')
@@ -283,15 +283,26 @@ class TargetedAdService
         return $impression;
     }
 
-    public function recordEvent(Ad $ad, Request $request): AdEvent
+    public function recordCtaClick(Ad $ad, Request $request): AdEvent
+    {
+        return $this->recordEvent($ad, $request->merge(['event_type' => AdEventType::CTA_CLICK->value]), verifiedCta: true);
+    }
+
+    public function recordEvent(Ad $ad, Request $request, bool $verifiedCta = false): AdEvent
     {
         $eventType = $request->string('event_type')->toString();
         abort_unless(in_array($eventType, AdEventType::clientTrackableValues(), true), 422);
         $user = $request->user() ?: auth()->user();
         $eventId = $request->validate(['event_id' => ['nullable', 'uuid']])['event_id'] ?? null;
-        return DB::transaction(function () use ($ad, $request, $eventType, $eventId, $user) {
+        return DB::transaction(function () use ($ad, $request, $eventType, $eventId, $user, $verifiedCta) {
             $service = app(AdDeliveryService::class);
             $delivery = $service->eventDelivery($ad, $request, lock: true);
+            $isCta = $eventType === AdEventType::CTA_CLICK->value;
+            $fixed = FixedViewCampaignBudget::applies($ad);
+            abort_if($isCta && $fixed && ! $verifiedCta, 422);
+            if ($delivery && $isCta) {
+                abort_unless($delivery->placement === $this->placement($request), 404);
+            }
             if ($eventId !== null) {
                 abort_unless($delivery, 422);
                 $receipt = AdEvent::query()->where('delivery_id', $delivery->delivery_id)->where('event_id', $eventId)->first();
@@ -300,22 +311,36 @@ class TargetedAdService
                     return $receipt;
                 }
             }
-            if ($delivery && $eventType === AdEventType::CTA_CLICK->value && FixedViewCampaignBudget::applies($ad)) {
+            if ($delivery && $isCta && ($fixed || $ad->objective === 'lead')) {
                 $previous = AdEvent::query()->where('delivery_id', $delivery->delivery_id)->where('event_type', $eventType)->first();
                 if ($previous) return $previous;
             }
+            $chargedCents = 0;
+            $allocation = null;
+            if ($isCta && $verifiedCta && FixedViewCampaignBudget::billsClicks($ad)) {
+                $current = Ad::query()->lockForUpdate()->findOrFail($ad->id);
+                if (hash_equals($current->approvedCreativeVersion(), $ad->approvedCreativeVersion())) {
+                    $allocation = data_get($current->funding_metadata, 'allocation_id');
+                    $chargedCents = $service->chargeCta($current, $delivery, $request);
+                }
+            }
             if ($delivery) $service->applyEvent($delivery, $request, $eventType);
-            return AdEvent::query()->create([
+            $event = AdEvent::query()->create([
                 'ad_id' => $ad->id, 'campaign_id' => $ad->id, 'user_id' => $user?->id,
                 'event_id' => $eventId,
                 'delivery_id' => $delivery?->delivery_id, 'event_type' => $eventType,
                 'placement' => $delivery?->placement ?: $this->placement($request), 'device' => $this->device($request),
                 'selection_lane' => $delivery?->selection_lane,
                 'model_version' => $delivery?->model_version,
+                'charged_cents' => $chargedCents,
+                'billing_allocation_id' => $chargedCents > 0 ? $allocation : null,
                 'watch_time_seconds' => $request->input('watch_time_seconds'),
                 'completion_rate' => $request->input('completion_rate'),
                 'session_id' => $request->string('session_id')->limit(120)->value() ?: null,
             ]);
+            if ($verifiedCta && $isCta) $this->recordClick($ad, $request);
+
+            return $event;
         }, 3);
     }
 
@@ -406,7 +431,8 @@ class TargetedAdService
         $pacing = FixedViewCampaignBudget::applies($ad)
             ? app(FixedViewCampaignBudget::class)->pacingScore($ad, $dailySpent, now())
             : min(120, max(0, (float) $ad->total_budget - (float) $ad->spent_budget));
-        $bid = (float) $ad->price_per_view * 1000;
+        // Fixed rates meter different events and are not comparable auction bids.
+        $bid = FixedViewCampaignBudget::applies($ad) ? 0 : (float) $ad->price_per_view * 1000;
         return $control ? $quality + $pacing + $bid : $interest * 2.2 + $contextMatch * 400 + $quality + $pacing + $bid;
     }
 

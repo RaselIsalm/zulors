@@ -11,10 +11,22 @@ use Illuminate\Support\Facades\DB;
 final class FixedViewCampaignBudget
 {
     public const VERSION = 'fixed-view-v1';
+    public const CLICK_VERSION = 'fixed-click-v1';
+    public const VERSIONS = [self::VERSION, self::CLICK_VERSION];
 
     public static function applies(Ad $ad): bool
     {
-        return $ad->billing_policy_version === self::VERSION;
+        return in_array($ad->billing_policy_version, self::VERSIONS, true);
+    }
+
+    public static function billsClicks(Ad $ad): bool
+    {
+        return $ad->billing_policy_version === self::CLICK_VERSION;
+    }
+
+    public static function rateCents(Ad $ad): int
+    {
+        return BangladeshAdBudget::cents(self::billsClicks($ad) ? $ad->price_per_click : $ad->price_per_view);
     }
 
     public static function remaining(Ad $ad): int
@@ -36,7 +48,7 @@ final class FixedViewCampaignBudget
 
     public function blockReason(Ad $ad, int $spentToday, CarbonInterface $at): ?string
     {
-        $rate = BangladeshAdBudget::cents($ad->price_per_view);
+        $rate = self::rateCents($ad);
         $remaining = self::remaining($ad);
         $reserved = BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'total_amount'));
         $spent = BangladeshAdBudget::cents($ad->spent_budget);
@@ -72,11 +84,13 @@ final class FixedViewCampaignBudget
         $at = now();
         $zone = CampaignDeliverySchedule::zone($ad);
         $spent = $this->dailySpend([$ad], $at);
+        $reserved = BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'total_amount'));
+        $spentCents = BangladeshAdBudget::cents($ad->spent_budget);
         $reason = $ad->pause_reason;
         if ($ad->campaign_status === CampaignStatus::ACTIVE) {
             $reason = $this->blockReason($ad, (int) ($spent[$ad->id] ?? 0), $at);
         } elseif ($ad->campaign_status === CampaignStatus::COMPLETED) {
-            $reason = self::remaining($ad) < BangladeshAdBudget::cents($ad->price_per_view)
+            $reason = self::remaining($ad) < self::rateCents($ad)
                 ? 'budget_exhausted' : ($ad->end_at?->lte($at) ? 'schedule_expired' : $reason);
         }
         $next = match (true) {
@@ -92,10 +106,12 @@ final class FixedViewCampaignBudget
             'timezone' => $zone,
             'next_eligible_at' => $next?->toIso8601String(),
             'spent_today_cents' => (int) ($spent[$ad->id] ?? 0),
-            'reserved_cents' => BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'total_amount')),
-            'spent_cents' => BangladeshAdBudget::cents($ad->spent_budget),
+            'reserved_cents' => filled(data_get($ad->funding_metadata, 'settled_at')) ? 0 : max(0, $reserved - $spentCents),
+            'spent_cents' => $spentCents,
             'remaining_cents' => self::remaining($ad),
             'refunded_cents' => BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'refunded_amount')),
+            'rate_cents' => self::rateCents($ad),
+            'bills_clicks' => self::billsClicks($ad),
         ];
     }
 
@@ -113,15 +129,15 @@ final class FixedViewCampaignBudget
         return null;
     }
 
-    // AdDeliveryService holds the campaign row lock until the delivery receipt commits.
-    public function charge(Ad $ad): bool
+    // The caller holds the campaign row lock until the charge receipt commits.
+    public function charge(Ad $ad): int
     {
         $at = now();
         $day = $this->day($ad, $at);
         $spentToday = (int) DB::table('ad_daily_spend')->where(['ad_id' => $ad->id, 'day' => $day])->value('spent_cents');
-        if ($this->blockReason($ad, $spentToday, $at) !== null) return false;
+        if ($this->blockReason($ad, $spentToday, $at) !== null) return 0;
 
-        $rate = BangladeshAdBudget::cents($ad->price_per_view);
+        $rate = self::rateCents($ad);
         $remaining = self::remaining($ad) - $rate;
         DB::table('ad_daily_spend')->updateOrInsert(
             ['ad_id' => $ad->id, 'day' => $day],
@@ -129,14 +145,15 @@ final class FixedViewCampaignBudget
         );
         $ad->update([
             'spent_budget' => (BangladeshAdBudget::cents($ad->spent_budget) + $rate) / 100,
-            'views_count' => $ad->views_count + 1,
-            'last_show_at' => $at,
             'last_charge_at' => $at,
             'status' => $remaining < $rate ? AdStatus::COMPLETED : $ad->status,
         ]);
-        if ($remaining < $rate) $ad->recordCampaignActivity('completed', 'budget_exhausted');
+        if ($remaining < $rate) {
+            $ad->recordCampaignActivity('completed', 'budget_exhausted');
+            app(AdRewardService::class)->refundUnusedAdBudget($ad);
+        }
 
-        return true;
+        return $rate;
     }
 
     private function day(Ad $ad, CarbonInterface $at): string

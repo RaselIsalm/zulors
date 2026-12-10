@@ -3,7 +3,7 @@
         <div class="mb-4 flex flex-col gap-4 sm:flex-row sm:items-start">
             <div class="min-w-0 flex-1">
                 <p class="text-par-s text-lab-sc">
-                    {{ __('business/wallet.total_balance') }}
+                    {{ __('Available ad funds') }}
                 </p>
                 <h2 class="mt-1 text-4xl font-bold leading-none text-mint sm:text-5xl">
                     {{ $walletSummary['balance']['formatted'] }}
@@ -36,6 +36,16 @@
             </div>
         </div>
 
+        @if(array_sum($fixedCampaignTotals) > 0)
+            <dl class="mt-4 grid gap-3 rounded-2xl bg-bg-pr p-4 sm:grid-cols-3" aria-label="{{ __('Fixed rate campaigns') }}">
+                @foreach(['reserved' => __('Reserved for campaigns'), 'spent' => __('Campaign spend'), 'refunded' => __('Campaign refunds')] as $key => $label)
+                    <div>
+                        <dt class="text-par-s text-lab-sc">{{ $label }}</dt>
+                        <dd class="font-semibold">{{ \App\Support\Num::currency($fixedCampaignTotals[$key] / 100, 'USD') }}</dd>
+                    </div>
+                @endforeach
+            </dl>
+        @endif
         <div class="business-wallet-actions mt-4 grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:mt-8 sm:grid-cols-3">
             <a href="{{ url('wallet?action=deposit') }}" class="group min-h-28 rounded-3xl bg-bg-pr p-4 transition-all duration-300 ease-in-out active:bg-fill-tr sm:min-h-32 sm:rounded-2xl">
                 <span class="mb-3 inline-flex size-10 items-center justify-center rounded-2xl bg-brand-900 text-white">

@@ -22,19 +22,24 @@ class AuditFixedViewSpend extends Command
             ->whereColumn('ad_id', 'ads.id')->whereNotNull('viewable_at')->whereNull('charged_cents');
         $mismatches = 0;
         $unreconciled = 0;
-        Ad::query()->where('billing_policy_version', FixedViewCampaignBudget::VERSION)
-            ->select(['ads.id', 'ads.spent_budget', 'ads.total_budget', 'ads.funding_metadata'])
+        $clicks = DB::table('ad_events')->selectRaw('COALESCE(SUM(charged_cents), 0)')
+            ->whereColumn('ad_id', 'ads.id')->where('event_type', 'cta_click');
+        Ad::query()->whereIn('billing_policy_version', FixedViewCampaignBudget::VERSIONS)
+            ->select(['ads.id', 'ads.spent_budget', 'ads.total_budget', 'ads.funding_metadata', 'ads.billing_policy_version'])
             ->addSelect(['recorded' => $daily])
-            ->addSelect(['delivery_charges' => $deliveries, 'unreconciled_deliveries' => $unreconciledDeliveries])
+            ->addSelect(['delivery_charges' => $deliveries, 'unreconciled_deliveries' => $unreconciledDeliveries, 'click_charges' => $clicks])
             ->eachById(function (Ad $ad) use (&$mismatches, &$unreconciled) {
                 $spent = BangladeshAdBudget::cents($ad->spent_budget);
                 $funded = BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'total_amount'));
                 $recorded = (int) $ad->recorded;
                 $deliveryCharges = (int) $ad->delivery_charges;
-                $unreconciledForCampaign = (int) $ad->unreconciled_deliveries;
+                $clickCharges = (int) $ad->click_charges;
+                $cpc = FixedViewCampaignBudget::billsClicks($ad);
+                $unreconciledForCampaign = $cpc ? 0 : (int) $ad->unreconciled_deliveries;
                 $unreconciled += $unreconciledForCampaign;
                 if ($spent === $recorded
-                    && ($unreconciledForCampaign > 0 || $spent === $deliveryCharges)
+                    && ($cpc ? $deliveryCharges === 0 && $spent === $clickCharges
+                        : $clickCharges === 0 && ($unreconciledForCampaign > 0 || $spent === $deliveryCharges))
                     && $spent <= min($funded, BangladeshAdBudget::cents($ad->total_budget))) {
                     if ($unreconciledForCampaign > 0) {
                         logger()->warning('Fixed view delivery charge receipts need reconciliation', [
@@ -52,6 +57,7 @@ class AuditFixedViewSpend extends Command
                     'spent_cents' => $spent,
                     'recorded_cents' => $recorded,
                     'delivery_charge_cents' => $deliveryCharges,
+                    'click_charge_cents' => $clickCharges,
                     'unreconciled_viewable_deliveries' => $unreconciledForCampaign,
                     'funded_cents' => $funded,
                 ]);

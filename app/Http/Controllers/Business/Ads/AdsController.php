@@ -333,7 +333,8 @@ class AdsController extends Controller
             'landing_visits' => $adData->promoted_product_id ? AdEventType::values(AdEventType::LANDING_VISIT) : [],
         ];
         $events = $filter($adData->events(), 'created_at')->whereIn('event_type', array_merge(...array_values($eventTypes)))
-            ->selectRaw('placement, event_type, COUNT(*) as total, SUM(watch_time_seconds) as seconds')
+            ->selectRaw('placement, event_type, COUNT(*) as total, SUM(watch_time_seconds) as seconds,
+                SUM(CASE WHEN charged_cents > 0 THEN 1 ELSE 0 END) as billable_events')
             ->groupBy('placement', 'event_type')->get()->toBase()->groupBy('placement')->map->keyBy('event_type');
 
         $placements = collect($adData->placement_flags ?: [])->merge($legacy->keys())->merge($served->keys())
@@ -351,6 +352,7 @@ class AdsController extends Controller
                 'impressions' => $count, 'clicks' => $clicks, 'reach' => $reach,
                 'served' => (int) $served->get($placement, 0), 'viewable_impressions' => (int) ($visible?->total ?? 0),
                 'reported_conversions' => (int) $conversions->get($placement, 0),
+                'billable_clicks' => (int) ($data->get(AdEventType::CTA_CLICK->value)?->billable_events ?? 0),
                 'frequency' => $reach ? round(($visible?->total ?? 0) / $reach, 2) : 0,
                 'watch_seconds' => round((float) ($data->get(AdEventType::VIDEO_WATCH->value)?->seconds ?? 0), 1),
                 'ctr' => $count ? round($clicks * 100 / $count, 2) : 0,

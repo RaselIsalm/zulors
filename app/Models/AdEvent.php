@@ -11,5 +11,6 @@ class AdEvent extends Model
     protected $casts = [
         'watch_time_seconds' => 'float',
         'completion_rate' => 'float',
+        'charged_cents' => 'integer',
     ];
 }

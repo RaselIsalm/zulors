@@ -160,7 +160,7 @@ class FixedViewCampaignBudgetTest extends TestCase
         $this->assertSame([], AdInterestCatalog::matchText('musicology'));
     }
 
-    public function test_duplicate_topup_credits_once_and_auto_resumes_fully_funded_campaign(): void
+    public function test_duplicate_topup_credits_once_and_requires_manual_resume(): void
     {
         Notification::fake();
         config(['ads.campaign_fixed_view_enabled' => true]);
@@ -177,17 +177,20 @@ class FixedViewCampaignBudgetTest extends TestCase
         $handler = new DepositPaymentHandler($payment);
         $handler->handleSuccess();
         $handler->handleSuccess();
-        $this->assertEquals(0.95, $wallet->refresh()->balance->getAmount());
-        $this->assertSame(2, $wallet->transactions()->count());
+        $this->assertEquals(1, $wallet->refresh()->balance->getAmount());
+        $this->assertSame(1, $wallet->transactions()->count());
         $this->assertSame(1, $wallet->transactions()->where('transaction_type', TransactionType::DEPOSIT)->count());
-        $this->assertSame(CampaignStatus::ACTIVE, $ad->refresh()->campaign_status);
+        $this->assertSame(CampaignStatus::NEEDS_ATTENTION, $ad->refresh()->campaign_status);
 
         $job = new NotifyCampaignFundsAvailable($payment->id);
         $lifecycle = app(CampaignLifecycle::class);
-        $job->handle($funds, $lifecycle);
-        $job->handle($funds, $lifecycle);
+        $job->handle($funds);
+        $job->handle($funds);
         Notification::assertSentToTimes($owner, CampaignReviewDecision::class, 1);
-        $this->assertSame(CampaignStatus::ACTIVE, $ad->refresh()->campaign_status);
+        $this->assertSame(CampaignStatus::NEEDS_ATTENTION, $ad->refresh()->campaign_status);
+        $this->assertNull($ad->funding_metadata);
+        $this->assertSame(CampaignStatus::ACTIVE, $lifecycle->control($ad->id, 'resume', $owner->id));
+        $ad->refresh();
         $this->assertEquals(0.05, data_get($ad->funding_metadata, 'total_amount'));
         $this->assertEquals(0.95, $wallet->refresh()->balance->getAmount());
     }
@@ -224,6 +227,98 @@ class FixedViewCampaignBudgetTest extends TestCase
         $this->assertNull($legacy->fresh()->billing_policy_version);
         $this->assertSame(FixedViewCampaignBudget::VERSION, $copy->fresh()->billing_policy_version);
         $this->assertEquals(.07, $copy->fresh()->price_per_view);
+
+        $clickCopy = app(CampaignDrafts::class)->duplicate($owner->id, $ad->id, (string) Str::uuid());
+        Livewire::actingAs($owner)->test(Upsert::class, ['adData' => $clickCopy, 'manual' => true, 'upsertType' => 'create'])
+            ->set('formData.billing_mode', 'click')->set('formData.price_per_click', '.01')
+            ->call('prepareReview', app(AdBuilderPersistence::class)->version($clickCopy->fresh()))->assertHasNoErrors()
+            ->assertSee('Rate per qualified ad button click')
+            ->call('confirmSave')->assertHasNoErrors();
+        $this->assertSame(FixedViewCampaignBudget::CLICK_VERSION, $clickCopy->fresh()->billing_policy_version);
+        $this->assertEquals(.05, $clickCopy->fresh()->price_per_click);
+        $this->assertEquals(0, $clickCopy->fresh()->price_per_view);
+    }
+
+    public function test_click_campaign_only_charges_once_per_qualified_delivery_and_reconciles(): void
+    {
+        config(['ads.campaign_fixed_view_enabled' => true]);
+        $this->travelTo(Carbon::parse('2030-12-31 23:00:00', 'Asia/Dhaka'));
+        $ad = $this->campaign();
+        $ad->update([
+            'billing_policy_version' => FixedViewCampaignBudget::CLICK_VERSION,
+            'price_per_view' => 0, 'price_per_click' => '.05', 'daily_budget' => '.05', 'total_budget' => '.12',
+            'cta_type' => 'VISIT_WEBSITE', 'target_url' => 'https://example.test/ad',
+        ]);
+        $wallet = $ad->user->wallet()->create(['wallet_number' => 'CLICK-SPEND', 'balance' => .12, 'currency' => 'USD']);
+        $funds = app(AdRewardService::class);
+        $funds->activate($ad, approve: true);
+        $ad->refresh();
+        $deliveries = app(AdDeliveryService::class);
+        $events = app(TargetedAdService::class);
+        $request = $this->request();
+        $first = $deliveries->create($ad, $request);
+        $second = $deliveries->create($ad, $request);
+        $unseen = $deliveries->create($ad, $request);
+
+        $request->merge(['delivery_id' => $unseen->delivery_id]);
+        $this->assertSame(0, $events->recordCtaClick($ad, $request)->charged_cents);
+        $this->travel(2)->seconds();
+        $this->assertSame(0, $deliveries->markViewable($first, $request)->charged_cents);
+        $this->assertSame(0, $deliveries->markViewable($second, $request)->charged_cents);
+        $this->assertEquals(0, $ad->fresh()->spent_budget);
+
+        $request->merge(['delivery_id' => $first->delivery_id, 'event_type' => 'like']);
+        $this->assertSame(0, $events->recordEvent($ad, $request)->charged_cents);
+        $request->merge(['event_type' => 'cta_click']);
+        $this->assertRejected(fn () => $events->recordEvent($ad, $request), 422);
+        $click = $events->recordCtaClick($ad, $request);
+        $this->assertSame(5, $click->charged_cents);
+        $this->assertSame($ad->funding_metadata['allocation_id'], $click->billing_allocation_id);
+        $this->assertSame($click->id, $events->recordCtaClick($ad, $request)->id);
+        $request->merge(['delivery_id' => $second->delivery_id]);
+        $this->assertSame(0, $events->recordCtaClick($ad, $request)->charged_cents);
+        $this->assertSame(['reserved' => 7, 'spent' => 5, 'refunded' => 0], $funds->getFixedCampaignTotals($ad->user));
+
+        $this->travel(1)->hour();
+        $newViewerRequest = $this->request();
+        // The rolling per-viewer cap still applies after the daily spend resets.
+        $newViewerRequest->headers->set('X-Client-Session', 'new-viewer');
+        $newDay = $deliveries->create($ad->fresh(), $newViewerRequest);
+        $this->travel(2)->seconds();
+        $deliveries->markViewable($newDay, $newViewerRequest);
+        $newViewerRequest->merge(['delivery_id' => $newDay->delivery_id]);
+        $this->assertSame(5, $events->recordCtaClick($ad, $newViewerRequest)->charged_cents);
+        $this->assertSame(CampaignStatus::COMPLETED, $ad->fresh()->campaign_status);
+        $this->assertEquals(.02, $wallet->refresh()->balance->getAmount());
+        $this->assertSame(['reserved' => 0, 'spent' => 10, 'refunded' => 2], $funds->getFixedCampaignTotals($ad->user));
+        $this->assertSame(0, $ad->events()->where('event_type', 'billable_impression')->count());
+        $this->artisan('ads:audit-fixed-view-spend')->assertSuccessful();
+    }
+
+    public function test_website_cta_ignores_prefetch_and_charges_a_real_navigation_once(): void
+    {
+        config(['ads.campaign_fixed_view_enabled' => true]);
+        $ad = $this->campaign();
+        $ad->update([
+            'billing_policy_version' => FixedViewCampaignBudget::CLICK_VERSION,
+            'price_per_view' => 0, 'price_per_click' => '.05', 'daily_budget' => 4, 'total_budget' => 1,
+            'cta_type' => 'VISIT_WEBSITE', 'target_url' => 'https://example.test/ad',
+        ]);
+        $ad->user->wallet()->create(['wallet_number' => 'CLICK-WEBSITE', 'balance' => 1, 'currency' => 'USD']);
+        app(AdRewardService::class)->activate($ad, approve: true);
+        $this->actingAs(AdBuilderFixtures::createUser('click-website-viewer'))->withoutMiddleware();
+        $delivery = $this->getJson('/api/ads/ad?placement=feed')->assertOk()->json('data');
+        $this->travel(2)->seconds();
+        $this->postJson('/api/ads/deliveries/'.$delivery['delivery_id'].'/viewable', [
+            'visible_ratio' => .6, 'visible_seconds' => 1,
+        ])->assertOk()->assertJsonPath('data.billable', false);
+
+        $this->get($delivery['click_url'], ['Sec-Purpose' => 'prefetch'])->assertRedirect('https://example.test/ad');
+        $this->assertEquals(0, $ad->fresh()->spent_budget);
+        $this->get($delivery['click_url'])->assertRedirect('https://example.test/ad');
+        $this->get($delivery['click_url'])->assertRedirect('https://example.test/ad');
+        $this->assertEquals(.05, $ad->fresh()->spent_budget);
+        $this->assertSame(1, (int) $ad->fresh()->clicks_count);
     }
 
     private function campaign(): Ad

@@ -19,7 +19,7 @@ class AdBuilderPersistence
         1 => ['source_type', 'objective', 'product_mode', 'placement_flags'],
         2 => ['source_post_id', 'product_id', 'media_type', 'media_presentation'],
         3 => ['title', 'content', 'cta_type', 'cta_text', 'destination_type', 'target_url', 'cta_message', 'message_greeting', 'utm_parameters'],
-        4 => ['total_budget', 'price_per_view', 'target_category', 'target_topics', 'daily_budget', 'campaign_audience'],
+        4 => ['total_budget', 'price_per_view', 'billing_mode', 'target_category', 'target_topics', 'daily_budget', 'campaign_audience'],
         5 => ['duration_days', 'start_at', 'end_at', 'frequency_cap', 'schedule_mode', 'start_date', 'start_time', 'renew_once', 'delivery_schedule'],
     ];
 

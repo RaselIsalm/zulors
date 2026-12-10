@@ -14,6 +14,7 @@ use Livewire\Attributes\Renderless;
 use App\Services\Ad\AdCreativeUpload;
 use App\Services\Ad\AdImageGallery;
 use App\Services\Ad\CampaignReviewBudget;
+use App\Services\Ad\FixedViewCampaignBudget;
 use App\Services\Ad\CampaignCreativeList;
 use App\Services\Ad\CampaignRevisions;
 use App\Services\Ad\AdCreativeTransfer;
@@ -139,6 +140,7 @@ class Upsert extends Component
             'message_greeting' => $this->adData->message_greeting,
             'total_budget' => $this->adData->total_budget,
             'price_per_view' => $this->adData->price_per_view ?: config('ads.price_per_view'),
+            'billing_mode' => FixedViewCampaignBudget::billsClicks($this->adData) ? 'click' : 'view',
             'target_topics' => $this->adData->target_topics_text,
             'target_url' => $ctaType === 'NO_BUTTON' ? null : $this->adData->target_url,
             'schedule_mode' => $savedStart ? 'scheduled' : 'automatic',
@@ -658,6 +660,11 @@ class Upsert extends Component
                 && (float) $this->formData['total_budget'] !== (float) $this->adData->total_budget) {
                 throw ValidationException::withMessages(['formData.total_budget' => __('business/ads.form.budget_edit')]);
             }
+            if (! $draft && $step === null && $this->usesFixedViewBudget()
+                && ($this->isNewCampaign() ? ($this->formData['billing_mode'] ?? null) === 'click' : FixedViewCampaignBudget::billsClicks($this->adData))
+                && ($this->formData['cta_type'] ?? 'NO_BUTTON') === 'NO_BUTTON') {
+                throw ValidationException::withMessages(['formData.cta_type' => __('Click billing requires an ad button. Choose a button or switch to impression billing.')]);
+            }
             if (! $draft && ($step === null || $step === 1) && ($this->formData['product_mode'] ?? false)
                 && $this->formData['placement_flags'] !== ['feed']) {
                 throw ValidationException::withMessages(['formData.placement_flags' => __('Product ads use the Feed placement.')]);
@@ -754,6 +761,7 @@ class Upsert extends Component
                 $this->targetTopicChips,
             )) : [],
             'fixedRateCents' => $this->fixedRateCents(),
+            'canChooseBillingMode' => $this->usesFixedViewBudget() && $this->isNewCampaign(),
             'dailyBudgetMinimum' => $this->dailyBudgetMinimum(),
             'budgetBalance' => $budgetBalance,
             'dailyViewHistory' => $fixedBudget && $this->currentStep === 6
@@ -823,6 +831,9 @@ class Upsert extends Component
         if ($this->usesFixedViewBudget()) {
             unset($rules['formData.price_per_view']);
             $rules['formData.total_budget'][] = 'decimal:0,2';
+            if ($this->isNewCampaign()) {
+                $rules['formData.billing_mode'] = ['required', 'in:view,click'];
+            }
             $rules['formData.daily_budget'] = [
                 'required', 'numeric', 'decimal:0,2', 'min:'.$this->dailyBudgetMinimum(),
             ];
@@ -1127,8 +1138,14 @@ class Upsert extends Component
     private function fixedRateCents(): int
     {
         if ($this->usesFixedViewBudget()) {
-            return max(1, BangladeshAdBudget::cents(\App\Services\Ad\FixedViewCampaignBudget::applies($this->adData)
-                ? $this->adData->price_per_view : config('ads.price_per_view')));
+            if (! $this->isNewCampaign()) {
+                $original = $this->revisionId ? $this->adData->campaignRevision->ad : $this->adData;
+                return FixedViewCampaignBudget::rateCents($original);
+            }
+
+            $rate = ($this->formData['billing_mode'] ?? 'view') === 'click'
+                ? config('ads.price_per_click') : config('ads.price_per_view');
+            return max(1, BangladeshAdBudget::cents($rate));
         }
 
         return $this->adData->billing_policy_version === BangladeshAdBudget::VERSION
@@ -1157,13 +1174,16 @@ class Upsert extends Component
         if ($this->usesFixedViewBudget()) {
             if (! $this->isNewCampaign()) {
                 $original = $this->revisionId ? $this->adData->campaignRevision->ad : $this->adData;
-                return $original->only(['billing_policy_version', 'price_per_view', 'total_budget', 'daily_budget',
+                return $original->only(['billing_policy_version', 'price_per_view', 'price_per_click', 'total_budget', 'daily_budget',
                     'start_at', 'end_at', 'renew_once']);
             }
 
+            $billsClicks = ($this->formData['billing_mode'] ?? 'view') === 'click';
+
             return [
-                'billing_policy_version' => \App\Services\Ad\FixedViewCampaignBudget::VERSION,
-                'price_per_view' => $this->fixedRateCents() / 100,
+                'billing_policy_version' => $billsClicks ? FixedViewCampaignBudget::CLICK_VERSION : FixedViewCampaignBudget::VERSION,
+                'price_per_view' => $billsClicks ? 0 : $this->fixedRateCents() / 100,
+                'price_per_click' => $billsClicks ? $this->fixedRateCents() / 100 : null,
                 'daily_budget' => BangladeshAdBudget::cents($this->formData['daily_budget']) / 100,
                 'country_code' => null,
                 'renew_once' => false,

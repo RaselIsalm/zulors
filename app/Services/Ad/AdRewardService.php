@@ -179,6 +179,24 @@ class AdRewardService
             ->sum('available_amount'), 2);
     }
 
+    public function getFixedCampaignTotals(User $user): array
+    {
+        $totals = ['reserved' => 0, 'spent' => 0, 'refunded' => 0];
+        $user->advertising()->campaigns()->excludeDraft()
+            ->whereIn('billing_policy_version', FixedViewCampaignBudget::VERSIONS)
+            ->select('id', 'spent_budget', 'funding_metadata')
+            ->eachById(function (Ad $ad) use (&$totals) {
+                $spent = BangladeshAdBudget::cents($ad->spent_budget);
+                $totals['spent'] += $spent;
+                $totals['refunded'] += BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'refunded_amount'));
+                if (! data_get($ad->funding_metadata, 'settled_at')) {
+                    $totals['reserved'] += max(0, BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'total_amount')) - $spent);
+                }
+            });
+
+        return $totals;
+    }
+
     public function getAvailableAdFunds(User $user): float
     {
         $user->loadMissing('wallet');

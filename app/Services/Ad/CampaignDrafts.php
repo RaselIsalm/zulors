@@ -18,7 +18,7 @@ class CampaignDrafts
         'source_type', 'source_post_id', 'objective', 'placement_flags', 'cta_type',
         'destination_type', 'frequency_cap', 'target_category', 'type', 'title',
         'headline', 'primary_text', 'content', 'cta_text', 'cta_message', 'message_greeting',
-        'total_budget', 'price_per_view', 'target_topics', 'target_url', 'media_presentation',
+        'total_budget', 'price_per_view', 'price_per_click', 'target_topics', 'target_url', 'media_presentation',
         'daily_budget', 'duration_days', 'billing_policy_version', 'country_code', 'renew_once',
         'promoted_product_id', 'promoted_media_id',
         'delivery_schedule', 'utm_parameters', 'campaign_audience',

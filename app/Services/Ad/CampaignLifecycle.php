@@ -64,7 +64,9 @@ class CampaignLifecycle
                 $ad->recordCampaignActivity($decision, $reason);
             }
 
-            $ad->user->notify(new CampaignReviewDecision($ad, $decision, $reason));
+            $notification = $decision === 'approved' && FixedViewCampaignBudget::applies($ad)
+                && $ad->pause_reason === 'insufficient_funds' ? 'approved_funding_required' : $decision;
+            $ad->user->notify(new CampaignReviewDecision($ad, $notification, $reason));
 
             return $decision;
         }, 3);

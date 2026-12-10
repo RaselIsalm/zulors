@@ -37,6 +37,9 @@
                 @if($reviewBudget['daily_budget'] !== null)
                     <div><dt>{{ __('Daily budget') }}</dt><dd>{{ \App\Support\Num::currency($reviewBudget['daily_budget'], $reviewBudget['currency']) }}</dd></div>
                 @endif
+                @if($fixedViewBudget)
+                    <div><dt>{{ $reviewBudget['bills_clicks'] ? __('Rate per qualified ad button click') : __('Rate per viewable impression') }}</dt><dd>{{ \App\Support\Num::currency($reviewBudget['bid'], $reviewBudget['currency']) }}</dd></div>
+                @endif
                 @if($reviewBudget['duration_days'] !== null)
                     <div><dt>{{ __('Duration (days)') }}</dt><dd>{{ $reviewBudget['duration_days'] }}</dd></div>
                 @endif
@@ -63,12 +66,17 @@
             <details class="ad-budget-details" x-show="reviewReady">
                 <summary>{{ __('business/ads.review.budget_details') }}</summary>
                 <dl>
-                    <div><dt>{{ $fixedViewBudget ? __('Rate per viewable impression') : __('business/ads.builder.bid') }}</dt><dd>{{ \App\Support\Num::currency($reviewBudget['bid'], $reviewBudget['currency']) }}</dd></div>
+                    @unless($fixedViewBudget)
+                        <div><dt>{{ __('business/ads.builder.bid') }}</dt><dd>{{ \App\Support\Num::currency($reviewBudget['bid'], $reviewBudget['currency']) }}</dd></div>
+                    @endunless
                     @if($reviewBudget['max_views'] !== null)
                         <div><dt>{{ __('business/ads.review.possible_views') }}</dt><dd>{{ number_format($reviewBudget['max_views']) }}</dd></div>
                     @endif
+                    @if($reviewBudget['max_clicks'] !== null)
+                        <div><dt>{{ __('Maximum billable clicks') }}</dt><dd>{{ number_format($reviewBudget['max_clicks']) }}</dd></div>
+                    @endif
                 </dl>
-                <p class="ad-help">{{ __('business/ads.review.estimate_help') }}</p>
+                <p class="ad-help">{{ $reviewBudget['bills_clicks'] ? __('Charges apply once per qualified delivery when a viewer clicks the ad button. Delivery and clicks are not guaranteed.') : __('business/ads.review.estimate_help') }}</p>
                 <p class="ad-help">{{ __('business/ads.review.viewable_help', [
                     'percent' => $reviewBudget['viewable_percent'],
                     'image' => $reviewBudget['image_viewable_seconds'],

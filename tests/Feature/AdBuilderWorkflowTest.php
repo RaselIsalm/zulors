@@ -84,7 +84,7 @@ class AdBuilderWorkflowTest extends TestCase
 
         $component = $this->validBuilder()
             ->set('formData.total_budget', '1.00')
-            ->set('formData.daily_budget', '1.00');
+            ->set('formData.daily_budget', '4.00');
 
         $this->review($component)->assertHasNoErrors();
 
@@ -296,7 +296,7 @@ class AdBuilderWorkflowTest extends TestCase
             ->assertDispatched('ad-builder-saved');
         $this->assertSame(AdStatus::DRAFT, $this->ad->fresh()->status);
         $this->assertNull($this->ad->fresh()->funding_metadata);
-        $this->builder()->assertSet('formData.title', 'Draft & planning')->assertSet('formData.total_budget', null);
+        $this->builder()->assertSet('formData.title', 'Draft & planning')->assertSet('formData.total_budget', 10);
     }
 
     public function test_draft_and_submission_share_the_destination_url_length_limit(): void

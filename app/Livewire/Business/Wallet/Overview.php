@@ -15,6 +15,7 @@ class Overview extends Component
         return view('livewire.business.wallet.overview', [
             'walletData' => $user->wallet,
             'walletSummary' => $rewardService->getWalletSummary($user),
+            'fixedCampaignTotals' => $rewardService->getFixedCampaignTotals($user),
             'rewardProgress' => $rewardService->getRewardProgress($user),
         ]);
     }

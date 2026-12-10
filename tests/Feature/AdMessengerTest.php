@@ -9,6 +9,8 @@ use App\Livewire\Business\Ads\Upsert;
 use App\Models\{Ad, Block, Chat, Message, User};
 use App\Notifications\User\Chat\MessageReceivedNotification;
 use App\Services\Ad\AdDestinationResolver;
+use App\Services\Ad\AdRewardService;
+use App\Services\Ad\FixedViewCampaignBudget;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
@@ -153,5 +155,30 @@ class AdMessengerTest extends TestCase
         $this->assertSame($entry['chat_id'], $new['chat_id']);
         $this->assertSame(1, (int) $ad->fresh()->clicks_count);
         $this->postJson('/api/messenger/send-ad-message', array_replace($payload, ['ad_context' => $new['context']]))->assertOk();
+    }
+
+    public function test_native_message_button_can_be_billed_once_and_sending_is_free(): void
+    {
+        config(['ads.campaign_fixed_view_enabled' => true]);
+        $ad = $this->campaign([
+            'approval' => AdApproval::PENDING, 'total_budget' => 1, 'daily_budget' => 4,
+            'billing_policy_version' => FixedViewCampaignBudget::CLICK_VERSION, 'price_per_click' => '.05',
+        ]);
+        $ad->media()->create(['type' => 'image', 'status' => 'processed', 'disk' => 'public', 'source_path' => 'ads/message.jpg']);
+        $this->owner->wallet()->create(['wallet_number' => 'CLICK-MESSAGE', 'balance' => 1, 'currency' => 'USD']);
+        app(AdRewardService::class)->activate($ad, approve: true);
+
+        $this->actingAs($this->viewer);
+        $delivery = $this->getJson('/api/ads/ad?placement=feed')->assertOk()->json('data.delivery_id');
+        $this->travel(2)->seconds();
+        $this->postJson("/api/ads/deliveries/{$delivery}/viewable", ['visible_ratio' => .6, 'visible_seconds' => 1])
+            ->assertOk()->assertJsonPath('data.billable', false);
+        $path = "/api/ads/{$ad->id}/message-entry";
+        $body = ['placement' => 'feed', 'delivery_id' => $delivery];
+        $entry = $this->postJson($path, $body)->assertOk()->json('data');
+        $this->postJson($path, $body)->assertOk()->assertJsonPath('data.chat_id', $entry['chat_id']);
+        $this->postJson('/api/messenger/send-ad-message', $this->message($entry, 'Hello'))->assertOk();
+        $this->assertEquals(.05, $ad->fresh()->spent_budget);
+        $this->assertSame(1, (int) $ad->fresh()->clicks_count);
     }
 }

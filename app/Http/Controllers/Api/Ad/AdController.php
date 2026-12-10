@@ -49,7 +49,7 @@ class AdController extends Controller
         ]]);
     }
 
-    public function click(int $adId, Request $request, TargetedAdService $targetedAdService, AdDestinationResolver $destinationResolver, AdDeliveryService $deliveries)
+    public function click(int $adId, Request $request, TargetedAdService $targetedAdService, AdDestinationResolver $destinationResolver)
     {
         $adData = Ad::published()->approved()->with(['media', 'reelsMedia', 'sourcePost.media', 'user'])->findOrFail($adId);
 
@@ -69,29 +69,10 @@ class AdController extends Controller
             $destination = url()->query($destination, ['delivery_id' => $deliveryId]);
         }
 
-        \Illuminate\Support\Facades\DB::transaction(function () use ($targetedAdService, $adData, $request, $deliveries) {
-            if ($adData->objective === 'lead' && $request->filled('delivery_id')) {
-                $delivery = \App\Models\AdDelivery::query()->where('ad_id', $adData->id)
-                    ->where('delivery_id', $request->string('delivery_id')->toString())->lockForUpdate()->firstOrFail();
-                $event = \App\Models\AdEvent::query()->where('delivery_id', $delivery->delivery_id)
-                    ->where('event_type', AdEventType::CTA_CLICK->value)->first();
-                if (! $event) {
-                    $deliveries->applyEvent($delivery, $request, AdEventType::CTA_CLICK->value);
-                    $event = $adData->events()->create([
-                        'campaign_id' => $adData->id,
-                        'user_id' => $request->user()?->id,
-                        'delivery_id' => $delivery->delivery_id,
-                        'event_type' => AdEventType::CTA_CLICK->value,
-                        'placement' => $delivery->placement,
-                        'selection_lane' => $delivery->selection_lane,
-                        'model_version' => $delivery->model_version,
-                    ]);
-                }
-            } else {
-                $event = $targetedAdService->recordEvent($adData, $request->merge(['event_type' => AdEventType::CTA_CLICK->value]));
-            }
-            if ($event->wasRecentlyCreated) $targetedAdService->recordClick($adData, $request);
-        }, 3);
+        $purpose = strtolower($request->header('Sec-Purpose', '').' '.$request->header('Purpose', ''));
+        if (! $request->isMethod('HEAD') && ! str_contains($purpose, 'prefetch') && ! str_contains($purpose, 'prerender')) {
+            $targetedAdService->recordCtaClick($adData, $request);
+        }
 
         return redirect()->away($destination);
     }

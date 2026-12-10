@@ -231,7 +231,7 @@
                     @foreach($adAnalytics['placements'] as $placement => $stats)
                         <x-line-table.row>
                             <x-slot:labelText>{{ ucfirst($placement) }} performance</x-slot:labelText>
-                            <x-slot:labelValue>{{ $stats['served'] }} served / {{ $stats['viewable_impressions'] }} viewable / {{ $stats['billable_impressions'] }} billable / {{ $stats['reach'] }} reach / {{ number_format($stats['frequency'], 2) }} avg frequency / {{ $stats['video_views'] }} video views / {{ $stats['three_second_views'] }} 3-second views / {{ $stats['completions'] }} completions / {{ number_format($stats['watch_seconds'], 1) }} watch seconds / {{ $stats['clicks'] }} CTA clicks / {{ number_format($stats['ctr'], 2) }}% CTR / {{ $stats['reported_conversions'] }} reported conversions / {{ $stats['hide_report'] }} hide/report</x-slot:labelValue>
+                            <x-slot:labelValue>{{ $stats['served'] }} served / {{ $stats['viewable_impressions'] }} viewable / {{ \App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData) ? $stats['billable_clicks'].' '.__('billable clicks') : $stats['billable_impressions'].' '.__('billable impressions') }} / {{ $stats['reach'] }} reach / {{ number_format($stats['frequency'], 2) }} avg frequency / {{ $stats['video_views'] }} video views / {{ $stats['three_second_views'] }} 3-second views / {{ $stats['completions'] }} completions / {{ number_format($stats['watch_seconds'], 1) }} watch seconds / {{ $stats['clicks'] }} CTA clicks / {{ number_format($stats['ctr'], 2) }}% CTR / {{ $stats['reported_conversions'] }} reported conversions / {{ $stats['hide_report'] }} hide/report</x-slot:labelValue>
                         </x-line-table.row>
                     @endforeach
                 </x-line-table.table>
@@ -247,7 +247,7 @@
                                     </x-slot:labelText>
                                     <x-slot:labelValue>
                                         {{ __(':served served · :views viewable · :billable billable · :watch watch seconds · :completed completed · :clicks CTA clicks · :negative hide/report', [
-                                            'served' => $creative->served, 'views' => $creative->viewable, 'billable' => (int) $creative->billable,
+                                            'served' => $creative->served, 'views' => $creative->viewable, 'billable' => (int) (\App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData) ? $creative->billable_clicks : $creative->billable),
                                             'watch' => number_format((float) $creative->watch_seconds, 1),
                                             'completed' => (int) $creative->completions, 'clicks' => $creative->clicks, 'negative' => (int) $creative->hide_report,
                                         ]) }}
@@ -294,10 +294,10 @@
 
                     <x-line-table.row>
                         <x-slot:labelText>
-                            {{ __('business/ads.price_per_view') }}
+                            {{ \App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData) ? __('Rate per qualified ad button click') : __('business/ads.price_per_view') }}
                         </x-slot:labelText>
                         <x-slot:labelValue>
-                            {{ $adData->formatted_price_per_view }}
+                            {{ \App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData) ? \App\Support\Num::currency($adData->price_per_click, 'USD') : $adData->formatted_price_per_view }}
                         </x-slot:labelValue>
                     </x-line-table.row>
 
