@@ -3,7 +3,7 @@
 @else
 <div class="ad-field-grid">
 <x-form.text-input labelIcon="wallet-03" labelIconType="line" name="formData.total_budget" wire:model="formData.total_budget" labelText="{{ __('business/ads.builder.budget') }}" inputType="number" :isReadonly="$upsertType === 'edit' || $revisionId" step="0.01" min="{{ config('ads.ad.validation.total_budget.min') }}" max="{{ config('ads.ad.validation.total_budget.max') }}">
- <x-slot:feedbackInfo>{{ __('business/ads.form.budget_helper') }}</x-slot:feedbackInfo>
+ <x-slot:feedbackInfo>{{ __('business/ads.form.' . ($fixedViewBudget ? 'fixed_budget_helper' : 'budget_helper')) }}</x-slot:feedbackInfo>
 </x-form.text-input>
 @if($fixedViewBudget)
     <x-form.text-input labelIcon="wallet-03" labelIconType="line" name="formData.daily_budget" wire:model="formData.daily_budget" labelText="{{ __('Daily budget (USD)') }}" inputType="number" :isReadonly="$upsertType === 'edit' || $revisionId" step="0.01" min="{{ $fixedRateCents / 100 }}" />

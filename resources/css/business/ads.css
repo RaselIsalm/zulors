@@ -280,7 +280,9 @@
 .ad-upload progress { width: 100%; accent-color: var(--color-lab-sc); }
 .ad-upload-local-preview { margin-block: 12px; border-radius: 10px; overflow: hidden; background: var(--color-fill-qt); }
 .ad-upload-local-preview :is(video, img) { display: block; width: 100%; max-height: 230px; object-fit: contain; }
-.ad-topic-input { display: flex; gap: 8px; }
+.ad-topic-input { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; width: min(100%, 560px); }
+.ad-topic-input > input { min-width: 0; }
+.ad-topic-input > .ad-button { flex: 0 0 auto; gap: 6px; padding-inline: 12px; white-space: nowrap; }
 .ad-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .ad-chips > span { display: inline-flex; align-items: center; gap: 4px; padding-inline-start: 12px; border: 1px solid var(--color-bord-pr); border-radius: 10px; background: var(--color-fill-fv); font-size: 14px; max-width: 100%; overflow-wrap: anywhere; }
 .ad-chips button { min-height: 44px; min-width: 44px; display: grid; place-items: center; }

@@ -38,7 +38,7 @@ return [
 				'max' => 32
 			],
 			'total_budget' => [
-				'min' => env('ADS_MIN_BUDGET', 5),
+				'min' => 1,
 				'max' => env('ADS_MAX_BUDGET', 10000)
 			],
 			'target_url' => [

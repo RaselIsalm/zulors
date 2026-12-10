@@ -74,6 +74,25 @@ class AdBuilderWorkflowTest extends TestCase
             ->call('nextStep')->assertHasErrors('formData.title')->assertSet('currentStep', 1);
     }
 
+    public function test_fixed_view_campaign_accepts_one_dollar_total_budget_and_rejects_less(): void
+    {
+        config([
+            'ads.campaign_fixed_view_enabled' => true,
+            'ads.campaign_fixed_view_builder' => true,
+            'ads.ad.validation.total_budget.min' => 1,
+        ]);
+
+        $component = $this->validBuilder()
+            ->set('formData.total_budget', '1.00')
+            ->set('formData.daily_budget', '1.00');
+
+        $this->review($component)->assertHasNoErrors();
+
+        $component->set('formData.total_budget', '0.99')
+            ->call('requestConfirmation')
+            ->assertHasErrors('formData.total_budget');
+    }
+
     public function test_campaign_shell_returns_a_private_editor_fragment_and_keeps_direct_pages_working(): void
     {
         $this->existingMedia();

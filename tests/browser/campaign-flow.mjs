@@ -85,7 +85,7 @@ try {
     }
     assert.equal(serverReady, true, 'PHP fixture server did not return a healthy response at startup');
     browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
-    if (!process.env.CAMPAIGN_BATCH_ONLY) {
+    if (!process.env.CAMPAIGN_BATCH_ONLY && !process.env.CAMPAIGN_SKIP_ADMIN) {
         const admin = await browser.newPage({ viewport: { width: 1440, height: 900 } });
         await admin.goto(origin + '/__ad-builder/start?entry=admin&kind=vertical&theme=dark');
         await expect(admin).toHaveURL(/\/admin\/ads\/show\/\d+/);
@@ -243,6 +243,22 @@ try {
         await expect(section(3).getByLabel('Ad caption *', { exact: true })).toBeVisible();
         await openStep(4);
         await expect(section(4)).not.toContainText('Placements');
+        const targetingRow = section(4).locator('.ad-topic-input');
+        const targetingLayout = await targetingRow.evaluate(row => {
+            const button = row.querySelector('button');
+            const bounds = row.getBoundingClientRect();
+            const buttonBounds = button.getBoundingClientRect();
+            return {
+                display: getComputedStyle(row).display,
+                width: bounds.width,
+                buttonWhiteSpace: getComputedStyle(button).whiteSpace,
+                buttonInside: buttonBounds.left >= bounds.left && buttonBounds.right <= bounds.right,
+            };
+        });
+        assert.equal(targetingLayout.display, 'grid');
+        assert.ok(targetingLayout.width <= 561, 'Detailed targeting stays compact');
+        assert.equal(targetingLayout.buttonWhiteSpace, 'nowrap', 'Add button label does not wrap');
+        assert.ok(targetingLayout.buttonInside, 'Add button remains inside the keyword field row');
         await openStep(5);
         await expect(section(5)).toContainText('When to start');
         await openStep(6);

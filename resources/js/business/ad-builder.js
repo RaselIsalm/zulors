@@ -102,6 +102,12 @@ window.addEventListener('alpine:init', () => {
             if (this.reelsEnabled && !this.reelsMediaUrl) return settings.messages.reelsRequired;
             return '';
         },
+        get campaignReviewIssueKind() {
+            if (this.unfinishedCreatives.length || this.campaignReelsPending
+                || ['uploading', 'processing'].includes(this.creativeTransfer.status)) return 'creative';
+            if (this.reelsEnabled && !this.reelsMediaUrl) return 'reels';
+            return '';
+        },
         get reviewReady() { return this.reviewSnapshot !== null && this.reviewSnapshot === this.snapshot(); },
         get saving() { return Boolean(this.saveRequest); },
         get saveStatus() {
