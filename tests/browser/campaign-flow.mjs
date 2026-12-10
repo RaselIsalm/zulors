@@ -488,7 +488,10 @@ try {
         await expect.poll(() => page.evaluate(() => history.state?.businessShell)).toBe(true);
         const submittedCampaign = page.getByRole('row').filter({ hasText: 'Independent ' + width });
         await expect(submittedCampaign).toContainText('In Review');
-        const campaignArtBounds = await submittedCampaign.locator('.campaign-label > .campaign-art').evaluate(art => {
+        const campaignArt = submittedCampaign.locator('.campaign-label > .campaign-art');
+        await expect(campaignArt).toBeVisible();
+        await expect(campaignArt.locator('svg')).toBeVisible();
+        const campaignArtBounds = await campaignArt.evaluate(art => {
             const icon = art.querySelector('svg')?.getBoundingClientRect();
             const box = art.getBoundingClientRect();
             return { width: box.width, height: box.height, iconWidth: icon?.width, iconHeight: icon?.height };
