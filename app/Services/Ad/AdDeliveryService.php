@@ -61,7 +61,7 @@ class AdDeliveryService
     private function selectAsset(Ad $ad, string $placement, string $viewerKey, ?CampaignCreativeVariant $variant, ?string $arm): ?\App\Models\Media
     {
         if (! $ad->rotatesPlacementCreative($placement)) {
-            return $placement === 'reels' && $ad->reelsMedia ? $ad->reelsMedia : $ad->displayMedia();
+            return $ad->mediaForPlacement($placement)->first();
         }
 
         $candidates = $ad->placementMedia($placement);
@@ -101,12 +101,20 @@ class AdDeliveryService
             $bangladesh = $ad->billing_policy_version === BangladeshAdBudget::VERSION;
             $fixedView = FixedViewCampaignBudget::applies($ad);
             $fixed = $bangladesh || $fixedView;
-            $media = $ad->rotatesPlacementCreative($delivery->placement)
-                ? $ad->placementMedia($delivery->placement)->firstWhere('id', $delivery->creative_asset_id)
-                : ($delivery->placement === 'reels' && $ad->reelsMedia ? $ad->reelsMedia : $ad->displayMedia());
-            $isVideo = $ad->rotatesPlacementCreative($delivery->placement)
-                ? $delivery->placement !== 'sidebar' && ($media?->type->isVideo() ?? false)
-                : ($fixed ? ($media ? $media->type->isVideo() : $ad->type === 'video') : $request->boolean('is_video'));
+            $rotation = $ad->rotatesPlacementCreative($delivery->placement);
+            $items = $ad->mediaForPlacement($delivery->placement);
+            $media = $items->firstWhere('id', $delivery->creative_asset_id);
+            $activeAssetId = $request->input('visible_creative_asset_id');
+            if ($activeAssetId !== null) {
+                abort_unless(filter_var($activeAssetId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
+                    && (! $rotation || (int) $activeAssetId === (int) $delivery->creative_asset_id), 422);
+                $media = $items->firstWhere('id', (int) $activeAssetId);
+                abort_unless($media, 422, 'This creative is unavailable for the delivery.');
+            }
+            $isVideo = $activeAssetId !== null || $rotation || $fixed
+                ? ($media ? $media->type->isVideo() : $ad->type === 'video')
+                : $request->boolean('is_video');
+            if ($rotation && $delivery->placement === 'sidebar' && $activeAssetId === null) $isVideo = false;
             $isVideo = $isVideo && ! in_array($delivery->placement, CampaignListingDestination::PLACEMENTS, true);
             $threshold = $isVideo ? self::VIDEO_VIEWABLE_SECONDS : self::IMAGE_VIEWABLE_SECONDS;
             $eligibleView = $ratio >= self::VIEWABLE_RATIO && $ratio <= 1 && $seconds >= $threshold;

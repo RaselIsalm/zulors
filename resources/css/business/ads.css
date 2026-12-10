@@ -947,7 +947,7 @@ html:has(.ad-picker-dialog[open]) {
     background: rgb(0 0 0 / 75%); color: white;
 }
 .ad-reel-preview-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-.ad-reel-preview-frame { position: relative; isolation: isolate; aspect-ratio: 9 / 16; background: #171717; color: white; }
+.ad-reel-preview-frame { position: relative; isolation: isolate; container-type: size; aspect-ratio: 9 / 16; background: #171717; color: white; }
 .ad-reel-preview-placeholder { display: grid; place-items: center; height: 100%; padding: 1rem; }
 .ad-reel-preview-rail { position: absolute; inset-inline-end: 0; bottom: 1rem; display: grid; justify-items: center; gap: 1rem; width: 3.75rem; padding: .75rem 0; }
 .ad-reel-preview-frame.has-safe-zone :is(.ad-reel-overlay-content, .ad-reel-preview-rail, .ad-video-controls),

@@ -524,9 +524,8 @@ class Upsert extends Component
                 $rows = $list->read($this->adData, $this->editorToken, $manifest);
                 $row = $list->reelsRow($rows, null);
                 $legacy = $rows->firstWhere('entry.id', $manifest['reels_id']);
-                $manifest['reels_id'] = $row['entry']['id']
-                    ?? ($legacy && $legacy['entry']['reels_only'] && $list->rowMedia($legacy)?->type->isVideo()
-                        ? $legacy['entry']['id'] : null);
+                $manifest['reels_id'] = $legacy && $legacy['entry']['reels_only'] && $list->rowMedia($legacy)?->type->isVideo()
+                    ? $legacy['entry']['id'] : ($row['entry']['id'] ?? null);
             }
         } else {
             $manifest['reels_id'] = null;
@@ -539,7 +538,7 @@ class Upsert extends Component
     private function reelsMediaForReview(?array $manifest): ?Media
     {
         if (($this->formData['source_type'] ?? '') === 'post') {
-            return CampaignCreativeList::postReelsMedia($this->selectedSourcePost());
+            return CampaignCreativeList::postMedia($this->selectedSourcePost())->first();
         }
         if ($manifest !== null && $manifest['reels_id'] !== null) {
             $list = app(CampaignCreativeList::class);
@@ -615,13 +614,14 @@ class Upsert extends Component
                         throw ValidationException::withMessages(['formData.source_post_id' => __('business/ads.form.source_post_required')]);
                     }
                     if (! $draft && $post && ! $post->type->isTextified()
-                        && ! $post->media->first()?->status->isProcessed()) {
+                        && CampaignCreativeList::postMedia($post)->isEmpty()) {
                         throw ValidationException::withMessages(['formData.source_post_id' => __('business/ads.builder.invalid_media')]);
                     }
                 } elseif (! $draft && $this->creativeList !== null) {
-                    $rows = app(CampaignCreativeList::class)->read($this->adData, $this->editorToken, $this->submissionCreatives());
-                    if (! $rows->contains(fn ($row) => ! $row['entry']['reels_only'] && ($row['media']?->status->isProcessed()
-                        || in_array($row['upload']?->status, ['queued', 'uploading', 'processing', 'ready'], true)))) {
+                    $list = app(CampaignCreativeList::class);
+                    $rows = $list->read($this->adData, $this->editorToken, $this->submissionCreatives());
+                    if (! $rows->contains(fn ($row) => ! $row['entry']['reels_only'] && ($list->rowMedia($row)
+                        || in_array($row['upload']?->status, ['queued', 'uploading', 'processing'], true)))) {
                         throw ValidationException::withMessages(['creative' => __('business/ads.form.creative_required')]);
                     }
                 } elseif (! $draft && ! $this->creative) {
@@ -642,10 +642,6 @@ class Upsert extends Component
                 $list = app(CampaignCreativeList::class);
                 $requiresMain = ($this->formData['source_type'] ?? '') === 'creative' && ! ($this->formData['product_mode'] ?? false);
                 $placements = $this->formData['placement_flags'] ?? [];
-                if (in_array('reels', $placements, true) && $manifest['reels_id'] === null
-                    && ($requiresMain || ! CampaignCreativeList::postReelsMedia($this->selectedSourcePost()))) {
-                    throw ValidationException::withMessages(['creative' => __('business/ads.builder.reels_required')]);
-                }
                 $list->assertReady($this->adData, $this->editorToken, $manifest, $placements, $requiresMain);
             }
             if (($step === null || $step === 4) && ($this->upsertType === 'edit' || $this->revisionId)
@@ -677,26 +673,13 @@ class Upsert extends Component
 
                 if ($sourceType === 'post' && $reelsSelected) {
                     $sourcePost = $this->selectedSourcePost();
-                    if ($this->reelsCreative || ! CampaignCreativeList::postReelsMedia($sourcePost)) {
+                    if (CampaignCreativeList::postMedia($sourcePost)->isEmpty()) {
                         throw ValidationException::withMessages([
                             'creative' => __('business/ads.builder.reels_required'),
                         ]);
                     }
                 }
 
-                if ($sourceType === 'creative' && ! ($this->formData['product_mode'] ?? false)
-                    && $reelsSelected) {
-                    if ($this->reelsCreative) {
-                        throw ValidationException::withMessages([
-                            'creative' => __('business/ads.builder.one_video_only'),
-                        ]);
-                    }
-                    if ($this->creativeList === null && ($this->formData['media_type'] ?? '') !== 'video') {
-                        throw ValidationException::withMessages([
-                            'creative' => __('business/ads.builder.reels_required'),
-                        ]);
-                    }
-                }
             }
             if (! $draft && $step === null && in_array('stories', $this->formData['placement_flags'] ?? [], true)) {
                 $list = app(CampaignCreativeList::class);
@@ -1569,7 +1552,9 @@ class Upsert extends Component
             ->where('user_id', me()->id)
             ->where('status', PostStatus::ACTIVE)
             ->whereIn('type', $this->supportedBoostPostTypes())
-            ->when(in_array($type, $this->supportedBoostPostTypes(), true), fn ($query) => $query->where('type', $type))
+            ->when(in_array($type, ['image', 'video'], true), fn ($query) => $query->whereHas('media',
+                fn ($media) => $media->where('type', $type)->where('status', 'processed')))
+            ->when(in_array($type, ['text', 'gif'], true), fn ($query) => $query->where('type', $type))
             ->with(['media' => fn($mediaQuery) => $mediaQuery->orderBy('order')->orderBy('id')]);
 
         if ($search !== '') {
@@ -1611,7 +1596,7 @@ class Upsert extends Component
 
     private function boostPostSummary(Post $post): array
     {
-        $media = $post->media->first();
+        $media = CampaignCreativeList::postMedia($post)->first();
         $label = $post->type->label();
         $title = trim($post->title ?: strip_tags($post->content));
 
@@ -1671,7 +1656,7 @@ class Upsert extends Component
 
     private function postAdType(?Post $post): string
     {
-        $media = $post?->media?->first();
+        $media = CampaignCreativeList::postMedia($post)->first();
 
         return $media?->type->value ?: ($post?->type->value ?: MediaType::IMAGE->value);
     }
@@ -1732,16 +1717,17 @@ class Upsert extends Component
 
     private function previewData(?Post $post, ?\App\Models\Product $product): array
     {
-        $media = $post ? $post->media->first() : ($this->removeMain ? null : $this->adMedia->first());
+        $postItems = CampaignCreativeList::postMedia($post);
+        $media = $post ? $postItems->first() : ($this->removeMain ? null : $this->adMedia->first());
         $upload = $this->directCreative();
         if ($upload?->status === 'ready') $media = new \App\Models\Media($upload->items->first()->output);
         if ($product) $media = $this->productMedia($product);
         $temporary = ! $post && $this->creative && ! $this->getErrorBag()->has('creative') ? $this->creative : null;
         $title = $post ? $this->postPreviewTitle($post) : ($this->formData['title'] ?? '');
         $content = $post ? $post->content : ($this->formData['content'] ?? '');
-        $postReels = CampaignCreativeList::postReelsMedia($post);
+        $postReels = $postItems->first();
         $temporaryReels = $post ? null : $this->temporaryReelsMedia();
-        $reels = $post ? $postReels : ($temporaryReels ?: ($media?->type->isVideo() ? $media : null));
+        $reels = $post ? $postReels : ($temporaryReels ?: $media);
         $reelsPreviewMedia = $reels;
         $reelsPreviewUrl = $post ? $postReels?->source_url
             : ($temporaryReels && $temporary ? $temporary->temporaryUrl() : $reels?->source_url);
@@ -1752,8 +1738,6 @@ class Upsert extends Component
         $destination = $product?->url ?? app(AdDestinationResolver::class)->resolve($previewAd);
         $nativeMessage = config('ads.messenger_enabled') && $previewAd->destination_type === 'zulors_message'
             && $previewAd->cta_type !== 'NO_BUTTON';
-        $postItems = $post?->media->filter(fn ($item) => $item->status->isProcessed() && ($item->type->isImage() || $item->type->isVideo()))
-            ->sortBy(fn ($item) => sprintf('%010d-%010d', $item->order, $item->id))->values() ?? collect();
         $gallery = AdImageGallery::presentation($postItems);
         $metadataKeys = ['dimensions', 'display_dimensions', 'aspect_ratio'];
         $mediaType = $temporary ? $this->formData['media_type'] : ($media?->type->value ?: 'text');
@@ -1765,7 +1749,6 @@ class Upsert extends Component
             'media_metadata' => \Illuminate\Support\Arr::only($media?->metadata ?? [], $metadataKeys),
             'reels_metadata' => \Illuminate\Support\Arr::only($reelsPreviewMedia?->metadata ?? [], $metadataKeys),
             'reels_framing_key' => $reelsPreviewMedia?->type->isVideo() ? CampaignCreativeList::framingKey($reelsPreviewMedia) : null,
-            'post_reels' => $postReels ? CampaignCreativeList::presentation($postReels) : null,
             'title' => $title,
             'source_post_id' => $post?->id,
             'product_id' => $product?->id,

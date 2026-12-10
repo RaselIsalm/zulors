@@ -100,7 +100,7 @@ class TargetedAdService
                 'media:id,mediaable_type,mediaable_id,type,status,metadata',
                 'reelsMedia:id,type,status',
                 'sourcePost:id,type,status',
-                'sourcePost.media:id,mediaable_type,mediaable_id,type,status',
+                'sourcePost.media:id,mediaable_type,mediaable_id,type,status,order',
                 'promotedProduct:id,user_id,status,approval,stock_quantity',
                 'promotedProduct.media:id,mediaable_type,mediaable_id,status',
             ]);

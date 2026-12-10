@@ -41,10 +41,8 @@
                     </template>
                 </AdFeedCreative>
                 <div v-else-if="item === 'reels'" class="ad-reel-preview-frame" :class="{ 'has-safe-zone': safeZone }">
-                    <AdPreviewVideo v-if="data.reels_media_type === 'video' && data.reels_media_url" :key="data.reels_media_url"
-                        ref="players" :source="data.reels_media_url" :poster="data.reels_thumbnail_url" :metadata="data.reels_metadata"
-                        :crop="crop" :labels="labels" reel />
-                    <div v-else class="ad-reel-preview-placeholder">{{ labels.empty_preview }}</div>
+                    <AdMediaSequence :items="reelsItems" :alt="data.headline" :active="!destinationOpen"
+                        :labels="labels" :presentation="data.media_presentation" :presentation-asset-id="reelsItems[0]?.id" reel preview />
                     <div class="ad-reel-preview-rail" aria-hidden="true">
                         <SvgIcon v-for="icon in ['heart-rounded', 'message-circle-02', 'share-06']" :key="icon" :name="icon" type="line" classes="size-6" />
                     </div>
@@ -59,7 +57,9 @@
                 </div>
                 <AdCompactCreative v-else :ad-data="data" :desktop="desktop" :ad-label="labels[item] || labels.ad" preview @activate="openDestination">
                     <template #media>
-                        <img v-if="compactImage" :src="compactImage" :alt="data.headline" class="w-full" decoding="async">
+                        <AdMediaSequence v-if="item === 'sidebar' && sidebarItems.length" :items="sidebarItems"
+                            :alt="data.headline" :active="!destinationOpen" :labels="labels" preview />
+                        <img v-else-if="compactImage" :src="compactImage" :alt="data.headline" class="w-full" decoding="async">
                         <div v-else class="ad-compact-placeholder"></div>
                     </template>
                 </AdCompactCreative>
@@ -79,13 +79,13 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
-import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 import AdFeedCreative from '@/kernel/vue/components/ads/AdFeedCreative.vue';
 import AdCompactCreative from '@/kernel/vue/components/ads/AdCompactCreative.vue';
 import AdReelOverlay from '@/kernel/vue/components/ads/AdReelOverlay.vue';
 import AdMessageCard from '@/kernel/vue/components/ads/AdMessageCard.vue';
 import AdImageViewer from '@/kernel/vue/components/ads/AdImageViewer.vue';
 import AdCreativeMedia from '@/kernel/vue/components/ads/AdCreativeMedia.vue';
+import AdMediaSequence from '@/kernel/vue/components/ads/AdMediaSequence.vue';
 import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
 import AdPreviewVideo from './AdPreviewVideo.vue';
 
@@ -104,12 +104,22 @@ const available = computed(() => ['feed', 'reels', 'sidebar', 'stories', 'market
 const placement = ref(available.value.includes(props.initialPlacement) ? props.initialPlacement : available.value[0]);
 const safeZone = ref(false);
 const dialog = ref(null);
+const destinationOpen = ref(false);
 const players = ref([]);
 const deviceQuery = window.matchMedia('(min-width: 1024px)');
 const desktop = ref(deviceQuery.matches);
 let opener;
 
-const crop = computed(() => reelsCropStyle(props.data.media_presentation));
+const reelsItems = computed(() => props.data.reels_items?.length ? props.data.reels_items : props.data.reels_media_url
+    ? [{
+        id: props.data.reels_framing_key || 'preview-reel', type: props.data.reels_media_type, source_url: props.data.reels_media_url,
+        thumbnail_url: props.data.reels_thumbnail_url, metadata: props.data.reels_metadata,
+    }] : []);
+const sidebarItems = computed(() => props.data.sidebar_items?.length ? props.data.sidebar_items : props.data.media_url
+    ? [{
+        id: 'preview-sidebar', type: props.data.media_type, source_url: props.data.media_url,
+        thumbnail_url: props.data.thumbnail_url, metadata: props.data.media_metadata,
+    }] : []);
 const compactImage = computed(() => props.data.compact_media_url
     || (props.data.media_type === 'video' ? props.data.thumbnail_url : props.data.media_url));
 const images = computed(() => {
@@ -151,10 +161,12 @@ function moveTabFocus(event) {
 function openDestination(event) {
     players.value.forEach(player => player.pause());
     opener = event.currentTarget;
+    destinationOpen.value = true;
     dialog.value.showModal();
 }
 
 function restoreFocus() {
+    destinationOpen.value = false;
     if (opener?.isConnected) opener.focus();
 }
 

@@ -9,6 +9,7 @@ use App\Http\Resources\User\User\UserPreviewResource;
 use App\Http\Resources\User\Timeline\TimelineResource;
 use App\Services\Ad\AdDestinationResolver;
 use App\Services\Ad\AdMessenger;
+use App\Services\Ad\CampaignCreativeList;
 use App\Services\Relations\FollowService;
 
 class AdResource extends JsonResource
@@ -38,16 +39,15 @@ class AdResource extends JsonResource
             ];
         }
         $ctaIcon = AdDestinationResolver::icon($this->destination_type);
-        $useReelsAsset = $placement === 'reels' && $this->reels_media_id && $this->reelsMedia;
         $rotation = $this->resource->rotatesPlacementCreative($placement) && $this->resource->relationLoaded('deliveryAsset');
-        $placementMedia = $rotation ? $this->resource->getRelation('deliveryAsset') : ($useReelsAsset ? $this->reelsMedia : $this->displayMedia());
-        $presentation = $rotation && $placement === 'reels' && (int) $placementMedia?->id !== (int) $this->reels_media_id
-            ? null : $this->media_presentation;
-        $creative = ($this->creative_manifest !== null || $this->reviewed_post_snapshot) && ! $this->promoted_product_id
-            ? $this->campaignMedia() : collect();
-        if ($rotation) $creative = collect([$placementMedia])->filter();
-        $compact = $creative->first(fn ($item) => $item->type->isImage()) ?? $this->displayMedia();
-        $placementSourceType = $useReelsAsset ? 'asset' : ($sourceType === 'post' ? 'post' : 'asset');
+        $items = $rotation ? collect([$this->resource->getRelation('deliveryAsset')])->filter()
+            : $this->resource->mediaForPlacement($placement);
+        $placementMedia = $items->first();
+        $presentation = $rotation && $placement === 'reels' && (int) $placementMedia?->id !== (int) $this->reels_media_id ? null : $this->media_presentation;
+        $creative = ! $this->promoted_product_id && in_array($placement, ['feed', 'reels', 'sidebar'], true) ? $items : collect();
+        $compact = $creative->first(fn ($item) => $item->type->isImage() || $item->type->isGif()) ?? $placementMedia;
+        $separateReel = $placement === 'reels' && $placementMedia && (int) $placementMedia->id === (int) $this->reels_media_id;
+        $placementSourceType = $sourceType === 'post' && ! $separateReel ? 'post' : 'asset';
         $variant = $this->resource->relationLoaded('deliveryVariant') ? $this->resource->getRelation('deliveryVariant') : null;
         $headline = $variant && ! $variant->creative_asset_id ? $variant->headline : $this->display_title;
         $caption = $variant && ! $variant->creative_asset_id ? $variant->caption : $this->display_content;
@@ -104,19 +104,18 @@ class AdResource extends JsonResource
             'media_presentation' => $presentation,
             'cta_type' => $legacyCtaType,
             'destination_type' => $this->destination_type ?: 'external_url',
-            'media_srcset' => \App\Services\Ad\AdImageVariants::srcset(($rotation ? $placementMedia : $this->displayMedia())?->metadata ?? [], $rotation ? $placementMedia?->source_url : $this->display_media_url),
-            'media_metadata' => ($rotation ? $placementMedia : $this->displayMedia())?->metadata ?? [],
-            'media_type' => $rotation ? $placementMedia?->type->value : $this->display_media_type,
-            'media_items' => $placement === 'feed' ? $creative->filter(fn ($item) => $item->type->isImage())
-                ->values()->map(\App\Services\Ad\CampaignCreativeList::presentation(...))->all() : [],
-            'creative_items' => $placement === 'feed' ? $creative->map(\App\Services\Ad\CampaignCreativeList::presentation(...))->all() : [],
+            'media_srcset' => \App\Services\Ad\AdImageVariants::srcset($placementMedia?->metadata ?? [], $placementMedia?->source_url),
+            'media_metadata' => $placementMedia?->metadata ?? [],
+            'media_type' => $placementMedia?->type->value ?? $this->type,
+            'media_items' => $placement === 'feed' ? $creative->filter(fn ($item) => $item->type->isImage() || $item->type->isGif())
+                ->values()->map(CampaignCreativeList::presentation(...))->all() : [],
+            'creative_items' => $creative->map(CampaignCreativeList::presentation(...))->values()->all(),
             'compact_media_url' => $creative->isEmpty() ? null : ($compact?->type->isVideo()
                 ? ($compact->thumbnail_url ?: $this->preview_image_url)
                 : ($compact?->source_url ?: $this->preview_image_url)),
-            'media_url' => $rotation ? $placementMedia?->source_url : $this->display_media_url,
-            'video_url' => $rotation ? ($placementMedia?->type->isVideo() ? $placementMedia->source_url : null)
-                : ($this->display_media_type === 'video' ? $this->display_media_url : null),
-            'thumbnail_url' => $rotation ? $placementMedia?->thumbnail_url : $this->display_thumbnail_url,
+            'media_url' => $placementMedia?->source_url,
+            'video_url' => $placementMedia?->type->isVideo() ? $placementMedia->source_url : null,
+            'thumbnail_url' => $placementMedia?->thumbnail_url ?: $this->preview_image_url,
             'preview_image_url' => $this->preview_image_url,
             'engagement_counts' => [
                 'likes' => $this->engagements()->where('type', 'like')->count(),

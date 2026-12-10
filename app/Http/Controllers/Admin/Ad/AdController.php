@@ -12,6 +12,7 @@ use App\Http\Controllers\Controller;
 use App\Enums\Ad\CampaignStatus;
 use App\Enums\Flash\FlashType;
 use App\Services\Ad\CampaignLifecycle;
+use App\Services\Ad\CampaignCreativeList;
 
 class AdController extends Controller
 {
@@ -88,13 +89,16 @@ class AdController extends Controller
         $feed = Request::create('/', 'GET', ['placement' => 'feed']);
         $preview = \App\Http\Resources\Ad\AdResource::make($ad)->resolve($feed);
         unset($preview['click_url'], $preview['delivery_id']);
-        $reels = $ad->reelsMedia ?? $ad->displayMedia();
+        $reelsItems = $ad->mediaForPlacement('reels');
+        $reels = $reelsItems->first();
 
         return $preview + [
             'reels_media_type' => $reels?->type->value,
             'reels_media_url' => $reels?->source_url,
             'reels_thumbnail_url' => $reels?->thumbnail_url,
             'reels_metadata' => $reels?->metadata,
+            'reels_items' => $reelsItems->map(CampaignCreativeList::presentation(...))->values()->all(),
+            'sidebar_items' => $ad->mediaForPlacement('sidebar')->map(CampaignCreativeList::presentation(...))->values()->all(),
         ];
     }
 

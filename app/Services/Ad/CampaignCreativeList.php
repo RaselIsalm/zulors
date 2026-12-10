@@ -123,9 +123,14 @@ final class CampaignCreativeList
         return hash('sha256', $media->disk."\0".$media->source_path);
     }
 
-    public static function postReelsMedia(?Post $post): ?Media
+    public static function supportsMedia(Media $media): bool
     {
-        return $post?->media->first(fn (Media $media) => $media->type->isVideo() && $media->status->isProcessed());
+        return $media->status->isProcessed() && ($media->type->isImage() || $media->type->isVideo() || $media->type->isGif());
+    }
+
+    public static function postMedia(?Post $post): Collection
+    {
+        return ($post?->media ?? collect())->filter(self::supportsMedia(...))->sortBy(['order', 'id'])->values();
     }
 
     public function reelsRow(Collection $rows, ?string $id): ?array
@@ -147,9 +152,9 @@ final class CampaignCreativeList
             }
         }
         if ($requiresMain) {
-            $types = $rows->map(fn ($row) => $this->rowMedia($row)?->type->isVideo() ? 'video' : 'image');
-            $videoCount = $types->filter(fn ($type) => $type === 'video')->count();
-            if ($videoCount > 1 || ($videoCount === 1 && $types->count() > 1)) {
+            $types = $rows->reject(fn ($row) => $row['entry']['reels_only'])
+                ->map(fn ($row) => $this->rowMedia($row)->type->isVideo())->unique();
+            if ($types->count() > 1) {
                 throw ValidationException::withMessages([
                     'creative' => __('business/ads.builder.image_or_video'),
                 ]);
@@ -167,18 +172,19 @@ final class CampaignCreativeList
                 }
             }
         }
-        if (in_array('reels', $placements, true) && $manifest['reels_id'] !== null
-            && ! $this->rowMedia($rows->firstWhere('entry.id', $manifest['reels_id']) ?? [])?->type->isVideo()) {
-            throw ValidationException::withMessages(['creative' => __('business/ads.builder.reels_required')]);
+        if (in_array('reels', $placements, true) && $manifest['reels_id'] !== null) {
+            $reel = $rows->firstWhere('entry.id', $manifest['reels_id']);
+            if (! $reel || ! $this->rowMedia($reel)->type->isVideo()) {
+                throw ValidationException::withMessages(['creative' => __('business/ads.builder.reels_required')]);
+            }
         }
     }
 
     public static function assignedTo(array $entry, Media $media, string $placement, ?string $reelsId): bool
     {
         if ($placement === 'reels') {
-            // Only the primary Reel carries the editor's reviewed crop.
-            return $media->type->isVideo() && ($entry['id'] === $reelsId
-                || (! $entry['reels_only'] && in_array('reels', $entry['placements'] ?? [], true) && Ad::supportsStoryMedia($media)));
+            return ($entry['id'] === $reelsId && $media->type->isVideo())
+                || (! $entry['reels_only'] && in_array('reels', $entry['placements'] ?? [], true) && self::supportsMedia($media));
         }
 
         return ! $entry['reels_only'] && in_array($placement, $entry['placements'] ?? ['feed', 'sidebar'], true);

@@ -7,9 +7,8 @@
             </template>
         </ul>
         <div class="ad-footer-buttons" x-show="campaignReviewIssueKind === 'reels'" x-cloak>
-            <button type="button" class="ad-button ad-primary" x-show="canRemoveReelsPlacement" x-on:click="removeReelsPlacement()">{{ __('business/ads.builder.continue_without_reels') }}</button>
             <button type="button" class="ad-button" x-on:click="goToSection(1)">{{ __('business/ads.builder.edit_placements') }}</button>
-            <button type="button" class="ad-button" x-on:click="goToSection(2)">{{ __('business/ads.builder.add_video') }}</button>
+            <button type="button" class="ad-button" x-on:click="goToSection(2)">{{ __('Edit Creative') }}</button>
         </div>
         <button type="button" class="ad-button" x-show="campaignReviewIssueKind === 'creative'" x-on:click="goToSection(2)">{{ __('Edit Creative') }}</button>
     </div>

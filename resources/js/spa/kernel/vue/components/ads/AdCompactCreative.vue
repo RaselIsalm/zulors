@@ -14,7 +14,7 @@
             <h4 class="mb-1 break-words text-par-l font-semibold text-lab-pr">{{ desktop ? adData.title : (adData.headline || adData.title) }}</h4>
             <p v-if="caption" class="mb-2 break-words text-par-s text-lab-sc">{{ caption }}</p>
             <AdPlacementCta v-if="adData.cta_enabled && (preview || adData.click_url)" class="w-full"
-                :ad-data="adData" :preview="preview" :visual-only="!preview" :fallback-label="desktop ? 'Learn more' : ''"
+                :ad-data="adData" :preview="preview" :visual-only="!preview && !interactiveCta" :fallback-label="desktop ? 'Learn more' : ''"
                 @activate="$emit('activate', $event)" />
         </div>
     </div>
@@ -28,6 +28,7 @@ const props = defineProps({
     adData: { type: Object, required: true },
     desktop: Boolean,
     preview: Boolean,
+    interactiveCta: Boolean,
     adLabel: { type: String, default: 'Ad' },
 });
 defineEmits(['activate']);

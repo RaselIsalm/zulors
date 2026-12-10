@@ -44,7 +44,7 @@
                     @if(in_array($placement, ['marketplace', 'jobs'], true))
                         <small id="ad-placement-{{ $placement }}-help">{{ __('Requires an active Zulors listing URL in Content & CTA.') }}</small>
                     @elseif($placement !== 'stories')
-                        <small id="ad-placement-{{ $placement }}-help" x-text="placementReady(@js($placement)) ? @js(__('Ready')) : @js($placement === 'reels' ? __('Needs a ready Reels video') : __('Needs a ready creative'))"></small>
+                        <small id="ad-placement-{{ $placement }}-help" x-text="placementReady(@js($placement)) ? @js(__('Ready')) : @js(__('Needs a ready creative'))"></small>
                     @endif
                 </span>
                 <input type="checkbox" name="formData.placement_flags" wire:model="formData.placement_flags" value="{{ $placement }}"

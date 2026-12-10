@@ -59,6 +59,12 @@ function restoreFocus() {
 </script>
 
 <style scoped>
+.ad-preview-post-images :deep(img) {
+    object-fit: contain;
+}
+</style>
+
+<style scoped>
 .ad-image-dialog { margin: auto; max-width: calc(100% - 1.5rem); }
 .ad-image-dialog::backdrop { background: rgb(0 0 0 / 65%); }
 .ad-image-control { min-height: 44px; padding: .5rem .75rem; border: 1px solid var(--color-bord-pr); border-radius: .5rem; }

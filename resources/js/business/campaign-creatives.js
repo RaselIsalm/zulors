@@ -78,7 +78,7 @@ window.addEventListener('alpine:init', () => {
             notice: '',
 
             get mediaMode() {
-                const types = new Set(this.rows.map(row => this.status(row)?.type || this.asset(row)?.type)
+                const types = new Set(this.rows.filter(row => !row.entry.reels_only).map(row => this.status(row)?.type || this.asset(row)?.type)
                     .filter(type => type === 'image' || type === 'video'));
                 return types.size > 1 ? 'mixed' : (types.values().next().value ?? null);
             },
@@ -180,10 +180,6 @@ window.addEventListener('alpine:init', () => {
                 if (!selected.length) return;
                 if (this.mediaMode === 'mixed' || (this.mediaMode && this.mediaMode !== type)) {
                     this.notice = messages.mediaMode;
-                    return;
-                }
-                if (type === 'video' && (selected.length > 1 || this.mediaMode === 'video')) {
-                    this.notice = messages.singleVideo;
                     return;
                 }
                 this.notice = '';

@@ -582,13 +582,12 @@ class AdBuilderWorkflowTest extends TestCase
         $this->assertEquals(20, $this->ad->fresh()->total_budget);
     }
 
-    public function test_new_image_creatives_keep_selected_placements_and_require_a_reels_video(): void
+    public function test_new_image_creatives_keep_all_selected_placements_for_review(): void
     {
         $builder = $this->validBuilder();
         $builder->set('formData.placement_flags', ['feed', 'reels', 'sidebar'])
             ->call('nextStep')->assertHasNoErrors()->assertSet('currentStep', 2)
-            ->call('nextStep')->assertHasErrors(['creative' => __('business/ads.builder.reels_required')])
-            ->assertSet('currentStep', 2)
+            ->call('nextStep')->assertHasNoErrors()->assertSet('currentStep', 3)
             ->assertSet('formData.placement_flags', ['feed', 'reels', 'sidebar']);
         $this->assertSame(AdStatus::DRAFT, $this->ad->fresh()->status);
     }

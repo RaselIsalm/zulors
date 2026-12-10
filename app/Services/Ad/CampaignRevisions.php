@@ -153,8 +153,7 @@ class CampaignRevisions
         $reelsId = $manifest['reels_id'];
         $reelsMediaId = $ad->reels_media_id;
         $items = [];
-        foreach ($post->media()->orderBy('id')->get() as $source) {
-            if (! $source->status->isProcessed() || ! ($source->type->isImage() || $source->type->isVideo())) continue;
+        foreach (CampaignCreativeList::postMedia($post) as $source) {
             $attributes = $source->replicate(['mediaable_id', 'mediaable_type'])->getAttributes();
             $attributes['metadata'] = $source->metadata;
             $media = $ad->media()->create(app(CampaignDrafts::class)->copyAsset($attributes, $files));

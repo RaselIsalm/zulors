@@ -1,11 +1,13 @@
 <template>
     <div v-if="items.length">
-        <slot v-if="selected?.type !== 'video' && images.length" name="images" :items="images">
-            <AdImageViewer :items="images" :alt="alt" :title="labels.gallery" post-layout :open-label="labels.open_image"
-                :previous-label="labels.previous_image" :next-label="labels.next_image" :close-label="labels.close" />
-        </slot>
+        <div v-if="selected?.type !== 'video' && images.length" :data-ad-creative-id="images[0].id" data-ad-creative-type="image">
+            <slot name="images" :items="images">
+                <AdImageViewer :items="images" :alt="alt" :title="labels.gallery" post-layout :open-label="labels.open_image"
+                    :previous-label="labels.previous_image" :next-label="labels.next_image" :close-label="labels.close" />
+            </slot>
+        </div>
         <slot v-else-if="selected?.type === 'video'" name="video" :item="selected">
-            <AdFeedVideo :key="selected.source_url" :source="selected.source_url" :poster="selected.thumbnail_url" :metadata="selected.metadata" />
+            <AdMediaSequence :key="selected.source_url" :items="[selected]" :alt="alt" :labels="labels" />
         </slot>
         <div v-if="choose" class="flex flex-wrap gap-2 p-2" role="group" :aria-label="labels.media_selection || 'Creative media'">
             <button v-for="(item, index) in items" :key="item.id" type="button"
@@ -23,7 +25,7 @@
 <script setup>
 import { computed, ref } from 'vue';
 import AdImageViewer from './AdImageViewer.vue';
-import AdFeedVideo from './AdFeedVideo.vue';
+import AdMediaSequence from './AdMediaSequence.vue';
 
 const props = defineProps({
     items: { type: Array, required: true },

@@ -202,7 +202,7 @@ try {
         await expect(placementTitles).toHaveCount(3);
         await expect(feedChoice).toBeChecked();
         await expect(reelsChoice).not.toBeChecked();
-        await expect(reelsChoice).toBeDisabled();
+        await expect(reelsChoice).toBeEnabled();
         await expect(sidebarChoice).toBeChecked();
         await expect(section(1).getByRole('button', { name: 'Use goal template', exact: true })).toHaveCount(0);
         await expect(placementOptions.getByRole('button', { name: 'Add recommended placements', exact: true })).toHaveCount(0);
@@ -230,7 +230,7 @@ try {
         await sidebarChoice.check();
         await expect(feedChoice).toBeChecked();
         await expect(reelsChoice).not.toBeChecked();
-        await expect(reelsChoice).toBeDisabled();
+        await expect(reelsChoice).toBeEnabled();
         await expect(sidebarChoice).toBeChecked();
         await section(1).getByRole('button', { name: 'Continue', exact: true }).click();
         await expect(section(2).getByRole('heading', { name: 'Creative', exact: true })).toBeFocused();
@@ -746,7 +746,7 @@ try {
     const list = builder.locator('.ad-campaign-creative-list');
     const photos = builder.locator('#ad-file-creative');
     await expect(builder.getByLabel('Add images', { exact: true })).toHaveAttribute('multiple', '');
-    await expect(builder.getByLabel('Add videos', { exact: true })).not.toHaveAttribute('multiple', '');
+    await expect(builder.getByLabel('Add videos', { exact: true })).toHaveAttribute('multiple', '');
     await expect(builder.locator('[data-ad-step="2"]')).not.toContainText(/Add Reels video|Media Library|Reels framing|Turn off Reels/);
     await photos.setInputFiles([path.join(scratch, 'public', 'landscape.png'), path.join(scratch, 'public', 'vertical.png')]);
     await expect(list.locator('li')).toHaveCount(3);
@@ -798,6 +798,7 @@ try {
     await builder.getByRole('button', { name: 'Review & preview', exact: true }).click();
     await builder.locator('details.ad-review-preview > summary').click();
     await expect(builder.locator('.ad-preview-post-images img:not([aria-hidden="true"])')).toHaveCount(12);
+    await expect(builder.locator('.ad-preview-post-images img:not([aria-hidden="true"])').first()).toHaveCSS('object-fit', 'contain');
     const imageGridBounds = await builder.locator('zulors-ad-preview .ad-preview-post-images').evaluate(element => ({
         width: element.getBoundingClientRect().width,
         cardWidth: element.closest('.ad-preview-card').getBoundingClientRect().width,
@@ -817,7 +818,23 @@ try {
     const reelsPlacement = placements.getByRole('checkbox', { name: 'Reels', exact: true });
     await builder.getByRole('navigation', { name: 'Campaign sections' })
         .getByRole('button', { name: 'Campaign information', exact: true }).click();
-    await expect(reelsPlacement).toBeDisabled();
+    await expect(reelsPlacement).toBeEnabled();
+    await reelsPlacement.check();
+    const preview = builder.locator('zulors-ad-preview');
+    const reelTab = preview.getByRole('tab', { name: 'Reels', exact: true });
+    await reelTab.click();
+    const reelSequence = preview.locator('.is-reels [data-ad-media-sequence]');
+    const reelImage = reelSequence.locator('img');
+    await expect.poll(() => reelImage.evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
+    await expect(reelImage).toHaveCSS('object-fit', 'contain');
+    await expect(reelSequence.getByText('2 / 12', { exact: true })).toBeVisible({ timeout: 8000 });
+    await reelSequence.getByRole('button', { name: 'Previous media', exact: true }).click();
+    await expect(reelSequence.getByText('1 / 12', { exact: true })).toBeVisible();
+    const sidebarTab = preview.getByRole('tab', { name: /Sidebar|Mobile Explore Card/ });
+    await sidebarTab.click();
+    const sidebarSequence = preview.locator('.is-sidebar [data-ad-media-sequence]');
+    await sidebarSequence.getByRole('button', { name: 'Next media', exact: true }).click();
+    await expect(sidebarSequence.getByText('2 / 12', { exact: true })).toBeVisible();
     await builder.getByRole('navigation', { name: 'Campaign sections' })
         .getByRole('button', { name: 'Creative', exact: true }).click();
     while (await list.locator('li').count()) {
@@ -826,10 +843,11 @@ try {
     const videos = builder.getByLabel('Add videos', { exact: true });
     await expect(videos).toBeEnabled();
     if (videoChecksAvailable) {
-        await videos.setInputFiles(videoFixture);
-        await expect(list.locator('li')).toHaveCount(1);
-        await expect(list.getByText('Ready', { exact: true })).toBeVisible({ timeout: 30_000 });
+        await videos.setInputFiles([videoFixture, portraitVideoFixture]);
+        await expect(list.locator('li')).toHaveCount(2);
+        await expect(list.getByText('Ready', { exact: true })).toHaveCount(2, { timeout: 45_000 });
         await expect(builder.getByLabel('Add images', { exact: true })).toBeDisabled();
+        await preview.getByRole('tab', { name: 'Feed', exact: true }).click();
         const feedVideo = builder.locator('zulors-ad-preview .ad-preview-card.is-feed .ad-preview-video');
         await expect(feedVideo).toHaveCount(1);
         await expect(feedVideo.getByRole('button', { name: 'Play video', exact: true })).toBeVisible();
@@ -838,17 +856,17 @@ try {
             .getByRole('button', { name: 'Campaign information', exact: true }).click();
         await expect(reelsPlacement).toBeEnabled();
         await reelsPlacement.check();
-        const reelTab = builder.locator('zulors-ad-preview').getByRole('tab', { name: 'Reels', exact: true });
         await expect(reelTab).toBeVisible();
         await reelTab.click();
         await expect(reelTab).toHaveAttribute('aria-selected', 'true');
-        const reelPreview = builder.locator('zulors-ad-preview [role="tabpanel"]');
-        await expect(reelPreview.locator('.ad-preview-video video')).toHaveCount(1);
-        await expect(reelPreview.getByRole('button', { name: 'Play video', exact: true })).toBeVisible();
+        const reelVideo = reelSequence.locator('video');
+        await expect(reelVideo).toHaveCount(1);
+        await expect.poll(() => reelVideo.evaluate(video => video.videoHeight), { timeout: 12000 }).toBe(320);
 
         await builder.getByRole('navigation', { name: 'Campaign sections' })
             .getByRole('button', { name: 'Creative', exact: true }).click();
-        await expect(videos).toBeDisabled();
+        await expect(videos).toBeEnabled();
+        await list.locator('li').last().getByRole('button', { name: 'Remove', exact: true }).click();
         await expect(list.locator('li')).toHaveCount(1);
         await builder.locator('zulors-ad-preview').getByRole('tab', { name: 'Feed', exact: true }).click();
         await list.locator('li').first().getByLabel('Replace', { exact: true }).setInputFiles(portraitVideoFixture);
