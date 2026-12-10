@@ -491,13 +491,12 @@ try {
         const campaignArt = submittedCampaign.locator('.campaign-label > .campaign-art');
         await expect(campaignArt).toBeVisible();
         await expect(campaignArt.locator('svg')).toBeVisible();
-        const campaignArtBounds = await campaignArt.evaluate(art => {
+        await expect.poll(() => campaignArt.evaluate(art => {
             const icon = art.querySelector('svg')?.getBoundingClientRect();
             const box = art.getBoundingClientRect();
             return { width: box.width, height: box.height, iconWidth: icon?.width, iconHeight: icon?.height };
-        });
-        assert.deepEqual(campaignArtBounds, { width: 44, height: 44, iconWidth: 20, iconHeight: 20 },
-            'Campaign placeholder icons stay contained in their thumbnail frame');
+        }), { message: 'Campaign placeholder icons stay contained in their thumbnail frame' })
+            .toEqual({ width: 44, height: 44, iconWidth: 20, iconHeight: 20 });
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1,
             'Campaign list does not overflow the device viewport');
         const documentsBeforeCampaignFilters = documents.length;
