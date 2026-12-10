@@ -1,12 +1,17 @@
 <template>
     <div ref="root" :class="reel ? 'absolute inset-0' : 'relative'" data-ad-media-sequence>
+        <img v-if="item?.type === 'video' && item.thumbnail_url && !hasVisualFrame"
+            class="pointer-events-none absolute inset-0 z-10 size-full object-contain"
+            :src="item.thumbnail_url" alt="" aria-hidden="true">
         <video v-if="item?.type === 'video'" :key="item.source_url" ref="video"
-            :class="reel ? 'absolute inset-0 size-full object-contain' : 'block h-auto w-full'"
+            :class="[reel ? 'absolute inset-0 size-full object-contain' : 'block h-auto w-full',
+                { 'opacity-0': item.thumbnail_url && !hasVisualFrame }]"
             :style="reel ? cropStyle : compactVideoStyle" :data-ad-creative-id="item.id"
+            :data-ad-awaiting-frame="item.thumbnail_url && !hasVisualFrame"
             :poster="item.thumbnail_url || undefined" :aria-label="labels.video || alt"
             :controls="!reel && requested" :loop="reel && items.length === 1" :muted="muted"
             preload="none" playsinline @click.stop="reel && togglePlayback()" @canplay="syncVideo"
-            @playing="onPlaying" @pause="playing = false" @waiting="playing = false"
+            @loadeddata="revealFrame" @playing="onPlaying" @pause="playing = false" @waiting="playing = false"
             @timeupdate="$emit('timeupdate', $event)" @ended="onEnded" @error="onVideoError"></video>
         <img v-else-if="item" :key="item.source_url" :src="item.source_url" :alt="alt"
             :class="reel ? 'absolute inset-0 size-full object-contain' : 'block h-auto w-full'"
@@ -50,6 +55,7 @@ import { colibriEventBus } from '@/kernel/events/bus/index.js';
 import { buildAdaptiveVideoSource } from '@/kernel/services/media/adaptive-video/index.js';
 import { createAdaptiveVideoPlaybackController } from '@/kernel/services/media/adaptive-video/playback.js';
 import { campaignFeedVideoStyle, reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
+import { revealAfterDecodedFrame } from '@/kernel/services/media/visual-frame.js';
 import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
 
 const props = defineProps({
@@ -74,6 +80,7 @@ const requested = ref(false);
 const paused = ref(false);
 const muted = ref(true);
 const playing = ref(false);
+const hasVisualFrame = ref(false);
 const dimensions = ref(null);
 const item = computed(() => {
     const selected = props.items[index.value];
@@ -89,6 +96,7 @@ let observer;
 let playback;
 let attachedVideo;
 let pendingPlay;
+let cancelFrameReveal = () => {};
 
 function move(direction) {
     for (let step = 1; step <= props.items.length; step++) {
@@ -153,8 +161,15 @@ function onPlaying(event) {
         return;
     }
     playing.value = true;
+    revealFrame();
     if (!props.preview) colibriEventBus.emit('media:pause-all', event.target);
     emit('playing', event);
+}
+
+function revealFrame() {
+    if (hasVisualFrame.value) return;
+    cancelFrameReveal();
+    cancelFrameReveal = revealAfterDecodedFrame(video.value, () => { hasVisualFrame.value = true; });
 }
 
 function onEnded(event) {
@@ -186,6 +201,8 @@ watch([index, () => item.value?.source_url], () => {
     requested.value = false;
     paused.value = false;
     playing.value = false;
+    hasVisualFrame.value = false;
+    cancelFrameReveal();
     dimensions.value = null;
     const previousPlayback = playback;
     playback = null;
@@ -214,6 +231,7 @@ onBeforeUnmount(() => {
     observer?.disconnect();
     document.removeEventListener('visibilitychange', updateVisibility);
     if (!props.preview) colibriEventBus.off('media:pause-all', pauseForOtherVideo);
+    cancelFrameReveal();
     attachedVideo = null;
     playback?.destroy();
 });

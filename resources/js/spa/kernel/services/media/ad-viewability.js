@@ -15,7 +15,7 @@ export function useAdViewability(root, ad, placement, active = () => true) {
         const track = () => {
             const sequence = element.querySelector('[data-ad-media-sequence]');
             const creative = element.querySelector('[data-ad-creative-id]');
-            const media = sequence ? sequence.querySelector('video, img')
+            const media = sequence ? sequence.querySelector('video') || sequence.querySelector('img:not([aria-hidden="true"])')
                 : creative?.querySelector('img:not([aria-hidden="true"])') || creative
                 || (legacyVideo ? element.querySelector('video') : null) || element.querySelector('[data-ad-gallery]') || element;
             if (!media) {
@@ -38,7 +38,8 @@ export function useAdViewability(root, ad, placement, active = () => true) {
                 observer.observe(media);
             }
 
-            if (document.hidden || ratio < 0.5 || (isVideo && (!video || video.paused || video.seeking || video.readyState < 3))
+            if (document.hidden || ratio < 0.5 || (isVideo && (!video || video.paused || video.seeking
+                || video.readyState < 3 || video.dataset.adAwaitingFrame === 'true'))
                 || (media.tagName === 'IMG' && (!media.complete || !media.naturalWidth))) {
                 reset();
                 return;
