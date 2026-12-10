@@ -1,7 +1,7 @@
 import { getImageAspectRatio } from './image-presentation.js';
 import { normalizeVideoDimensions } from './video-metadata.js';
 
-const campaignFeedAspectStyle = ratio => ({ aspectRatio: String(Math.max(4 / 5, ratio)) });
+const campaignFeedAspectStyle = ratio => ({ aspectRatio: String(ratio) });
 
 export function campaignFeedImageStyle(media, dimensions) {
     return campaignFeedAspectStyle(getImageAspectRatio(media, dimensions || media?.metadata?.display_dimensions, 1));

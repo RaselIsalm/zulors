@@ -21,13 +21,14 @@
 <div class="ad-campaign-fields">
     <x-ads.picker field="objective" :value="$formData['objective']" :label="__('business/ads.form.objective')" icon="cursor-02"
         :options="__('business/ads.form.objectives')"
-        :icons="['traffic' => 'cursor-02', 'message' => 'message-chat-circle', 'booking' => 'calendar-01', 'offer' => 'tag-03', 'awareness' => 'announcement-03']"
+        :icons="['traffic' => 'cursor-02', 'message' => 'message-chat-circle', 'booking' => 'calendar-01', 'offer' => 'tag-03', 'awareness' => 'announcement-03', 'lead' => 'user-02']"
         :descriptions="[
             'traffic' => __('Measure visits and CTA clicks.'),
             'message' => __('Measure first conversations started by this ad.'),
             'booking' => __('Measure verified bookings when available.'),
             'offer' => __('Measure verified offer redemptions when available.'),
             'awareness' => __('Measure people reached and video completions.'),
+            'lead' => __('Collect contact details in a secure Zulors lead form.'),
         ]" />
 </div>
 

@@ -19,7 +19,7 @@ const ffprobe = process.env.AD_TEST_FFPROBE || 'ffprobe';
 const videoFixture = path.join(scratch, 'public', 'landscape.mp4');
 const portraitVideoFixture = path.join(scratch, 'public', 'vertical.mp4');
 const imageFixtures = {
-    320: ['vertical', 4 / 5],
+    320: ['vertical', 360 / 640],
     390: ['portrait', 4 / 5],
     768: ['square', 1],
     1440: ['landscape', 16 / 9],
@@ -91,7 +91,7 @@ try {
         await expect(admin).toHaveURL(/\/admin\/ads\/show\/\d+/);
         const frame = admin.locator('zulors-ad-preview .ad-preview-card.is-feed .content-image-frame');
         await expect.poll(() => frame.locator('img').last().evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
-        await expectFullWidthFeedMedia(frame, 'img', 4 / 5);
+        await expectFullWidthFeedMedia(frame, 'img', 360 / 640);
         await admin.close();
     }
     const campaignWidths = process.env.CAMPAIGN_TEST_WIDTH ? [Number(process.env.CAMPAIGN_TEST_WIDTH)] : [320, 390, 768, 1440];
@@ -854,10 +854,10 @@ try {
         await list.locator('li').first().getByLabel('Replace', { exact: true }).setInputFiles(portraitVideoFixture);
         await expect(list.locator('li')).toContainText('vertical.mp4');
         await expect(list.getByText('Ready', { exact: true })).toBeVisible({ timeout: 30_000 });
-        await expectFullWidthFeedMedia(feedVideo, 'video', 4 / 5);
+        await expectFullWidthFeedMedia(feedVideo, 'video', 180 / 320);
         await feedVideo.getByRole('button', { name: 'Play video', exact: true }).click();
         await expect.poll(() => feedVideo.locator('video').evaluate(video => video.videoHeight)).toBeGreaterThan(0);
-        await expectFullWidthFeedMedia(feedVideo, 'video', 4 / 5);
+        await expectFullWidthFeedMedia(feedVideo, 'video', 180 / 320);
         await expect(feedVideo.getByRole('slider', { name: 'Video position' })).toBeEnabled();
         await feedVideo.getByRole('button', { name: 'Unmute video' }).click();
         await expect(feedVideo.getByRole('button', { name: 'Mute video', exact: true })).toBeVisible();

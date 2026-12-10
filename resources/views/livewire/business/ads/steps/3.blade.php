@@ -27,10 +27,13 @@
     if (! config('ads.messenger_enabled') && $formData['destination_type'] !== 'zulors_message') unset($destinations['zulors_message']);
     if ($adData->destination_type !== 'message') unset($destinations['message']);
 @endphp
+<div x-show="$wire.formData.objective !== 'lead'">
 <x-ads.picker field="destination_type" :value="$formData['destination_type']"
     :label="__('business/ads.form.destination_type')" icon="arrow-up-right" :options="$destinations" :live="false"
     :icons="['internal_post' => 'file-02', 'profile' => 'user-02', 'message' => 'message-chat-circle', 'zulors_message' => 'message-chat-circle',
         'product' => 'shopping-bag-03', 'offer' => 'tag-03', 'booking' => 'calendar-01', 'whatsapp' => 'message-chat-circle']" />
+</div>
+<p class="ad-help" x-show="$wire.formData.objective === 'lead'" x-cloak>{{ __('A secure Zulors form collects a name and email address, with phone number optional. You can view and export submitted leads from campaign details.') }}</p>
 @php
     $hasPhone = filled($adData->user?->phone);
 @endphp
@@ -49,7 +52,7 @@
         <button type="button" class="ad-button" :disabled="!$wire.formData.target_url || !validDestination($wire.formData.target_url)"
             x-on:click="testDestination()">{{ __('Test destination') }}</button>
     </div>
-    <p x-cloak x-show="derived && $wire.formData.destination_type !== 'zulors_message'" class="ad-help">{{ __('business/ads.builder.derived_destination') }}</p>
+    <p x-cloak x-show="derived && $wire.formData.destination_type !== 'zulors_message' && $wire.formData.objective !== 'lead'" class="ad-help">{{ __('business/ads.builder.derived_destination') }}</p>
     <details x-data="{ expanded: $el.open }" x-on:toggle="expanded = $el.open"
         x-show="!derived && ['external_url', 'booking', 'offer', 'product'].includes($wire.formData.destination_type)" class="ad-subsection">
         <summary>{{ __('Advanced') }}</summary>

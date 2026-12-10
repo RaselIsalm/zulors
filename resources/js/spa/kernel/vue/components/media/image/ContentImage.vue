@@ -47,18 +47,24 @@
                 || props.mediaItem?.metadata?.preview_url
                 || '');
             const frameStyle = computed(() => {
-                if(props.sponsoredFeed) return campaignFeedImageStyle(props.mediaItem, loadedDimensions.value);
+                if(props.sponsoredFeed) return {
+                    position: 'relative',
+                    ...campaignFeedImageStyle(props.mediaItem, loadedDimensions.value),
+                };
                 const ratio = getImageAspectRatio(props.mediaItem, loadedDimensions.value);
-                if(! props.fitToViewport) return { aspectRatio: String(ratio) };
+                if(! props.fitToViewport) return { position: 'relative', aspectRatio: String(ratio) };
 
                 const width = Number(bounds.value.width || 0);
                 const viewportHeight = Number(bounds.value.height || 0);
                 const windowHeight = typeof window === 'undefined' ? 740 : window.innerHeight;
                 const maxHeight = Math.min(400, Math.max(160, windowHeight * 0.54), viewportHeight || 400);
-                if(width <= 0) return { width: '100%', aspectRatio: String(ratio), maxHeight: 'min(25rem, 54svh)' };
+                if(width <= 0) return {
+                    position: 'relative', width: '100%', aspectRatio: String(ratio), maxHeight: 'min(25rem, 54svh)',
+                };
 
                 const fittedWidth = Math.min(width, maxHeight * ratio);
                 return {
+                    position: 'relative',
                     width: `${fittedWidth}px`,
                     height: `${fittedWidth / ratio}px`,
                     aspectRatio: String(ratio),

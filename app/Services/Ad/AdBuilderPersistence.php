@@ -69,7 +69,7 @@ class AdBuilderPersistence
         $validated = Validator::make(['form' => $form], [
             'form' => ['array:'.$allowed],
             'form.source_type' => [Rule::in(['creative', 'post'])],
-            'form.objective' => [Rule::in(['traffic', 'message', 'booking', 'offer', 'awareness'])],
+            'form.objective' => [Rule::in(['traffic', 'message', 'booking', 'offer', 'awareness', 'lead'])],
             'form.media_type' => ['nullable', Rule::in(['image', 'video', 'text', 'gif'])],
             'form.source_post_id' => ['nullable', 'integer', 'min:1'],
             'form.product_mode' => ['boolean'],
@@ -86,7 +86,8 @@ class AdBuilderPersistence
             'form.content' => ['nullable', 'string', 'max:'.$constraints['content']['max']],
             'form.cta_type' => [Rule::in(array_keys(__('business/ads.builder.ctas')))],
             'form.destination_type' => [Rule::in(['external_url', 'internal_post', 'profile', 'message', 'product', 'offer', 'booking', 'phone', 'whatsapp',
-                ...((config('ads.messenger_enabled') || $ad->destination_type === 'zulors_message') ? ['zulors_message'] : [])])],
+                ...((config('ads.messenger_enabled') || $ad->destination_type === 'zulors_message') ? ['zulors_message'] : []),
+                ...(($form['objective'] ?? null) === 'lead' ? ['lead_form'] : [])])],
             'form.cta_text' => ['nullable', 'string', 'max:'.$constraints['cta_text']['max']],
             'form.cta_message' => ['nullable', 'string', 'max:500'],
             'form.target_url' => ['nullable', 'string', 'max:'.$constraints['target_url']['max']],

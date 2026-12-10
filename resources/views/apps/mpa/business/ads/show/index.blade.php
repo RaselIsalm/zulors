@@ -140,6 +140,9 @@
                 @if(config('ads.campaign_advanced') && $adData->approval->isApproved())
                     <a class="ad-button" href="{{ route('business.ads.advanced', $adData) }}">{{ __('Ad sets and tests') }}</a>
                 @endif
+                @if($adData->objective === 'lead')
+                    <a class="ad-button" href="{{ route('business.ads.leads', $adData) }}">{{ __('View leads (:count)', ['count' => $adData->leads()->count()]) }}</a>
+                @endif
             </nav>
             <div class="mb-4" id="campaign-overview">
                 <x-entity.title title="{{ __('business/ads.about_ad') }}" captionTitle="{{ __('business/ads.last_show_date') }}" caption="{{ $adData->last_show_at ? $adData->last_show_at->getFormatted() : __('labels.never') }}"></x-entity.title>
@@ -192,6 +195,12 @@
                         <x-slot:labelText>CTA clicks</x-slot:labelText>
                         <x-slot:labelValue>{{ $adAnalytics['cta_clicks'] }}</x-slot:labelValue>
                     </x-line-table.row>
+                    @if($adData->objective === 'lead')
+                        <x-line-table.row>
+                            <x-slot:labelText>{{ __('Leads') }}</x-slot:labelText>
+                            <x-slot:labelValue>{{ $adAnalytics['leads'] }}</x-slot:labelValue>
+                        </x-line-table.row>
+                    @endif
                     @if($adData->promoted_product_id)
                         <x-line-table.row>
                             <x-slot:labelText>{{ __('Verified Marketplace visits') }}</x-slot:labelText>

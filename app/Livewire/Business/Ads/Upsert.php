@@ -789,11 +789,11 @@ class Upsert extends Component
             'formData.source_type' => ['required', Rule::in(['creative', 'post'])],
             'formData.product_mode' => ['sometimes', 'boolean'],
             'formData.product_id' => ['nullable', 'integer', 'min:1'],
-            'formData.objective' => ['required', Rule::in(['traffic', 'message', 'booking', 'offer', 'awareness'])],
+            'formData.objective' => ['required', Rule::in(['traffic', 'message', 'booking', 'offer', 'awareness', 'lead'])],
             'formData.placement_flags' => ['required', 'array', 'min:1'],
             'formData.placement_flags.*' => [Rule::in(\App\Services\Ad\AdDeliveryService::placements())],
             'formData.cta_type' => ['required', Rule::in(['NO_BUTTON', 'ORDER_NOW', 'BOOK_NOW', 'GET_OFFER', 'SIGN_UP', 'SEND_MESSAGE', 'LEARN_MORE', 'VISIT_WEBSITE', 'CALL_NOW', 'WHATSAPP_MESSAGE'])],
-            'formData.destination_type' => ['required', Rule::in(['external_url', 'internal_post', 'profile', 'message', ...((config('ads.messenger_enabled') || $this->adData->destination_type === 'zulors_message') ? ['zulors_message'] : []), 'product', 'offer', 'booking', 'phone', 'whatsapp'])],
+            'formData.destination_type' => ['required', Rule::in(['external_url', 'internal_post', 'profile', 'message', ...((config('ads.messenger_enabled') || $this->adData->destination_type === 'zulors_message') ? ['zulors_message'] : []), 'product', 'offer', 'booking', 'phone', 'whatsapp', ...(($this->formData['objective'] ?? null) === 'lead' ? ['lead_form'] : [])])],
             'formData.start_at' => ['nullable', 'date_format:Y-m-d\\TH:i'],
             'formData.end_at' => array_filter(['nullable', 'date_format:Y-m-d\\TH:i', filled($this->formData['start_at'] ?? null) ? 'after_or_equal:formData.start_at' : null]),
             'formData.frequency_cap' => ['nullable', 'integer', 'min:1', 'max:100'],
@@ -836,7 +836,7 @@ class Upsert extends Component
         $hasAdvertiserPhone = filled($this->adData->user?->phone);
         $hasSourcePost = ($this->formData['source_type'] ?? 'creative') === 'post'
             && filled($this->formData['source_post_id'] ?? null);
-        $derivedDestination = in_array($destinationType, ['profile', 'zulors_message'], true)
+        $derivedDestination = in_array($destinationType, ['profile', 'zulors_message', 'lead_form'], true)
             || ($destinationType === 'internal_post' && $hasSourcePost)
             || ($destinationType === 'product' && ($this->formData['product_mode'] ?? false))
             || in_array($destinationType, ['phone', 'whatsapp'], true) && $hasAdvertiserPhone;

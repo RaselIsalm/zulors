@@ -331,8 +331,10 @@ return [
 			'booking' => 'Bookings',
 			'offer' => 'Offers',
 			'awareness' => 'Awareness',
+			'lead' => 'Leads',
 		],
 		'destinations' => [
+			'lead_form' => 'Zulors lead form',
 			'external_url' => 'External URL',
 			'internal_post' => 'Internal post',
 			'profile' => 'Profile',

@@ -49,7 +49,7 @@ class AdController extends Controller
         ]]);
     }
 
-    public function click(int $adId, Request $request, TargetedAdService $targetedAdService, AdDestinationResolver $destinationResolver)
+    public function click(int $adId, Request $request, TargetedAdService $targetedAdService, AdDestinationResolver $destinationResolver, AdDeliveryService $deliveries)
     {
         $adData = Ad::published()->approved()->with(['media', 'reelsMedia', 'sourcePost.media', 'user'])->findOrFail($adId);
 
@@ -62,9 +62,34 @@ class AdController extends Controller
         if ($adData->promoted_product_id && $request->filled('delivery_id')) {
             $destination = url()->query($destination, ['ad_delivery' => $request->string('delivery_id')->toString()]);
         }
+        if ($adData->objective === 'lead') {
+            $deliveryId = $request->string('delivery_id')->toString();
+            $delivery = \App\Models\AdDelivery::query()->where('ad_id', $adData->id)->where('delivery_id', $deliveryId)->firstOrFail();
+            abort_unless(hash_equals($delivery->viewer_key, $targetedAdService->fingerprint($request, $request->user())), 404);
+            $destination = url()->query($destination, ['delivery_id' => $deliveryId]);
+        }
 
-        \Illuminate\Support\Facades\DB::transaction(function () use ($targetedAdService, $adData, $request) {
-            $event = $targetedAdService->recordEvent($adData, $request->merge(['event_type' => AdEventType::CTA_CLICK->value]));
+        \Illuminate\Support\Facades\DB::transaction(function () use ($targetedAdService, $adData, $request, $deliveries) {
+            if ($adData->objective === 'lead' && $request->filled('delivery_id')) {
+                $delivery = \App\Models\AdDelivery::query()->where('ad_id', $adData->id)
+                    ->where('delivery_id', $request->string('delivery_id')->toString())->lockForUpdate()->firstOrFail();
+                $event = \App\Models\AdEvent::query()->where('delivery_id', $delivery->delivery_id)
+                    ->where('event_type', AdEventType::CTA_CLICK->value)->first();
+                if (! $event) {
+                    $deliveries->applyEvent($delivery, $request, AdEventType::CTA_CLICK->value);
+                    $event = $adData->events()->create([
+                        'campaign_id' => $adData->id,
+                        'user_id' => $request->user()?->id,
+                        'delivery_id' => $delivery->delivery_id,
+                        'event_type' => AdEventType::CTA_CLICK->value,
+                        'placement' => $delivery->placement,
+                        'selection_lane' => $delivery->selection_lane,
+                        'model_version' => $delivery->model_version,
+                    ]);
+                }
+            } else {
+                $event = $targetedAdService->recordEvent($adData, $request->merge(['event_type' => AdEventType::CTA_CLICK->value]));
+            }
             if ($event->wasRecentlyCreated) $targetedAdService->recordClick($adData, $request);
         }, 3);
 
@@ -90,6 +115,8 @@ class AdController extends Controller
     {
         $adData = Ad::published()->approved()->findOrFail($adId);
         $eventType = $request->input('event_type');
+        abort_if($adData->objective === 'lead' && $eventType === AdEventType::LEAD->value, 422,
+            'Lead campaign results must come from the consented lead form.');
         abort_if($adData->promoted_product_id && in_array($eventType, AdEventType::values(
             AdEventType::LANDING_VISIT, AdEventType::CONVERSION, AdEventType::LEAD,
         ), true), 422);

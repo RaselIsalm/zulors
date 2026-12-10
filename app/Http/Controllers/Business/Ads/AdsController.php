@@ -386,7 +386,8 @@ class AdsController extends Controller
         $clicks = $window ? $placements->sum('clicks') : (int) $adData->clicks_count;
         $reach = $fixedView || $window ? $viewable->distinct()->count('viewer_key') : $impressions->distinct()->count('fingerprint');
         $outcomes = \App\Services\Ad\CampaignOutcome::count($adData, [
-            'reach' => $reach, 'clicks' => $clicks, 'landing_visits' => $placements->sum('landing_visits'), 'first_messages' => $replies,
+            'reach' => $reach, 'clicks' => $clicks, 'landing_visits' => $placements->sum('landing_visits'),
+            'first_messages' => $replies, 'leads' => $adData->events()->where('event_type', AdEventType::LEAD->value)->count(),
         ]);
 
         if (($range['format'] ?? null) === 'csv') {
@@ -413,11 +414,57 @@ class AdsController extends Controller
                     ? $dailySpend->sum() / 100 / $outcomes : null,
                 'views' => $views,
                 'cta_clicks' => $clicks, 'chat_opens' => $opens, 'first_ad_messages' => $replies,
+                'leads' => $adData->events()->where('event_type', AdEventType::LEAD->value)->count(),
                 'landing_visits' => $placements->sum('landing_visits'),
                 'placements' => $placements,
                 'creatives' => app(\App\Services\Ad\CampaignCreativeAnalytics::class)->forCampaign($adData, $window),
             ],
         ]);
+    }
+
+    public function leads(Request $request, int $adId)
+    {
+        $adData = me()->advertising()->campaigns()->excludeDraft()->where('objective', 'lead')->findOrFail($adId);
+        $leads = $adData->leads()->latest('id');
+
+        if ($request->query('format') === 'csv') {
+            return response()->streamDownload(function () use ($leads) {
+                $stream = fopen('php://output', 'w');
+                fputcsv($stream, ['Name', 'Email', 'Phone', 'Consent recorded (UTC)'], escape: '');
+                $leads->reorder('id')->chunk(500, function ($rows) use ($stream) {
+                    foreach ($rows as $lead) {
+                        fputcsv($stream, [
+                            $this->safeCsvCell($lead->name), $this->safeCsvCell($lead->email),
+                            $this->safeCsvCell($lead->phone), $lead->consented_at?->utc()->toIso8601String(),
+                        ], escape: '');
+                    }
+                });
+                fclose($stream);
+            }, 'campaign-'.$adData->id.'-leads.csv', [
+                'Content-Type' => 'text/csv; charset=UTF-8',
+                'Cache-Control' => 'private, no-store',
+            ]);
+        }
+
+        return response()->view('business::ads.leads', [
+            'adData' => $adData,
+            'leads' => $leads->paginate(50)->withQueryString(),
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function deleteLeads(int $adId)
+    {
+        $adData = me()->advertising()->campaigns()->excludeDraft()->where('objective', 'lead')->findOrFail($adId);
+        $adData->leads()->delete();
+
+        return redirect()->route('business.ads.leads', $adData)->with('campaign-action', __('Lead details deleted. Aggregate campaign reporting is retained.'));
+    }
+
+    private function safeCsvCell(?string $value): string
+    {
+        $value = (string) $value;
+
+        return preg_match('/\A[\x20\t\r]*[=+@-]/', $value) ? "'".$value : $value;
     }
 
     public function destroy(Request $request, $adId)

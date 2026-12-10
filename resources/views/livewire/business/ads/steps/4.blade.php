@@ -22,7 +22,7 @@
         'health' => 'shield-02', 'jobs' => 'briefcase-01', 'technology' => 'monitor-03', 'travel' => 'pin-02']" />
 <div x-data="{ topic: '' }"><label for="ad-topic" class="ad-field-label"><x-ads.icon name="tag-03" type="line" />{{ __('business/ads.form.detailed_targeting') }}</label>
 <div class="ad-topic-input"><input id="ad-topic" type="text" x-model="topic" maxlength="320" x-on:keydown.enter.prevent="if(topic.trim()) { $wire.addTargetTopic(topic); topic = ''; }" placeholder="{{ __('business/ads.form.detailed_targeting_placeholder') }}" aria-describedby="ad-topic-help">
-<button type="button" class="ad-button" x-on:click="if(topic.trim()) { $wire.addTargetTopic(topic); topic = ''; }"><x-ads.icon name="plus" type="solid" />{{ __('business/ads.builder.add') }}</button></div>
+<button type="button" class="ad-button" x-on:click="if(topic.trim()) { $wire.addTargetTopic(topic); topic = ''; }"><x-ads.icon name="plus" type="solid" /><span>{{ __('business/ads.builder.add') }}</span></button></div>
 <p id="ad-topic-help" class="ad-help">{{ __('business/ads.builder.topics_help') }}</p>
 @if($suggestedTopics)
     <div class="ad-chips" aria-label="{{ __('Suggested topics') }}">

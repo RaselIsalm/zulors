@@ -18,6 +18,7 @@ class AdDestinationResolver
     {
         return match ($destination) {
             'whatsapp' => 'whatsapp',
+            'lead_form' => 'user-02',
             'phone' => 'phone',
             'message', AdMessenger::DESTINATION => 'message-circle-02',
             default => 'arrow-up-right',
@@ -26,6 +27,10 @@ class AdDestinationResolver
 
     public function resolve(Ad $ad): ?string
     {
+        if ($ad->objective === 'lead' && $ad->destination_type === 'lead_form') {
+            return route('ads.leads.form', ['adId' => $ad->id]);
+        }
+
         if ($ad->promoted_product_id) return $ad->isSourceAvailable() ? $ad->promotedProduct->url : null;
 
         if($ad->cta_type === 'NO_BUTTON') {

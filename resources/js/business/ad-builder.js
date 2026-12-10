@@ -306,6 +306,23 @@ window.addEventListener('alpine:init', () => {
             this.markDirty();
         },
 
+        setObjective(value) {
+            const previous = this.$wire.formData.objective;
+            if (previous === value) return;
+            this.$wire.$set('formData.objective', value, false);
+            if (value === 'lead') {
+                this.$wire.$set('formData.destination_type', 'lead_form', false);
+                this.$wire.$set('formData.target_url', null, false);
+                this.setCta('SIGN_UP');
+            } else if (previous === 'lead') {
+                this.$wire.$set('formData.destination_type', 'external_url', false);
+                this.$wire.$set('formData.target_url', null, false);
+                this.markDirty();
+            } else {
+                this.markDirty();
+            }
+        },
+
         setDestination(value) {
             this.$wire.$set('formData.destination_type', value, false);
             if (value === 'zulors_message') {
@@ -331,7 +348,7 @@ window.addEventListener('alpine:init', () => {
 
         get suggestedCta() {
             return { traffic: 'VISIT_WEBSITE', message: 'SEND_MESSAGE', booking: 'BOOK_NOW',
-                offer: 'GET_OFFER', awareness: 'NO_BUTTON' }[this.$wire.formData?.objective] ?? 'LEARN_MORE';
+                offer: 'GET_OFFER', awareness: 'NO_BUTTON', lead: 'SIGN_UP' }[this.$wire.formData?.objective] ?? 'LEARN_MORE';
         },
 
         applyGoalTemplate() {
@@ -546,7 +563,7 @@ window.addEventListener('alpine:init', () => {
             const useAsset = sourceMatches && (!creative || (base.media_type === form.media_type && !this.$wire.removeMain
                 && (!base.upload_id || base.upload_id === (this.$wire.directCreativeId ?? null))));
             const noButton = form.cta_type === 'NO_BUTTON';
-            const derived = ['profile', 'zulors_message'].includes(form.destination_type)
+            const derived = ['profile', 'zulors_message', 'lead_form'].includes(form.destination_type)
                 || (form.destination_type === 'product' && form.product_mode)
                 || (['phone', 'whatsapp'].includes(form.destination_type) && hasPhone)
                 || (form.destination_type === 'internal_post' && Boolean(form.source_post_id));

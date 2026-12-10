@@ -18,8 +18,8 @@ test('preview scales both dimensions without upscaling', () => {
     assert.deepEqual(fitMediaPreviewSize(120, 80, 800, 400), { width: 120, height: 80 });
 });
 
-test('campaign Feed limits tall images and videos to 4:5 and preserves wider ratios', () => {
-    for (const [width, height, ratio] of [[180, 320, 4 / 5], [800, 1000, 4 / 5], [320, 320, 1], [320, 180, 16 / 9], [420, 180, 21 / 9]]) {
+test('campaign Feed preserves each uploaded image and video ratio', () => {
+    for (const [width, height, ratio] of [[180, 320, 180 / 320], [800, 1000, 4 / 5], [320, 320, 1], [320, 180, 16 / 9], [420, 180, 21 / 9]]) {
         const dimensions = { width, height };
         const style = { aspectRatio: String(ratio) };
         assert.deepEqual(campaignFeedImageStyle({ metadata: { dimensions } }), style);
@@ -32,7 +32,7 @@ test('campaign Feed resolves video dimensions when campaign or poster metadata i
     const decoded = { width: 320, height: 180 };
     const metadata = { display_dimensions: decoded, dimensions: poster };
     assert.deepEqual(campaignFeedVideoStyle(null), { aspectRatio: '1' });
-    assert.deepEqual(campaignFeedVideoStyle(null, null, poster), { aspectRatio: '0.8' });
+    assert.deepEqual(campaignFeedVideoStyle(null, null, poster), { aspectRatio: '0.5625' });
     assert.deepEqual(campaignFeedVideoStyle(metadata, null, poster), { aspectRatio: String(16 / 9) });
-    assert.deepEqual(campaignFeedVideoStyle(metadata, poster, decoded), { aspectRatio: '0.8' });
+    assert.deepEqual(campaignFeedVideoStyle(metadata, poster, decoded), { aspectRatio: '0.5625' });
 });
