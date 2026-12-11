@@ -15,6 +15,24 @@ $loginRoute = Illuminate\Support\Facades\Route::middleware('web')->get('/__ad-bu
     $user->update(['theme' => request('theme') === 'dark' ? 'dark' : 'light']);
     $user->wallet()->create(['wallet_number' => 'TEST-' . $user->id, 'balance' => 0, 'currency' => 'USD']);
     Illuminate\Support\Facades\Auth::guard('web')->login($user);
+    if (request('entry') === 'campaign-funding') {
+        $ad = $user->advertising()->create([
+            'campaign_name' => 'Partial funding fixture',
+            'status' => App\Enums\Ad\AdStatus::PAUSED,
+            'approval' => App\Enums\Ad\AdApproval::APPROVED,
+            'pause_reason' => 'insufficient_funds',
+            'source_type' => 'creative', 'type' => 'image', 'total_budget' => 10,
+            'price_per_view' => .02, 'daily_budget' => 4, 'placement_flags' => ['feed'],
+            'billing_policy_version' => App\Services\Ad\FixedViewCampaignBudget::VERSION,
+        ]);
+        $ad->media()->create(['type' => 'image', 'status' => 'processed', 'disk' => 'public', 'source_path' => 'square.png']);
+        $stripe = app(App\Settings\Acquiring\StripeSettings::class);
+        $stripe->stripe_status = true;
+        $stripe->stripe_secret_key = 'sk_test_browser_fixture';
+        $stripe->save();
+
+        return redirect()->route('business.ads.index');
+    }
     if (request('entry') === 'campaign-list') {
         return redirect()->route('business.ads.index');
     }

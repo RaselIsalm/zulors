@@ -6,33 +6,49 @@ use Throwable;
 use Stripe\Webhook;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
-use App\Services\Payment\PaymentProcessService;
+use App\Services\Payment\Handlers\DepositPaymentHandler;
+use App\Services\Payment\StripeCheckoutPayment;
 
 class StripeWebhookController extends Controller
 {
-    public function handleWebhook(Request $request, PaymentProcessService $paymentProcessService)
+    public function handleWebhook(Request $request, StripeCheckoutPayment $checkout)
     {
         try {
-            $payload = $request->getContent();
-            $sigHeader = $request->header('Stripe-Signature');
-            $endpointSecret = config('payment.providers.stripe.webhook.secret');
-            $tolerance = config('payment.providers.stripe.webhook.webhook_tolerance');
+            $event = Webhook::constructEvent(
+                $request->getContent(),
+                $request->header('Stripe-Signature'),
+                config('payment.providers.stripe.webhook.secret'),
+                config('payment.providers.stripe.webhook.webhook_tolerance'),
+            );
+        } catch (Throwable $error) {
+            payment_log($error->getMessage());
+            return response()->noContent(400);
+        }
 
-            $event = Webhook::constructEvent($payload, $sigHeader, $endpointSecret, $tolerance);
-            $eventType = $event->type;
-            $eventObject = $event->data->object;
+        try {
+            $session = $event->data->object;
+            switch ($event->type) {
+                case 'checkout.session.completed':
+                case 'checkout.session.async_payment_succeeded':
+                    $checkout->confirm($session);
+                    break;
+                case 'checkout.session.expired':
+                case 'checkout.session.async_payment_failed':
+                    if ($payment = $checkout->payment($session->id)) {
+                        $handler = new DepositPaymentHandler($payment);
+                        if ($event->type === 'checkout.session.expired') {
+                            $handler->handleExpiration();
+                        } else {
+                            $handler->handleFailure();
+                        }
+                    }
+                    break;
+            }
 
-            if ($eventType === 'checkout.session.expired') {
-                $paymentProcessService->getHandler($eventObject->id)->handleExpiration();
-            }
-            elseif ($eventType === 'checkout.session.completed' || $eventType === 'checkout.session.async_payment_succeeded') {
-                $paymentProcessService->getHandler($eventObject->id)->handleSuccess();
-            }
-            elseif ($eventType === 'checkout.session.async_payment_failed') {
-                $paymentProcessService->getHandler($eventObject->id)->handleFailure();
-            }
-        } catch (Throwable $th) {
-            payment_log($th->getMessage());
+            return response()->noContent();
+        } catch (Throwable $error) {
+            payment_log($error->getMessage());
+            return response()->noContent(500);
         }
     }
 }

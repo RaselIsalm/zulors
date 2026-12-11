@@ -201,7 +201,7 @@ class AdRewardService
     {
         $user->loadMissing('wallet');
 
-        return round(((float) $user->wallet->balance->getAmount()) + $this->getAvailableCredit($user), 2);
+        return round((float) ($user->wallet?->balance->getAmount() ?? 0) + $this->getAvailableCredit($user), 2);
     }
 
     public function grantCurrentMonth(User $user): ?AdRewardAccount
@@ -418,9 +418,9 @@ class AdRewardService
         return $processed;
     }
 
-    public function allocateAdBudget(User $user, Ad $ad, float $amount, float $pricePerView, int $cycle = 1, ?Carbon $before = null): array
+    public function allocateAdBudget(User $user, Ad $ad, float $amount, float $pricePerView, int $cycle = 1, ?Carbon $before = null, ?int $minimumCents = null): array
     {
-        return DB::transaction(function () use ($user, $ad, $amount, $pricePerView, $cycle, $before) {
+        return DB::transaction(function () use ($user, $ad, $amount, $pricePerView, $cycle, $before, $minimumCents) {
             $amount = round($amount, 2);
             $user = User::whereKey($user->id)->firstOrFail();
             $wallet = Wallet::where('user_id', $user->id)->lockForUpdate()->firstOrFail();
@@ -437,7 +437,11 @@ class AdRewardService
             $cashAvailable = round((float) $wallet->balance->getAmount(), 2);
             $totalAvailable = round($rewardAvailable + $cashAvailable, 2);
 
-            if($totalAvailable < $amount) {
+            if ($minimumCents !== null) {
+                $amount = min(BangladeshAdBudget::cents($amount), BangladeshAdBudget::cents($totalAvailable)) / 100;
+            }
+
+            if ($totalAvailable < $amount || ($minimumCents !== null && BangladeshAdBudget::cents($amount) < $minimumCents)) {
                 return [
                     'success' => false,
                     'available' => $totalAvailable,
@@ -520,12 +524,22 @@ class AdRewardService
             }
 
             $expired = $current->end_at?->lte(now());
-            $funding = $expired ? [] : $this->fundAdForDelivery($current);
+            $partial = FixedViewCampaignBudget::usesPartialFunding($current);
+            $complete = $partial && ($expired
+                || FixedViewCampaignBudget::remaining($current) < FixedViewCampaignBudget::rateCents($current));
+            $funding = match (true) {
+                $expired, $complete => [],
+                $partial && ! config('ads.campaign_fixed_view_enabled') => ['reason' => 'billing_disabled'],
+                default => $this->fundAdForDelivery($current),
+            };
+            if ($complete) {
+                $this->refundUnusedAdBudget($current);
+            }
             $funded = ! empty($funding['success']);
             $current->update([
                 'approval' => AdApproval::APPROVED,
-                'status' => $funded ? AdStatus::PUBLISHED : AdStatus::PAUSED,
-                'pause_reason' => $funded ? null : ($expired ? 'schedule_expired' : ($funding['reason'] ?? 'insufficient_funds')),
+                'status' => $complete ? AdStatus::COMPLETED : ($funded ? AdStatus::PUBLISHED : AdStatus::PAUSED),
+                'pause_reason' => $funded ? null : ($expired ? 'schedule_expired' : ($complete ? 'budget_exhausted' : ($funding['reason'] ?? 'insufficient_funds'))),
                 'funding_metadata' => $funding['metadata'] ?? $current->funding_metadata,
                 ...($funded && FixedViewCampaignBudget::applies($current) && ! $current->start_at ? ['start_at' => now()] : []),
             ]);
@@ -535,9 +549,19 @@ class AdRewardService
 
     public function fundAdForDelivery(Ad $ad): array
     {
+        $partial = FixedViewCampaignBudget::usesPartialFunding($ad);
+        $minimumCents = $partial ? FixedViewCampaignBudget::rateCents($ad) : null;
+        if ($partial && $minimumCents < 1) {
+            return ['success' => false, 'reason' => 'delivery_unavailable'];
+        }
+        if ($partial && ($ad->pause_reason === 'reward_unavailable'
+            || FixedViewCampaignBudget::reserved($ad) < $minimumCents)) {
+            $this->refundUnusedAdBudget($ad);
+        }
+
         $settled = filled(data_get($ad->funding_metadata, 'settled_at'));
         if (! $settled && ! empty($ad->funding_metadata)) {
-            if (FixedViewCampaignBudget::applies($ad) && BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'total_amount'))
+            if (! $partial && FixedViewCampaignBudget::applies($ad) && BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'total_amount'))
                 < BangladeshAdBudget::cents($ad->total_budget)) {
                 return ['success' => false, 'reason' => 'insufficient_funds'];
             }
@@ -574,31 +598,33 @@ class AdRewardService
         if (! $user->wallet) {
             return ['success' => false, 'available' => 0, 'required' => $amount];
         }
-        $allocation = $this->allocateAdBudget($user, $ad, $amount, (float) $ad->price_per_view);
+        $allocation = $this->allocateAdBudget($user, $ad, $amount, (float) $ad->price_per_view, minimumCents: $minimumCents);
 
         if(empty($allocation['success'])) {
             return [
                 'success' => false,
                 'available' => (float) ($allocation['available'] ?? 0),
-                'required' => $amount,
+                'required' => $minimumCents === null ? $amount : $minimumCents / 100,
                 'reason' => $allocation['reason'] ?? 'insufficient_funds',
             ];
         }
 
-        return [
-            'success' => true,
-            'metadata' => [
-                'reward_amount' => (float) ($allocation['reward_amount'] ?? 0),
-                'cash_amount' => (float) ($allocation['cash_amount'] ?? 0),
-                'total_amount' => $amount + ($settled ? (float) $ad->spent_budget : 0),
-                'price_per_view' => (float) $ad->price_per_view,
-                ...(isset($allocation['allocation_id']) ? ['allocation_id' => $allocation['allocation_id']] : []),
-                ...($settled ? [
-                    'spent_at_allocation' => (float) $ad->spent_budget,
-                    'refunded_amount' => (float) data_get($ad->funding_metadata, 'refunded_amount'),
-                ] : []),
-            ],
+        $amount = round($allocation['reward_amount'] + $allocation['cash_amount'], 2);
+        $funding = [
+            'reward_amount' => (float) ($allocation['reward_amount'] ?? 0),
+            'cash_amount' => (float) ($allocation['cash_amount'] ?? 0),
+            'total_amount' => $amount + ($settled ? (float) $ad->spent_budget : 0),
+            'price_per_view' => (float) $ad->price_per_view,
+            ...(isset($allocation['allocation_id']) ? ['allocation_id' => $allocation['allocation_id']] : []),
+            ...($settled ? [
+                'spent_at_allocation' => (float) $ad->spent_budget,
+                'refunded_amount' => (float) data_get($ad->funding_metadata, 'refunded_amount'),
+            ] : []),
+            ...($partial ? ['partial_funding' => true] : []),
         ];
+        FixedCampaignFundingLedger::record($ad, $funding);
+
+        return ['success' => true, 'metadata' => $funding];
     }
 
     public function refundUnusedAdBudget(Ad $ad): array
@@ -619,6 +645,7 @@ class AdRewardService
             $metadata ??= [];
             $metadata['settled_at'] = now()->toIso8601String();
             $metadata['refunded_amount'] = round((float) ($metadata['refunded_amount'] ?? 0) + $refund['total'], 2);
+            FixedCampaignFundingLedger::record($current, $metadata, $refund);
             $current->update(['funding_metadata' => $metadata]);
             $ad->funding_metadata = $metadata;
             return $refund;

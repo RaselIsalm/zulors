@@ -108,6 +108,7 @@
 				deposit: {
 					max_amount: {{ config('wallet.deposit.max_amount') }},
 					min_amount: {{ config('wallet.deposit.min_amount') }},
+					campaign_min_amount: {{ config('wallet.deposit.campaign_min_amount', 1) }},
 					commission: {{ config('wallet.commission.deposit') }}
 				},
 				transfer: {

@@ -31,6 +31,9 @@ class DepositPaymentHandler implements PaymentHandlerInterface
 
 			$user = $payment->user;
 			$wallet = $user->wallet()->lockForUpdate()->firstOrFail();
+			if (data_get($payment->metadata, 'campaign_id') && strcasecmp($wallet->currency, $payment->currency) !== 0) {
+				throw new \UnexpectedValueException('Campaign deposit currency does not match the wallet.');
+			}
 			$user->setRelation('wallet', $wallet);
 			app(WalletService::class)->setUserData($user)->addWalletBalance($payment->amount)->addWalletTransaction([
 				'amount' => $payment->amount,

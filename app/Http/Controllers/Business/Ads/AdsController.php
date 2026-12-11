@@ -24,7 +24,6 @@ use App\Services\Ad\FixedViewCampaignBudget;
 use App\Services\Ad\BangladeshAdBudget;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
-use App\Services\Ad\AdRewardService;
 use App\Services\Ad\CampaignRevisions;
 use App\Models\Ad;
 use App\Models\User;
@@ -295,17 +294,15 @@ class AdsController extends Controller
     public function show(Request $request, int $adId)
     {
         $adData = me()->advertising()->excludeDraft()->with(['media', 'promotedProduct.media'])->findOrFail($adId);
-        $resumeBlockedByFunds = false;
-        if ($adData->pause_reason === 'insufficient_funds' && FixedViewCampaignBudget::applies($adData)) {
-            $owner = me()->load('wallet');
-            $availableCents = $owner->wallet?->currency === 'USD'
-                ? BangladeshAdBudget::cents(app(AdRewardService::class)->getAvailableAdFunds($owner))
-                : 0;
-            $reservedCents = filled(data_get($adData->funding_metadata, 'settled_at'))
-                ? 0
-                : max(0, BangladeshAdBudget::cents(data_get($adData->funding_metadata, 'total_amount'))
-                    - BangladeshAdBudget::cents($adData->spent_budget));
-            $resumeBlockedByFunds = FixedViewCampaignBudget::remaining($adData) > $reservedCents + $availableCents;
+        $partialFunding = FixedViewCampaignBudget::usesPartialFunding($adData);
+        $resumeBlockedByFunds = ! $partialFunding && $adData->pause_reason === 'insufficient_funds'
+            && FixedViewCampaignBudget::applies($adData)
+            && FixedViewCampaignBudget::fundingShortfall($adData, me()->load('wallet')) > 0;
+        $deposit = null;
+        $depositId = $request->query('deposit');
+        if (is_string($depositId) && \Illuminate\Support\Str::isUuid($depositId)) {
+            $deposit = me()->payments()->where('payment_uuid', $depositId)
+                ->where('metadata->campaign_id', $adData->id)->first();
         }
         $range = $request->validate([
             'from' => ['nullable', 'required_with:to', 'date_format:Y-m-d'],
@@ -313,7 +310,7 @@ class AdsController extends Controller
             'format' => ['nullable', 'in:csv'],
         ]);
         $fixedView = \App\Services\Ad\FixedViewCampaignBudget::applies($adData);
-        $zone = $fixedView ? 'UTC' : \App\Services\Ad\BangladeshAdBudget::ZONE;
+        $zone = $fixedView ? 'UTC' : BangladeshAdBudget::ZONE;
         $window = isset($range['from'], $range['to']) ? [
             \Illuminate\Support\Carbon::parse($range['from'], $zone)->startOfDay()->utc(),
             \Illuminate\Support\Carbon::parse($range['to'], $zone)->addDay()->startOfDay()->utc(),
@@ -386,7 +383,7 @@ class AdsController extends Controller
             ->selectRaw($day('created_at').' as day, COUNT(*) as total')->groupBy('day')->pluck('total', 'day');
         $dailySpend = (clone $viewable)->whereNotNull('charged_cents')
             ->selectRaw($day('viewable_at').' as day, SUM(charged_cents) as total')->groupBy('day')->pluck('total', 'day');
-        if ($fixedView || $adData->billing_policy_version === \App\Services\Ad\BangladeshAdBudget::VERSION) {
+        if ($fixedView || $adData->billing_policy_version === BangladeshAdBudget::VERSION) {
             $dailySpend = DB::table('ad_daily_spend')->where('ad_id', $adData->id)
                 ->when($window, fn ($query) => $query->whereBetween('day', [$range['from'], $range['to']]))
                 ->pluck('spent_cents', 'day');
@@ -418,6 +415,8 @@ class AdsController extends Controller
         return view('business::ads.show.index', [
             'adData' => $adData,
             'resumeBlockedByFunds' => $resumeBlockedByFunds,
+            'partialFunding' => $partialFunding,
+            'campaignDeposit' => $deposit,
             'analyticsRange' => $range,
             'analyticsDays' => $daily,
             'analyticsTimezone' => $zone,
@@ -526,7 +525,11 @@ class AdsController extends Controller
         return redirect()->route('business.ads.show', $adId)->with('campaign-action', match (true) {
             $state === CampaignStatus::ACTIVE => __('Campaign resumed.'),
             $state === CampaignStatus::SCHEDULED => __('Campaign scheduled.'),
-            $adData->pause_reason === 'insufficient_funds' => __('Add enough ad funds to cover the remaining campaign budget before resuming.'),
+            FixedViewCampaignBudget::usesPartialFunding($adData) && $state === CampaignStatus::COMPLETED
+                => __('This campaign has ended or reached its spending limit.'),
+            $adData->pause_reason === 'insufficient_funds' => FixedViewCampaignBudget::usesPartialFunding($adData)
+                ? __('Your campaign is paused because there are not enough funds. Add funds, then select Resume.')
+                : __('Add enough ad funds to cover the remaining campaign budget before resuming.'),
             default => __('Campaign was not resumed. Resolve the delivery issue before trying again.'),
         });
     }
@@ -534,7 +537,7 @@ class AdsController extends Controller
     public function disableRenewal(int $adId, \App\Services\Ad\BangladeshAdRenewal $renewal)
     {
         $ad = me()->advertising()->campaigns()->excludeDraft()->findOrFail($adId);
-        abort_unless($ad->billing_policy_version === \App\Services\Ad\BangladeshAdBudget::VERSION, 404);
+        abort_unless($ad->billing_policy_version === BangladeshAdBudget::VERSION, 404);
         $renewal->disable($ad);
 
         return redirect()->route('business.ads.show', $ad);

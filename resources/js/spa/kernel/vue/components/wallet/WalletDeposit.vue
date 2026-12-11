@@ -45,18 +45,25 @@ import WalletButton from './WalletButton.vue';
 import WalletDialog from './WalletDialog.vue';
 import WalletField from './WalletField.vue';
 
-const props = defineProps({ walletStore: { type: Object, required: true } });
+const props = defineProps({
+    walletStore: { type: Object, required: true },
+    campaignId: { type: String, default: null },
+});
 const emit = defineEmits(['close']);
 const formId = useId();
 const loading = ref(true);
 const submitting = ref(false);
-const amount = ref('');
+const amount = ref(props.campaignId ? String(embedder('config.wallet.deposit.campaign_min_amount', 1)) : '');
 const selected = ref(null);
 const amountErrors = ref([]);
 const providerErrors = ref([]);
-const providers = computed(() => props.walletStore.paymentProviders);
+const providers = computed(() => props.campaignId
+    ? (props.walletStore.paymentProviders ?? []).filter(provider => provider.id === 'stripe')
+    : props.walletStore.paymentProviders);
 const amountPlaceholder = computed(() => `0.00 ${props.walletStore.walletData?.currency?.symbol || ''}`.trim());
-const min = Number(embedder('config.wallet.deposit.min_amount', 0));
+const min = Number(props.campaignId
+    ? embedder('config.wallet.deposit.campaign_min_amount', 1)
+    : embedder('config.wallet.deposit.min_amount', 0));
 const max = Number(embedder('config.wallet.deposit.max_amount', 1000000));
 const valid = computed(() => {
     const value = Number(amount.value);
@@ -83,7 +90,11 @@ async function submit() {
     amountErrors.value = [];
     providerErrors.value = [];
     try {
-        const response = await props.walletStore.createDepositPayment({ amount: amount.value, provider: selected.value });
+        const response = await props.walletStore.createDepositPayment({
+            amount: amount.value,
+            provider: selected.value,
+            ...(props.campaignId ? { campaign_id: props.campaignId } : {}),
+        });
         const payment = response.data.data;
         if (payment?.is_hosted_checkout && payment.checkout_url) {
             window.location.href = payment.checkout_url;

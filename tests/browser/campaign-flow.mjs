@@ -48,6 +48,7 @@ const env = {
     ...process.env, APP_ENV: 'testing', APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
     APP_URL: origin, DB_CONNECTION: 'sqlite', DB_DATABASE: database, AD_BUILDER_TEST_DIR: scratch,
     BROADCAST_CONNECTION: 'null', CACHE_STORE: 'array', SESSION_DRIVER: 'file', QUEUE_CONNECTION: 'sync',
+    ...(process.env.CAMPAIGN_FUNDING_ONLY ? { ADS_CAMPAIGN_FIXED_VIEW_ENABLED: 'true', ADS_CAMPAIGN_PARTIAL_FUNDING: 'true' } : {}),
     MAIL_MAILER: 'array', BACKUP_EMAIL: 'tests@example.test', MAIL_FROM_ADDRESS: 'tests@example.test',
 };
 execFileSync('php', ['tests/browser/ad-builder-setup.php'], { env, stdio: 'inherit' });
@@ -85,6 +86,31 @@ try {
     }
     assert.equal(serverReady, true, 'PHP fixture server did not return a healthy response at startup');
     browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
+    if (process.env.CAMPAIGN_FUNDING_ONLY) {
+        const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+        await page.goto(origin + '/__ad-builder/start?entry=campaign-funding');
+        await page.getByRole('button', { name: 'More actions for Partial funding fixture' }).click();
+        await page.getByRole('dialog').getByRole('button', { name: 'Resume', exact: true }).click();
+        await expect(page.getByRole('region', { name: 'Campaign funding and delivery' }).getByText('Your campaign is paused because there are not enough funds.', { exact: true })).toBeVisible();
+        await expect(page.getByText('Additional funds needed')).toContainText('$0.02');
+
+        await page.getByRole('link', { name: 'Add funds', exact: true }).click();
+        await expect(page).toHaveURL(/\/wallet\?action=deposit&campaign_id=\d+/);
+        const dialog = page.getByRole('dialog');
+        await expect(dialog.getByRole('radio', { name: 'Stripe' })).toBeChecked();
+        await expect(dialog.getByRole('spinbutton')).toHaveValue('1');
+        await page.route('**/api/wallet/deposit', async route => {
+            const deposit = route.request().postDataJSON();
+            assert.equal(Number(deposit.amount), 1);
+            assert.equal(deposit.provider, 'stripe');
+            assert.equal(deposit.campaign_id, new URL(page.url()).searchParams.get('campaign_id'));
+            await route.fulfill({ json: { data: { is_hosted_checkout: true, checkout_url: origin + '/up' } } });
+        });
+        await dialog.getByRole('button', { name: 'Continue' }).click();
+        await expect(page).toHaveURL(origin + '/up');
+        console.log('Campaign funding: list Resume, insufficient balance, and $1 Stripe checkout handoff passed');
+    }
+    if (!process.env.CAMPAIGN_FUNDING_ONLY) {
     if (!process.env.CAMPAIGN_BATCH_ONLY && !process.env.CAMPAIGN_SKIP_ADMIN) {
         const admin = await browser.newPage({ viewport: { width: 1440, height: 900 } });
         await admin.goto(origin + '/__ad-builder/start?entry=admin&kind=vertical&theme=dark');
@@ -980,6 +1006,7 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
     console.log('Creative batch: append, upload, draft during transfer, reload, reorder, replace and remove passed');
+    }
 } catch (error) {
     console.error(serverOutput.slice(-4000));
     const serverStatus = server.signalCode ?? server.exitCode;

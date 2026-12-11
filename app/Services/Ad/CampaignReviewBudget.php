@@ -38,6 +38,10 @@ class CampaignReviewBudget
             || (! $existing?->funding_metadata && $existing?->approval !== AdApproval::APPROVED)) {
             $balance = $this->rewards->getWalletSummary($campaign->user)['balance']['raw'];
             $shortfall = max(0, $remaining - $this->minorUnits($balance));
+            if ($fixed && ! $bangladesh && (config('ads.campaign_partial_funding')
+                || ($existing && FixedViewCampaignBudget::usesPartialFunding($existing)))) {
+                $shortfall = FixedViewCampaignBudget::fundingShortfall($existing ?? $campaign, $campaign->user, $bid);
+            }
             $funding = $shortfall > 0 ? 'shortfall' : 'available';
         }
 

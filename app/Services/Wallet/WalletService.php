@@ -4,6 +4,7 @@ namespace App\Services\Wallet;
 
 use App\Models\User;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\URL;
 use App\Enums\Payment\PaymentType;
 use App\Services\Payment\DTO\PaymentIntent;
 use App\Services\Payment\PaymentIntentService;
@@ -20,9 +21,9 @@ class WalletService
 		return $this;
 	}
 
-	public function initiateDeposit(float $amount, array $providerData): PaymentIntentResult
+	public function initiateDeposit(float $amount, array $providerData, ?int $campaignId = null): PaymentIntentResult
 	{
-		$paymentIntentService = new PaymentIntentService($providerData['driver']);
+		$paymentIntentService = app(PaymentIntentService::class, ['driverName' => $providerData['driver']]);
 
 		$paymentIntentDTO = new PaymentIntent(
 			title: __('payment.intents.deposit.title'),
@@ -30,7 +31,9 @@ class WalletService
 			amount: $amount,
 			currency: $providerData['currency'] ?? (config('app.default_currency') ?: 'USD'),
 			returnUrl: route($providerData['redirect_route']),
-			cancelUrl: route($providerData['cancel_route'])
+			cancelUrl: $campaignId === null
+                ? route($providerData['cancel_route'])
+                : URL::signedRoute($providerData['cancel_route'], ['campaign' => $campaignId])
 		);
 
 		$paymentIntentResult = $paymentIntentService->initiate($paymentIntentDTO);
@@ -46,7 +49,7 @@ class WalletService
 				'payment_method' => $providerData['driver'],
 				'amount' => $amount,
 				'currency' => $providerData['currency'] ?? (config('app.default_currency') ?: 'USD'),
-				'metadata' => []
+				'metadata' => $campaignId === null ? [] : ['campaign_id' => $campaignId]
 			]);
 		}
 

@@ -1,10 +1,27 @@
 @props(['ad', 'advertiser' => false])
 
-@php($details = app(\App\Services\Ad\FixedViewCampaignBudget::class)->status($ad))
+@php
+    $details = app(\App\Services\Ad\FixedViewCampaignBudget::class)->status($ad);
+    $partial = \App\Services\Ad\FixedViewCampaignBudget::usesPartialFunding($ad);
+    $fundingLabels = $partial && $advertiser
+        ? ['Campaign limit' => 'limit_cents', 'Spent' => 'spent_cents', 'Available to spend on this campaign' => 'reserved_cents', 'Wallet balance' => 'wallet_cents']
+        : ['Reserved' => 'reserved_cents', 'Spent' => 'spent_cents', 'Remaining budget' => 'remaining_cents', 'Refunded' => 'refunded_cents'];
+    $needsFunds = $details['reason'] === 'insufficient_funds'
+        || ($partial && $details['reason'] === 'reward_unavailable');
+    if ($partial && $advertiser) {
+        $details['limit_cents'] = \App\Services\Ad\BangladeshAdBudget::cents($ad->total_budget);
+        $details['wallet_cents'] = \App\Services\Ad\BangladeshAdBudget::cents($ad->user->wallet?->balance->getAmount());
+        $stripe = config('payment.providers.stripe');
+        $canDeposit = config('wallet.enabled') && config('ads.campaign_fixed_view_enabled')
+            && $ad->user->wallet?->currency === 'USD'
+            && !empty($stripe['status']) && !empty($stripe['credentials']['secret_key'])
+            && strtoupper($stripe['currency'] ?? (config('app.default_currency') ?: 'USD')) === 'USD';
+    }
+@endphp
 <section class="rounded-2xl border border-bord-pr bg-bg-pr p-4 text-lab-pr" aria-label="{{ __('Campaign funding and delivery') }}">
     <h3 class="font-semibold">{{ $details['reason'] === 'insufficient_funds' ? __('Approved · Funding required') : __('Campaign funding and delivery') }}</h3>
     <dl class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        @foreach(['Reserved' => 'reserved_cents', 'Spent' => 'spent_cents', 'Remaining budget' => 'remaining_cents', 'Refunded' => 'refunded_cents'] as $label => $key)
+        @foreach($fundingLabels as $label => $key)
             <div>
                 <dt class="text-sm text-lab-sc">{{ __($label) }}</dt>
                 <dd class="font-medium">{{ \App\Support\Num::currency($details[$key] / 100, 'USD') }}</dd>
@@ -31,21 +48,42 @@
         · {{ $details['timezone'] }}
     </p>
     @if($details['reason'])
-        <p class="mt-2">{{ __('business/ads.pause_reasons.'.$details['reason']) }}</p>
+        <p class="mt-2">
+            {{ $partial && $details['reason'] === 'insufficient_funds'
+                ? __('Your campaign is paused because there are not enough funds.')
+                : __('business/ads.pause_reasons.'.$details['reason']) }}
+        </p>
     @endif
     @if($details['next_eligible_at'])
         <p class="mt-2 text-sm text-lab-sc">{{ __('Next scheduled opportunity') }}
             {{ \Illuminate\Support\Carbon::parse($details['next_eligible_at'])->setTimezone($details['timezone'])->format('M j, Y · H:i T') }}
         </p>
     @endif
-    @if($details['reason'] === 'insufficient_funds' || $ad->campaign_status === \App\Enums\Ad\CampaignStatus::IN_REVIEW)
-        @php($available = app(\App\Services\Ad\AdRewardService::class)->getWalletSummary($ad->user)['balance']['raw'])
-        @php($shortfall = max(0, $details['remaining_cents'] - $details['reserved_cents'] - \App\Services\Ad\BangladeshAdBudget::cents($available)))
+    @if($needsFunds || $ad->campaign_status === \App\Enums\Ad\CampaignStatus::IN_REVIEW)
+        @php
+            $shortfall = \App\Services\Ad\FixedViewCampaignBudget::fundingShortfall($ad, $ad->user);
+        @endphp
     @endif
     @if(isset($shortfall) && $shortfall > 0)
         <p class="mt-2">{{ __('Additional funds needed') }} {{ \App\Support\Num::currency($shortfall / 100, 'USD') }}</p>
     @endif
-    @if($advertiser && $details['reason'] === 'insufficient_funds')
+    @if($advertiser && $partial && \App\Services\Ad\FixedViewCampaignBudget::canResume($ad))
+        @if($needsFunds && $shortfall > 0)
+            @if($canDeposit)
+                <a class="mt-2 inline-block underline" href="{{ url('/wallet') . '?' . http_build_query(['action' => 'deposit', 'campaign_id' => $ad->id]) }}">{{ __('Add funds') }}</a>
+            @else
+                <p class="mt-2">{{ __('Campaign top-ups are currently unavailable.') }}</p>
+            @endif
+        @else
+            @if($needsFunds)
+                <p class="mt-2">{{ __('Funds are available. Resume to start or schedule delivery.') }}</p>
+            @endif
+            <form method="POST" class="mt-2" action="{{ route('business.ads.publish', $ad) }}">
+                @csrf
+                <button class="underline" type="submit">{{ __('Resume campaign') }}</button>
+            </form>
+        @endif
+    @elseif($advertiser && !$partial && $details['reason'] === 'insufficient_funds')
         @if($shortfall > 0)
             <a class="mt-2 inline-block underline" href="{{ route('business.wallet.index') }}">{{ __('Add funds') }}</a>
         @else

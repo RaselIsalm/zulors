@@ -12,6 +12,8 @@ use App\Http\Controllers\Controller;
 use App\Enums\Wallet\TransactionType;
 use App\Services\Wallet\WalletService;
 use App\Services\Ad\AdRewardService;
+use App\Services\Ad\CampaignLifecycle;
+use App\Services\Ad\FixedViewCampaignBudget;
 use App\Enums\Wallet\TransactionStatus;
 use Illuminate\Support\Facades\Validator;
 use App\Enums\Wallet\TransactionDirection;
@@ -83,12 +85,13 @@ class WalletController extends Controller
 
     public function createDepositPayment(Request $request, WalletService $walletService)
     {
-        $validator = Validator::make(data: [
-            'amount' => $request->amount,
-            'provider' => $request->provider
-        ], rules: [
-            'amount' => ['required', 'numeric', XRule::join('min', config('wallet.deposit.min_amount')), XRule::join('max', config('wallet.deposit.max_amount'))],
-            'provider' => ['required', 'string', Rule::in($this->activeProviders->pluck('driver')->toArray())]
+        $campaignDeposit = $request->filled('campaign_id');
+        $minimum = $campaignDeposit ? config('wallet.deposit.campaign_min_amount', 1) : config('wallet.deposit.min_amount');
+
+        $validator = Validator::make(data: $request->only('amount', 'provider', 'campaign_id'), rules: [
+            'amount' => ['required', 'numeric', ...($campaignDeposit ? ['decimal:0,2'] : []), XRule::join('min', $minimum), XRule::join('max', config('wallet.deposit.max_amount'))],
+            'provider' => ['required', 'string', Rule::in($this->activeProviders->pluck('driver')->toArray())],
+            'campaign_id' => ['nullable', 'integer', 'min:1']
         ], attributes: [
             'amount' => __('labels.amount'),
             'provider' => __('labels.provider')
@@ -98,9 +101,23 @@ class WalletController extends Controller
             $this->throwValidationError($validator);
         }
 
+        $campaignId = null;
+        $providerData = $this->activeProviders->get($request->provider);
+        if ($campaignDeposit) {
+            $campaign = me()->advertising()->campaigns()->findOrFail($validator->validated()['campaign_id']);
+            abort_unless(config('ads.campaign_fixed_view_enabled') && config('wallet.enabled')
+                && FixedViewCampaignBudget::usesPartialFunding($campaign)
+                && FixedViewCampaignBudget::canResume($campaign)
+                && app(CampaignLifecycle::class)->hasEligibleCreative($campaign), 409, __('This campaign cannot receive a top-up.'));
+
+            $currency = $providerData['currency'] ?? (config('app.default_currency') ?: 'USD');
+            abort_unless($request->provider === 'stripe' && strtoupper($currency) === 'USD'
+                && me()->wallet?->currency === 'USD', 422, __('A USD wallet and Stripe are required for campaign top-ups.'));
+            $campaignId = $campaign->id;
+        }
+
         try {
             $responseData = [];
-            $providerData = $this->activeProviders->get($request->provider);
             $missingCredentials = $this->missingProviderCredentials($providerData);
 
             if(! empty($missingCredentials)) {
@@ -117,7 +134,7 @@ class WalletController extends Controller
             }
 
             $paymentIntentResult = $walletService->setUserData(me())
-                ->initiateDeposit($request->amount, $providerData);
+                ->initiateDeposit($request->amount, $providerData, $campaignId);
 
             if(! $paymentIntentResult->success) {
                 $message = $paymentIntentResult->message ?: __('wallet.validation.deposit.intent_failed');

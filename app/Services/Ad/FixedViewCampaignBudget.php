@@ -5,6 +5,7 @@ namespace App\Services\Ad;
 use App\Enums\Ad\AdStatus;
 use App\Enums\Ad\CampaignStatus;
 use App\Models\Ad;
+use App\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 
@@ -18,6 +19,54 @@ final class FixedViewCampaignBudget
     public static function applies(Ad $ad): bool
     {
         return in_array($ad->billing_policy_version, self::VERSIONS, true);
+    }
+
+    public static function usesPartialFunding(Ad $ad): bool
+    {
+        return self::applies($ad) && (config('ads.campaign_partial_funding')
+            || data_get($ad->funding_metadata, 'partial_funding', false));
+    }
+
+    public static function reserved(Ad $ad): int
+    {
+        if (filled(data_get($ad->funding_metadata, 'settled_at'))) return 0;
+
+        return max(0, BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'total_amount'))
+            - BangladeshAdBudget::cents($ad->spent_budget));
+    }
+
+    public static function canResume(Ad $ad): bool
+    {
+        return self::applies($ad)
+            && $ad->approval?->isApproved()
+            && $ad->status?->isPaused()
+            && ! $ad->archived_at
+            && $ad->pause_reason !== 'admin_pause'
+            && ! $ad->end_at?->lte(now())
+            && self::rateCents($ad) > 0
+            && self::remaining($ad) >= self::rateCents($ad);
+    }
+
+    public static function availableWalletFunds(User $user): int
+    {
+        return $user->wallet?->currency === 'USD'
+            ? BangladeshAdBudget::cents(app(AdRewardService::class)->getAvailableAdFunds($user))
+            : 0;
+    }
+
+    public static function fundingShortfall(Ad $ad, User $user, ?int $requiredCents = null): int
+    {
+        $requiredCents ??= self::usesPartialFunding($ad) ? self::rateCents($ad) : self::remaining($ad);
+
+        $usableReserve = $ad->pause_reason === 'reward_unavailable' && self::usesPartialFunding($ad)
+            ? 0 : self::reserved($ad);
+
+        return max(0, $requiredCents - $usableReserve - self::availableWalletFunds($user));
+    }
+
+    public static function deliveryRateCents(Ad $ad): int
+    {
+        return self::usesPartialFunding($ad) ? self::rateCents($ad) : self::minimumRateCents($ad);
     }
 
     public static function billsClicks(Ad $ad): bool
@@ -75,13 +124,11 @@ final class FixedViewCampaignBudget
     {
         $rate = self::rateCents($ad, $event);
         $remaining = self::remaining($ad);
-        $reserved = BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'total_amount'));
-        $spent = BangladeshAdBudget::cents($ad->spent_budget);
 
         return match (true) {
             ! config('ads.campaign_fixed_view_enabled') => 'billing_disabled',
             $rate < 1 || $rate > $remaining => 'budget_exhausted',
-            filled(data_get($ad->funding_metadata, 'settled_at')) || $rate > $reserved - $spent => 'insufficient_funds',
+            $rate > self::reserved($ad) => 'insufficient_funds',
             ! CampaignDeliverySchedule::allows($ad, $at) => 'outside_delivery_hours',
             $spentToday + $rate > BangladeshAdBudget::cents($ad->daily_budget) => 'daily_limit_reached',
             default => null,
@@ -109,13 +156,12 @@ final class FixedViewCampaignBudget
         $at = now();
         $zone = CampaignDeliverySchedule::zone($ad);
         $spent = $this->dailySpend([$ad], $at);
-        $reserved = BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'total_amount'));
         $spentCents = BangladeshAdBudget::cents($ad->spent_budget);
         $reason = $ad->pause_reason;
         if ($ad->campaign_status === CampaignStatus::ACTIVE) {
             $reason = $this->blockReason($ad, (int) ($spent[$ad->id] ?? 0), $at);
         } elseif ($ad->campaign_status === CampaignStatus::COMPLETED) {
-            $reason = self::remaining($ad) < self::minimumRateCents($ad)
+            $reason = self::remaining($ad) < self::deliveryRateCents($ad)
                 ? 'budget_exhausted' : ($ad->end_at?->lte($at) ? 'schedule_expired' : $reason);
         }
         $next = match (true) {
@@ -131,7 +177,7 @@ final class FixedViewCampaignBudget
             'timezone' => $zone,
             'next_eligible_at' => $next?->toIso8601String(),
             'spent_today_cents' => (int) ($spent[$ad->id] ?? 0),
-            'reserved_cents' => filled(data_get($ad->funding_metadata, 'settled_at')) ? 0 : max(0, $reserved - $spentCents),
+            'reserved_cents' => self::reserved($ad),
             'spent_cents' => $spentCents,
             'remaining_cents' => self::remaining($ad),
             'refunded_cents' => BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'refunded_amount')),
@@ -169,6 +215,9 @@ final class FixedViewCampaignBudget
         $rate = self::rateCents($ad, $event);
         if ($rate < 1) return 0;
         $remaining = self::remaining($ad) - $rate;
+        $complete = $remaining < self::deliveryRateCents($ad);
+        $outOfFunds = ! $complete && self::usesPartialFunding($ad)
+            && self::reserved($ad) - $rate < self::rateCents($ad);
         DB::table('ad_daily_spend')->updateOrInsert(
             ['ad_id' => $ad->id, 'day' => $day],
             ['spent_cents' => $spentToday + $rate],
@@ -176,11 +225,18 @@ final class FixedViewCampaignBudget
         $ad->update([
             'spent_budget' => (BangladeshAdBudget::cents($ad->spent_budget) + $rate) / 100,
             'last_charge_at' => $at,
-            'status' => $remaining < self::minimumRateCents($ad) ? AdStatus::COMPLETED : $ad->status,
+            'status' => match (true) {
+                $complete => AdStatus::COMPLETED,
+                $outOfFunds => AdStatus::PAUSED,
+                default => $ad->status,
+            },
+            ...($outOfFunds ? ['pause_reason' => 'insufficient_funds'] : []),
         ]);
-        if ($remaining < self::minimumRateCents($ad)) {
-            $ad->recordCampaignActivity('completed', 'budget_exhausted');
+        if ($complete || $outOfFunds) {
+            $ad->recordCampaignActivity($complete ? 'completed' : 'delivery_blocked', $complete ? 'budget_exhausted' : 'insufficient_funds');
             app(AdRewardService::class)->refundUnusedAdBudget($ad);
+        } elseif ($ad->funding_metadata) {
+            FixedCampaignFundingLedger::record($ad, $ad->funding_metadata);
         }
 
         return $rate;

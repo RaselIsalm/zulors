@@ -163,7 +163,8 @@ class CampaignLifecycle
                     if (! $ad) return;
 
                     $next = CampaignStatus::fromCampaign($ad);
-                    if ($next === CampaignStatus::COMPLETED) {
+                    if ($next === CampaignStatus::COMPLETED || (FixedViewCampaignBudget::usesPartialFunding($ad)
+                        && FixedViewCampaignBudget::remaining($ad) < FixedViewCampaignBudget::rateCents($ad))) {
                         $this->funds->refundUnusedAdBudget($ad);
                         if ($ad->status !== AdStatus::COMPLETED) {
                             $ad->update(['status' => AdStatus::COMPLETED, 'pause_reason' => null]);
@@ -175,6 +176,9 @@ class CampaignLifecycle
                         $ad->recordCampaignActivity('delivery_blocked', $ad->pause_reason);
                     } elseif ($next === CampaignStatus::ACTIVE && FixedViewCampaignBudget::applies($ad)
                         && app(FixedViewCampaignBudget::class)->blockReason($ad, 0, now()) === 'insufficient_funds') {
+                        if (FixedViewCampaignBudget::usesPartialFunding($ad)) {
+                            $this->funds->refundUnusedAdBudget($ad);
+                        }
                         $ad->update(['status' => AdStatus::PAUSED, 'pause_reason' => 'insufficient_funds']);
                         $ad->recordCampaignActivity('delivery_blocked', 'insufficient_funds');
                     } elseif ($ad->campaign_status !== $next) {

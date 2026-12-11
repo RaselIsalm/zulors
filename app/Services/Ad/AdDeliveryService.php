@@ -128,7 +128,8 @@ class AdDeliveryService
             }
             abort_unless($eligibleView, 422, 'The ad has not met the viewability threshold.');
             abort_unless($this->targetedAds->withinViewCaps($ad, $viewerKey), 409, 'The viewer frequency cap was reached.');
-            $beforeCharge = \App\Services\Ad\BangladeshAdBudget::cents($ad->spent_budget);
+            $beforeCharge = BangladeshAdBudget::cents($ad->spent_budget);
+            $allocation = data_get($ad->funding_metadata, 'allocation_id');
             if ($bangladesh) abort_unless($this->bangladesh->charge($ad), 409);
             if ($fixedView) {
                 $budget = app(FixedViewCampaignBudget::class);
@@ -168,6 +169,10 @@ class AdDeliveryService
                     'user_id' => $request->user()?->id,
                     'delivery_id' => $delivery->delivery_id,
                     'event_type' => AdEventType::BILLABLE_IMPRESSION->value,
+                    ...($fixedView ? [
+                        'charged_cents' => $delivery->charged_cents,
+                        'billing_allocation_id' => $allocation,
+                    ] : []),
                     'placement' => $delivery->placement,
                     'device' => $request->userAgent() && preg_match('/mobile|android|iphone|ipad/i', $request->userAgent()) ? 'mobile' : 'desktop',
                     'selection_lane' => $delivery->selection_lane,

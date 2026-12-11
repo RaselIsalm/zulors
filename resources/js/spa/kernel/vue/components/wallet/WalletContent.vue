@@ -32,7 +32,7 @@
         </section>
     </template>
 
-    <WalletDeposit v-if="wallet && panel === 'deposit'" :wallet-store="walletStore" @close="panel = ''" />
+    <WalletDeposit v-if="wallet && panel === 'deposit'" :wallet-store="walletStore" :campaign-id="campaignDepositId" @close="closeDeposit" />
     <WalletTransfer v-if="wallet && panel === 'transfer'" :wallet-store="walletStore" @close="panel = ''" />
     <WalletInfo v-if="wallet && panel === 'info'" :address="wallet.wallet_number" :currency="wallet.currency" @close="panel = ''" />
     <WalletTransactionDetails v-if="selectedTransaction" :transaction="selectedTransaction" @close="selectedTransaction = null" />
@@ -60,6 +60,18 @@ const router = useRouter();
 const loading = ref(true);
 const panel = ref('');
 const selectedTransaction = ref(null);
+const campaignDepositId = ref(null);
+
+function closeDeposit() {
+    panel.value = '';
+    if (!campaignDepositId.value) return;
+
+    campaignDepositId.value = null;
+    const query = { ...route.query };
+    delete query.action;
+    delete query.campaign_id;
+    router.replace({ path: route.path, query, hash: route.hash });
+}
 const handledPayment = ref('');
 const wallet = computed(() => props.walletStore.walletData);
 const groups = computed(() => [
@@ -104,9 +116,11 @@ useInstantRevalidation(async (reason) => {
     await refresh();
 }, { routeKey: () => route.path, minDelay: 1500, interval: 15000 });
 
-watch([loading, () => route.query.action], ([isLoading, requested]) => {
+watch([loading, () => route.query.action, () => route.query.campaign_id], ([isLoading, requested, campaign]) => {
     if (isLoading) return;
     const action = String(requested || '').toLowerCase();
+    campaignDepositId.value = action === 'deposit' && typeof campaign === 'string' && /^[1-9][0-9]*$/.test(campaign)
+        ? campaign : null;
     if (action === 'deposit' || action === 'transfer') panel.value = action;
 });
 

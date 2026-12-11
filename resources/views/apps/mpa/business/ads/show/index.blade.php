@@ -4,6 +4,21 @@
     @if(session('campaign-action'))
         <p class="ad-notice" role="status">{{ session('campaign-action') }}</p>
     @endif
+    @if($campaignDeposit)
+        @php
+            $depositFailed = session('campaign-deposit-error') === $campaignDeposit->payment_uuid;
+        @endphp
+        <div class="ad-notice" role="status">
+            @if($campaignDeposit->status->isCompleted())
+                {{ \App\Services\Ad\FixedViewCampaignBudget::canResume($adData) ? __('Funds added. Resume your campaign.') : __('Funds added to your wallet.') }}
+            @elseif($campaignDeposit->status->isPending() && ! $depositFailed)
+                {{ __('Your deposit is awaiting payment confirmation.') }}
+                <a class="underline" href="{{ route('business.ads.show', ['adId' => $adData->id, 'deposit' => $campaignDeposit->payment_uuid]) }}">{{ __('Check payment status') }}</a>
+            @else
+                {{ __('Your deposit could not be confirmed. Check your balance before trying again.') }}
+            @endif
+        </div>
+    @endif
     @if($adData->archived_at)
         <p class="ad-notice">{{ __('Archived') }}</p>
     @endif
@@ -29,6 +44,11 @@
 
     <x-page-title titleText=" {{ __('business/ads.show_title') }}"></x-page-title>
     <div x-data="alpineComponent">
+        @if($partialFunding && \App\Services\Ad\FixedViewCampaignBudget::canResume($adData))
+            <form id="resume-campaign" method="POST" action="{{ route('business.ads.publish', $adData) }}" hidden>
+                @csrf
+            </form>
+        @endif
         <x-sided-content>
             <x-slot:sideContent>
                 <div id="campaign-creative"><x-entity.previews.ad :adData="$adData"></x-entity.previews.ad></div>
@@ -102,7 +122,7 @@
                                 </span>
                             </x-slot:dropdownButton>
                             @if($adData->approval->isApproved() && ! $adData->archived_at)
-                                @if(($adData->status->isPaused() || $adData->pause_reason === 'insufficient_funds') && $adData->pause_reason !== 'admin_pause' && !($resumeBlockedByFunds ?? false))
+                                @if($partialFunding ? \App\Services\Ad\FixedViewCampaignBudget::canResume($adData) : (($adData->status->isPaused() || $adData->pause_reason === 'insufficient_funds') && $adData->pause_reason !== 'admin_pause' && !$resumeBlockedByFunds))
                                     <x-ui.dropdown.item x-on:click="publishAd" itemText="{{ __('Resume') }}">
                                         <x-slot:itemIcon>
                                             <x-ui-icon type="line" name="eye"></x-ui-icon>
@@ -474,6 +494,11 @@
                 });
             },
             publishAd: () => {
+                const resume = document.getElementById('resume-campaign');
+                if (resume) {
+                    resume.requestSubmit();
+                    return;
+                }
                 Alpine.store('confirmModal').open({
                     title: "{{ __('business/prompt.publish_ad.title') }}",
                     desc: "{{ __('business/prompt.publish_ad.description') }}",

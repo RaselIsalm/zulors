@@ -24,10 +24,22 @@ class AuditFixedViewSpend extends Command
         $unreconciled = 0;
         $clicks = DB::table('ad_events')->selectRaw('COALESCE(SUM(charged_cents), 0)')
             ->whereColumn('ad_id', 'ads.id')->where('event_type', 'cta_click');
+        $allocations = DB::table('ad_funding_allocations')->selectRaw('COALESCE(SUM(spent_cents), 0)')
+            ->whereColumn('ad_id', 'ads.id');
+        $spentBeforeLedger = DB::table('ad_funding_allocations')->selectRaw('MIN(spent_before_cents)')
+            ->whereColumn('ad_id', 'ads.id');
+        $invalidAllocations = DB::table('ad_funding_allocations')->selectRaw('COUNT(*)')->whereColumn('ad_id', 'ads.id')
+            ->whereRaw('(spent_cents + cash_refunded_cents + reward_refunded_cents > cash_cents + reward_cents
+                OR cash_refunded_cents > cash_cents OR reward_refunded_cents > reward_cents)');
+        $openReserve = DB::table('ad_funding_allocations')->selectRaw('COALESCE(SUM(cash_cents + reward_cents - spent_cents), 0)')
+            ->whereColumn('ad_id', 'ads.id')->where('is_open', true)
+            ->whereRaw('cash_cents + reward_cents >= spent_cents');
         Ad::query()->whereIn('billing_policy_version', FixedViewCampaignBudget::VERSIONS)
             ->select(['ads.id', 'ads.spent_budget', 'ads.total_budget', 'ads.funding_metadata', 'ads.billing_policy_version'])
             ->addSelect(['recorded' => $daily])
             ->addSelect(['delivery_charges' => $deliveries, 'unreconciled_deliveries' => $unreconciledDeliveries, 'click_charges' => $clicks])
+            ->addSelect(['ledger_spent' => $allocations, 'invalid_allocations' => $invalidAllocations, 'ledger_reserve' => $openReserve,
+                'spent_before_ledger' => $spentBeforeLedger])
             ->eachById(function (Ad $ad) use (&$mismatches, &$unreconciled) {
                 $spent = BangladeshAdBudget::cents($ad->spent_budget);
                 $funded = BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'total_amount'));
@@ -38,7 +50,11 @@ class AuditFixedViewSpend extends Command
                 $hybrid = FixedViewCampaignBudget::isHybrid($ad);
                 $unreconciledForCampaign = $clickOnly ? 0 : (int) $ad->unreconciled_deliveries;
                 $unreconciled += $unreconciledForCampaign;
-                if ($spent === $recorded
+                $spentBeforeLedger = $ad->spent_before_ledger;
+                $ledgerMatches = ! $ad->invalid_allocations && ($spentBeforeLedger === null
+                    || ((int) $ad->ledger_spent + (int) $spentBeforeLedger === $spent
+                        && (int) $ad->ledger_reserve === FixedViewCampaignBudget::reserved($ad)));
+                if ($ledgerMatches && $spent === $recorded
                     && ($hybrid ? $spent === $deliveryCharges + $clickCharges
                         : ($clickOnly ? $deliveryCharges === 0 && $spent === $clickCharges
                         : $clickCharges === 0 && ($unreconciledForCampaign > 0 || $spent === $deliveryCharges))
@@ -63,6 +79,9 @@ class AuditFixedViewSpend extends Command
                     'click_charge_cents' => $clickCharges,
                     'unreconciled_viewable_deliveries' => $unreconciledForCampaign,
                     'funded_cents' => $funded,
+                    'ledger_spent_cents' => (int) $ad->ledger_spent,
+                    'ledger_reserve_cents' => (int) $ad->ledger_reserve,
+                    'invalid_allocations' => (int) $ad->invalid_allocations,
                 ]);
             }, 500, 'ads.id', 'id');
 

@@ -58,6 +58,15 @@
             type="number"
             name="formData.deposit_max_amount">
         </x-form.text-input>
+
+        <x-form.text-input
+            labelText="{{ __('Campaign top-up minimum (USD)') }}"
+            wire:model="formData.campaign_deposit_min_amount"
+            inputType="number"
+            step="0.01"
+            min="1"
+            name="formData.campaign_deposit_min_amount">
+        </x-form.text-input>
     </x-form.group>
     <x-form.group cols="grid-cols-2">
         <x-form.text-input

@@ -210,8 +210,8 @@ class FixedViewCampaignBudgetTest extends TestCase
 
         $job = new NotifyCampaignFundsAvailable($payment->id);
         $lifecycle = app(CampaignLifecycle::class);
-        $job->handle($funds);
-        $job->handle($funds);
+        $job->handle();
+        $job->handle();
         Notification::assertSentToTimes($owner, CampaignReviewDecision::class, 1);
         $this->assertSame(CampaignStatus::NEEDS_ATTENTION, $ad->refresh()->campaign_status);
         $this->assertNull($ad->funding_metadata);
@@ -425,6 +425,187 @@ class FixedViewCampaignBudgetTest extends TestCase
         $this->get($delivery['click_url'])->assertRedirect('https://example.test/ad');
         $this->assertEquals(.05, $ad->fresh()->spent_budget);
         $this->assertSame(1, (int) $ad->fresh()->clicks_count);
+    }
+
+    public function test_campaign_can_run_on_a_partial_deposit_pause_and_resume_without_changing_its_limit(): void
+    {
+        config([
+            'ads.campaign_fixed_view_enabled' => true,
+            'ads.campaign_partial_funding' => true,
+            'payment.providers.stripe.status' => true,
+            'payment.providers.stripe.credentials.secret_key' => 'sk_test_placeholder',
+            'payment.providers.stripe.currency' => 'USD',
+            'wallet.enabled' => true,
+        ]);
+        Notification::fake();
+        $ad = $this->campaign();
+        $ad->update(['total_budget' => '10.00', 'daily_budget' => '4.00', 'price_per_view' => '0.51']);
+        $owner = $ad->user;
+        $wallet = $owner->wallet()->create(['wallet_number' => 'PARTIAL-FUNDS', 'balance' => 0, 'currency' => 'USD']);
+        app(AdRewardService::class)->activate($ad, approve: true);
+
+        $this->actingAs($owner)->get(route('business.ads.index'))->assertOk()->assertSee('Resume');
+        $this->get(route('business.ads.show', $ad))->assertOk()->assertSeeHtml('x-on:click="publishAd"')
+            ->assertSee('Additional funds needed')->assertSee('$0.51')->assertSee('campaign_id='.$ad->id);
+        $this->post(route('business.ads.publish', $ad))->assertRedirect()
+            ->assertSessionHas('campaign-action', 'Your campaign is paused because there are not enough funds. Add funds, then select Resume.');
+
+        $checkout = app(\App\Services\Payment\StripeCheckoutPayment::class);
+        $deposit = function (string $reference) use ($owner, $ad, $checkout) {
+            $payment = $owner->payments()->create([
+                'payment_uuid' => (string) Str::uuid(), 'reference_id' => $reference, 'payment_method' => 'stripe',
+                'payment_type' => PaymentType::DEPOSIT, 'status' => PaymentStatus::PENDING, 'amount' => 1,
+                'currency' => 'USD', 'metadata' => ['campaign_id' => $ad->id],
+            ]);
+            $stripeSession = \Stripe\Checkout\Session::constructFrom([
+                'id' => $reference, 'payment_status' => 'paid', 'amount_total' => 100, 'currency' => 'usd',
+            ]);
+            $checkout->confirm($stripeSession);
+            $checkout->confirm($stripeSession);
+            return $payment;
+        };
+
+        $payment = $deposit('cs_test_first_campaign_topup');
+        $this->assertEquals(1, $wallet->refresh()->balance->getAmount());
+        $this->assertSame(CampaignStatus::NEEDS_ATTENTION, $ad->refresh()->campaign_status);
+        $this->get(route('business.ads.show', ['adId' => $ad->id, 'deposit' => $payment->payment_uuid]))
+            ->assertOk()->assertSee('Funds added. Resume your campaign.');
+        $this->post(route('business.ads.publish', $ad))->assertRedirect()->assertSessionHas('campaign-action', 'Campaign resumed.');
+        $this->assertEquals(0, $wallet->refresh()->balance->getAmount());
+
+        $deliveries = app(AdDeliveryService::class);
+        $request = $this->request();
+        $delivery = $deliveries->create($ad->refresh(), $request);
+        $firstAllocationId = $ad->funding_metadata['allocation_id'];
+        $this->travel(2)->seconds();
+        $this->assertEquals(51, $deliveries->markViewable($delivery, $request)->charged_cents);
+        $this->assertEquals(51, $deliveries->markViewable($delivery, $request)->charged_cents);
+        $this->assertSame(CampaignStatus::NEEDS_ATTENTION, $ad->fresh()->campaign_status);
+        $this->assertEquals(.49, $wallet->refresh()->balance->getAmount());
+        $this->assertDatabaseHas('ad_funding_allocations', [
+            'id' => $firstAllocationId, 'spent_cents' => 51, 'cash_refunded_cents' => 49, 'is_open' => null,
+        ]);
+        $this->assertDatabaseHas('ad_events', [
+            'ad_id' => $ad->id, 'event_type' => 'billable_impression', 'billing_allocation_id' => $firstAllocationId,
+        ]);
+
+        $ad = $ad->fresh();
+        $deposit('cs_test_second_campaign_topup');
+        $this->assertSame(CampaignStatus::NEEDS_ATTENTION, $ad->refresh()->campaign_status);
+        $this->post(route('business.ads.publish', $ad))->assertRedirect()->assertSessionHas('campaign-action', 'Campaign resumed.');
+        $this->assertSame(149, FixedViewCampaignBudget::reserved($ad->refresh()));
+        $this->assertEquals(10, $ad->total_budget);
+        $this->assertEquals(.51, $ad->spent_budget);
+        $this->assertSame(2, $wallet->transactions()->where('transaction_type', TransactionType::DEPOSIT)->count());
+        $this->artisan('ads:audit-fixed-view-spend')->assertSuccessful();
+    }
+
+    public function test_campaign_deposit_accepts_one_dollar_without_lowering_the_regular_wallet_minimum(): void
+    {
+        config([
+            'ads.campaign_fixed_view_enabled' => true,
+            'ads.campaign_partial_funding' => true,
+            'wallet.enabled' => true,
+            'wallet.deposit.min_amount' => 10,
+            'wallet.deposit.max_amount' => 1000000,
+            'wallet.deposit.campaign_min_amount' => 1,
+            'payment.providers.stripe' => [
+                'status' => true, 'driver' => 'stripe', 'name' => 'Stripe', 'currency' => 'USD',
+                'credentials' => ['secret_key' => 'sk_test_placeholder'],
+                'redirect_route' => 'callback.stripe.success', 'cancel_route' => 'callback.stripe.cancel',
+            ],
+        ]);
+        $ad = $this->campaign();
+        $owner = $ad->user;
+        $owner->wallet()->create(['wallet_number' => 'CAMPAIGN-CHECKOUT', 'balance' => 0, 'currency' => 'USD']);
+        app(AdRewardService::class)->activate($ad, approve: true);
+        $gateway = \Mockery::mock(\App\Services\Payment\PaymentIntentService::class);
+        $gateway->shouldReceive('initiate')->once()
+            ->withArgs(fn ($intent) => (float) $intent->amount === 1.0 && $intent->currency === 'USD'
+                && str_contains($intent->cancelUrl, 'campaign='.$ad->id)
+                && str_contains($intent->cancelUrl, 'signature='))
+            ->andReturn(new \App\Services\Payment\DTO\PaymentIntentResult(
+                'cs_test_campaign_deposit', true, 'https://checkout.example.test/session',
+            ));
+        $this->app->bind(\App\Services\Payment\PaymentIntentService::class, fn () => $gateway);
+
+        $deposit = ['amount' => 1, 'provider' => 'stripe'];
+        $this->actingAs($owner)->postJson('/api/wallet/deposit', $deposit)->assertUnprocessable();
+        $this->postJson('/api/wallet/deposit', ['amount' => 0.99] + $deposit + ['campaign_id' => $ad->id])->assertUnprocessable();
+        $this->postJson('/api/wallet/deposit', $deposit + ['campaign_id' => $ad->id])->assertOk()
+            ->assertJsonPath('data.checkout_url', 'https://checkout.example.test/session');
+
+        $payment = $owner->payments()->sole();
+        $this->assertSame($ad->id, $payment->metadata['campaign_id']);
+        $this->assertSame(PaymentStatus::PENDING, $payment->status);
+        $this->assertEquals(0, $owner->wallet->balance->getAmount());
+
+        $other = AdBuilderFixtures::createUser('campaign-topup-non-owner');
+        $this->actingAs($other)->postJson('/api/wallet/deposit', $deposit + ['campaign_id' => $ad->id])->assertNotFound();
+    }
+
+    public function test_hybrid_funding_keeps_view_delivery_when_only_a_click_is_unaffordable(): void
+    {
+        config(['ads.campaign_fixed_view_enabled' => true, 'ads.campaign_partial_funding' => true]);
+        $ad = $this->hybridCampaign(total: '10', daily: '4');
+        $wallet = $ad->user->wallet()->create(['wallet_number' => 'HYBRID-PARTIAL', 'balance' => '.02', 'currency' => 'USD']);
+        app(AdRewardService::class)->activate($ad, approve: true);
+        $deliveries = app(AdDeliveryService::class);
+        $request = $this->request();
+        $first = $deliveries->create($ad->refresh(), $request);
+        $second = $deliveries->create($ad, $request);
+        $this->travel(2)->seconds();
+
+        $this->assertSame(1, (int) $deliveries->markViewable($first, $request)->charged_cents);
+        $request->merge(['delivery_id' => $first->delivery_id]);
+        $this->assertSame(0, app(TargetedAdService::class)->recordCtaClick($ad, $request)->charged_cents);
+        $this->assertSame(CampaignStatus::ACTIVE, $ad->fresh()->campaign_status);
+        $this->assertSame(1, (int) $deliveries->markViewable($second, $request)->charged_cents);
+        $this->assertSame(CampaignStatus::NEEDS_ATTENTION, $ad->fresh()->campaign_status);
+        $this->assertEquals(0, $wallet->refresh()->balance->getAmount());
+        $this->artisan('ads:audit-fixed-view-spend')->assertSuccessful();
+    }
+
+    public function test_stripe_campaign_return_waits_for_payment_and_cancel_preserves_the_campaign(): void
+    {
+        $ad = $this->campaign();
+        $owner = $ad->user;
+        $wallet = $owner->wallet()->create(['wallet_number' => 'STRIPE-PENDING', 'balance' => 0, 'currency' => 'USD']);
+        $payment = $owner->payments()->create([
+            'payment_uuid' => (string) Str::uuid(), 'reference_id' => 'cs_test_pending_campaign_topup',
+            'payment_method' => 'stripe', 'payment_type' => PaymentType::DEPOSIT, 'status' => PaymentStatus::PENDING,
+            'amount' => 1, 'currency' => 'USD', 'metadata' => ['campaign_id' => $ad->id],
+        ]);
+        $session = \Stripe\Checkout\Session::constructFrom([
+            'id' => $payment->reference_id, 'status' => 'complete', 'payment_status' => 'unpaid',
+            'amount_total' => 100, 'currency' => 'usd',
+        ]);
+        $this->partialMock(\App\Services\Payment\StripeCheckoutPayment::class)
+            ->shouldReceive('retrieve')->once()->with($payment->reference_id)->andReturn($session);
+
+        $this->actingAs($owner)->get(route('callback.stripe.success', ['session_id' => $payment->reference_id]))
+            ->assertRedirect(route('business.ads.show', ['adId' => $ad->id, 'deposit' => $payment->payment_uuid]));
+        $this->assertSame(PaymentStatus::PENDING, $payment->refresh()->status);
+        $this->assertEquals(0, $wallet->refresh()->balance->getAmount());
+
+        config(['payment.providers.stripe.webhook.secret' => 'whsec_test_campaign']);
+        $webhook = function ($type, array $sessionData) {
+            $payload = json_encode(['type' => $type, 'data' => ['object' => ['object' => 'checkout.session'] + $sessionData]]);
+            $timestamp = time();
+            $signature = hash_hmac('sha256', $timestamp.'.'.$payload, 'whsec_test_campaign');
+
+            return $this->call('POST', '/payment/stripe/webhook', [], [], [], [
+                'HTTP_STRIPE_SIGNATURE' => "t={$timestamp},v1={$signature}", 'CONTENT_TYPE' => 'application/json',
+            ], $payload);
+        };
+        $webhook('checkout.session.completed', $session->toArray())->assertNoContent();
+        $this->assertSame(PaymentStatus::PENDING, $payment->refresh()->status);
+        $webhook('checkout.session.async_payment_failed', $session->toArray())->assertNoContent();
+        $this->assertSame(PaymentStatus::FAILED, $payment->refresh()->status);
+        $this->assertEquals(0, $wallet->refresh()->balance->getAmount());
+
+        $cancel = \Illuminate\Support\Facades\URL::signedRoute('callback.stripe.cancel', ['campaign' => $ad->id]);
+        $this->get($cancel)->assertRedirect(route('business.ads.show', $ad));
     }
 
     private function campaign(): Ad
