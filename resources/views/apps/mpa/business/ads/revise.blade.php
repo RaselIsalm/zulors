@@ -1,4 +1,4 @@
-@extends('businessLayout::index')
+@extends(($editorShell ?? false) ? 'businessLayout::campaign-editor-shell' : 'businessLayout::index')
 
 @section('pageContent')
     <div class="business-ad-page space-y-4">

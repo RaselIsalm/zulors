@@ -87,6 +87,34 @@ class CampaignLifecycleTest extends TestCase
         $this->assertEquals(15, $wallet->refresh()->balance->getAmount());
     }
 
+    public function test_approved_campaign_edit_route_renders_the_revision_editor_and_starts_a_working_copy(): void
+    {
+        $owner = AdBuilderFixtures::createUser('campaign-revision-editor');
+        $campaign = $owner->advertising()->create([
+            'campaign_name' => 'Editable approved campaign',
+            'status' => AdStatus::PUBLISHED,
+            'approval' => AdApproval::APPROVED,
+            'total_budget' => 10,
+        ]);
+        $this->actingAs($owner);
+
+        $this->get(route('business.ads.edit', $campaign))
+            ->assertOk()->assertSee('Edit campaign')
+            ->assertSeeHtml('data-business-refresh-region')
+            ->assertDontSeeHtml('data-business-editor-shell');
+
+        $fragment = $this->get(route('business.ads.edit', $campaign), ['X-Business-Shell' => '1'])
+            ->assertOk()->assertSee('Edit campaign')
+            ->assertSeeHtml('data-business-editor-shell')
+            ->assertSeeHtml('data-business-refresh-region');
+        $this->assertContains('X-Business-Shell', $fragment->baseResponse->getVary());
+
+        $startRevision = $this->post(route('business.ads.revisions.start', $campaign));
+        $draft = Ad::query()->where('user_id', $owner->id)->where('status', AdStatus::DRAFT)->firstOrFail();
+        $startRevision->assertRedirect(route('business.ads.edit', $draft));
+        $this->get(route('business.ads.edit', $draft))->assertOk()->assertSeeHtml('data-ad-builder');
+    }
+
     public function test_campaign_review_actions_record_the_selected_decision_and_reject_stale_submissions(): void
     {
         $owner = AdBuilderFixtures::createUser('campaign-decision-owner');
@@ -257,7 +285,10 @@ class CampaignLifecycleTest extends TestCase
             'status' => AdStatus::PUBLISHED, 'approval' => AdApproval::APPROVED, 'campaign_name' => 'Archive campaign',
             'total_budget' => 20, 'placement_flags' => ['feed'],
         ]);
-        $this->actingAs($owner)->postJson(route('business.ads.archive', $ad))->assertOk();
+        $this->actingAs($owner)->get(route('business.ads.show', $ad))
+            ->assertOk()->assertSeeHtml('x-on:click="deleteAd"')
+            ->assertSee(str_replace('/', '\\/', route('business.ads.archive', $ad)), false);
+        $this->postJson(route('business.ads.archive', $ad))->assertOk();
         $this->assertFalse(Ad::published()->whereKey($ad)->exists());
         $this->get(route('business.ads.index', ['type' => 'archived']))->assertOk()->assertSee('Archive campaign');
         $this->get(route('business.ads.show', $ad))->assertOk()->assertSee('Archived');

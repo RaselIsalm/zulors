@@ -117,6 +117,31 @@ class FixedViewCampaignBudgetTest extends TestCase
         $this->artisan('ads:audit-fixed-view-spend')->assertSuccessful();
     }
 
+    public function test_funds_blocked_campaign_hides_resume_until_wallet_can_cover_the_budget(): void
+    {
+        config(['ads.campaign_fixed_view_enabled' => true]);
+        $ad = $this->campaign();
+        $owner = $ad->user;
+        $wallet = $owner->wallet()->create(['wallet_number' => 'FIXED-RESUME-UI', 'balance' => 0, 'currency' => 'USD']);
+        app(AdRewardService::class)->activate($ad, approve: true);
+        $this->assertSame(CampaignStatus::NEEDS_ATTENTION, $ad->refresh()->campaign_status);
+
+        $this->actingAs($owner)->get(route('business.ads.show', $ad))
+            ->assertOk()->assertSee('Additional funds needed')
+            ->assertDontSeeHtml('x-on:click="publishAd"');
+        $this->post(route('business.ads.publish', $ad))->assertRedirect()
+            ->assertSessionHas('campaign-action', 'Add enough ad funds to cover the remaining campaign budget before resuming.');
+        $this->assertSame(CampaignStatus::NEEDS_ATTENTION, $ad->refresh()->campaign_status);
+        $this->assertEquals(0, $wallet->refresh()->balance->getAmount());
+
+        $wallet->update(['balance' => '0.05']);
+        $this->get(route('business.ads.show', $ad))->assertOk()->assertSeeHtml('x-on:click="publishAd"');
+        $this->post(route('business.ads.publish', $ad))->assertRedirect()
+            ->assertSessionHas('campaign-action', 'Campaign resumed.');
+        $this->assertSame(CampaignStatus::ACTIVE, $ad->refresh()->campaign_status);
+        $this->assertEquals(0, $wallet->refresh()->balance->getAmount());
+    }
+
     public function test_pause_invalidates_deliveries_and_resume_does_not_allocate_twice(): void
     {
         config(['ads.campaign_fixed_view_enabled' => true]);

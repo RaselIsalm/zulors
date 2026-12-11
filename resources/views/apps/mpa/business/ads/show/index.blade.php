@@ -102,7 +102,7 @@
                                 </span>
                             </x-slot:dropdownButton>
                             @if($adData->approval->isApproved() && ! $adData->archived_at)
-                                @if($adData->status->isPaused())
+                                @if(($adData->status->isPaused() || $adData->pause_reason === 'insufficient_funds') && $adData->pause_reason !== 'admin_pause' && !($resumeBlockedByFunds ?? false))
                                     <x-ui.dropdown.item x-on:click="publishAd" itemText="{{ __('Resume') }}">
                                         <x-slot:itemIcon>
                                             <x-ui-icon type="line" name="eye"></x-ui-icon>

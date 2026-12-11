@@ -20,6 +20,8 @@ use App\Enums\Ad\AdApproval;
 use App\Enums\Ad\AdEventType;
 use App\Enums\Ad\CampaignStatus;
 use App\Services\Ad\CampaignLifecycle;
+use App\Services\Ad\FixedViewCampaignBudget;
+use App\Services\Ad\BangladeshAdBudget;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
 use App\Services\Ad\AdRewardService;
@@ -176,7 +178,7 @@ class AdsController extends Controller
 
             $lastUpdate = $adData->revisions()->latest('id')->first();
 
-            return response()->view('business::ads.revise', compact('adData', 'lastUpdate'))->header('Cache-Control', 'private, no-store');
+            return $this->editorResponse($request, 'business::ads.revise', compact('adData', 'lastUpdate'), $startedAt);
         }
 
         return $this->editorResponse($request, 'business::ads.edit', compact('adData'), $startedAt);
@@ -293,6 +295,18 @@ class AdsController extends Controller
     public function show(Request $request, int $adId)
     {
         $adData = me()->advertising()->excludeDraft()->with(['media', 'promotedProduct.media'])->findOrFail($adId);
+        $resumeBlockedByFunds = false;
+        if ($adData->pause_reason === 'insufficient_funds' && FixedViewCampaignBudget::applies($adData)) {
+            $owner = me()->load('wallet');
+            $availableCents = $owner->wallet?->currency === 'USD'
+                ? BangladeshAdBudget::cents(app(AdRewardService::class)->getAvailableAdFunds($owner))
+                : 0;
+            $reservedCents = filled(data_get($adData->funding_metadata, 'settled_at'))
+                ? 0
+                : max(0, BangladeshAdBudget::cents(data_get($adData->funding_metadata, 'total_amount'))
+                    - BangladeshAdBudget::cents($adData->spent_budget));
+            $resumeBlockedByFunds = FixedViewCampaignBudget::remaining($adData) > $reservedCents + $availableCents;
+        }
         $range = $request->validate([
             'from' => ['nullable', 'required_with:to', 'date_format:Y-m-d'],
             'to' => ['nullable', 'required_with:from', 'date_format:Y-m-d', 'after_or_equal:from'],
@@ -403,6 +417,7 @@ class AdsController extends Controller
 
         return view('business::ads.show.index', [
             'adData' => $adData,
+            'resumeBlockedByFunds' => $resumeBlockedByFunds,
             'analyticsRange' => $range,
             'analyticsDays' => $daily,
             'analyticsTimezone' => $zone,
@@ -506,11 +521,13 @@ class AdsController extends Controller
     public function publish($adId)
     {
         $state = app(CampaignLifecycle::class)->control($adId, 'resume', me()->id);
+        $adData = me()->advertising()->campaigns()->excludeDraft()->findOrFail($adId);
 
-        return redirect()->route('business.ads.show', $adId)->with('campaign-action', match ($state) {
-            CampaignStatus::ACTIVE => __('Campaign resumed.'),
-            CampaignStatus::SCHEDULED => __('Campaign scheduled.'),
-            default => __('Check the campaign delivery status before resuming.'),
+        return redirect()->route('business.ads.show', $adId)->with('campaign-action', match (true) {
+            $state === CampaignStatus::ACTIVE => __('Campaign resumed.'),
+            $state === CampaignStatus::SCHEDULED => __('Campaign scheduled.'),
+            $adData->pause_reason === 'insufficient_funds' => __('Add enough ad funds to cover the remaining campaign budget before resuming.'),
+            default => __('Campaign was not resumed. Resolve the delivery issue before trying again.'),
         });
     }
 
