@@ -39,19 +39,36 @@ class CampaignLifecycle
 
     public function moderate(int $id, string $decision, ?string $reason = null, ?string $version = null): string
     {
-        return DB::transaction(function () use ($id, $decision, $reason, $version) {
-            $ad = Ad::query()->campaigns()->lockForUpdate()->findOrFail($id);
+        return $this->decide($id, $decision, $reason, $version)['decision'];
+    }
+
+    public function approveFromQueue(int $id, string $version): ?CampaignStatus
+    {
+        $result = $this->decide($id, 'approved', null, $version, leaveUnavailableInReview: true);
+
+        return $result['decision'] === 'approved' ? $result['status'] : null;
+    }
+
+    /** @return array{decision: string, status: CampaignStatus} */
+    private function decide(int $id, string $decision, ?string $reason, ?string $version, bool $leaveUnavailableInReview = false): array
+    {
+        return DB::transaction(function () use ($id, $decision, $reason, $version, $leaveUnavailableInReview) {
+            $ad = Ad::query()->campaigns()->whereNull('draft_deleted_at')->lockForUpdate()->findOrFail($id);
             abort_unless($ad->campaign_status === CampaignStatus::IN_REVIEW, 409);
             abort_if($version && ! hash_equals($ad->reviewSubmissionVersion(), $version), 409,
                 __('Reopen the campaign to review the latest submission.'));
 
             if ($decision === 'approved') {
                 if (! $this->hasEligibleCreative($ad)) {
+                    if ($leaveUnavailableInReview) {
+                        return ['decision' => 'creative_unavailable', 'status' => $ad->campaign_status];
+                    }
+
                     $ad->update(['status' => AdStatus::PAUSED, 'approval' => AdApproval::REJECTED,
                         'pause_reason' => 'creative_unavailable', 'rejection_reason' => __('Replace the unavailable campaign creative and submit again.')]);
                     $ad->recordCampaignActivity('changes_requested', $ad->rejection_reason);
                     $ad->user->notify(new CampaignReviewDecision($ad, 'changes_requested', $ad->rejection_reason));
-                    return 'creative_unavailable';
+                    return ['decision' => 'creative_unavailable', 'status' => $ad->campaign_status];
                 }
                 $this->funds->activate($ad, approve: true);
                 $ad->refresh()->update(['approved_by' => auth()->id(), 'approved_at' => now()]);
@@ -68,7 +85,7 @@ class CampaignLifecycle
                 && $ad->pause_reason === 'insufficient_funds' ? 'approved_funding_required' : $decision;
             $ad->user->notify(new CampaignReviewDecision($ad, $notification, $reason));
 
-            return $decision;
+            return ['decision' => $decision, 'status' => $ad->campaign_status];
         }, 3);
     }
 

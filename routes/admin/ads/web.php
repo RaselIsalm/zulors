@@ -20,6 +20,7 @@ Route::get('/pending-count', [App\Http\Controllers\Admin\Ad\AdController::class,
 
 Route::middleware('sided.layout')->get('/show/{adId}', [App\Http\Controllers\Admin\Ad\AdController::class, 'show'])->name('admin.ads.show');
 Route::post('/destroy/{adId}', [App\Http\Controllers\Admin\Ad\AdController::class, 'destroy'])->name('admin.ads.destroy');
+Route::post('/bulk-approve', [App\Http\Controllers\Admin\Ad\AdController::class, 'bulkApprove'])->name('admin.ads.bulk-approve');
 Route::post('/approve/{adId}', [App\Http\Controllers\Admin\Ad\AdController::class, 'approve'])->name('admin.ads.approve');
 Route::post('/reject/{adId}', [App\Http\Controllers\Admin\Ad\AdController::class, 'reject'])->name('admin.ads.reject');
 Route::post('/{adId}/control', [App\Http\Controllers\Admin\Ad\AdController::class, 'control'])->whereNumber('adId')->name('admin.ads.control');

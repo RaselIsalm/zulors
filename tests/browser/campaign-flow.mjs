@@ -94,6 +94,82 @@ try {
         await expectFullWidthFeedMedia(frame, 'img', 360 / 640);
         await admin.close();
     }
+
+    if (!process.env.CAMPAIGN_BATCH_ONLY && !process.env.CAMPAIGN_SKIP_ADMIN_BULK) {
+        const bulk = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+        let pendingRequests = 0;
+        await bulk.route('**/admin/ads/pending-count', async route => {
+            pendingRequests++;
+            await route.fulfill({ json: { count: 99 } });
+        });
+        await bulk.goto(origin + '/__ad-builder/start?entry=admin-bulk');
+        const rows = bulk.getByRole('list', { name: 'Pending Approval' }).getByRole('listitem');
+        const all = bulk.getByRole('checkbox', { name: 'Select all on this page' });
+        const approve = bulk.getByRole('button', { name: /Approve selected/ });
+        await expect(rows).toHaveCount(6);
+        await expect(approve).toBeDisabled();
+        await bulk.goto(origin + '/admin/ads?type=in_review&search=Bulk');
+        await expect(rows).toHaveCount(10);
+        await all.check();
+        await expect(approve).toHaveText('Approve selected (10)');
+        await bulk.locator('a[href*="page=2"]').first().click();
+        await expect(rows).toHaveCount(1);
+        await expect(approve).toBeDisabled();
+        await bulk.goto(origin + '/admin/ads?type=in_review&search=Bulk%20selection%20fixture');
+        await all.check();
+        await expect(approve).toHaveText('Approve selected (6)');
+        const deferred = rows.filter({ hasText: 'Bulk selection fixture 3' });
+        await deferred.getByRole('checkbox').press('Space');
+        await expect(deferred.getByRole('checkbox')).not.toBeChecked();
+        await expect.poll(() => all.evaluate(input => input.indeterminate)).toBe(true);
+        await approve.click();
+        const confirmation = bulk.getByRole('dialog', { name: 'Confirm campaign approval' });
+        await expect(confirmation).toContainText('Selected campaigns 5');
+        await confirmation.getByRole('button', { name: 'Cancel' }).click();
+        await expect(confirmation).not.toBeVisible();
+        await expect(approve).toHaveText('Approve selected (5)');
+        await bulk.evaluate(() => {
+            document.activeElement.blur();
+            window.dispatchEvent(new Event('campaign:review-changed'));
+        });
+        await expect.poll(() => pendingRequests).toBeGreaterThan(0);
+        await expect(bulk.locator('[data-campaign-pending-count]')).toContainText('99');
+        await expect(approve).toHaveText('Approve selected (5)');
+        await bulk.unroute('**/admin/ads/pending-count');
+        await approve.click();
+        await confirmation.getByRole('button', { name: 'Confirm approval' }).click();
+        await expect(bulk.getByRole('status', { name: 'Bulk approval results' })).toContainText('5 active');
+        await expect(rows).toHaveCount(1);
+        await expect(deferred.getByRole('link', { name: 'Review' })).toBeVisible();
+        await expect(approve).toBeDisabled();
+
+        await bulk.goto(origin + '/admin/ads?type=in_review&search=Bulk&page=1');
+        await expect(rows).toHaveCount(6);
+        await all.check();
+        await bulk.goto(origin + '/admin/ads?type=in_review&search=Bulk%20pagination%20fixture');
+        await expect(rows).toHaveCount(5);
+        await expect(approve).toBeDisabled();
+
+        const otherAdmin = await browser.newPage();
+        await otherAdmin.goto(origin + '/__ad-builder/start?entry=admin&kind=vertical');
+        const pendingUrl = origin + '/admin/ads?type=in_review&search=Bulk%20selection%20fixture';
+        await Promise.all([bulk.goto(pendingUrl), otherAdmin.goto(pendingUrl)]);
+        async function buildApprovalRequest(page) {
+            await page.getByRole('checkbox', { name: 'Select all on this page' }).check();
+            return page.locator('[data-campaign-bulk-approval]').evaluate(form => Object.fromEntries(new FormData(form)));
+        }
+        const [firstForm, secondForm] = await Promise.all([buildApprovalRequest(bulk), buildApprovalRequest(otherAdmin)]);
+        const decisions = await Promise.all([
+            bulk.request.post(origin + '/admin/ads/bulk-approve', { form: firstForm }),
+            otherAdmin.request.post(origin + '/admin/ads/bulk-approve', { form: secondForm }),
+        ]);
+        const outcomes = await Promise.all(decisions.map(response => response.text()));
+        assert.equal(outcomes.filter(html => html.includes('1 active · 0 scheduled')).length, 1);
+        assert.equal(outcomes.filter(html => html.includes('1 skipped · 0 failed')).length, 1);
+        await otherAdmin.close();
+        await bulk.close();
+        console.log('Admin bulk campaign approval: selection, keyboard, cancel, refresh, filters, pagination and competing requests passed');
+    }
     const campaignWidths = process.env.CAMPAIGN_TEST_WIDTH ? [Number(process.env.CAMPAIGN_TEST_WIDTH)] : [320, 390, 768, 1440];
     for (const width of process.env.CAMPAIGN_BATCH_ONLY ? [] : campaignWidths) {
         const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 768 });

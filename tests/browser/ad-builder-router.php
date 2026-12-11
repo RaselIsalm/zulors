@@ -18,6 +18,23 @@ $loginRoute = Illuminate\Support\Facades\Route::middleware('web')->get('/__ad-bu
     if (request('entry') === 'campaign-list') {
         return redirect()->route('business.ads.index');
     }
+    if (request('entry') === 'admin-bulk') {
+        $admin = Tests\Support\AdBuilderFixtures::createUser('browser-bulk-admin-' . bin2hex(random_bytes(5)));
+        $admin->update(['role' => App\Enums\User\UserRole::ADMIN, 'theme' => $user->theme]);
+        $user->wallet()->update(['balance' => 100]);
+        for ($index = 1; $index <= 11; $index++) {
+            $ad = $user->advertising()->create([
+                'campaign_name' => ($index <= 6 ? 'Bulk selection fixture ' : 'Bulk pagination fixture ') . $index,
+                'status' => App\Enums\Ad\AdStatus::PUBLISHED, 'approval' => App\Enums\Ad\AdApproval::PENDING,
+                'source_type' => 'creative', 'type' => 'image', 'total_budget' => 10,
+                'placement_flags' => ['feed'], 'updated_at' => now()->addSeconds($index),
+            ]);
+            $ad->media()->create(['type' => 'image', 'status' => 'processed', 'disk' => 'public', 'source_path' => 'square.png']);
+        }
+        Illuminate\Support\Facades\Auth::guard('web')->login($admin);
+
+        return redirect()->route('admin.ads.index', ['type' => 'in_review', 'search' => 'Bulk selection fixture']);
+    }
     for ($index = 1; $index <= min(100, request()->integer('picker')); $index++) {
         $user->posts()->create([
             'title' => "Picker post $index",

@@ -13,6 +13,9 @@ use App\Enums\Ad\CampaignStatus;
 use App\Enums\Flash\FlashType;
 use App\Services\Ad\CampaignLifecycle;
 use App\Services\Ad\CampaignCreativeList;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+use Throwable;
 
 class AdController extends Controller
 {
@@ -50,6 +53,11 @@ class AdController extends Controller
         $pending = $state === CampaignStatus::IN_REVIEW
             ? app(CampaignLifecycle::class)->pendingItems($ads)->orderBy('submitted_at')->orderBy('review_id')->orderBy('kind')->paginate(10)->withQueryString()
             : null;
+        if ($pending && $pending->currentPage() > $pending->lastPage()) {
+            $request->session()->keep(['campaignBulkResults']);
+
+            return redirect()->route('admin.ads.index', ['type' => 'in_review', 'search' => $search, 'page' => $pending->lastPage()]);
+        }
         $campaigns = $pending
             ? Ad::with('user')->whereKey($pending->pluck('ad_id')->unique()->values()->all())->get()->keyBy('id')
             : $ads->with(['user', 'media'])->withCount([
@@ -156,6 +164,53 @@ class AdController extends Controller
 
         return back()->with('flashMessage', (new Flash(content: $message,
             type: $result === 'creative_unavailable' ? FlashType::ERROR : FlashType::SUCCESS))->get());
+    }
+
+    public function bulkApprove(Request $request, CampaignLifecycle $campaigns)
+    {
+        $data = $request->validate([
+            'items' => ['required', 'array', 'min:1', 'max:10'],
+            'items.*' => ['required', 'array:id,version'],
+            'items.*.id' => ['required', 'integer', 'min:1', 'distinct'],
+            'items.*.version' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/D'],
+            'search' => ['nullable', 'string', 'max:120'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        $results = ['active' => 0, 'scheduled' => 0, 'waiting' => 0, 'items' => []];
+        foreach ($data['items'] as $item) {
+            $id = (int) $item['id'];
+            try {
+                $status = $campaigns->approveFromQueue($id, $item['version']);
+            } catch (Throwable $exception) {
+                if ($exception instanceof ModelNotFoundException && $exception->getModel() === Ad::class) {
+                    $results['items'][] = ['id' => $id, 'kind' => 'skipped', 'reason' => __('Campaign is no longer available for review.')];
+                } elseif ($exception instanceof HttpException && $exception->getStatusCode() === 409) {
+                    $results['items'][] = ['id' => $id, 'kind' => 'skipped', 'reason' => __('Campaign changed or was already reviewed. Open Review to see its current state.')];
+                } else {
+                    report($exception);
+                    $results['items'][] = ['id' => $id, 'kind' => 'failed', 'reason' => __('Approval could not be completed. Try again from Review.')];
+                }
+                continue;
+            }
+
+            if ($status === null) {
+                $results['items'][] = ['id' => $id, 'kind' => 'skipped', 'reason' => __('Campaign creative is unavailable. It remains in Pending Approval.')];
+                continue;
+            }
+
+            match ($status) {
+                CampaignStatus::ACTIVE => $results['active']++,
+                CampaignStatus::SCHEDULED => $results['scheduled']++,
+                default => $results['waiting']++,
+            };
+        }
+
+        return redirect()->route('admin.ads.index', [
+            'type' => 'in_review',
+            'search' => $data['search'] ?? null,
+            'page' => $data['page'] ?? null,
+        ])->with('campaignBulkResults', $results);
     }
 
     public function reject(int $adId, Request $request, CampaignLifecycle $campaigns)
