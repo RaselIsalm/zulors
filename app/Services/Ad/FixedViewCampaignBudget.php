@@ -12,7 +12,8 @@ final class FixedViewCampaignBudget
 {
     public const VERSION = 'fixed-view-v1';
     public const CLICK_VERSION = 'fixed-click-v1';
-    public const VERSIONS = [self::VERSION, self::CLICK_VERSION];
+    public const HYBRID_VERSION = 'fixed-hybrid-v1';
+    public const VERSIONS = [self::VERSION, self::CLICK_VERSION, self::HYBRID_VERSION];
 
     public static function applies(Ad $ad): bool
     {
@@ -21,12 +22,36 @@ final class FixedViewCampaignBudget
 
     public static function billsClicks(Ad $ad): bool
     {
-        return $ad->billing_policy_version === self::CLICK_VERSION;
+        return in_array($ad->billing_policy_version, [self::CLICK_VERSION, self::HYBRID_VERSION], true);
     }
 
-    public static function rateCents(Ad $ad): int
+    public static function billsViews(Ad $ad): bool
     {
-        return BangladeshAdBudget::cents(self::billsClicks($ad) ? $ad->price_per_click : $ad->price_per_view);
+        return in_array($ad->billing_policy_version, [self::VERSION, self::HYBRID_VERSION], true);
+    }
+
+    public static function isHybrid(Ad $ad): bool
+    {
+        return $ad->billing_policy_version === self::HYBRID_VERSION;
+    }
+
+    public static function rateCents(Ad $ad, ?string $event = null): int
+    {
+        $event ??= self::billsViews($ad) ? 'view' : 'click';
+
+        return match ($event) {
+            'view' => self::billsViews($ad) ? BangladeshAdBudget::cents($ad->price_per_view) : 0,
+            'click' => self::billsClicks($ad) ? BangladeshAdBudget::cents($ad->price_per_click) : 0,
+            default => 0,
+        };
+    }
+
+    public static function minimumRateCents(Ad $ad): int
+    {
+        return min(array_filter([
+            self::rateCents($ad, 'view'),
+            self::rateCents($ad, 'click'),
+        ], fn (int $rate) => $rate > 0) ?: [0]);
     }
 
     public static function remaining(Ad $ad): int
@@ -46,9 +71,9 @@ final class FixedViewCampaignBudget
         return $spend;
     }
 
-    public function blockReason(Ad $ad, int $spentToday, CarbonInterface $at): ?string
+    public function blockReason(Ad $ad, int $spentToday, CarbonInterface $at, ?string $event = null): ?string
     {
-        $rate = self::rateCents($ad);
+        $rate = self::rateCents($ad, $event);
         $remaining = self::remaining($ad);
         $reserved = BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'total_amount'));
         $spent = BangladeshAdBudget::cents($ad->spent_budget);
@@ -90,7 +115,7 @@ final class FixedViewCampaignBudget
         if ($ad->campaign_status === CampaignStatus::ACTIVE) {
             $reason = $this->blockReason($ad, (int) ($spent[$ad->id] ?? 0), $at);
         } elseif ($ad->campaign_status === CampaignStatus::COMPLETED) {
-            $reason = self::remaining($ad) < self::rateCents($ad)
+            $reason = self::remaining($ad) < self::minimumRateCents($ad)
                 ? 'budget_exhausted' : ($ad->end_at?->lte($at) ? 'schedule_expired' : $reason);
         }
         $next = match (true) {
@@ -111,7 +136,11 @@ final class FixedViewCampaignBudget
             'remaining_cents' => self::remaining($ad),
             'refunded_cents' => BangladeshAdBudget::cents(data_get($ad->funding_metadata, 'refunded_amount')),
             'rate_cents' => self::rateCents($ad),
+            'view_rate_cents' => self::rateCents($ad, 'view'),
+            'click_rate_cents' => self::rateCents($ad, 'click'),
+            'bills_views' => self::billsViews($ad),
             'bills_clicks' => self::billsClicks($ad),
+            'hybrid' => self::isHybrid($ad),
         ];
     }
 
@@ -130,14 +159,15 @@ final class FixedViewCampaignBudget
     }
 
     // The caller holds the campaign row lock until the charge receipt commits.
-    public function charge(Ad $ad): int
+    public function charge(Ad $ad, ?string $event = null): int
     {
         $at = now();
         $day = $this->day($ad, $at);
         $spentToday = (int) DB::table('ad_daily_spend')->where(['ad_id' => $ad->id, 'day' => $day])->value('spent_cents');
-        if ($this->blockReason($ad, $spentToday, $at) !== null) return 0;
+        if ($this->blockReason($ad, $spentToday, $at, $event) !== null) return 0;
 
-        $rate = self::rateCents($ad);
+        $rate = self::rateCents($ad, $event);
+        if ($rate < 1) return 0;
         $remaining = self::remaining($ad) - $rate;
         DB::table('ad_daily_spend')->updateOrInsert(
             ['ad_id' => $ad->id, 'day' => $day],
@@ -146,9 +176,9 @@ final class FixedViewCampaignBudget
         $ad->update([
             'spent_budget' => (BangladeshAdBudget::cents($ad->spent_budget) + $rate) / 100,
             'last_charge_at' => $at,
-            'status' => $remaining < $rate ? AdStatus::COMPLETED : $ad->status,
+            'status' => $remaining < self::minimumRateCents($ad) ? AdStatus::COMPLETED : $ad->status,
         ]);
-        if ($remaining < $rate) {
+        if ($remaining < self::minimumRateCents($ad)) {
             $ad->recordCampaignActivity('completed', 'budget_exhausted');
             app(AdRewardService::class)->refundUnusedAdBudget($ad);
         }

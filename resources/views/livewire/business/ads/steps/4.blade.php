@@ -12,19 +12,7 @@
 @endif
 </div>
 @if($fixedViewBudget)
-    @if($canChooseBillingMode)
-        <div>
-            <label for="ad-billing-mode" class="ad-field-label">{{ __('Billing mode') }}</label>
-            <select id="ad-billing-mode" class="ad-text-input" wire:model="formData.billing_mode" aria-describedby="ad-billing-help">
-                <option value="view">{{ __('Per viewable impression') }} · {{ \App\Support\Num::currency(config('ads.price_per_view'), 'USD') }}</option>
-                <option value="click">{{ __('Per qualified ad button click') }} · {{ \App\Support\Num::currency(config('ads.price_per_click'), 'USD') }}</option>
-            </select>
-            <p id="ad-billing-help" class="ad-help">{{ __('Only the selected event is charged. Likes, comments and shares are free.') }}</p>
-            <x-ads.error field="formData.billing_mode" />
-        </div>
-    @else
-        <p class="ad-help">{{ ($formData['billing_mode'] ?? 'view') === 'click' ? __('Rate per qualified ad button click') : __('Rate per viewable impression') }} · {{ \App\Support\Num::currency($fixedRateCents / 100, 'USD') }}</p>
-    @endif
+    <p class="ad-help">{{ __('Qualified views count toward campaign spend. A qualified ad button click adds a separate charge when the creative has a button. Likes, comments, shares and saves are free. Daily and total budgets cap spend.') }}</p>
 @else
 <p class="ad-help">{{ __('business/ads.form.price_per_view_helper', ['min' => config('ads.price_per_view_limits.min'), 'max' => config('ads.price_per_view_limits.max')]) }}</p>
 @endif

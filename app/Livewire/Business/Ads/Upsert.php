@@ -140,7 +140,8 @@ class Upsert extends Component
             'message_greeting' => $this->adData->message_greeting,
             'total_budget' => $this->adData->total_budget,
             'price_per_view' => $this->adData->price_per_view ?: config('ads.price_per_view'),
-            'billing_mode' => FixedViewCampaignBudget::billsClicks($this->adData) ? 'click' : 'view',
+            // Kept only for loading old saved drafts; new campaigns no longer choose a billing mode.
+            'billing_mode' => 'view',
             'target_topics' => $this->adData->target_topics_text,
             'target_url' => $ctaType === 'NO_BUTTON' ? null : $this->adData->target_url,
             'schedule_mode' => $savedStart ? 'scheduled' : 'automatic',
@@ -189,6 +190,9 @@ class Upsert extends Component
             if ($this->usesFixedViewBudget() && blank($this->formData['daily_budget'] ?? null)) {
                 $this->formData['daily_budget'] = config('ads.campaign_budget_defaults.daily', 4);
             }
+        }
+        if ($this->usesFixedViewBudget()) {
+            unset($this->formData['price_per_view'], $this->formData['price_per_click'], $this->formData['billing_mode']);
         }
         if ($this->adData->creative_submitted_at) {
             $this->currentStep = 2;
@@ -660,11 +664,6 @@ class Upsert extends Component
                 && (float) $this->formData['total_budget'] !== (float) $this->adData->total_budget) {
                 throw ValidationException::withMessages(['formData.total_budget' => __('business/ads.form.budget_edit')]);
             }
-            if (! $draft && $step === null && $this->usesFixedViewBudget()
-                && ($this->isNewCampaign() ? ($this->formData['billing_mode'] ?? null) === 'click' : FixedViewCampaignBudget::billsClicks($this->adData))
-                && ($this->formData['cta_type'] ?? 'NO_BUTTON') === 'NO_BUTTON') {
-                throw ValidationException::withMessages(['formData.cta_type' => __('Click billing requires an ad button. Choose a button or switch to impression billing.')]);
-            }
             if (! $draft && ($step === null || $step === 1) && ($this->formData['product_mode'] ?? false)
                 && $this->formData['placement_flags'] !== ['feed']) {
                 throw ValidationException::withMessages(['formData.placement_flags' => __('Product ads use the Feed placement.')]);
@@ -831,9 +830,6 @@ class Upsert extends Component
         if ($this->usesFixedViewBudget()) {
             unset($rules['formData.price_per_view']);
             $rules['formData.total_budget'][] = 'decimal:0,2';
-            if ($this->isNewCampaign()) {
-                $rules['formData.billing_mode'] = ['required', 'in:view,click'];
-            }
             $rules['formData.daily_budget'] = [
                 'required', 'numeric', 'decimal:0,2', 'min:'.$this->dailyBudgetMinimum(),
             ];
@@ -1143,9 +1139,7 @@ class Upsert extends Component
                 return FixedViewCampaignBudget::rateCents($original);
             }
 
-            $rate = ($this->formData['billing_mode'] ?? 'view') === 'click'
-                ? config('ads.price_per_click') : config('ads.price_per_view');
-            return max(1, BangladeshAdBudget::cents($rate));
+            return max(1, BangladeshAdBudget::cents(config('ads.price_per_view')));
         }
 
         return $this->adData->billing_policy_version === BangladeshAdBudget::VERSION
@@ -1178,12 +1172,10 @@ class Upsert extends Component
                     'start_at', 'end_at', 'renew_once']);
             }
 
-            $billsClicks = ($this->formData['billing_mode'] ?? 'view') === 'click';
-
             return [
-                'billing_policy_version' => $billsClicks ? FixedViewCampaignBudget::CLICK_VERSION : FixedViewCampaignBudget::VERSION,
-                'price_per_view' => $billsClicks ? 0 : $this->fixedRateCents() / 100,
-                'price_per_click' => $billsClicks ? $this->fixedRateCents() / 100 : null,
+                'billing_policy_version' => FixedViewCampaignBudget::HYBRID_VERSION,
+                'price_per_view' => $this->fixedRateCents() / 100,
+                'price_per_click' => BangladeshAdBudget::cents(config('ads.price_per_click')) / 100,
                 'daily_budget' => BangladeshAdBudget::cents($this->formData['daily_budget']) / 100,
                 'country_code' => null,
                 'renew_once' => false,
@@ -1266,7 +1258,7 @@ class Upsert extends Component
                 ? (blank($greeting = trim((string) ($this->formData['message_greeting'] ?? ''))) ? null : $greeting)
                 : null,
             'cta_message' => $isNoButton ? null : (trim((string) ($this->formData['cta_message'] ?? '')) ?: null),
-            'price_per_view' => $this->formData['price_per_view'] ?: config('ads.price_per_view'),
+            'price_per_view' => ($this->formData['price_per_view'] ?? null) ?: config('ads.price_per_view'),
             'target_topics' => $this->normalizeTargetTopics(),
             'campaign_audience' => array_filter($this->formData['campaign_audience'] ?? [], 'filled') ?: null,
             'target_url' => $product || $isNoButton || $derivedDestination || blank($this->formData['target_url'] ?? null) ? null : app(AdUrlNormalizer::class)->normalize($this->formData['target_url']),

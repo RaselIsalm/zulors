@@ -14,7 +14,20 @@
     <p class="mt-3 text-sm text-lab-sc">
         {{ __('Spent today') }} {{ \App\Support\Num::currency($details['spent_today_cents'] / 100, 'USD') }}
         · {{ __('Daily limit') }} {{ \App\Support\Num::currency($ad->daily_budget, 'USD') }}
-        · {{ $details['bills_clicks'] ? __('Rate per qualified ad button click') : __('Rate per viewable impression') }} {{ \App\Support\Num::currency($details['rate_cents'] / 100, 'USD') }}
+        @if($advertiser)
+            @if($details['hybrid'])
+                · {{ __('Qualified views and button clicks, when present, count toward spend') }}
+            @elseif($details['bills_clicks'])
+                · {{ __('Qualified ad button clicks count toward spend') }}
+            @else
+                · {{ __('Qualified views count toward spend') }}
+            @endif
+        @elseif($details['hybrid'])
+            · {{ __('Qualified view rate') }} {{ \App\Support\Num::currency($details['view_rate_cents'] / 100, 'USD') }}
+            · {{ __('Qualified CTA click rate') }} {{ \App\Support\Num::currency($details['click_rate_cents'] / 100, 'USD') }}
+        @else
+            · {{ $details['bills_clicks'] ? __('Rate per qualified ad button click') : __('Rate per viewable impression') }} {{ \App\Support\Num::currency($details['rate_cents'] / 100, 'USD') }}
+        @endif
         · {{ $details['timezone'] }}
     </p>
     @if($details['reason'])

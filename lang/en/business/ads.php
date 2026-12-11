@@ -152,7 +152,7 @@ return [
         'video_preview' => 'Ad video preview', 'see_more' => 'See more', 'see_less' => 'See less',
         'like' => 'Like', 'comment' => 'Comment', 'share' => 'Share', 'save' => 'Save',
         'approval_help' => 'Delivery can start after approval and when your ad balance is available.',
-        'approval_help_fixed_view' => 'At approval, the total budget is reserved from available ad funds. If funds are insufficient, add funds and resume the approved campaign. The selected billing event is charged up to your daily and total limits. Unused funds are released when the campaign ends.',
+        'approval_help_fixed_view' => 'At approval, the total budget is reserved from available ad funds. Qualified views and qualified ad button clicks, when present, are charged against your daily and total limits. If funds are insufficient, add funds and resume the approved campaign. Unused funds are released when the campaign ends.',
         'edit_help' => 'Save your reviewed changes to this campaign.',
         'confirm_title' => 'Confirm your campaign', 'confirm_help' => 'Check your content, budget and schedule. Confirm to save the reviewed campaign.',
         'confirm_publish' => 'Confirm & Publish', 'confirm_save' => 'Confirm & Save', 'resume_draft' => 'Resume Draft',

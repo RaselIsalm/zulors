@@ -231,7 +231,15 @@
                     @foreach($adAnalytics['placements'] as $placement => $stats)
                         <x-line-table.row>
                             <x-slot:labelText>{{ ucfirst($placement) }} performance</x-slot:labelText>
-                            <x-slot:labelValue>{{ $stats['served'] }} served / {{ $stats['viewable_impressions'] }} viewable / {{ \App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData) ? $stats['billable_clicks'].' '.__('billable clicks') : $stats['billable_impressions'].' '.__('billable impressions') }} / {{ $stats['reach'] }} reach / {{ number_format($stats['frequency'], 2) }} avg frequency / {{ $stats['video_views'] }} video views / {{ $stats['three_second_views'] }} 3-second views / {{ $stats['completions'] }} completions / {{ number_format($stats['watch_seconds'], 1) }} watch seconds / {{ $stats['clicks'] }} CTA clicks / {{ number_format($stats['ctr'], 2) }}% CTR / {{ $stats['reported_conversions'] }} reported conversions / {{ $stats['hide_report'] }} hide/report</x-slot:labelValue>
+                            <x-slot:labelValue>
+                                {{ $stats['served'] }} served / {{ $stats['viewable_impressions'] }} viewable /
+                                @if(\App\Services\Ad\FixedViewCampaignBudget::isHybrid($adData))
+                                    {{ $stats['billable_impressions'] }} billable impressions + {{ $stats['billable_clicks'] }} billable clicks /
+                                @else
+                                    {{ \App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData) ? $stats['billable_clicks'].' '.__('billable clicks') : $stats['billable_impressions'].' '.__('billable impressions') }} /
+                                @endif
+                                {{ $stats['reach'] }} reach / {{ number_format($stats['frequency'], 2) }} avg frequency / {{ $stats['video_views'] }} video views / {{ $stats['three_second_views'] }} 3-second views / {{ $stats['completions'] }} completions / {{ number_format($stats['watch_seconds'], 1) }} watch seconds / {{ $stats['clicks'] }} CTA clicks / {{ number_format($stats['ctr'], 2) }}% CTR / {{ $stats['reported_conversions'] }} reported conversions / {{ $stats['hide_report'] }} hide/report
+                            </x-slot:labelValue>
                         </x-line-table.row>
                     @endforeach
                 </x-line-table.table>
@@ -246,10 +254,15 @@
                                         @if($creative->experiment_arm) · {{ __('Variant :id', ['id' => $creative->campaign_variant_id]) }} ({{ $creative->experiment_arm }}) @endif
                                     </x-slot:labelText>
                                     <x-slot:labelValue>
-                                        {{ __(':served served · :views viewable · :billable billable · :watch watch seconds · :completed completed · :clicks CTA clicks · :negative hide/report', [
-                                            'served' => $creative->served, 'views' => $creative->viewable, 'billable' => (int) (\App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData) ? $creative->billable_clicks : $creative->billable),
-                                            'watch' => number_format((float) $creative->watch_seconds, 1),
-                                            'completed' => (int) $creative->completions, 'clicks' => $creative->clicks, 'negative' => (int) $creative->hide_report,
+                                        {{ __(':served served · :views viewable', ['served' => $creative->served, 'views' => $creative->viewable]) }}
+                                        @if(\App\Services\Ad\FixedViewCampaignBudget::isHybrid($adData))
+                                            · {{ __(':views billable impressions + :clicks billable clicks', ['views' => (int) $creative->billable, 'clicks' => (int) $creative->billable_clicks]) }}
+                                        @else
+                                            · {{ __(':billable billable', ['billable' => (int) (\App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData) ? $creative->billable_clicks : $creative->billable)]) }}
+                                        @endif
+                                        · {{ __(':watch watch seconds · :completed completed · :clicks CTA clicks · :negative hide/report', [
+                                            'watch' => number_format((float) $creative->watch_seconds, 1), 'completed' => (int) $creative->completions,
+                                            'clicks' => $creative->clicks, 'negative' => (int) $creative->hide_report,
                                         ]) }}
                                         · {{ number_format($creative->ctr, 2) }}% CTR
                                         · {{ \App\Support\Num::currency($creative->charged_cents / 100, $adData->user?->wallet?->currency) }} {{ __('spent') }}
@@ -292,14 +305,25 @@
                         </x-slot:labelValue>
                     </x-line-table.row>
 
-                    <x-line-table.row>
-                        <x-slot:labelText>
-                            {{ \App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData) ? __('Rate per qualified ad button click') : __('business/ads.price_per_view') }}
-                        </x-slot:labelText>
-                        <x-slot:labelValue>
-                            {{ \App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData) ? \App\Support\Num::currency($adData->price_per_click, 'USD') : $adData->formatted_price_per_view }}
-                        </x-slot:labelValue>
-                    </x-line-table.row>
+                    @if(\App\Services\Ad\FixedViewCampaignBudget::applies($adData))
+                        <x-line-table.row>
+                            <x-slot:labelText>{{ __('Billing events') }}</x-slot:labelText>
+                            <x-slot:labelValue>
+                                @if(\App\Services\Ad\FixedViewCampaignBudget::isHybrid($adData))
+                                    {{ __('Qualified views, plus qualified ad button clicks when a button is present') }}
+                                @elseif(\App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData))
+                                    {{ __('Qualified ad button clicks') }}
+                                @else
+                                    {{ __('Qualified views') }}
+                                @endif
+                            </x-slot:labelValue>
+                        </x-line-table.row>
+                    @else
+                        <x-line-table.row>
+                            <x-slot:labelText>{{ __('business/ads.price_per_view') }}</x-slot:labelText>
+                            <x-slot:labelValue>{{ $adData->formatted_price_per_view }}</x-slot:labelValue>
+                        </x-line-table.row>
+                    @endif
 
                     <x-line-table.row>
                         <x-slot:labelText>

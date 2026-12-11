@@ -37,9 +37,6 @@
                 @if($reviewBudget['daily_budget'] !== null)
                     <div><dt>{{ __('Daily budget') }}</dt><dd>{{ \App\Support\Num::currency($reviewBudget['daily_budget'], $reviewBudget['currency']) }}</dd></div>
                 @endif
-                @if($fixedViewBudget)
-                    <div><dt>{{ $reviewBudget['bills_clicks'] ? __('Rate per qualified ad button click') : __('Rate per viewable impression') }}</dt><dd>{{ \App\Support\Num::currency($reviewBudget['bid'], $reviewBudget['currency']) }}</dd></div>
-                @endif
                 @if($reviewBudget['duration_days'] !== null)
                     <div><dt>{{ __('Duration (days)') }}</dt><dd>{{ $reviewBudget['duration_days'] }}</dd></div>
                 @endif
@@ -76,7 +73,7 @@
                         <div><dt>{{ __('Maximum billable clicks') }}</dt><dd>{{ number_format($reviewBudget['max_clicks']) }}</dd></div>
                     @endif
                 </dl>
-                <p class="ad-help">{{ $reviewBudget['bills_clicks'] ? __('Charges apply once per qualified delivery when a viewer clicks the ad button. Delivery and clicks are not guaranteed.') : __('business/ads.review.estimate_help') }}</p>
+                <p class="ad-help">{{ $reviewBudget['hybrid'] ? __('Each qualified view is charged; a qualified CTA click adds another charge. If there is no button or no click, only the view is charged. Social likes, comments, shares and saves are free. Total spend stays within the campaign and daily budgets.') : ($reviewBudget['bills_clicks'] ? __('Charges apply once per qualified delivery when a viewer clicks the ad button. Delivery and clicks are not guaranteed.') : __('business/ads.review.estimate_help')) }}</p>
                 <p class="ad-help">{{ __('business/ads.review.viewable_help', [
                     'percent' => $reviewBudget['viewable_percent'],
                     'image' => $reviewBudget['image_viewable_seconds'],

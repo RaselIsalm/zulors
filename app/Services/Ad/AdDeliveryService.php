@@ -132,12 +132,12 @@ class AdDeliveryService
             if ($bangladesh) abort_unless($this->bangladesh->charge($ad), 409);
             if ($fixedView) {
                 $budget = app(FixedViewCampaignBudget::class);
-                if (FixedViewCampaignBudget::billsClicks($ad)) {
+                if (! FixedViewCampaignBudget::billsViews($ad)) {
                     $at = now();
                     $daily = (int) ($budget->dailySpend([$ad], $at)[$ad->id] ?? 0);
-                    abort_if($budget->blockReason($ad, $daily, $at) !== null, 409);
+                    abort_if($budget->blockReason($ad, $daily, $at, 'click') !== null, 409);
                 } else {
-                    abort_unless($budget->charge($ad) > 0, 409);
+                    abort_unless($budget->charge($ad, 'view') > 0, 409);
                 }
                 $ad->update(['views_count' => $ad->views_count + 1, 'last_show_at' => now()]);
             }
@@ -225,7 +225,7 @@ class AdDeliveryService
             return 0;
         }
 
-        return app(FixedViewCampaignBudget::class)->charge($ad);
+        return app(FixedViewCampaignBudget::class)->charge($ad, 'click');
     }
 
     public function eventDelivery(Ad $ad, Request $request, bool $lock = false): ?AdDelivery

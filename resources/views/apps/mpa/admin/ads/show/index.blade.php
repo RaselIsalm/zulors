@@ -278,10 +278,14 @@
 				</x-line-table.row>
 				<x-line-table.row>
 					<x-slot:labelText>
-						{{ \App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData) ? __('Rate per qualified ad button click') : __('table.labels.price_per_view') }}
+						{{ \App\Services\Ad\FixedViewCampaignBudget::isHybrid($adData) ? __('Rates per qualified event') : (\App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData) ? __('Rate per qualified ad button click') : __('table.labels.price_per_view')) }}
 					</x-slot:labelText>
 					<x-slot:labelValue>
-						{{ \App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData) ? \App\Support\Num::currency($adData->price_per_click, 'USD') : $adData->formatted_price_per_view }}
+						@if(\App\Services\Ad\FixedViewCampaignBudget::isHybrid($adData))
+							{{ __('View') }} {{ \App\Support\Num::currency($adData->price_per_view, 'USD') }} · {{ __('CTA click') }} {{ \App\Support\Num::currency($adData->price_per_click, 'USD') }}
+						@else
+							{{ \App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData) ? \App\Support\Num::currency($adData->price_per_click, 'USD') : $adData->formatted_price_per_view }}
+						@endif
 					</x-slot:labelValue>
 				</x-line-table.row>
 				<x-line-table.row>

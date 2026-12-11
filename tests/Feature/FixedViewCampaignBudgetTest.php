@@ -26,6 +26,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -195,25 +196,31 @@ class FixedViewCampaignBudgetTest extends TestCase
         $this->assertEquals(0.95, $wallet->refresh()->balance->getAmount());
     }
 
-    public function test_new_builder_snapshots_server_rate_while_legacy_duplicate_gets_new_policy(): void
+    public function test_new_builder_uses_hybrid_billing_and_hides_unit_rates(): void
     {
-        config(['ads.campaign_fixed_view_builder' => true, 'ads.campaign_product_ads' => true, 'ads.price_per_view' => 0.07]);
+        config(['ads.campaign_fixed_view_builder' => true, 'ads.campaign_product_ads' => true,
+            'ads.price_per_view' => 0.07, 'ads.price_per_click' => 0.05]);
         $owner = AdBuilderFixtures::createUser('fixed-builder-owner');
         $product = Product::create(['user_id' => $owner->id, 'status' => 'active', 'approval' => 'approved',
             'stock_quantity' => 2, 'title' => 'Local listing', 'currency' => 'USD']);
         $product->media()->create(['type' => 'image', 'status' => 'processed', 'disk' => 'public', 'source_path' => 'item.jpg']);
 
-        Livewire::actingAs($owner)->test(Upsert::class, ['manual' => true, 'upsertType' => 'create'])
+        $newCampaign = Livewire::actingAs($owner)->test(Upsert::class, ['manual' => true, 'upsertType' => 'create'])
             ->call('chooseProduct', $product->id)
             ->set('formData.total_budget', '20.00')->set('formData.daily_budget', '5.00')
-            ->set('formData.price_per_view', '0.01')
             ->call('prepareReview')->assertHasNoErrors()
-            ->assertSee('Rate per viewable impression')
+            ->assertSee('Each qualified view is charged')
+            ->assertDontSee('Billing mode')
+            ->assertDontSee('Rate per viewable impression')
+            ->assertDontSee('Rate per qualified ad button click')
             ->call('confirmSave')->assertHasNoErrors();
+        $this->assertArrayNotHasKey('price_per_view', $newCampaign->instance()->formData);
+        $this->assertArrayNotHasKey('billing_mode', $newCampaign->instance()->formData);
 
         $ad = $owner->advertising()->sole();
-        $this->assertSame(FixedViewCampaignBudget::VERSION, $ad->billing_policy_version);
+        $this->assertSame(FixedViewCampaignBudget::HYBRID_VERSION, $ad->billing_policy_version);
         $this->assertEquals(.07, $ad->price_per_view);
+        $this->assertEquals(.05, $ad->price_per_click);
         $this->assertEquals(5, $ad->daily_budget);
         $this->assertSame('UTC', $ad->delivery_schedule['zone']);
 
@@ -225,18 +232,92 @@ class FixedViewCampaignBudgetTest extends TestCase
             ->call('confirmSave')->assertHasNoErrors();
 
         $this->assertNull($legacy->fresh()->billing_policy_version);
-        $this->assertSame(FixedViewCampaignBudget::VERSION, $copy->fresh()->billing_policy_version);
+        $this->assertSame(FixedViewCampaignBudget::HYBRID_VERSION, $copy->fresh()->billing_policy_version);
         $this->assertEquals(.07, $copy->fresh()->price_per_view);
 
         $clickCopy = app(CampaignDrafts::class)->duplicate($owner->id, $ad->id, (string) Str::uuid());
         Livewire::actingAs($owner)->test(Upsert::class, ['adData' => $clickCopy, 'manual' => true, 'upsertType' => 'create'])
-            ->set('formData.billing_mode', 'click')->set('formData.price_per_click', '.01')
             ->call('prepareReview', app(AdBuilderPersistence::class)->version($clickCopy->fresh()))->assertHasNoErrors()
-            ->assertSee('Rate per qualified ad button click')
+            ->assertDontSee('Rate per qualified ad button click')
             ->call('confirmSave')->assertHasNoErrors();
-        $this->assertSame(FixedViewCampaignBudget::CLICK_VERSION, $clickCopy->fresh()->billing_policy_version);
+        $this->assertSame(FixedViewCampaignBudget::HYBRID_VERSION, $clickCopy->fresh()->billing_policy_version);
         $this->assertEquals(.05, $clickCopy->fresh()->price_per_click);
-        $this->assertEquals(0, $clickCopy->fresh()->price_per_view);
+        $this->assertEquals(.07, $clickCopy->fresh()->price_per_view);
+    }
+
+    public function test_hybrid_campaign_charges_view_and_then_additional_cta_click_once(): void
+    {
+        config(['ads.campaign_fixed_view_enabled' => true]);
+        $ad = $this->hybridCampaign(total: '.08', daily: '.08');
+        $wallet = $ad->user->wallet()->create(['wallet_number' => 'HYBRID-SPEND', 'balance' => '.08', 'currency' => 'USD']);
+        app(AdRewardService::class)->activate($ad, approve: true);
+
+        $viewer = AdBuilderFixtures::createUser('hybrid-billing-viewer');
+        $this->actingAs($viewer);
+        $deliveries = app(AdDeliveryService::class);
+        $request = $this->request();
+        $request->setUserResolver(fn () => $viewer);
+        $viewOnly = $deliveries->create($ad->fresh(), $request);
+        $clicked = $deliveries->create($ad->fresh(), $request);
+
+        $this->travel(2)->seconds();
+        $this->assertSame(1, $deliveries->markViewable($viewOnly, $request)->charged_cents);
+        $this->assertSame(1, $deliveries->markViewable($clicked, $request)->charged_cents);
+        $this->assertEquals(.02, $ad->fresh()->spent_budget);
+
+        $clickUrl = '/api/ads/click/'.$ad->id.'?placement=feed&delivery_id='.$clicked->delivery_id;
+        $this->get($clickUrl)->assertRedirect('https://example.test/ad');
+        $this->get($clickUrl)->assertRedirect('https://example.test/ad');
+        $click = $ad->events()->where('event_type', 'cta_click')->sole();
+        $this->assertSame(5, $click->charged_cents);
+        $this->assertEquals(.07, $ad->fresh()->spent_budget);
+        $this->assertSame(7, (int) DB::table('ad_daily_spend')->where('ad_id', $ad->id)->sum('spent_cents'));
+        $this->assertSame(1, (int) $viewOnly->fresh()->charged_cents);
+        $this->assertSame(1, (int) $clicked->fresh()->charged_cents);
+        $this->assertSame(5, (int) $click->fresh()->charged_cents);
+        $this->assertEquals(0, $wallet->refresh()->balance->getAmount());
+        $this->assertSame(2, $ad->events()->where('event_type', 'billable_impression')->count());
+        $this->assertSame(1, $ad->events()->where('event_type', 'cta_click')->where('charged_cents', '>', 0)->count());
+        $this->assertSame(1, (int) $ad->fresh()->clicks_count);
+        $this->artisan('ads:audit-fixed-view-spend')->assertSuccessful();
+    }
+
+    public function test_hybrid_campaign_with_no_button_charges_only_qualified_view(): void
+    {
+        config(['ads.campaign_fixed_view_enabled' => true]);
+        $ad = $this->hybridCampaign(total: '.01', daily: '.01', cta: false);
+        $ad->user->wallet()->create(['wallet_number' => 'HYBRID-NO-CTA', 'balance' => '.01', 'currency' => 'USD']);
+        app(AdRewardService::class)->activate($ad, approve: true);
+
+        $request = $this->request();
+        $delivery = app(AdDeliveryService::class)->create($ad->fresh(), $request);
+        $this->travel(2)->seconds();
+        app(AdDeliveryService::class)->markViewable($delivery, $request);
+
+        $this->assertEquals(.01, $ad->fresh()->spent_budget);
+        $this->assertSame(1, (int) $delivery->fresh()->charged_cents);
+        $this->assertSame(0, $ad->events()->where('event_type', 'cta_click')->where('charged_cents', '>', 0)->count());
+        $this->artisan('ads:audit-fixed-view-spend')->assertSuccessful();
+    }
+
+    public function test_hybrid_click_is_not_charged_when_it_would_exceed_total_or_daily_cap(): void
+    {
+        config(['ads.campaign_fixed_view_enabled' => true]);
+        $ad = $this->hybridCampaign(total: '.05', daily: '.05');
+        $ad->user->wallet()->create(['wallet_number' => 'HYBRID-CAP', 'balance' => '.05', 'currency' => 'USD']);
+        app(AdRewardService::class)->activate($ad, approve: true);
+
+        $request = $this->request();
+        $delivery = app(AdDeliveryService::class)->create($ad->fresh(), $request);
+        $this->travel(2)->seconds();
+        app(AdDeliveryService::class)->markViewable($delivery, $request);
+        $request->merge(['delivery_id' => $delivery->delivery_id]);
+        $click = app(TargetedAdService::class)->recordCtaClick($ad->fresh(), $request);
+
+        $this->assertSame(0, $click->charged_cents);
+        $this->assertEquals(.01, $ad->fresh()->spent_budget);
+        $this->assertLessThanOrEqual(5, (int) DB::table('ad_daily_spend')->where('ad_id', $ad->id)->value('spent_cents'));
+        $this->artisan('ads:audit-fixed-view-spend')->assertSuccessful();
     }
 
     public function test_click_campaign_only_charges_once_per_qualified_delivery_and_reconciles(): void
@@ -334,6 +415,21 @@ class FixedViewCampaignBudgetTest extends TestCase
         $ad->media()->create([
             'source_path' => 'ads/poster.jpg', 'type' => 'image', 'status' => 'processed',
             'disk' => 'public', 'mime' => 'image/jpeg', 'extension' => 'jpg', 'size' => 10,
+        ]);
+
+        return $ad;
+    }
+
+    private function hybridCampaign(string $total, string $daily, bool $cta = true): Ad
+    {
+        $ad = $this->campaign();
+        $ad->update([
+            'billing_policy_version' => FixedViewCampaignBudget::HYBRID_VERSION,
+            'price_per_view' => '.01', 'price_per_click' => '.05',
+            'daily_budget' => $daily, 'total_budget' => $total,
+            'cta_type' => $cta ? 'VISIT_WEBSITE' : 'NO_BUTTON',
+            'destination_type' => $cta ? 'external_url' : null,
+            'target_url' => $cta ? 'https://example.test/ad' : null,
         ]);
 
         return $ad;

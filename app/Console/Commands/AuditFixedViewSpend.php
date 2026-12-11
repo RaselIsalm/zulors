@@ -34,12 +34,15 @@ class AuditFixedViewSpend extends Command
                 $recorded = (int) $ad->recorded;
                 $deliveryCharges = (int) $ad->delivery_charges;
                 $clickCharges = (int) $ad->click_charges;
-                $cpc = FixedViewCampaignBudget::billsClicks($ad);
-                $unreconciledForCampaign = $cpc ? 0 : (int) $ad->unreconciled_deliveries;
+                $clickOnly = FixedViewCampaignBudget::billsClicks($ad) && ! FixedViewCampaignBudget::billsViews($ad);
+                $hybrid = FixedViewCampaignBudget::isHybrid($ad);
+                $unreconciledForCampaign = $clickOnly ? 0 : (int) $ad->unreconciled_deliveries;
                 $unreconciled += $unreconciledForCampaign;
                 if ($spent === $recorded
-                    && ($cpc ? $deliveryCharges === 0 && $spent === $clickCharges
+                    && ($hybrid ? $spent === $deliveryCharges + $clickCharges
+                        : ($clickOnly ? $deliveryCharges === 0 && $spent === $clickCharges
                         : $clickCharges === 0 && ($unreconciledForCampaign > 0 || $spent === $deliveryCharges))
+                    )
                     && $spent <= min($funded, BangladeshAdBudget::cents($ad->total_budget))) {
                     if ($unreconciledForCampaign > 0) {
                         logger()->warning('Fixed view delivery charge receipts need reconciliation', [
