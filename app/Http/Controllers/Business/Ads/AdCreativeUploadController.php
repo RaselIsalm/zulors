@@ -152,7 +152,7 @@ final class AdCreativeUploadController extends Controller
             $item = $upload->items()->firstOrFail();
             $item->update(['status' => 'uploaded', 'generation' => $item->generation + 1, 'dispatched_at' => now()]);
             $upload->update(['status' => 'processing', 'error' => null, 'expires_at' => now()->addHours(72)]);
-            ProcessAdCreative::dispatch($upload->id, $item->generation, $upload->campaign_media_batch_id !== null)->afterCommit();
+            ProcessAdCreative::dispatch($upload->id, $item->generation, $upload->campaign_media_batch_id !== null, $item->type)->afterCommit();
         });
     }
 

@@ -87,7 +87,7 @@ window.addEventListener('alpine:init', () => {
                 this.notify(true);
                 for (const row of this.rows) {
                     for (const upload of [row.upload, row.replacement]) {
-                        if (upload && ['queued', 'uploading'].includes(upload.status)) void this.restoreFile(upload);
+                        if (upload && ['queued', 'uploading', 'processing'].includes(upload.status)) void this.restoreFile(upload);
                     }
                     this.finishReplacement(row);
                 }
@@ -103,14 +103,16 @@ window.addEventListener('alpine:init', () => {
 
             async restoreFile(upload) {
                 const file = await files.file(cacheKey(upload.client_uid)).catch(() => null);
-                if (stopped) return;
-                upload.needs_file = !file;
+                if (stopped || !this.rows.some(row => row.upload === upload || row.replacement === upload)
+                    || !['queued', 'uploading', 'processing'].includes(upload.status)) return;
+                upload.needs_file = !file && upload.status !== 'processing';
                 if (file) {
                     selectedFiles.set(upload.client_uid, file);
                     urls.set(upload.client_uid, URL.createObjectURL(file));
                     if (upload.type === 'video') void this.hydrateVideoPreview(upload, file);
                 }
                 this.notify();
+                this.schedule(0);
             },
 
             async hydrateVideoPreview(upload, file) {
@@ -235,20 +237,11 @@ window.addEventListener('alpine:init', () => {
                     return;
                 }
                 void this.rememberFile(uid, file);
+                if (type === 'video') void this.hydrateVideoPreview(upload, file);
                 if (key === 'upload') this.notify();
-                const [identity, metadata] = await Promise.all([
-                    fingerprint(file).catch(() => null),
-                    type === 'video' ? videoMetadata(urls.get(uid)) : null,
-                ]);
+                const identity = await fingerprint(file).catch(() => null);
                 if (stopped || row[key]?.client_uid !== uid || !this.rows.includes(row)) return;
-                if (type === 'video') {
-                    if (metadata) upload.preview_metadata = metadata;
-                    this.notify();
-                    captureLocalPoster(upload, file,
-                        () => !stopped && row[key]?.client_uid === uid && this.rows.includes(row),
-                        () => this.notify());
-                }
-                const duration = Number(metadata?.duration_seconds || 0) || null;
+                const duration = upload.preview_metadata?.duration_seconds ?? null;
                 if (duration > limits.duration) {
                     Object.assign(upload, { status: 'failed', error_message: messages.duration });
                     forgetFile(uid);
@@ -278,7 +271,10 @@ window.addEventListener('alpine:init', () => {
                 } finally {
                     upload.starting = false;
                 }
-                if (!stopped) this.notify();
+                if (!stopped) {
+                    this.notify();
+                    if (upload.id) this.schedule(0);
+                }
             },
 
             async send(row, key, upload) {
@@ -313,7 +309,10 @@ window.addEventListener('alpine:init', () => {
                     }
                 } finally {
                     controllers.delete(upload.client_uid);
-                    if (!stopped) this.notify();
+                    if (!stopped) {
+                        this.notify();
+                        this.schedule(0);
+                    }
                 }
             },
 
@@ -387,6 +386,11 @@ window.addEventListener('alpine:init', () => {
                 this.notify();
             },
 
+            schedule(delay = 1800) {
+                clearTimeout(timer);
+                timer = setTimeout(() => this.tick(), delay);
+            },
+
             tick() {
                 if (stopped) return;
                 const tasks = this.rows.flatMap(row => [task(row, 'upload'), task(row, 'replacement')]).filter(Boolean);
@@ -413,7 +417,7 @@ window.addEventListener('alpine:init', () => {
                         }).catch(() => {}).finally(() => { polling = false; });
                     }
                 }
-                timer = setTimeout(() => this.tick(), 1800);
+                this.schedule();
             },
         };
     });

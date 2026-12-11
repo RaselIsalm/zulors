@@ -845,12 +845,28 @@ try {
     const videos = builder.getByLabel('Add videos', { exact: true });
     await expect(videos).toBeEnabled();
     if (videoChecksAvailable) {
-        await videos.setInputFiles([videoFixture, portraitVideoFixture]);
-        await expect(list.locator('li')).toHaveCount(2);
-        await expect(list.getByText('Ready', { exact: true })).toHaveCount(2, { timeout: 45_000 });
-        await expect(builder.getByLabel('Add images', { exact: true })).toBeDisabled();
+        let releaseVideo;
+        const videoGate = new Promise(resolve => { releaseVideo = resolve; });
+        const uploadRoute = 'https://r2-campaign-fixture.example.test/**';
+        const holdVideo = async route => {
+            if (route.request().method() === 'PUT') await videoGate;
+            await route.fallback();
+        };
+        await page.route(uploadRoute, holdVideo);
         await preview.getByRole('tab', { name: 'Feed', exact: true }).click();
         const feedVideo = builder.locator('zulors-ad-preview .ad-preview-card.is-feed .ad-preview-video');
+        await videos.setInputFiles([videoFixture, portraitVideoFixture]);
+        await expect(list.locator('li')).toHaveCount(2);
+        try {
+            await expect(list.getByText('Uploading', { exact: true }).first()).toBeVisible();
+            await expect(feedVideo.getByRole('button', { name: 'Play video', exact: true })).toBeVisible();
+            await expectFullWidthFeedMedia(feedVideo, 'video', 16 / 9);
+        } finally {
+            releaseVideo();
+            await page.unroute(uploadRoute, holdVideo);
+        }
+        await expect(list.getByText('Ready', { exact: true })).toHaveCount(2, { timeout: 45_000 });
+        await expect(builder.getByLabel('Add images', { exact: true })).toBeDisabled();
         await expect(feedVideo).toHaveCount(1);
         await expect(feedVideo.getByRole('button', { name: 'Play video', exact: true })).toBeVisible();
         await expectFullWidthFeedMedia(feedVideo, 'video', 16 / 9);

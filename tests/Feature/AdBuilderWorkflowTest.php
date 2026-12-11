@@ -685,9 +685,11 @@ class AdBuilderWorkflowTest extends TestCase
             'media.cloudflare.r2.final_disk' => 'public']);
         foreach ([29.9, 30, 30.1] as $seconds) {
             $upload = $this->upload('video', 'processing');
-            $path = 'source-'.Str::uuid().'.mp4';
+            $recording = $seconds === 30;
+            $path = 'source-'.Str::uuid().($recording ? '.webm' : '.mp4');
             (new \Symfony\Component\Process\Process([$ffmpeg, '-hide_banner', '-loglevel', 'error',
-                '-f', 'lavfi', '-i', 'color=size=160x90:rate=10', '-t', (string) $seconds, '-c:v', 'libx264',
+                '-f', 'lavfi', '-i', 'color=size=160x90:rate=10', '-t', (string) $seconds,
+                '-c:v', $recording ? 'libvpx-vp9' : 'libx264', '-pix_fmt', 'yuv420p', ...($recording ? ['-live', '1'] : []),
                 Storage::disk('local')->path($path)]))->mustRun();
             $upload->items()->first()->update([
                 'upload' => ['disk' => 'local', 'path' => $path],
@@ -702,6 +704,15 @@ class AdBuilderWorkflowTest extends TestCase
                 $asset = $upload->items()->first()->output;
                 $this->assertEquals($seconds, data_get($asset, 'metadata.duration_seconds'));
                 Storage::disk('public')->assertExists([$asset['source_path'], $asset['thumbnail_path']]);
+                $output = Storage::disk('public')->path($asset['source_path']);
+                $codec = (new \Symfony\Component\Process\Process([$ffprobe, '-v', 'error', '-select_streams', 'v:0',
+                    '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', $output]))->mustRun()->getOutput();
+                $this->assertSame('h264', trim($codec));
+                if (! $recording) {
+                    $streamHash = fn ($file) => (new \Symfony\Component\Process\Process([$ffmpeg, '-v', 'error',
+                        '-i', $file, '-map', '0:v:0', '-c', 'copy', '-f', 'hash', '-']))->mustRun()->getOutput();
+                    $this->assertSame($streamHash(Storage::disk('local')->path($path)), $streamHash($output));
+                }
             }
         }
     }

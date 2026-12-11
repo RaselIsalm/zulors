@@ -40,7 +40,7 @@
         </label>
         <label class="ad-button ad-file-button" x-show="$wire.formData.source_type === 'creative'">
             <x-ads.icon name="film-02" type="line" />{{ __('Add videos') }}
-            <input type="file" class="sr-only" multiple accept="{{ $videoAccept }}"
+            <input type="file" class="sr-only" multiple accept="video/*,{{ $videoAccept }}"
                 :disabled="mediaMode === 'image' || mediaMode === 'mixed'" x-on:change="add($event.target, 'video')">
         </label>
     </div>
@@ -72,7 +72,7 @@
                     </label>
                     <label class="ad-button ad-file-button">
                         {{ __('Replace') }}
-                        <input type="file" class="sr-only" :accept="asset(row)?.type === 'video' ? @js($videoAccept) : @js($imageAccept)"
+                        <input type="file" class="sr-only" :accept="asset(row)?.type === 'video' ? @js('video/*,'.$videoAccept) : @js($imageAccept)"
                             x-on:change="replace(row, $event.target)">
                     </label>
                     <button type="button" class="ad-button" x-show="row.replacement" x-on:click="cancelReplacement(row)">{{ __('Cancel replacement') }}</button>

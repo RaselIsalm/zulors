@@ -77,13 +77,16 @@ class ReconcileMediaPublications extends Command
     private function recoverLostItemDispatches(MediaPublication $publication): void
     {
         foreach($publication->items as $item) {
-            $staleAfter = $publication->kind === 'ad_creative' ? 1920
-                : ($item->status === 'processing' ? (int) config('media.publications.timeout') + 120 : 300);
+            $staleAfter = match (true) {
+                $item->status !== 'processing' => 300,
+                $publication->kind === 'ad_creative' => 1920,
+                default => (int) config('media.publications.timeout') + 120,
+            };
             if(in_array($item->status, ['uploaded', 'processing'], true)
                 && (! $item->dispatched_at || $item->dispatched_at->lt(now()->subSeconds($staleAfter)))) {
                 $item->update(['dispatched_at' => now()]);
                 if ($publication->kind === 'ad_creative') {
-                    ProcessAdCreative::dispatch($publication->id, $item->generation, $publication->campaign_media_batch_id !== null)->afterCommit();
+                    ProcessAdCreative::dispatch($publication->id, $item->generation, $publication->campaign_media_batch_id !== null, $item->type)->afterCommit();
                 } else {
                     ProcessPublicationItem::dispatch($item->id, $item->generation)->afterCommit();
                 }
