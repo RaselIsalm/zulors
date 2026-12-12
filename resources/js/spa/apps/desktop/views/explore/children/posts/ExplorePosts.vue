@@ -1,4 +1,5 @@
 <template>
+    <div ref="pullSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchmove="handlePullMove" v-on:touchend.passive="handlePullEnd" v-on:touchcancel.passive="cancelPull">
     <SidedContentLayout>
         <template v-slot:content>
             <TimelineContainer>
@@ -45,7 +46,9 @@
 
     <Teleport to="body">
         <ScrollTopButton></ScrollTopButton>
+        <PullToRefreshIndicator v-bind:distance="pullDistance" v-bind:pulling="isPulling" v-bind:refreshing="isPullRefreshing"></PullToRefreshIndicator>
     </Teleport>
+    </div>
 </template>
 
 <script>
@@ -54,6 +57,7 @@
     import { useInfiniteScroll } from '@/kernel/vue/composables/infinite-scroll/index.js';
     import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
     import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
+    import { usePullToRefresh } from '@/kernel/vue/composables/pull-to-refresh/index.js';
     import BRD from '@/kernel/websockets/brd/index.js';
 
     import SidedContentLayout from '@D/components/layout/SidedContentLayout.vue';
@@ -67,6 +71,7 @@
     import SearchBar from '@D/components/general/search/SearchBar.vue';
     import ExploreTabs from '@D/views/explore/parts/ExploreTabs.vue';
     import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
+    import PullToRefreshIndicator from '@/apps/mobile/components/general/pull-to-refresh/PullToRefreshIndicator.vue';
 
     export default defineComponent({
         setup: function() {
@@ -78,6 +83,7 @@
                 }
             };
             const postSearchQuery = ref('');
+            const pullSurfaceRef = ref(null);
 
 			const state = reactive({
 				isLoading: true,
@@ -143,6 +149,20 @@
                     state.isRefreshing = false;
                 }
             };
+
+            const {
+                pullDistance: pullDistance,
+                isPulling: isPulling,
+                isRefreshing: isPullRefreshing,
+                handleTouchStart: handlePullStart,
+                handleTouchMove: handlePullMove,
+                handleTouchEnd: handlePullEnd,
+                handleTouchCancel: cancelPull
+            } = usePullToRefresh({
+                onRefresh: refreshExplore,
+                scrollTarget: () => window,
+                enabled: () => !state.isLoading
+            });
 
             const setupFeedUpdateInterval = () => {
                 if(! updateIntervalId) {
@@ -226,6 +246,14 @@
 
             return {
                 state: state,
+				pullSurfaceRef: pullSurfaceRef,
+				pullDistance: pullDistance,
+				isPulling: isPulling,
+				isPullRefreshing: isPullRefreshing,
+				handlePullStart: handlePullStart,
+				handlePullMove: handlePullMove,
+				handlePullEnd: handlePullEnd,
+				cancelPull: cancelPull,
 				posts: posts,
                 feedSessionId: feedSessionId,
                 feedType: feedType,

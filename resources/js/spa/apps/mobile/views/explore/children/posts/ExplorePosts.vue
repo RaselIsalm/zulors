@@ -1,14 +1,14 @@
 <template>
 	<div ref="swipeSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchmove="handlePullMove" v-on:touchend.passive="handlePullEnd" v-on:touchcancel.passive="cancelPull">
+		<Teleport to="body">
+			<PullToRefreshIndicator v-bind:distance="pullDistance" v-bind:pulling="isPulling" v-bind:refreshing="isPullRefreshing"></PullToRefreshIndicator>
+		</Teleport>
 		<TimelineContainer>
 			<div class="mobile-safe-overlay-top sticky top-0 popup-background-tr z-10 transition-transform duration-300 will-change-transform"
 				v-bind:class="{ '-translate-y-full pointer-events-none': isHeaderHidden, 'translate-y-0': !isHeaderHidden }">
 	            <Soundbar></Soundbar>
 				<div class="px-4 pt-4">
 					<QuickSearch v-on:keydown.enter="recordSearchIntent" v-on:cancel="handleSearchCancel" v-on:focus="handleSearchFocus" v-model.lazy="postSearchQuery" v-bind:placeholder="$t('labels.search')"></QuickSearch>
-				</div>
-				<div v-if="state.isRefreshing" class="pointer-events-none absolute right-5 top-[4.25rem] inline-flex-center" role="status" aria-label="Refreshing posts">
-					<span class="size-4 animate-spin rounded-full border-2 border-lab-sc/25 border-t-lab-sc"></span>
 				</div>
 				<ExploreTabs></ExploreTabs>
 				<Border></Border>
@@ -61,6 +61,7 @@
 	import { useDeletePost } from '@/kernel/vue/composables/delete-post/index.js';
 	import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
 	import { mobileExploreSwipeSequence, useSwipeRouteNavigation } from '@/kernel/vue/composables/swipe-route-navigation/index.js';
+	import { usePullToRefresh } from '@/kernel/vue/composables/pull-to-refresh/index.js';
 	import BRD from '@/kernel/websockets/brd/index.js';
 	import { scrollToTop, useAutoHideHeader } from '@M/core/services/auto-hide-header.js';
 
@@ -72,6 +73,7 @@
     import FollowRecommendation from '@M/components/recommend/follow/FollowRecommendation.vue';
     import Soundbar from '@M/components/soundbar/Soundbar.vue';
 	import QuickSearch from '@M/components/general/search/QuickSearch.vue';
+	import PullToRefreshIndicator from '@M/components/general/pull-to-refresh/PullToRefreshIndicator.vue';
 
     export default defineComponent({
         setup: function() {
@@ -100,8 +102,6 @@
 
             let updateIntervalId = null;
             let realtimeChannel = null;
-			let pullStart = null;
-
 			const { postDeleter } = useDeletePost();
 
             const explorePostsStore = useExplorePostsStore();
@@ -160,37 +160,19 @@
 				}
 			};
 
-			const handlePullStart = (event) => {
-				const target = event.target;
-				const blocked = target?.closest?.('button, a, input, textarea, select, [role="dialog"], [data-refresh-gesture-block]');
-				pullStart = !blocked && window.scrollY <= 2 && event.touches.length === 1
-					? { x: event.touches[0].clientX, y: event.touches[0].clientY, axis: null }
-					: null;
-			};
-
-			const handlePullMove = (event) => {
-				if(!pullStart || event.touches.length !== 1) return;
-				const touch = event.touches[0];
-				const deltaX = touch.clientX - pullStart.x;
-				const deltaY = touch.clientY - pullStart.y;
-				if(!pullStart.axis && Math.max(Math.abs(deltaX), Math.abs(deltaY)) >= 8) {
-					pullStart.axis = Math.abs(deltaX) > Math.abs(deltaY) ? 'horizontal' : 'vertical';
-				}
-				if(pullStart.axis === 'vertical' && deltaY > 0 && window.scrollY <= 2 && event.cancelable) event.preventDefault();
-			};
-
-			const handlePullEnd = (event) => {
-				if(!pullStart || event.changedTouches.length !== 1) {
-					pullStart = null;
-					return;
-				}
-				const deltaX = event.changedTouches[0].clientX - pullStart.x;
-				const deltaY = event.changedTouches[0].clientY - pullStart.y;
-				pullStart = null;
-				if(deltaY >= 80 && Math.abs(deltaX) < 40 && window.scrollY <= 2) refreshExplore().catch(() => {});
-			};
-
-			const cancelPull = () => { pullStart = null; };
+			const {
+				pullDistance: pullDistance,
+				isPulling: isPulling,
+				isRefreshing: isPullRefreshing,
+				handleTouchStart: handlePullStart,
+				handleTouchMove: handlePullMove,
+				handleTouchEnd: handlePullEnd,
+				handleTouchCancel: cancelPull
+			} = usePullToRefresh({
+				onRefresh: refreshExplore,
+				scrollTarget: () => window,
+				enabled: () => !state.isLoading
+			});
 
 			const setupFeedUpdateInterval = () => {
 				if(! updateIntervalId) {
@@ -296,6 +278,9 @@
 				},
                 state: state,
 				swipeSurfaceRef: swipeSurfaceRef,
+				pullDistance: pullDistance,
+				isPulling: isPulling,
+				isPullRefreshing: isPullRefreshing,
 				refreshExplore: refreshExplore,
 				handlePullStart: handlePullStart,
 				handlePullMove: handlePullMove,
@@ -325,7 +310,8 @@
 			AdCard: AdCard,
 			Soundbar: Soundbar,
 			QuickSearch: QuickSearch,
-			FollowRecommendation: FollowRecommendation
+			FollowRecommendation: FollowRecommendation,
+			PullToRefreshIndicator: PullToRefreshIndicator
         }
     });
 </script>

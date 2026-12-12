@@ -1,5 +1,8 @@
 <template>
 	<div class="fixed inset-0 z-[900] overflow-hidden bg-[#05070a] text-white">
+		<Teleport to="body">
+			<PullToRefreshIndicator surface="dark" v-bind:distance="pullDistance" v-bind:pulling="isPulling" v-bind:refreshing="isPullRefreshing"></PullToRefreshIndicator>
+		</Teleport>
 		<div class="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,#05070a_0%,#101418_48%,#05070a_100%)]"></div>
 
 		<div class="fixed left-6 top-5 z-[930] flex items-center gap-3">
@@ -58,6 +61,10 @@
 			ref="scrollerRef"
 			v-on:scroll.passive="handleScroll"
 			v-on:wheel="handleWheel"
+			v-on:touchstart.passive="handlePullStart"
+			v-on:touchmove="handlePullMove"
+			v-on:touchend.passive="handlePullEnd"
+			v-on:touchcancel.passive="cancelPull"
 			class="relative z-10 h-[100dvh] snap-y snap-mandatory overflow-y-auto overscroll-contain bg-transparent hidden-scroll"
 		>
 			<div v-if="showInitialLoader" class="h-[100dvh] inline-flex-center text-white">
@@ -117,10 +124,12 @@
 	import { getNetworkProfileSnapshot, subscribeNetworkProfile } from '@/kernel/services/network/index.js';
 	import { prefetchReelsPlaybackWindow } from '@/kernel/services/media-prefetch/index.js';
 	import { useExploreReelsStore } from '@D/store/explore/reels.store.js';
+	import { usePullToRefresh } from '@/kernel/vue/composables/pull-to-refresh/index.js';
 
 	import ReelItem from '@D/components/reels/ReelItem.vue';
 	import SponsoredReel from '@D/components/reels/SponsoredReel.vue';
 	import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
+	import PullToRefreshIndicator from '@/apps/mobile/components/general/pull-to-refresh/PullToRefreshIndicator.vue';
 
 	export default defineComponent({
 		props: {
@@ -367,6 +376,21 @@
 				}
 			};
 
+			const {
+				pullDistance: pullDistance,
+				isPulling: isPulling,
+				isRefreshing: isPullRefreshing,
+				handleTouchStart: handlePullStart,
+				handleTouchMove: handlePullMove,
+				handleTouchEnd: handlePullEnd,
+				handleTouchCancel: cancelPull
+			} = usePullToRefresh({
+				onRefresh: refreshReels,
+				scrollTarget: () => scrollerRef.value,
+				enabled: () => !state.isLoading && !state.isRefreshing && !reelsStore.refreshInProgress,
+				canStart: () => state.activeIndex === 0
+			});
+
 			const applyPendingRefresh = () => {
 				if(! hasPendingRefresh.value) return;
 				reelsStore.activatePendingSession(state.activeIndex + 3);
@@ -568,10 +592,18 @@
 				goNext: goNext,
 				retryFeed: retryFeed,
 				refreshReels: refreshReels,
+				pullDistance: pullDistance,
+				isPulling: isPulling,
+				isPullRefreshing: isPullRefreshing,
+				handlePullStart: handlePullStart,
+				handlePullMove: handlePullMove,
+				handlePullEnd: handlePullEnd,
+				cancelPull: cancelPull,
 				closeReels: closeReels
 			};
 		},
 		components: {
+			PullToRefreshIndicator: PullToRefreshIndicator,
 			ReelItem: ReelItem,
 			SponsoredReel: SponsoredReel,
 			SvgIcon: SvgIcon

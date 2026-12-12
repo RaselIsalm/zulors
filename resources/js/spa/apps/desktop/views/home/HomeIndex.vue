@@ -5,7 +5,8 @@
         <img v-bind:src="$embedder('assets.logos.url')" alt="Logo" class="zulors-boot-logo">
     </div>
 
-    <SidedContentLayout v-else>
+    <div v-else ref="pullSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchmove="handlePullMove" v-on:touchend.passive="handlePullEnd" v-on:touchcancel.passive="cancelPull">
+    <SidedContentLayout>
         <template v-slot:content>
             <TimelineContainer>
                 <HomeHeader></HomeHeader>
@@ -75,15 +76,20 @@
         </template>
     </SidedContentLayout>
     <ScrollTopButton></ScrollTopButton>
+    <Teleport to="body">
+        <PullToRefreshIndicator v-bind:distance="pullDistance" v-bind:pulling="isPulling" v-bind:refreshing="isPullRefreshing"></PullToRefreshIndicator>
+    </Teleport>
+    </div>
 </template>
 
 <script>
-    import { defineComponent, reactive, onMounted, computed, onUnmounted } from 'vue';
+    import { defineComponent, reactive, onMounted, computed, onUnmounted, ref } from 'vue';
     import { useTimelineStore } from '@D/store/timeline/timeline.store.js';
     import { usePinsStore } from '@D/store/timeline/pins.store.js';
     import { useDeletePost } from '@/kernel/vue/composables/delete-post/index.js';
     import { useInfiniteScroll } from '@/kernel/vue/composables/infinite-scroll/index.js';
     import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
+    import { usePullToRefresh } from '@/kernel/vue/composables/pull-to-refresh/index.js';
     import { homeScrollRefreshEvent, scrollWindowToTop } from '@/kernel/vue/composables/home-scroll-refresh/index.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
     import BRD from '@/kernel/websockets/brd/index.js';
@@ -102,6 +108,7 @@
     import NativeSponsoredPost from '@D/components/ads/NativeSponsoredPost.vue';
     import SidedContentLayout from '@D/components/layout/SidedContentLayout.vue';
     import HomeHeader from '@D/views/home/parts/HomeHeader.vue';
+    import PullToRefreshIndicator from '@/apps/mobile/components/general/pull-to-refresh/PullToRefreshIndicator.vue';
 
     const maxRouteLoaderMs = 120;
     const feedLoadTimeoutMs = 10000;
@@ -135,6 +142,7 @@
             let realtimeChannel = null;
             let routeLoaderTimer = null;
             let isHomeTapRefreshing = false;
+            const pullSurfaceRef = ref(null);
             const { postDeleter } = useDeletePost();
             const timelineStore = useTimelineStore();
             const pinsStore = usePinsStore();
@@ -241,6 +249,33 @@
                 }
             };
 
+            const refreshHomeManually = async () => {
+                if(state.isLoading || isHomeTapRefreshing) return;
+                isHomeTapRefreshing = true;
+                try {
+                    await timelineStore.refreshFirstPage({ refreshReason: 'pull' });
+                    timelineStore.applyUpdate();
+                    pinsStore.fetchGlobalPins();
+                }
+                finally {
+                    isHomeTapRefreshing = false;
+                }
+            };
+
+            const {
+                pullDistance: pullDistance,
+                isPulling: isPulling,
+                isRefreshing: isPullRefreshing,
+                handleTouchStart: handlePullStart,
+                handleTouchMove: handlePullMove,
+                handleTouchEnd: handlePullEnd,
+                handleTouchCancel: cancelPull
+            } = usePullToRefresh({
+                onRefresh: refreshHomeManually,
+                scrollTarget: () => window,
+                enabled: () => !state.isLoading
+            });
+
             onMounted(async () => {
                 colibriEventBus.on(homeScrollRefreshEvent, handleHomeScrollRefresh);
 
@@ -346,6 +381,14 @@
                 timelineFeedType: timelineFeedType,
                 timelineRefreshReason: timelineRefreshReason,
                 state: state,
+                pullSurfaceRef: pullSurfaceRef,
+                pullDistance: pullDistance,
+                isPulling: isPulling,
+                isPullRefreshing: isPullRefreshing,
+                handlePullStart: handlePullStart,
+                handlePullMove: handlePullMove,
+                handlePullEnd: handlePullEnd,
+                cancelPull: cancelPull,
                 globalPinnedPosts: globalPinnedPosts,
                 handlePostDelete: (postData) => {
                     postDeleter(postData);
@@ -365,6 +408,7 @@
             ScrollTopButton: ScrollTopButton,
             HomeHeader: HomeHeader,
             SidedContentLayout: SidedContentLayout,
+            PullToRefreshIndicator: PullToRefreshIndicator,
         }
     });
 </script>

@@ -1,5 +1,8 @@
 <template>
 	<div ref="swipeSurfaceRef" class="mobile-reels-viewport relative overflow-hidden bg-black text-white">
+		<Teleport to="body">
+			<PullToRefreshIndicator surface="dark" v-bind:distance="pullDistance" v-bind:pulling="isPulling" v-bind:refreshing="isPullRefreshing"></PullToRefreshIndicator>
+		</Teleport>
 		<div class="mobile-safe-overlay-top pointer-events-none absolute inset-x-0 top-0 z-40 bg-gradient-to-b from-black/90 via-black/55 to-transparent transition-transform duration-300 will-change-transform"
 			v-bind:class="{ '-translate-y-full': isHeaderHidden }">
 				<div class="pointer-events-auto relative flex h-11 items-center px-2">
@@ -9,9 +12,6 @@
 				<div class="flex-1 text-center text-par-l font-bold">
 					{{ $t('labels.reels') }}
 				</div>
-					<div v-if="state.isRefreshing" class="pointer-events-none absolute right-5 top-3 inline-flex-center" role="status" v-bind:aria-label="$t('labels.refreshing')">
-						<span class="size-5 animate-spin rounded-full border-2 border-white/35 border-t-white"></span>
-					</div>
 			</div>
 			<div class="pointer-events-auto">
 				<ExploreTabs surface="dark"></ExploreTabs>
@@ -87,12 +87,14 @@
 	import { prefetchReelsPlaybackWindow } from '@/kernel/services/media-prefetch/index.js';
 	import { useExploreReelsStore } from '@M/store/explore/reels.store.js';
 	import { mobileExploreSwipeSequence, useSwipeRouteNavigation } from '@/kernel/vue/composables/swipe-route-navigation/index.js';
+	import { usePullToRefresh } from '@/kernel/vue/composables/pull-to-refresh/index.js';
 	import { useAutoHideHeader } from '@M/core/services/auto-hide-header.js';
 
 	import ReelItem from '@M/components/reels/ReelItem.vue';
 	import SponsoredReel from '@M/components/reels/SponsoredReel.vue';
 	import ExploreTabs from '@M/views/explore/parts/ExploreTabs.vue';
 	import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
+	import PullToRefreshIndicator from '@M/components/general/pull-to-refresh/PullToRefreshIndicator.vue';
 
 	export default defineComponent({
 		props: {
@@ -364,6 +366,21 @@
 				}
 			};
 
+			const {
+				pullDistance: pullDistance,
+				isPulling: isPulling,
+				isRefreshing: isPullRefreshing,
+				handleTouchStart: handleIndicatorTouchStart,
+				handleTouchMove: handleIndicatorTouchMove,
+				handleTouchEnd: handleIndicatorTouchEnd,
+				handleTouchCancel: cancelIndicatorPull
+			} = usePullToRefresh({
+				onRefresh: refreshReels,
+				scrollTarget: () => scrollerRef.value,
+				enabled: () => !state.isLoading && !state.isRefreshing && !reelsStore.refreshInProgress,
+				canStart: () => activeIndex.value === 0
+			});
+
 			const applyPendingRefresh = () => {
 				if(! hasPendingRefresh.value) return;
 
@@ -389,6 +406,7 @@
 			const isGestureBlocked = (target) => Boolean(target?.closest?.('button, a, input, textarea, select, [role="dialog"], [data-reel-swipe-block]'));
 
 			const handlePullStart = (event) => {
+				handleIndicatorTouchStart(event);
 				if(event.touches.length !== 1 || isGestureBlocked(event.target)) {
 					touchGesture = null;
 					return;
@@ -406,6 +424,7 @@
 
 			const handlePullMove = (event) => {
 				if(! touchGesture || event.touches.length !== 1) return;
+				handleIndicatorTouchMove(event);
 				const touch = event.touches[0];
 				const deltaX = touch.clientX - touchGesture.x;
 				const deltaY = touch.clientY - touchGesture.y;
@@ -428,28 +447,34 @@
 			};
 
 			const handlePullEnd = (event) => {
+				let action = null;
+				if(touchGesture && event.changedTouches.length === 1) {
+					const touch = event.changedTouches[0];
+					action = resolveReelTouchAction({
+						startIndex: touchGesture.startIndex,
+						deltaX: touch.clientX - touchGesture.x,
+						deltaY: touch.clientY - touchGesture.y,
+						scrollTop: scrollerRef.value?.scrollTop ?? touchGesture.startScrollTop
+					});
+				}
+				handleIndicatorTouchEnd(event, { forceRefresh: action === 'refresh' });
 				if(! touchGesture || event.changedTouches.length !== 1) {
 					touchGesture = null;
 					return;
 				}
-				const touch = event.changedTouches[0];
 				if(touchGesture.axis === 'horizontal') {
 					touchGesture = null;
 					return;
 				}
-				const action = resolveReelTouchAction({
-					startIndex: touchGesture.startIndex,
-					deltaX: touch.clientX - touchGesture.x,
-					deltaY: touch.clientY - touchGesture.y,
-					scrollTop: scrollerRef.value?.scrollTop ?? touchGesture.startScrollTop
-				});
 				touchGesture = null;
-				if(action === 'refresh') refreshReels().catch(() => {});
-				else if(action === 'next') navigateOneReel(1);
+				if(action === 'next') navigateOneReel(1);
 				else if(action === 'previous') navigateOneReel(-1);
 			};
 
-			const cancelPull = () => { touchGesture = null; };
+			const cancelPull = () => {
+				touchGesture = null;
+				cancelIndicatorPull();
+			};
 
 			const handleScroll = () => {
 				if(scrollFrame) {
@@ -562,6 +587,9 @@
 				applyPendingRefresh: applyPendingRefresh,
 				retryFeed: retryFeed,
 				refreshReels: refreshReels,
+				pullDistance: pullDistance,
+				isPulling: isPulling,
+				isPullRefreshing: isPullRefreshing,
 				handlePullStart: handlePullStart,
 				handlePullMove: handlePullMove,
 				handlePullEnd: handlePullEnd,
@@ -591,6 +619,7 @@
 			};
 		},
 		components: {
+			PullToRefreshIndicator: PullToRefreshIndicator,
 			ReelItem: ReelItem,
 			SponsoredReel: SponsoredReel,
 			ExploreTabs: ExploreTabs,
