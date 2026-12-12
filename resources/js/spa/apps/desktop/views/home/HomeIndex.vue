@@ -83,7 +83,7 @@
 </template>
 
 <script>
-    import { defineComponent, reactive, onMounted, computed, onUnmounted, ref } from 'vue';
+    import { defineComponent, reactive, onMounted, computed, onUnmounted, ref, nextTick } from 'vue';
     import { useTimelineStore } from '@D/store/timeline/timeline.store.js';
     import { usePinsStore } from '@D/store/timeline/pins.store.js';
     import { useDeletePost } from '@/kernel/vue/composables/delete-post/index.js';
@@ -253,6 +253,8 @@
                 if(state.isLoading || isHomeTapRefreshing) return;
                 isHomeTapRefreshing = true;
                 try {
+                    timelineStore.previewRefreshImmediately();
+                    await nextTick();
                     await timelineStore.refreshFirstPage({ refreshReason: 'pull' });
                     timelineStore.applyUpdate();
                     pinsStore.fetchGlobalPins();

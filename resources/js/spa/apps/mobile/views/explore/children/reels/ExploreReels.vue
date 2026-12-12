@@ -320,12 +320,32 @@
 				await maybeLoadMore(true);
 			};
 
+			const previewNextReelImmediately = async () => {
+				const nextIndex = activeIndex.value + 1;
+				const nextPost = posts.value[nextIndex];
+
+				if(! nextPost) return false;
+
+				rememberSeenReel(posts.value[activeIndex.value]);
+				if(scrollerRef.value?.clientHeight) {
+					scrollerRef.value.scrollTop = nextIndex * scrollerRef.value.clientHeight;
+				}
+				activeIndex.value = nextIndex;
+				rememberSeenReel(nextPost);
+				reelsStore.lastActivePostId = String(nextPost?.hash_id || nextPost?.id || '');
+				saveReelsPosition();
+				warmPlaybackWindow();
+
+				return true;
+			};
+
 			const refreshReels = async () => {
 				if(state.isRefreshing || reelsStore.refreshInProgress || ! posts.value.length) return false;
 				if(noNewReelsTimer) window.clearTimeout(noNewReelsTimer);
 				state.noNewReels = false;
 				state.isRefreshing = true;
 				try {
+					await previewNextReelImmediately();
 					const activePost = posts.value[activeIndex.value];
 					const activePostId = activePost?.type === 'ad' ? 0 : Number(activePost?.id || 0);
 					const response = await reelsStore.refreshFirstPage({

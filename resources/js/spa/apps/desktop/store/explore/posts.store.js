@@ -97,6 +97,25 @@ const useExplorePostsStore = defineStore('explore_posts_store', {
             this.update = [];
 			this.persistFirstPage();
         },
+		previewRefreshImmediately: function() {
+			const firstPostId = this.posts[0]?.id;
+
+			if(this.pendingSnapshot || this.update.length) {
+				this.applyUpdate();
+
+				if(this.posts[0]?.id !== firstPostId) {
+					return true;
+				}
+			}
+
+			if(this.posts.length < 2) {
+				return false;
+			}
+
+			this.posts = [...this.posts.slice(1), this.posts[0]];
+
+			return true;
+		},
 		makeLoadRequest: async function (filter = this.filter, sessionId = this.feedSessionId, refreshReason = this.refreshReason) {
 			return await colibriAPI().explore().with({
 				filter: this.requestFilter(filter, sessionId, refreshReason)

@@ -231,6 +231,25 @@ const useTimelineStore = defineStore('timeline_store', {
             this.update = [];
             this.persistFirstPage();
         },
+        previewRefreshImmediately: function() {
+            const firstPostId = this.posts[0]?.id;
+
+            if(this.pendingSnapshot || this.update.length) {
+                this.applyUpdate();
+
+                if(this.posts[0]?.id !== firstPostId) {
+                    return true;
+                }
+            }
+
+            if(this.posts.length < 2) {
+                return false;
+            }
+
+            this.posts = [...this.posts.slice(1), this.posts[0]];
+
+            return true;
+        },
         initialLoad: async function() {
             if(this.posts.length) {
                 return;

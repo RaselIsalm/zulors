@@ -52,7 +52,7 @@
 </template>
 
 <script>
-    import { defineComponent, reactive, computed, onMounted, onUnmounted, ref, watch } from 'vue';
+    import { defineComponent, reactive, computed, onMounted, onUnmounted, ref, watch, nextTick } from 'vue';
     import { useExplorePostsStore } from '@D/store/explore/posts.store.js';
     import { useInfiniteScroll } from '@/kernel/vue/composables/infinite-scroll/index.js';
     import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
@@ -142,6 +142,8 @@
                 if(state.isRefreshing) return;
                 state.isRefreshing = true;
                 try {
+					explorePostsStore.previewRefreshImmediately();
+					await nextTick();
                     await explorePostsStore.refreshFirstPage({ refreshReason: 'manual' });
 					explorePostsStore.applyUpdate();
                 }

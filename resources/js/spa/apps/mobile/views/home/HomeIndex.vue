@@ -58,7 +58,7 @@
 </template>
 
 <script>
-    import { defineComponent, reactive, onMounted, computed, onUnmounted, ref } from 'vue';
+    import { defineComponent, reactive, onMounted, computed, onUnmounted, ref, nextTick } from 'vue';
     import { useTimelineStore } from '@M/store/timeline/timeline.store.js';
     import { useDeletePost } from '@/kernel/vue/composables/delete-post/index.js';
     import { useInfiniteScroll } from '@/kernel/vue/composables/infinite-scroll/index.js';
@@ -222,6 +222,8 @@
                 if(state.isManualRefreshing) return;
                 state.isManualRefreshing = true;
                 try {
+                    timelineStore.previewRefreshImmediately();
+                    await nextTick();
                     await timelineStore.refreshFirstPage({ refreshReason: 'pull' });
                     timelineStore.applyUpdate();
                 }
