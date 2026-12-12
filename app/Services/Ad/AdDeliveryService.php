@@ -163,7 +163,7 @@ class AdDeliveryService
                 'model_version' => $delivery->model_version,
             ]);
             if ($delivery->charged_cents > 0) {
-                AdEvent::query()->create([
+                $billableEvent = AdEvent::query()->create([
                     'ad_id' => $ad->id,
                     'campaign_id' => $ad->id,
                     'user_id' => $request->user()?->id,
@@ -178,6 +178,18 @@ class AdDeliveryService
                     'selection_lane' => $delivery->selection_lane,
                     'model_version' => $delivery->model_version,
                 ]);
+                if ($fixedView) {
+                    app(AdChargeReceiptService::class)->record(
+                        $ad,
+                        $delivery->delivery_id,
+                        AdEventType::BILLABLE_IMPRESSION->value,
+                        (int) $delivery->charged_cents,
+                        $allocation,
+                        $billableEvent->id,
+                        $delivery->approved_creative_version,
+                        $delivery,
+                    );
+                }
             }
 
             return $delivery->refresh();

@@ -17,6 +17,7 @@ use App\Enums\Post\PostStatus;
 use App\Support\Num;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use App\Services\Wallet\WalletPostingService;
 use Illuminate\Support\Str;
 
 class AdRewardService
@@ -154,7 +155,9 @@ class AdRewardService
 
         $wallet = $user->wallet;
         $currency = $wallet->currency ?? (config('app.default_currency') ?: 'USD');
-        $cashBalance = round((float) ($wallet?->balance->getAmount() ?? 0), 2);
+        $cashBalance = $wallet
+            ? round(app(WalletPostingService::class)->availableCents($wallet) / 100, 2)
+            : 0;
         $rewardBalance = $this->getAvailableCredit($user);
         $totalBalance = round($cashBalance + $rewardBalance, 2);
 
@@ -199,9 +202,16 @@ class AdRewardService
 
     public function getAvailableAdFunds(User $user): float
     {
-        $user->loadMissing('wallet');
+        $wallet = Wallet::query()->where('user_id', $user->id)->first();
+        if ($wallet?->payment_review_required || (int) ($wallet?->payment_hold_cents ?? 0) > 0) {
+            return 0;
+        }
 
-        return round((float) ($user->wallet?->balance->getAmount() ?? 0) + $this->getAvailableCredit($user), 2);
+        $cashCents = $wallet
+            ? app(WalletPostingService::class)->availableCents($wallet)
+            : 0;
+
+        return round($cashCents / 100 + $this->getAvailableCredit($user), 2);
     }
 
     public function grantCurrentMonth(User $user): ?AdRewardAccount
@@ -434,7 +444,7 @@ class AdRewardService
             if ($before?->lte(now())) return ['success' => false, 'reason' => 'window_closed'];
 
             $rewardAvailable = round((float) $rewardAccounts->sum('available_amount'), 2);
-            $cashAvailable = round((float) $wallet->balance->getAmount(), 2);
+            $cashAvailable = app(WalletPostingService::class)->availableCents($wallet) / 100;
             $totalAvailable = round($rewardAvailable + $cashAvailable, 2);
 
             if ($minimumCents !== null) {
@@ -475,17 +485,12 @@ class AdRewardService
             }
 
             if($cashAmount > 0) {
-                $wallet->update([
-                    'balance' => round($cashAvailable - $cashAmount, 2),
-                ]);
-
-                $wallet->transactions()->create([
-                    'amount' => $cashAmount,
-                    'transaction_type' => TransactionType::ADVERTISING,
-                    'status' => TransactionStatus::COMPLETED,
-                    'direction' => TransactionDirection::OUTGOING,
-                    'currency' => $wallet->currency,
-                    'metadata' => [
+                app(WalletPostingService::class)->postLocked(
+                    $wallet,
+                    BangladeshAdBudget::cents($cashAmount),
+                    TransactionDirection::OUTGOING,
+                    TransactionType::ADVERTISING,
+                    [
                         'ad_id' => $ad->id,
                         'source' => ['name' => config('ads.name')],
                         'reason' => 'ad_budget_allocation',
@@ -493,7 +498,8 @@ class AdRewardService
                         'funding_source' => 'cash_balance',
                         'price_per_view' => (float) $pricePerView,
                     ] + $reference,
-                ]);
+                    isset($reference['allocation_id']) ? 'ad-allocation:'.$reference['allocation_id'] : null,
+                );
             }
 
             return [
@@ -516,7 +522,19 @@ class AdRewardService
             } elseif (! $current->status->isPaused() || ! $current->approval->isApproved()) {
                 return;
             }
+            $wallet = Wallet::query()->where('user_id', $current->user_id)->first();
+            $paymentReviewRequired = $wallet && ($wallet->payment_review_required || (int) $wallet->payment_hold_cents > 0);
             if ($current->billing_policy_version === BangladeshAdBudget::VERSION) {
+                if ($paymentReviewRequired) {
+                    $current->update([
+                        'approval' => AdApproval::APPROVED,
+                        'status' => AdStatus::PAUSED,
+                        'pause_reason' => 'payment_review',
+                    ]);
+                    $current->recordCampaignActivity($approve ? 'approved' : 'resume_requested', 'payment_review');
+                    return;
+                }
+
                 app(BangladeshAdBudget::class)->activate($current, $approve);
                 $current->refresh();
                 $current->recordCampaignActivity($approve ? 'approved' : 'resume_requested', $current->pause_reason);
@@ -530,6 +548,7 @@ class AdRewardService
             $funding = match (true) {
                 $expired, $complete => [],
                 $partial && ! config('ads.campaign_fixed_view_enabled') => ['reason' => 'billing_disabled'],
+                $paymentReviewRequired => ['reason' => 'payment_review'],
                 default => $this->fundAdForDelivery($current),
             };
             if ($complete) {
@@ -790,20 +809,19 @@ class AdRewardService
         $wallet ??= Wallet::where('user_id', $ad->user_id)->lockForUpdate()->first();
         if (!$wallet) return 0;
 
-        $wallet->update(['balance' => (BangladeshAdBudget::cents($wallet->balance->getAmount()) + $amount) / 100]);
-        $wallet->transactions()->create([
-            'amount' => $amount / 100,
-            'transaction_type' => TransactionType::REFUND,
-            'status' => TransactionStatus::COMPLETED,
-            'direction' => TransactionDirection::INCOMING,
-            'currency' => $wallet->currency,
-            'metadata' => [
+        app(WalletPostingService::class)->postLocked(
+            $wallet,
+            $amount,
+            TransactionDirection::INCOMING,
+            TransactionType::REFUND,
+            [
                 'ad_id' => $ad->id, 'source' => ['name' => config('ads.name')], 'reason' => 'unused_ad_budget',
                 'funding_source' => 'cash_balance', 'ad_cycle' => $cycle,
                 'total_budget' => (float) $ad->total_budget, 'spent_budget' => (float) $ad->spent_budget,
                 ...($allocationId ? ['allocation_id' => $allocationId] : []),
             ],
-        ]);
+            'ad-reserve-refund:'.$ad->id.':'.($allocationId ?: 'cycle-'.$cycle),
+        );
         return $amount;
     }
 
@@ -811,7 +829,7 @@ class AdRewardService
     {
         $user->loadMissing('wallet');
 
-        if((float) $user->wallet->balance->getAmount() > 0) {
+        if(app(WalletPostingService::class)->availableCents($user->wallet) > 0) {
             return;
         }
 

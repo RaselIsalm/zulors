@@ -1,4 +1,5 @@
 <?php
+use App\Jobs\Payment\ProcessStripeWebhookEvent;
 /*
 |--------------------------------------------------------------------------
 | Zulors - The Ultimate Zulors Web Application.
@@ -224,3 +225,20 @@ Schedule::call(function () {
         ->where('metadata->campaign_funds_check', 'pending')->orderBy('id')->limit(100)->pluck('id')
         ->each(fn ($id) => \App\Jobs\Ad\NotifyCampaignFundsAvailable::dispatch($id));
 })->name('recover-campaign-funding-notifications')->everyFiveMinutes()->withoutOverlapping();
+
+Schedule::call(function () {
+    DB::table('payment_webhook_events')
+        ->where('provider', 'stripe')->where('attempts', '<', 8)
+        ->where(function ($query): void {
+            $query->where(function ($queued): void {
+                $queued->whereIn('status', ['queued', 'retry'])->where('updated_at', '<=', now()->subMinutes(5));
+            })->orWhere(function ($processing): void {
+                $processing->where('status', 'processing')->where('updated_at', '<=', now()->subMinutes(10));
+            });
+        })
+        ->orderBy('id')->limit(100)->pluck('provider_event_id')
+        ->each(fn ($eventId) => ProcessStripeWebhookEvent::dispatch($eventId));
+})->name('payment-webhook-recovery')->everyFiveMinutes()->withoutOverlapping();
+Schedule::command('payments:reconcile-stripe-pending')
+    ->everyFiveMinutes()
+    ->withoutOverlapping();

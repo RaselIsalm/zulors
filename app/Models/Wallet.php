@@ -13,6 +13,8 @@ class Wallet extends Model
 
     public $casts = [
         'balance' => BalanceCast::class,
+        'payment_hold_cents' => 'integer',
+        'payment_review_required' => 'boolean',
     ];
 
     public function scopeExcludeSelf($query)

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\Ad\AdEventType;
 use Illuminate\Database\Eloquent\Model;
 
 class AdDelivery extends Model
@@ -30,5 +31,11 @@ class AdDelivery extends Model
     public function user()
     {
         return $this->belongsTo(User::class, 'user_id');
+    }
+
+    public function billableChargeEvent()
+    {
+        return $this->hasOne(AdEvent::class, 'delivery_id', 'delivery_id')
+            ->where('event_type', AdEventType::BILLABLE_IMPRESSION->value);
     }
 }

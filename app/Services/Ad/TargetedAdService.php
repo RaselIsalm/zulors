@@ -338,6 +338,18 @@ class TargetedAdService
                 'completion_rate' => $request->input('completion_rate'),
                 'session_id' => $request->string('session_id')->limit(120)->value() ?: null,
             ]);
+            if ($chargedCents > 0 && $delivery && $fixed) {
+                app(AdChargeReceiptService::class)->record(
+                    $current,
+                    $delivery->delivery_id,
+                    AdEventType::CTA_CLICK->value,
+                    $chargedCents,
+                    $allocation,
+                    $event->id,
+                    $delivery->approved_creative_version,
+                    $delivery,
+                );
+            }
             if ($verifiedCta && $isCta) $this->recordClick($ad, $request);
 
             return $event;

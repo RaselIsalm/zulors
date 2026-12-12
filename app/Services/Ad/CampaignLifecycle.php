@@ -106,6 +106,11 @@ class CampaignLifecycle
             if ($action === 'resume' && in_array($state, [CampaignStatus::PAUSED, CampaignStatus::NEEDS_ATTENTION], true)
                 && $ad->approval === AdApproval::APPROVED) {
                 abort_if($ownerId !== null && $ad->pause_reason === 'admin_pause', 403);
+                $wallet = \App\Models\Wallet::query()->where('user_id', $ad->user_id)->first();
+                if ($wallet && ($wallet->payment_review_required || (int) $wallet->payment_hold_cents > 0)) {
+                    $ad->update(['status' => AdStatus::PAUSED, 'pause_reason' => 'payment_review']);
+                    return $ad->refresh()->campaign_status;
+                }
                 if ($this->hasEligibleCreative($ad)) {
                     $this->funds->activate($ad);
                 } else {
@@ -174,6 +179,10 @@ class CampaignLifecycle
                         && ! $this->hasEligibleCreative($ad)) {
                         $ad->update(['status' => AdStatus::PAUSED, 'pause_reason' => 'creative_unavailable']);
                         $ad->recordCampaignActivity('delivery_blocked', $ad->pause_reason);
+                    } elseif ($next === CampaignStatus::ACTIVE && FixedViewCampaignBudget::applies($ad)
+                        && app(FixedViewCampaignBudget::class)->blockReason($ad, 0, now()) === 'payment_review') {
+                        $ad->update(['status' => AdStatus::PAUSED, 'pause_reason' => 'payment_review']);
+                        $ad->recordCampaignActivity('delivery_blocked', 'payment_review');
                     } elseif ($next === CampaignStatus::ACTIVE && FixedViewCampaignBudget::applies($ad)
                         && app(FixedViewCampaignBudget::class)->blockReason($ad, 0, now()) === 'insufficient_funds') {
                         if (FixedViewCampaignBudget::usesPartialFunding($ad)) {

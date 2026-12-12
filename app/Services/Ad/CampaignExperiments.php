@@ -69,14 +69,18 @@ class CampaignExperiments
             default => null,
         };
 
+        $receipts = DB::table('ad_charge_receipts')->selectRaw('delivery_id, SUM(amount_cents) as spent_cents')
+            ->groupBy('delivery_id');
+
         return AdDelivery::query()->where('ad_id', $ad->id)->whereNotNull('campaign_variant_id')
-            ->selectRaw('campaign_variant_id, experiment_arm,
+            ->leftJoinSub($receipts, 'charge_receipts', 'charge_receipts.delivery_id', '=', 'ad_deliveries.delivery_id')
+            ->selectRaw('ad_deliveries.campaign_variant_id, ad_deliveries.experiment_arm,
                 COUNT(DISTINCT viewer_key) as served_viewers,
                 COUNT(DISTINCT CASE WHEN viewable_at IS NOT NULL THEN viewer_key END) as views,
                 COUNT(DISTINCT CASE WHEN viewable_at IS NOT NULL AND cta_clicked_at IS NOT NULL THEN viewer_key END) as clicks,
-                SUM(charged_cents) as spent_cents')
+                SUM(COALESCE(charge_receipts.spent_cents, ad_deliveries.charged_cents, 0)) as spent_cents')
             ->selectRaw($outcome ? "COUNT(DISTINCT CASE WHEN ($outcome) THEN viewer_key END) as outcomes" : 'NULL as outcomes')
-            ->groupBy('campaign_variant_id', 'experiment_arm')->get()
+            ->groupBy('ad_deliveries.campaign_variant_id', 'ad_deliveries.experiment_arm')->get()
             ->groupBy('campaign_variant_id')->map(fn ($rows) => $rows->keyBy('experiment_arm'))->all();
     }
 

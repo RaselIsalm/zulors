@@ -5,6 +5,7 @@ namespace App\Services\Ad;
 use App\Enums\Ad\AdStatus;
 use App\Enums\Ad\CampaignStatus;
 use App\Models\Ad;
+use App\Models\Wallet;
 use App\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
@@ -49,7 +50,9 @@ final class FixedViewCampaignBudget
 
     public static function availableWalletFunds(User $user): int
     {
-        return $user->wallet?->currency === 'USD'
+        $wallet = Wallet::query()->where('user_id', $user->id)->first();
+
+        return $wallet?->currency === 'USD'
             ? BangladeshAdBudget::cents(app(AdRewardService::class)->getAvailableAdFunds($user))
             : 0;
     }
@@ -124,9 +127,14 @@ final class FixedViewCampaignBudget
     {
         $rate = self::rateCents($ad, $event);
         $remaining = self::remaining($ad);
+        $walletUnderReview = Wallet::query()->where('user_id', $ad->user_id)
+            ->where(function ($query): void {
+                $query->where('payment_review_required', true)->orWhere('payment_hold_cents', '>', 0);
+            })->exists();
 
         return match (true) {
             ! config('ads.campaign_fixed_view_enabled') => 'billing_disabled',
+            $walletUnderReview => 'payment_review',
             $rate < 1 || $rate > $remaining => 'budget_exhausted',
             $rate > self::reserved($ad) => 'insufficient_funds',
             ! CampaignDeliverySchedule::allows($ad, $at) => 'outside_delivery_hours',

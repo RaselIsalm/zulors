@@ -590,7 +590,11 @@ class FixedViewCampaignBudgetTest extends TestCase
 
         config(['payment.providers.stripe.webhook.secret' => 'whsec_test_campaign']);
         $webhook = function ($type, array $sessionData) {
-            $payload = json_encode(['type' => $type, 'data' => ['object' => ['object' => 'checkout.session'] + $sessionData]]);
+            $payload = json_encode([
+                'id' => 'evt_'.hash('sha256', $type.'|'.$sessionData['id']),
+                'type' => $type,
+                'data' => ['object' => ['object' => 'checkout.session'] + $sessionData],
+            ]);
             $timestamp = time();
             $signature = hash_hmac('sha256', $timestamp.'.'.$payload, 'whsec_test_campaign');
 
