@@ -203,6 +203,9 @@ Artisan::command('ads:prune-delivery-data', function () {
             $query->whereNotNull('user_id')->orWhereNotNull('delivery_id')->orWhereNotNull('session_id');
         })->update(['user_id' => null, 'delivery_id' => null, 'session_id' => null]);
     $deletedDeliveries = \App\Models\AdDelivery::query()->where('served_at', '<', $cutoff)->delete();
+    DB::table('ad_relevance_signals')->where('occurred_at', '<', now()->subDays(90))
+        ->orWhere(fn ($query) => $query->where('action', 'search')->where('occurred_at', '<', now()->subDays(7)))
+        ->delete();
 
     $this->info("Scrubbed {$scrubbedEvents} old event identities and removed {$deletedDeliveries} delivery records.");
 });
@@ -217,6 +220,12 @@ Schedule::call(fn () => app(\App\Services\Ad\CampaignLifecycle::class)->reconcil
     ->name('reconcile-campaign-status')->everyMinute()->withoutOverlapping(2);
 
 Schedule::command('ads:audit-fixed-view-spend')->hourly()->withoutOverlapping();
+
+Artisan::command('ads:index-relevance-topics', function () {
+    $ranker = app(\App\Services\Ad\CampaignRelevanceRanker::class);
+    \App\Models\Ad::query()->approved()->eachById(fn ($ad) => $ranker->index($ad));
+    $this->info('Indexed approved campaign relevance topics.');
+});
 
 Schedule::call(function () {
     \App\Models\Payment::query()->where('status', \App\Enums\Payment\PaymentStatus::COMPLETED)

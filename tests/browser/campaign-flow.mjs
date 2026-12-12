@@ -49,6 +49,7 @@ const env = {
     APP_URL: origin, DB_CONNECTION: 'sqlite', DB_DATABASE: database, AD_BUILDER_TEST_DIR: scratch,
     BROADCAST_CONNECTION: 'null', CACHE_STORE: 'array', SESSION_DRIVER: 'file', QUEUE_CONNECTION: 'sync',
     ...(process.env.CAMPAIGN_FUNDING_ONLY ? { ADS_CAMPAIGN_FIXED_VIEW_ENABLED: 'true', ADS_CAMPAIGN_PARTIAL_FUNDING: 'true' } : {}),
+    ...(process.env.CAMPAIGN_RELEVANCE_ONLY ? { ADS_CAMPAIGN_RELEVANCE_SIGNALS: 'true' } : {}),
     MAIL_MAILER: 'array', BACKUP_EMAIL: 'tests@example.test', MAIL_FROM_ADDRESS: 'tests@example.test',
 };
 execFileSync('php', ['tests/browser/ad-builder-setup.php'], { env, stdio: 'inherit' });
@@ -86,6 +87,29 @@ try {
     }
     assert.equal(serverReady, true, 'PHP fixture server did not return a healthy response at startup');
     browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
+    if (process.env.CAMPAIGN_RELEVANCE_ONLY) {
+        for (const [label, device] of [['Desktop', {}], ['Mobile', {
+            viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+            userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
+        }]]) {
+            const page = await browser.newPage(device);
+            const requests = [];
+            page.on('request', request => {
+                if (new URL(request.url()).pathname === '/api/explore/search-intent') requests.push(request.postDataJSON());
+            });
+            await page.goto(origin + '/__ad-builder/start?entry=campaign-relevance');
+            const search = page.getByPlaceholder('Search', { exact: true }).last();
+            await search.fill('সস্তা cPanel hosting');
+            await expect(page.getByRole('button', { name: 'Refresh Explore posts' })).toBeVisible();
+            assert.equal(requests.length, 0);
+            const result = page.waitForResponse(response => new URL(response.url()).pathname === '/api/explore/search-intent');
+            await search.press('Enter');
+            assert.equal((await result).status(), 204);
+            assert.deepEqual(requests, [{ query: 'সস্তা cPanel hosting' }]);
+            await page.close();
+            console.log(`${label} Explore: search intent submitted once on Enter`);
+        }
+    }
     if (process.env.CAMPAIGN_FUNDING_ONLY) {
         const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
         await page.goto(origin + '/__ad-builder/start?entry=campaign-funding');
@@ -110,7 +134,7 @@ try {
         await expect(page).toHaveURL(origin + '/up');
         console.log('Campaign funding: list Resume, insufficient balance, and $1 Stripe checkout handoff passed');
     }
-    if (!process.env.CAMPAIGN_FUNDING_ONLY) {
+    if (!process.env.CAMPAIGN_FUNDING_ONLY && !process.env.CAMPAIGN_RELEVANCE_ONLY) {
     if (!process.env.CAMPAIGN_BATCH_ONLY && !process.env.CAMPAIGN_SKIP_ADMIN) {
         const admin = await browser.newPage({ viewport: { width: 1440, height: 900 } });
         await admin.goto(origin + '/__ad-builder/start?entry=admin&kind=vertical&theme=dark');

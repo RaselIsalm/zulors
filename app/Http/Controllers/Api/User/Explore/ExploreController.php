@@ -23,7 +23,7 @@ use App\Database\Configs\Table;
 use App\Http\Controllers\Controller;
 use App\Services\Timeline\FeedService;
 use App\Services\Timeline\FeedCursor;
-use App\Services\Ad\UserAdInterestService;
+use App\Services\Ad\AdRelevanceSignals;
 use Illuminate\Support\Facades\DB;
 use App\Traits\Http\Api\SupportsApiResponses;
 use App\Http\Resources\User\People\PeopleCollection;
@@ -138,13 +138,17 @@ class ExploreController extends Controller
 
         $timelinePosts = $feedORMQuery->simplePaginateManual(config('post.paginate_per'), $this->filter['page']);
 
-        if($timelinePosts->count() > 0 && $this->me) {
-            app(UserAdInterestService::class)->recordSearch($this->me, $this->filter['query']);
-        }
-
         return $this->responseSuccess([
             'data' => TimelineCollection::make($timelinePosts)
         ]);
+    }
+
+    public function recordSearchIntent(Request $request, AdRelevanceSignals $signals)
+    {
+        $data = $request->validate(['query' => ['required', 'string', 'max:160']]);
+        $signals->search($request->user(), $data['query']);
+
+        return response()->noContent();
     }
 
     private function applyPeopleSearchFilters(Builder $query, string $searchQuery): void

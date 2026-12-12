@@ -6,7 +6,7 @@
                 <Border></Border>
 
                 <div class="p-4">
-                    <SearchBar v-model.lazy="postSearchQuery" v-bind:placeholder="$t('labels.search')"></SearchBar>
+                    <SearchBar v-on:keydown.enter="recordSearchIntent" v-model.lazy="postSearchQuery" v-bind:placeholder="$t('labels.search')"></SearchBar>
                     <button type="button" v-on:click="refreshExplore" v-bind:disabled="state.isRefreshing" class="ml-auto mt-2 block rounded-full px-3 py-1 text-par-s text-lab-sc hover:bg-fill-tr disabled:opacity-50" aria-label="Refresh Explore posts">{{ state.isRefreshing ? 'Refreshing…' : 'Refresh' }}</button>
                 </div>
                 <Border></Border>
@@ -50,6 +50,7 @@
     import { defineComponent, reactive, computed, onMounted, onUnmounted, ref, watch } from 'vue';
     import { useExplorePostsStore } from '@D/store/explore/posts.store.js';
     import { useInfiniteScroll } from '@/kernel/vue/composables/infinite-scroll/index.js';
+    import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
     import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
     import BRD from '@/kernel/websockets/brd/index.js';
 
@@ -66,6 +67,13 @@
 
     export default defineComponent({
         setup: function() {
+            const recordSearchIntent = (event) => {
+                if (event.isComposing || event.repeat || event.target?.tagName !== 'INPUT') return;
+                const query = event.target.value.trim();
+                if (query.length >= 3 && query.length <= 160) {
+                    colibriAPI().explore().with({ query }).sendTo('search-intent').catch(() => {});
+                }
+            };
             const postSearchQuery = ref('');
 
 			const state = reactive({
@@ -220,6 +228,7 @@
                 feedType: feedType,
                 refreshReason: refreshReason,
                 postSearchQuery: postSearchQuery,
+                recordSearchIntent,
                 refreshExplore: refreshExplore,
             };
         },

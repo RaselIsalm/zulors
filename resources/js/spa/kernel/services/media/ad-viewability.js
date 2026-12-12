@@ -11,6 +11,17 @@ export function useAdViewability(root, ad, placement, active = () => true) {
         let ratio = 0;
         let visibleSince = null;
         let observer;
+        let retryTimer;
+        let disposed = false;
+        const sendViewability = (payload, attempt = 0) => {
+            colibriAPI().ads().params({ placement }).with(payload).sendTo('deliveries/' + delivery + '/viewable')
+                .catch(error => {
+                    const status = error?.response?.status;
+                    if (! disposed && ! status && error?.code !== 'ERR_CANCELED' && attempt < 2) {
+                        retryTimer = window.setTimeout(() => sendViewability(payload, attempt + 1), 750 * (attempt + 1));
+                    }
+                });
+        };
         const reset = () => { visibleSince = null; };
         const track = () => {
             const sequence = element.querySelector('[data-ad-media-sequence]');
@@ -52,10 +63,8 @@ export function useAdViewability(root, ad, placement, active = () => true) {
             reportedDelivery = delivery;
             window.clearInterval(timer);
             observer.disconnect();
-            colibriAPI().ads().params({ placement })
-                .with({ visible_ratio: ratio, visible_seconds: (time - visibleSince) / 1000, is_video: isVideo,
-                    ...(Number.isSafeInteger(assetId) && assetId > 0 ? { visible_creative_asset_id: assetId } : {}) })
-                .sendTo('deliveries/' + delivery + '/viewable').catch(() => {});
+            sendViewability({ visible_ratio: ratio, visible_seconds: (time - visibleSince) / 1000, is_video: isVideo,
+                ...(Number.isSafeInteger(assetId) && assetId > 0 ? { visible_creative_asset_id: assetId } : {}) });
         };
 
         const interruptions = ['pause', 'waiting', 'seeking', 'emptied'];
@@ -65,6 +74,8 @@ export function useAdViewability(root, ad, placement, active = () => true) {
         track();
 
         cleanup(() => {
+            disposed = true;
+            window.clearTimeout(retryTimer);
             window.clearInterval(timer);
             observer?.disconnect();
             document.removeEventListener('visibilitychange', reset);

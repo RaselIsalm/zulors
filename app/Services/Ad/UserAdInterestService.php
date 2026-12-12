@@ -6,6 +6,8 @@ use App\Models\User;
 use App\Models\UserAdInterestScore;
 use App\Services\Timeline\TopicExtractionService;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use App\Models\UserAdPreference;
 
 class UserAdInterestService
 {
@@ -86,7 +88,12 @@ class UserAdInterestService
 
     public function forget(User $user): void
     {
-        $user->adInterestScores()->delete();
+        DB::transaction(function () use ($user) {
+            User::query()->lockForUpdate()->findOrFail($user->id);
+            $user->adInterestScores()->delete();
+            DB::table('ad_relevance_signals')->where('user_id', $user->id)->delete();
+            UserAdPreference::query()->where('user_id', $user->id)->update(['interests_reset_at' => now()]);
+        }, 3);
     }
 
     public function age(User $user): ?int

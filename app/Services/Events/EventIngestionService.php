@@ -305,7 +305,12 @@ class EventIngestionService
         if ($eventName === 'impression' || $eventName === 'hide') {
             app(FeedTelemetryService::class)->record($ingest->actor_id, $post, array_merge($legacyPayload, [
                 'event_type' => $eventName === 'hide' ? FeedTelemetryService::EVENT_POST_HIDE : FeedTelemetryService::EVENT_POST_IMPRESSION,
-            ]));
+            ]), $ingest->created_at);
+        }
+
+        if ($eventName === 'view_start' && ($metadata['legacy_event_type'] ?? null) === FeedTelemetryService::EVENT_POST_DWELL) {
+            app(\App\Services\Ad\AdRelevanceSignals::class)->postDwell(
+                $ingest->actor_id, $post, $metadata, $ingest->created_at);
         }
 
         if (in_array($eventName, ['view_start', 'view_3s', 'completion'], true)
@@ -327,7 +332,7 @@ class EventIngestionService
 
                 app(VideoIntelligenceService::class)->record($ingest->actor_id, $post, $media, array_merge($legacyPayload, [
                     'event_type' => $mappedType,
-                ]));
+                ]), $ingest->created_at);
             }
         }
     }

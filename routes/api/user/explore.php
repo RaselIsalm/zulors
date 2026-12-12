@@ -17,3 +17,4 @@ use Illuminate\Support\Facades\Route;
 
 Route::post('/people', [App\Http\Controllers\Api\User\Explore\ExploreController::class, 'getPeople']);
 Route::post('/posts', [App\Http\Controllers\Api\User\Explore\ExploreController::class, 'getPosts']);
+Route::post('/search-intent', [App\Http\Controllers\Api\User\Explore\ExploreController::class, 'recordSearchIntent']);

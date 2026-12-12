@@ -10,7 +10,7 @@ class LogRequestMiddleware
 {
     public function handle(Request $request, Closure $next): Response
     {
-        if(config('logging.log_requests')) {
+        if(config('logging.log_requests') && ! $request->is('api/explore/search-intent')) {
             requests_log('Incoming request', [
                 'url' => $request->fullUrl(),
                 'method' => $request->method(),

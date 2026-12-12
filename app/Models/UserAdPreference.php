@@ -13,6 +13,7 @@ class UserAdPreference extends Model
         return [
             'personalized_ads' => 'boolean',
             'consented_at' => 'datetime',
+            'interests_reset_at' => 'datetime',
         ];
     }
 

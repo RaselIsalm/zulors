@@ -7,6 +7,7 @@ use App\Models\Media;
 use App\Models\Post;
 use App\Models\PostVideoMetric;
 use App\Models\User;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Log;
 
 class VideoIntelligenceService
@@ -21,7 +22,7 @@ class VideoIntelligenceService
     {
     }
 
-    public function record(User|int|null $user, Post $post, ?Media $media, array $payload): PostVideoMetric
+    public function record(User|int|null $user, Post $post, ?Media $media, array $payload, ?CarbonInterface $occurredAt = null): PostVideoMetric
     {
         $durationSeconds = $this->positiveFloat(data_get($payload, 'duration_seconds', 0));
         $watchTimeSeconds = $this->positiveFloat(data_get($payload, 'watch_time_seconds', 0));
@@ -66,7 +67,8 @@ class VideoIntelligenceService
         ]);
 
         $this->updateMetric($metric, $eventType, $watchTimeSeconds, $completionRate, (int) data_get($payload, 'loop_count', 0));
-        $this->updateInterest($user, $post, $eventType, $completionRate, $payload);
+        $this->updateInterest($user, $post, $eventType, $completionRate, $payload,
+            $eventType === self::EVENT_SKIP || $watchTimeSeconds < 2 ? 0 : ($completionRate >= 0.5 ? 2 : 1), $occurredAt);
         Log::channel('timeline')->info('feed.video.recorded', [
             'user_id' => $userId,
             'post_id' => $post->id,
@@ -113,7 +115,8 @@ class VideoIntelligenceService
         $metric->save();
     }
 
-    private function updateInterest(User|int|null $user, Post $post, string $eventType, float $completionRate, array $payload = []): void
+    private function updateInterest(User|int|null $user, Post $post, string $eventType, float $completionRate, array $payload,
+        int $adViewWeight, ?CarbonInterface $occurredAt): void
     {
         if(empty($user)) {
             return;
@@ -135,7 +138,7 @@ class VideoIntelligenceService
             $delta += 4.0;
         }
 
-        $this->userInterestService->recordPostInteraction($user, $post, UserInterestService::EVENT_VIEW, $delta);
+        $this->userInterestService->recordPostInteraction($user, $post, UserInterestService::EVENT_VIEW, $delta, $adViewWeight, $occurredAt);
     }
 
     private function normalizeEventType(string $eventType, float $completionRate, float $watchTimeSeconds): string

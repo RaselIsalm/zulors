@@ -28,14 +28,17 @@ final class BangladeshAdBudget
 
     public function isBangladesh(Request $request): bool
     {
+        return $this->trustedCountry($request) === 'BD';
+    }
+
+    public function trustedCountry(Request $request): ?string
+    {
         $ranges = config('ads.bangladesh.trusted_country_proxies', []);
         $peer = $request->server('REMOTE_ADDR');
-        if ($peer && $ranges && IpUtils::checkIp($peer, $ranges)) {
-            return strtoupper((string) $request->headers->get('CF-IPCountry')) === 'BD';
-        }
+        $country = strtoupper((string) ($peer && $ranges && IpUtils::checkIp($peer, $ranges)
+            ? $request->headers->get('CF-IPCountry') : $request->server('ZULORS_TRUSTED_COUNTRY')));
 
-        // This value can only be set by the origin, never by a request header.
-        return strtoupper((string) $request->server('ZULORS_TRUSTED_COUNTRY')) === 'BD';
+        return preg_match('/^[A-Z]{2}$/D', $country) && ! in_array($country, ['XX', 'ZZ', 'T1'], true) ? $country : null;
     }
 
     public function today(?Carbon $at = null): string

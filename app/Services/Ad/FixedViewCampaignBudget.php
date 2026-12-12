@@ -123,11 +123,11 @@ final class FixedViewCampaignBudget
         return $spend;
     }
 
-    public function blockReason(Ad $ad, int $spentToday, CarbonInterface $at, ?string $event = null): ?string
+    public function blockReason(Ad $ad, int $spentToday, CarbonInterface $at, ?string $event = null, ?bool $walletUnderReview = null): ?string
     {
         $rate = self::rateCents($ad, $event);
         $remaining = self::remaining($ad);
-        $walletUnderReview = Wallet::query()->where('user_id', $ad->user_id)
+        $walletUnderReview ??= Wallet::query()->where('user_id', $ad->user_id)
             ->where(function ($query): void {
                 $query->where('payment_review_required', true)->orWhere('payment_hold_cents', '>', 0);
             })->exists();

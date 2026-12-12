@@ -69,6 +69,12 @@ class Ad extends Model
                 );
             }
         });
+        static::saved(function (Ad $ad) {
+            if (\App\Services\Ad\CampaignRelevanceRanker::enabled()
+                && ($ad->wasRecentlyCreated || $ad->wasChanged(['title', 'content', 'target_topics', 'target_category', 'approval']))) {
+                app(\App\Services\Ad\CampaignRelevanceRanker::class)->index($ad);
+            }
+        });
     }
 
     public function getCampaignLabelAttribute(): string

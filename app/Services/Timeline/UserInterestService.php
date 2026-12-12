@@ -6,6 +6,8 @@ use App\Models\Post;
 use App\Models\User;
 use App\Models\UserInterestScore;
 use App\Services\Ad\UserAdInterestService;
+use App\Services\Ad\AdRelevanceSignals;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 
 class UserInterestService
@@ -41,7 +43,8 @@ class UserInterestService
     {
     }
 
-    public function recordPostInteraction(User|int $user, Post $post, string $eventType, ?float $delta = null): void
+    public function recordPostInteraction(User|int $user, Post $post, string $eventType, ?float $delta = null,
+        ?int $adViewWeight = null, ?CarbonInterface $occurredAt = null): void
     {
         $userId = $user instanceof User ? $user->id : $user;
         $delta = $delta ?? data_get(self::EVENT_WEIGHTS, $eventType, 0.0);
@@ -53,7 +56,15 @@ class UserInterestService
         foreach($this->postAffinityService->weightedKeysForPost($post) as $key => $weight) {
             $weightedDelta = $delta * (float) $weight;
             $this->applyScore($userId, $key, $weightedDelta);
-            $this->adInterestService->record($userId, $key, $weightedDelta);
+            if (! AdRelevanceSignals::collecting()) {
+                $this->adInterestService->record($userId, $key, $weightedDelta);
+            }
+        }
+
+        if ($eventType !== self::EVENT_VIEW || ($adViewWeight ?? ($delta > 0 ? 1 : 0)) > 0) {
+            app(AdRelevanceSignals::class)->post($user, $post, $eventType,
+                undo: $eventType === self::EVENT_BOOKMARK && $delta < 0,
+                meaningfulWatch: $adViewWeight === 2, at: $occurredAt);
         }
     }
 

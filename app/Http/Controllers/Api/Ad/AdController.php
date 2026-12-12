@@ -40,7 +40,13 @@ class AdController extends Controller
     public function viewable(string $deliveryId, Request $request, AdDeliveryService $deliveries)
     {
         $delivery = \App\Models\AdDelivery::query()->where('delivery_id', $deliveryId)->firstOrFail();
-        $delivery = $deliveries->markViewable($delivery, $request);
+        try {
+            $delivery = $deliveries->markViewable($delivery, $request);
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $error) {
+            \App\Services\Ad\AdDeliveryDiagnostics::record($request, $delivery->placement, 'viewability_rejected', $delivery->ad_id,
+                ['status' => $error->getStatusCode(), 'model' => $delivery->model_version]);
+            throw $error;
+        }
 
         return $this->responseSuccess(['data' => [
             'delivery_id' => $delivery->delivery_id,

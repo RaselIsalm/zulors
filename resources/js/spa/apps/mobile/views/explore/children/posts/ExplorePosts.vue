@@ -5,7 +5,7 @@
 				v-bind:class="{ '-translate-y-full pointer-events-none': isHeaderHidden, 'translate-y-0': !isHeaderHidden }">
 	            <Soundbar></Soundbar>
 				<div class="px-4 pt-4">
-					<QuickSearch v-on:cancel="handleSearchCancel" v-on:focus="handleSearchFocus" v-model.lazy="postSearchQuery" v-bind:placeholder="$t('labels.search')"></QuickSearch>
+					<QuickSearch v-on:keydown.enter="recordSearchIntent" v-on:cancel="handleSearchCancel" v-on:focus="handleSearchFocus" v-model.lazy="postSearchQuery" v-bind:placeholder="$t('labels.search')"></QuickSearch>
 						<button type="button" v-on:click="refreshExplore" v-bind:disabled="state.isRefreshing" class="ml-auto mt-2 block rounded-full px-3 py-1 text-par-s text-lab-sc disabled:opacity-50" aria-label="Refresh Explore posts">{{ state.isRefreshing ? 'Refreshing…' : 'Refresh' }}</button>
 				</div>
 				<ExploreTabs></ExploreTabs>
@@ -55,6 +55,7 @@
     import { defineComponent, reactive, computed, onMounted, onUnmounted, ref, watch } from 'vue';
     import { useExplorePostsStore } from '@M/store/explore/posts.store.js';
     import { useInfiniteScroll } from '@/kernel/vue/composables/infinite-scroll/index.js';
+    import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 	import { useDeletePost } from '@/kernel/vue/composables/delete-post/index.js';
 	import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
 	import { mobileExploreSwipeSequence, useSwipeRouteNavigation } from '@/kernel/vue/composables/swipe-route-navigation/index.js';
@@ -72,6 +73,13 @@
 
     export default defineComponent({
         setup: function() {
+            const recordSearchIntent = (event) => {
+                if (event.isComposing || event.repeat || event.target?.tagName !== 'INPUT') return;
+                const query = event.target.value.trim();
+                if (query.length >= 3 && query.length <= 160) {
+                    colibriAPI().explore().with({ query }).sendTo('search-intent').catch(() => {});
+                }
+            };
 			const postSearchQuery = ref('');
 			const swipeSurfaceRef = ref(null);
 			const { isHeaderHidden } = useAutoHideHeader({
@@ -276,6 +284,7 @@
 				feedType: feedType,
 				refreshReason: refreshReason,
 				postSearchQuery: postSearchQuery,
+                recordSearchIntent,
 				handleSearchCancel: () => {
 					postSearchQuery.value = '';
 				},

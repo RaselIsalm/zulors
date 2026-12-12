@@ -64,6 +64,13 @@ return [
             'level' => 'info'
         ],
 
+        'ad_delivery' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/ad-delivery.log'),
+            'level' => 'info',
+            'days' => 14,
+        ],
+
         'timeline' => [
             'driver' => 'daily',
             'path' => storage_path('logs/timeline.log'),

@@ -24,6 +24,8 @@ use App\Services\Timeline\FeedService;
 use App\Services\Timeline\FeedCursor;
 use App\Services\Timeline\CandidateGenerationService;
 use App\Http\Resources\Ad\AdResource;
+use App\Services\Ad\AdRelevanceSignals;
+use App\Services\Ad\CampaignRelevanceRanker;
 use App\Services\Ad\TargetedAdService;
 use Illuminate\Support\Facades\Cache;
 use App\Traits\Http\Api\SupportsApiResponses;
@@ -300,18 +302,30 @@ class FeedController extends Controller
             }
             $items = $payload['data'] ?? [];
             $insertAt = $placement === 'reels' ? 5 : 6;
-            if (! $isSponsoredEntry && count($items) < $insertAt) return $payload;
+            if (! $isSponsoredEntry && count($items) < $insertAt) {
+                \App\Services\Ad\AdDeliveryDiagnostics::record($request, $placement, 'no_slot', data: ['reason' => 'insufficient_feed_items']);
+                return $payload;
+            }
 
             if($isSponsoredEntry) {
                 $request->query->set('sponsored_ad_id', $sponsoredAdId);
             }
-            if (config('ads.campaign_topic_matching') && ! $isSponsoredEntry) {
-                $context = collect(array_slice($items, max(0, $insertAt - 3), 3))
-                    ->reject(fn ($item) => data_get($item, 'meta.is_sensitive'))
-                    ->flatMap(fn ($item) => \App\Services\Ad\AdInterestCatalog::matchText(
-                        mb_substr((string) data_get($item, 'content'), 0, 240),
-                    ))->unique()->take(10)->values()->all();
-                if ($context) $request->merge(['context_topics' => $context]);
+            $measureRelevance = in_array(CampaignRelevanceRanker::mode($request->user(), $placement), ['pilot', 'shadow'], true);
+            if ((config('ads.campaign_topic_matching') || $measureRelevance) && ! $isSponsoredEntry) {
+                $nearby = collect(array_slice($items, max(0, $insertAt - 3), 3))
+                    ->reject(fn ($item) => data_get($item, 'meta.is_sensitive'));
+                if ($measureRelevance) {
+                    $posts = Post::query()->active()->whereIn('id', $nearby->pluck('id')->filter())
+                        ->where('is_sensitive', false)->get(['id', 'title', 'content']);
+                    $request->attributes->set('ad_context_topics', $posts
+                        ->flatMap(fn (Post $post) => AdRelevanceSignals::topics($post->title.' '.mb_substr($post->content, 0, 240)))
+                        ->unique()->take(10)->values()->all());
+                }
+                if (config('ads.campaign_topic_matching')) {
+                    $request->merge(['context_topics' => $nearby->flatMap(fn ($item) => \App\Services\Ad\AdInterestCatalog::matchText(
+                        mb_substr((string) data_get($item, 'content'), 0, 240)))
+                        ->unique()->take(10)->values()->all()]);
+                }
             }
 
             $ad = app(TargetedAdService::class)->selectForRequest($request);
@@ -356,8 +370,8 @@ class FeedController extends Controller
             }
             $payload['data'] = $items;
         }
-        catch(\Throwable) {
-            // Native ads are optional; an ad delivery failure must not fail the feed.
+        catch(\Throwable $error) {
+            \App\Services\Ad\AdDeliveryDiagnostics::record($request, $placement, 'delivery_error', data: ['type' => $error::class]);
         }
 
         return $payload;

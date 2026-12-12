@@ -15,6 +15,12 @@ $loginRoute = Illuminate\Support\Facades\Route::middleware('web')->get('/__ad-bu
     $user->update(['theme' => request('theme') === 'dark' ? 'dark' : 'light']);
     $user->wallet()->create(['wallet_number' => 'TEST-' . $user->id, 'balance' => 0, 'currency' => 'USD']);
     Illuminate\Support\Facades\Auth::guard('web')->login($user);
+    if (request('entry') === 'campaign-relevance') {
+        $user->update(['birth_year' => 1990, 'birth_month' => 1, 'birth_day' => 1]);
+        $user->adPreference()->create(['personalized_ads' => true, 'consented_at' => now()->subMinute()]);
+
+        return redirect('/explore/posts');
+    }
     if (request('entry') === 'campaign-funding') {
         $ad = $user->advertising()->create([
             'campaign_name' => 'Partial funding fixture',
