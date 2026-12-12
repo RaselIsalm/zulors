@@ -1,12 +1,14 @@
 <template>
-	<div ref="swipeSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchend.passive="handlePullEnd">
+	<div ref="swipeSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchmove="handlePullMove" v-on:touchend.passive="handlePullEnd" v-on:touchcancel.passive="cancelPull">
 		<TimelineContainer>
 			<div class="mobile-safe-overlay-top sticky top-0 popup-background-tr z-10 transition-transform duration-300 will-change-transform"
 				v-bind:class="{ '-translate-y-full pointer-events-none': isHeaderHidden, 'translate-y-0': !isHeaderHidden }">
 	            <Soundbar></Soundbar>
 				<div class="px-4 pt-4">
 					<QuickSearch v-on:keydown.enter="recordSearchIntent" v-on:cancel="handleSearchCancel" v-on:focus="handleSearchFocus" v-model.lazy="postSearchQuery" v-bind:placeholder="$t('labels.search')"></QuickSearch>
-						<button type="button" v-on:click="refreshExplore" v-bind:disabled="state.isRefreshing" class="ml-auto mt-2 block rounded-full px-3 py-1 text-par-s text-lab-sc disabled:opacity-50" aria-label="Refresh Explore posts">{{ state.isRefreshing ? 'Refreshing…' : 'Refresh' }}</button>
+				</div>
+				<div v-if="state.isRefreshing" class="pointer-events-none absolute right-5 top-[4.25rem] inline-flex-center" role="status" aria-label="Refreshing posts">
+					<span class="size-4 animate-spin rounded-full border-2 border-lab-sc/25 border-t-lab-sc"></span>
 				</div>
 				<ExploreTabs></ExploreTabs>
 				<Border></Border>
@@ -126,7 +128,7 @@
 			});
 
 			const refreshLatestFeed = async () => {
-				if(state.isUpdating || isSearchActive.value) {
+				if(state.isUpdating || state.isRefreshing || isSearchActive.value) {
 					return;
 				}
 
@@ -159,18 +161,36 @@
 			};
 
 			const handlePullStart = (event) => {
-				pullStart = window.scrollY <= 2 && event.touches.length === 1
-					? { x: event.touches[0].clientX, y: event.touches[0].clientY }
+				const target = event.target;
+				const blocked = target?.closest?.('button, a, input, textarea, select, [role="dialog"], [data-refresh-gesture-block]');
+				pullStart = !blocked && window.scrollY <= 2 && event.touches.length === 1
+					? { x: event.touches[0].clientX, y: event.touches[0].clientY, axis: null }
 					: null;
 			};
 
+			const handlePullMove = (event) => {
+				if(!pullStart || event.touches.length !== 1) return;
+				const touch = event.touches[0];
+				const deltaX = touch.clientX - pullStart.x;
+				const deltaY = touch.clientY - pullStart.y;
+				if(!pullStart.axis && Math.max(Math.abs(deltaX), Math.abs(deltaY)) >= 8) {
+					pullStart.axis = Math.abs(deltaX) > Math.abs(deltaY) ? 'horizontal' : 'vertical';
+				}
+				if(pullStart.axis === 'vertical' && deltaY > 0 && window.scrollY <= 2 && event.cancelable) event.preventDefault();
+			};
+
 			const handlePullEnd = (event) => {
-				if(! pullStart || event.changedTouches.length !== 1) return;
+				if(!pullStart || event.changedTouches.length !== 1) {
+					pullStart = null;
+					return;
+				}
 				const deltaX = event.changedTouches[0].clientX - pullStart.x;
 				const deltaY = event.changedTouches[0].clientY - pullStart.y;
 				pullStart = null;
-				if(deltaY > 80 && Math.abs(deltaX) < 40 && window.scrollY <= 2) refreshExplore().catch(() => {});
+				if(deltaY >= 80 && Math.abs(deltaX) < 40 && window.scrollY <= 2) refreshExplore().catch(() => {});
 			};
+
+			const cancelPull = () => { pullStart = null; };
 
 			const setupFeedUpdateInterval = () => {
 				if(! updateIntervalId) {
@@ -278,7 +298,9 @@
 				swipeSurfaceRef: swipeSurfaceRef,
 				refreshExplore: refreshExplore,
 				handlePullStart: handlePullStart,
+				handlePullMove: handlePullMove,
 				handlePullEnd: handlePullEnd,
+				cancelPull: cancelPull,
 				posts: posts,
 				feedSessionId: feedSessionId,
 				feedType: feedType,

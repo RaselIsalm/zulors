@@ -223,6 +223,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			let sponsoredVideoStarted = false;
 			let handoffReported = false;
 			let startupBufferTimeout = null;
+			let playbackRequestSequence = 0;
 			let transferredMediaReady = false;
 			let sponsoredThreeSecondView = false;
 			let sponsoredCompletedView = false;
@@ -937,9 +938,12 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 						return false;
 					}
 
+					const requestSequence = ++playbackRequestSequence;
+					const requestedVideo = videoPlayerRef.value;
+
 					state.playRequested = true;
 
-					if(! state.isLoaded || ! state.isReadyForPlayback || ! videoPlayerRef.value) {
+					if(! state.isLoaded || ! state.isReadyForPlayback || ! requestedVideo) {
 						if(props.active && ! state.manualPaused) {
 							state.isBuffering = true;
 							showBufferingAfterGrace();
@@ -953,7 +957,12 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				setMuted();
 					colibriEventBus.emit('media:pause-all');
 
-				videoPlayerRef.value.play().then(() => {
+					requestedVideo.play().then(() => {
+						if(requestSequence !== playbackRequestSequence || ! props.active || requestedVideo !== videoPlayerRef.value) {
+							if(! props.active) requestedVideo.pause();
+							return;
+						}
+
 						state.playRequested = true;
 					if(! state.isPlaying) {
 						state.isPlaying = true;
@@ -966,6 +975,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					state.isBuffering = false;
 						state.showRetry = false;
 				}).catch((error) => {
+						if(requestSequence !== playbackRequestSequence || ! props.active) return;
 						if(error?.name === 'AbortError') {
 							return;
 						}
@@ -989,6 +999,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 			const pauseVideo = (options = {}) => {
+				playbackRequestSequence++;
 				clearStartupBufferTimeout();
 				persistResumePosition();
 				if(videoPlayerRef.value) {
@@ -1092,6 +1103,11 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 				const handlePlaying = () => {
+					if(! props.active || ! videoPlayerRef.value || videoPlayerRef.value.paused) {
+						videoPlayerRef.value?.pause?.();
+						return;
+					}
+
 					if(state.stallStartedAt > 0) {
 						recordPlaybackMetric('media_stall_duration', Math.min(600000, Math.max(0, performance.now() - state.stallStartedAt)), {
 							rendition: hlsInstance ? 'hls' : 'mp4'

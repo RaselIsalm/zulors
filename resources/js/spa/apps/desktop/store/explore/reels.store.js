@@ -100,6 +100,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 			},
 			swipeCount: 0,
 			refreshRequestId: 0,
+			refreshInProgress: false,
 			pendingSessionId: '',
 			pendingProtectedUntilIndex: -1,
 			lastActivePostId: '',
@@ -242,23 +243,43 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 			const requestController = typeof AbortController !== 'undefined' ? new AbortController() : null;
 			this.requestController = requestController;
 			const requestId = ++this.refreshRequestId;
+			this.refreshInProgress = true;
 			const sessionId = createFeedSessionId();
 			const refreshReason = options.refreshReason || 'refresh';
-			const activeIndex = options.activePostId
-				? this.posts.findIndex((post) => String(post.hash_id || post.id) === String(options.activePostId))
-				: (this.posts.length ? Math.max(0, Number(options.activeIndex || 0)) : -1);
+			const matchedActiveIndex = options.activePostId
+				? this.posts.findIndex((post) => String(post.id) === String(options.activePostId) || String(post.hash_id) === String(options.activePostId))
+				: -1;
+			const activeIndex = matchedActiveIndex >= 0
+				? matchedActiveIndex
+				: (this.posts.length ? Math.max(0, Math.min(this.posts.length - 1, Number(options.activeIndex || 0))) : -1);
 			const protectedUntilIndex = activeIndex < 0 ? -1 : Math.min(this.posts.length - 1, activeIndex + 2);
 			const filter = { ...this.requestFilter(), page: 1, session_id: sessionId, refresh_reason: refreshReason };
 			delete filter.cursor;
+			if(refreshReason === 'manual') {
+				filter.seed_hash_id = '';
+				const currentId = Number(options.activePostId || 0);
+				const seenIds = Array.isArray(options.seenPostIds) ? options.seenPostIds : [];
+				filter.refresh_current_id = Number.isSafeInteger(currentId) && currentId > 0 ? currentId : 0;
+				filter.refresh_seen_ids = [...new Set(seenIds.map((id) => Number(id)).filter((id) => Number.isSafeInteger(id) && id > 0))].slice(-20);
+			}
 
 			return await this.load(filter, { signal: requestController?.signal }).then((response) => {
-				if(requestId !== this.refreshRequestId) return response;
-				const posts = prioritizeIncomingPosts(response.data.data || [], this.filter.seed_hash_id)
+				if(requestId !== this.refreshRequestId) return null;
+				const posts = prioritizeIncomingPosts(response.data.data || [], refreshReason === 'manual' ? '' : this.filter.seed_hash_id)
 					.map((post) => ({ ...post, feed_session_id: sessionId }));
 				if(! posts.length && this.posts.length) return response;
 
 				this.pageLoadError = false;
-				if(protectedUntilIndex >= 0 && this.posts.length) {
+				if(refreshReason === 'manual') {
+					this.posts = posts;
+					this.feedSessionId = sessionId;
+					this.refreshReason = refreshReason;
+					this.filter.seed_hash_id = '';
+					this.entryPostHashId = '';
+					this.pendingSessionId = '';
+					this.pendingProtectedUntilIndex = -1;
+				}
+				else if(protectedUntilIndex >= 0 && this.posts.length) {
 					this.posts.forEach((post) => { post.feed_session_id ||= this.feedSessionId; });
 					this.posts = mergeProtectedTail(this.posts, posts, {
 						protectedUntilIndex,
@@ -282,9 +303,11 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 				return response;
 			}).finally(() => {
 				if(this.requestController === requestController) this.requestController = null;
+				if(requestId === this.refreshRequestId) this.refreshInProgress = false;
 			});
 		},
 		loadNextPage: async function() {
+			if(this.refreshInProgress) return null;
 			this.abortFeedRequest();
 			const requestController = typeof AbortController !== 'undefined' ? new AbortController() : null;
 			this.requestController = requestController;
@@ -307,7 +330,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 				});
 			}
 			catch(error) {
-				if(error?.name === 'AbortError') return null;
+				if(requestController?.signal?.aborted || error?.name === 'AbortError' || error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return null;
 				this.pageLoadError = true;
 				throw error;
 			}
@@ -503,6 +526,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 
 			if(
 				! this.feedMeta.reRankAllowed
+				|| this.refreshInProgress
 				|| this.isTailReranking
 				|| this.swipeCount < threshold
 				|| (now - this.lastTailRerankAt) < minIntervalMs
@@ -557,7 +581,9 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 			}
 		},
 		startFeedSession: function(refreshReason = 'refresh') {
+			this.abortFeedRequest();
 			++this.refreshRequestId;
+			this.refreshInProgress = false;
 			this.feedSessionId = createFeedSessionId();
 			this.refreshReason = refreshReason;
 			this.pendingSessionId = '';

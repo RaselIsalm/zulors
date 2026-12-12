@@ -70,6 +70,8 @@ const fallbackMessages = {
         information: 'Information',
         download: 'Download',
         loading: 'Loading',
+        refreshing: 'Refreshing',
+        no_new_reels: 'No new reels',
         something_went_wrong: 'Something went wrong',
         share_post: 'Share post',
         new_posts: 'New posts',

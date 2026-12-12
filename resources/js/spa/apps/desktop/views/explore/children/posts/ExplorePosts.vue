@@ -7,7 +7,9 @@
 
                 <div class="p-4">
                     <SearchBar v-on:keydown.enter="recordSearchIntent" v-model.lazy="postSearchQuery" v-bind:placeholder="$t('labels.search')"></SearchBar>
-                    <button type="button" v-on:click="refreshExplore" v-bind:disabled="state.isRefreshing" class="ml-auto mt-2 block rounded-full px-3 py-1 text-par-s text-lab-sc hover:bg-fill-tr disabled:opacity-50" aria-label="Refresh Explore posts">{{ state.isRefreshing ? 'Refreshing…' : 'Refresh' }}</button>
+                    <button type="button" v-on:click="refreshExplore" v-bind:disabled="state.isRefreshing" class="ml-auto mt-2 size-9 rounded-full text-lab-sc inline-flex-center hover:bg-fill-tr disabled:opacity-50" aria-label="Refresh Explore posts" title="Refresh Explore posts">
+                        <SvgIcon name="refresh-cw-04" type="line" classes="size-5" v-bind:class="{ 'animate-spin': state.isRefreshing }"></SvgIcon>
+                    </button>
                 </div>
                 <Border></Border>
 
@@ -64,6 +66,7 @@
     import ScrollTopButton from '@D/components/inter-ui/buttons/ScrollTopButton.vue';
     import SearchBar from '@D/components/general/search/SearchBar.vue';
     import ExploreTabs from '@D/views/explore/parts/ExploreTabs.vue';
+    import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
 
     export default defineComponent({
         setup: function() {
@@ -242,7 +245,8 @@
             TimelinePublicationSkeleton: TimelinePublicationSkeleton,
             ScrollTopButton: ScrollTopButton,
             SearchBar: SearchBar,
-            ExploreTabs: ExploreTabs
+            ExploreTabs: ExploreTabs,
+            SvgIcon: SvgIcon
         }
     });
 </script>

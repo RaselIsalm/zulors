@@ -213,6 +213,22 @@ class FeedController extends Controller
             $filter['sponsored_ad_id'] = request()->integer('filter.sponsored_ad_id');
         }
 
+        if(
+            app(FeedService::class)->normalizeType((string) data_get($filter, 'type')) === FeedService::TYPE_REELS
+            && data_get($filter, 'refresh_reason') === 'manual'
+        ) {
+            $currentId = filter_var(data_get($filter, 'refresh_current_id', 0), FILTER_VALIDATE_INT);
+            $filter['refresh_current_id'] = $currentId !== false && $currentId > 0 ? $currentId : 0;
+            $seenIds = data_get($filter, 'refresh_seen_ids', []);
+            $filter['refresh_seen_ids'] = collect(is_array($seenIds) ? $seenIds : [])
+                ->map(fn($id) => filter_var($id, FILTER_VALIDATE_INT))
+                ->filter(fn($id) => $id !== false && $id > 0)
+                ->unique()
+                ->take(-20)
+                ->values()
+                ->all();
+        }
+
         return $filter;
     }
 

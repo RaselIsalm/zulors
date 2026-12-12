@@ -100,7 +100,9 @@ try {
             await page.goto(origin + '/__ad-builder/start?entry=campaign-relevance');
             const search = page.getByPlaceholder('Search', { exact: true }).last();
             await search.fill('সস্তা cPanel hosting');
-            await expect(page.getByRole('button', { name: 'Refresh Explore posts' })).toBeVisible();
+            const refreshButton = page.getByRole('button', { name: 'Refresh Explore posts' });
+            if (label === 'Mobile') await expect(refreshButton).toHaveCount(0);
+            else await expect(refreshButton).toBeVisible();
             assert.equal(requests.length, 0);
             const result = page.waitForResponse(response => new URL(response.url()).pathname === '/api/explore/search-intent');
             await search.press('Enter');

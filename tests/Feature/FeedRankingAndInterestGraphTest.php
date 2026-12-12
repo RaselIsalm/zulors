@@ -536,6 +536,39 @@ class FeedRankingAndInterestGraphTest extends TestCase
         $this->assertEmpty(array_intersect($pageOneIds, $pageTwoIds));
     }
 
+    public function test_manual_reels_refresh_excludes_current_reel_and_prioritizes_unseen_playable_reels(): void
+    {
+        $viewer = $this->createUser('reels-manual-refresh-viewer');
+        $author = $this->createUser('reels-manual-refresh-author');
+
+        $currentReel = $this->createVideoPost($author, 'Current reel #travel', now()->subHours(2));
+        $seenReel = $this->createVideoPost($author, 'Recently seen reel #travel', now()->subHour());
+        $unseenReel = $this->createVideoPost($author, 'Unseen reel #travel', now());
+
+        $filter = http_build_query([
+            'type' => 'reels',
+            'session_id' => 'reels-manual-refresh-session',
+            'refresh_reason' => 'manual',
+            'filter' => [
+                'refresh_reason' => 'manual',
+                'refresh_current_id' => $currentReel->id,
+                'refresh_seen_ids' => [$seenReel->id],
+            ],
+        ]);
+
+        $response = $this->actingAs($viewer)
+            ->withoutMiddleware()
+            ->getJson("/api/timeline/feed?{$filter}")
+            ->assertOk()
+            ->assertJsonPath('meta.feed.type', 'reels');
+
+        $postIds = array_column($response->json('data'), 'id');
+
+        $this->assertSame($unseenReel->id, $postIds[0]);
+        $this->assertNotContains($currentReel->id, $postIds);
+        $this->assertContains($seenReel->id, $postIds);
+    }
+
     public function test_reels_invalid_or_inaccessible_seed_falls_back_without_crashing(): void
     {
         $viewer = $this->createUser('reels-invalid-seed-viewer');

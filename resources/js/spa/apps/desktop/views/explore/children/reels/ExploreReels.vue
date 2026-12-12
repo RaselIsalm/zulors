@@ -14,7 +14,7 @@
 		</div>
 
 		<button type="button" v-on:click="refreshReels" v-bind:disabled="state.isRefreshing" class="fixed right-24 top-7 z-[930] size-11 rounded-full text-white/85 inline-flex-center transition hover:bg-white/10 disabled:opacity-50" aria-label="Refresh Reels">
-			<SvgIcon name="refresh-cw-04" type="line" classes="size-5"></SvgIcon>
+			<SvgIcon name="refresh-cw-04" type="line" classes="size-5" v-bind:class="{ 'animate-spin': state.isRefreshing }"></SvgIcon>
 		</button>
 
 		<button
@@ -57,6 +57,7 @@
 		<div
 			ref="scrollerRef"
 			v-on:scroll.passive="handleScroll"
+			v-on:wheel="handleWheel"
 			class="relative z-10 h-[100dvh] snap-y snap-mandatory overflow-y-auto overscroll-contain bg-transparent hidden-scroll"
 		>
 			<div v-if="showInitialLoader" class="h-[100dvh] inline-flex-center text-white">
@@ -150,6 +151,10 @@
 
 			let unsubscribeNetworkProfile = null;
 			let resumeRefreshTimer = null;
+			let wheelUnlockTimer = null;
+			let wheelGestureLocked = false;
+			let skipNextRouteLoad = false;
+			const seenReelIds = [];
 
 			const posts = computed(() => {
 				return reelsStore.posts;
@@ -205,6 +210,26 @@
 				prefetchReelsPlaybackWindow(posts.value, state.activeIndex);
 			};
 
+			const rememberSeenReel = (postData) => {
+				const id = Number(postData?.id || 0);
+				if(postData?.type === 'ad' || ! Number.isSafeInteger(id) || id <= 0) return;
+				const existingIndex = seenReelIds.indexOf(id);
+				if(existingIndex >= 0) seenReelIds.splice(existingIndex, 1);
+				seenReelIds.push(id);
+				if(seenReelIds.length > 20) seenReelIds.splice(0, seenReelIds.length - 20);
+			};
+
+			const activateIndex = (nextIndex) => {
+				if(state.activeIndex === nextIndex) return;
+				state.activeIndex = nextIndex;
+				rememberSeenReel(posts.value[nextIndex]);
+				reelsStore.lastActivePostId = String(posts.value[nextIndex]?.hash_id || posts.value[nextIndex]?.id || '');
+				reelsStore.activatePendingSession(nextIndex);
+				reelsStore.recordSwipe();
+				reelsStore.maybeRerankTail({ activeIndex: nextIndex }).catch(() => {});
+				warmPlaybackWindow();
+			};
+
 			const updateActiveIndex = () => {
 				const scroller = scrollerRef.value;
 
@@ -220,14 +245,7 @@
 					return;
 				}
 
-				state.activeIndex = nextIndex;
-			reelsStore.lastActivePostId = String(posts.value[nextIndex]?.hash_id || posts.value[nextIndex]?.id || '');
-			reelsStore.activatePendingSession(nextIndex);
-				reelsStore.recordSwipe();
-				reelsStore.maybeRerankTail({
-					activeIndex: nextIndex
-				}).catch(() => {});
-				warmPlaybackWindow();
+				activateIndex(nextIndex);
 			};
 
 			const handleReelInteraction = (signal) => {
@@ -261,10 +279,8 @@
 
 				const safeIndex = Math.max(0, Math.min(posts.value.length - 1, index));
 
-				scroller.scrollTo({
-					top: safeIndex * scroller.clientHeight,
-					behavior: 'smooth'
-				});
+				scroller.scrollTop = safeIndex * scroller.clientHeight;
+				activateIndex(safeIndex);
 			};
 
 			const maybeLoadMore = async (force = false) => {
@@ -314,15 +330,37 @@
 			};
 
 			const refreshReels = async () => {
-				if(state.isRefreshing) return;
+				if(state.isRefreshing || reelsStore.refreshInProgress || ! posts.value.length) return false;
 				state.isRefreshing = true;
 				try {
 					const activePost = posts.value[state.activeIndex];
-					await reelsStore.refreshFirstPage({
+					const activePostId = activePost?.type === 'ad' ? 0 : Number(activePost?.id || 0);
+					const response = await reelsStore.refreshFirstPage({
 						refreshReason: 'manual',
 						activeIndex: state.activeIndex,
-						activePostId: activePost?.hash_id || activePost?.id
+						activePostId,
+						seenPostIds: seenReelIds
 					});
+					if(!response) return false;
+					const refreshedPosts = Array.isArray(response?.data?.data) ? response.data.data : [];
+					if(! refreshedPosts.length || Number(refreshedPosts[0]?.id) === activePostId) return false;
+					seenReelIds.splice(0, seenReelIds.length);
+					state.activeIndex = 0;
+					state.noMoreContent = false;
+					state.loadMoreFailed = false;
+					await nextTick();
+					if(scrollerRef.value) scrollerRef.value.scrollTop = 0;
+					rememberSeenReel(posts.value[0]);
+					reelsStore.lastActivePostId = String(posts.value[0]?.hash_id || posts.value[0]?.id || '');
+					warmPlaybackWindow();
+					if(props.hash_id) {
+						skipNextRouteLoad = true;
+						await router.replace({ name: 'explore_reels' }).catch(() => { skipNextRouteLoad = false; });
+					}
+					return true;
+				}
+				catch(error) {
+					return false;
 				}
 				finally {
 					state.isRefreshing = false;
@@ -335,16 +373,17 @@
 			};
 
 			const refreshOnResume = () => {
-				if(document.visibilityState === 'hidden' || ! posts.value.length) return;
+				if(document.visibilityState === 'hidden' || ! posts.value.length || state.isRefreshing) return;
 
 				if(resumeRefreshTimer) window.clearTimeout(resumeRefreshTimer);
 				resumeRefreshTimer = window.setTimeout(() => {
 					resumeRefreshTimer = null;
+					if(state.isRefreshing || reelsStore.refreshInProgress) return;
 					const activePost = posts.value[state.activeIndex];
 					reelsStore.refreshFirstPage({
 						refreshReason: 'resume',
 						activeIndex: state.activeIndex,
-						activePostId: activePost?.hash_id || activePost?.id
+						activePostId: activePost?.id
 					}).catch(() => {});
 				}, 120);
 			};
@@ -362,11 +401,29 @@
 			};
 
 			const goNext = async () => {
-				if(posts.value.length <= (state.activeIndex + 1)) {
-					await ensureNextPage();
+				if(posts.value.length > (state.activeIndex + 1)) {
+					scrollToIndex(state.activeIndex + 1);
+					return;
 				}
+				if(state.noMoreContent || state.isLoadingMore) return;
+				const previousLength = posts.value.length;
+				await ensureNextPage();
+				if(posts.value.length > previousLength) scrollToIndex(previousLength);
+			};
 
-				scrollToIndex(state.activeIndex + 1);
+			const handleWheel = (event) => {
+				if(event.ctrlKey || Math.abs(event.deltaY) < 12 || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+				if(event.target?.closest?.('button, a, input, textarea, select, [role="dialog"], [data-reel-swipe-block]')) return;
+				event.preventDefault();
+				if(wheelUnlockTimer) window.clearTimeout(wheelUnlockTimer);
+				wheelUnlockTimer = window.setTimeout(() => {
+					wheelGestureLocked = false;
+					wheelUnlockTimer = null;
+				}, 180);
+				if(wheelGestureLocked) return;
+				wheelGestureLocked = true;
+				if(event.deltaY > 0) goNext();
+				else goPrevious();
 			};
 
 			const handleScroll = () => {
@@ -386,6 +443,7 @@
 			};
 
 			const handleKeydown = (event) => {
+				if(event.target?.closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
 				if(event.key === 'Escape') {
 					closeReels();
 				}
@@ -437,6 +495,7 @@
 						syncViewportHeight();
 						updateActiveIndex();
 						warmPlaybackWindow();
+						rememberSeenReel(posts.value[state.activeIndex]);
 					});
 				}
 				};
@@ -461,12 +520,17 @@
 				window.removeEventListener('pageshow', refreshOnResume);
 				window.removeEventListener('zulors:app-resume', refreshOnResume);
 				if(resumeRefreshTimer) window.clearTimeout(resumeRefreshTimer);
+				if(wheelUnlockTimer) window.clearTimeout(wheelUnlockTimer);
 				unsubscribeNetworkProfile?.();
 				unlockPageScroll();
 				window.removeEventListener('keydown', handleKeydown);
 			});
 
 				watch(() => [props.hash_id, route.query.ad_id], () => {
+					if(skipNextRouteLoad) {
+						skipNextRouteLoad = false;
+						return;
+					}
 					loadInitial();
 				});
 
@@ -497,6 +561,7 @@
 				handleReelInteraction: handleReelInteraction,
 				hideSponsoredAd: hideSponsoredAd,
 				handleScroll: handleScroll,
+				handleWheel: handleWheel,
 				canGoPrevious: canGoPrevious,
 				canGoNext: canGoNext,
 				goPrevious: goPrevious,
