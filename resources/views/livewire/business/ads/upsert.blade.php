@@ -137,17 +137,20 @@
             </ul>
         </div>
     @endif
+    <button type="button" class="ad-placement-preview-trigger" aria-haspopup="dialog" x-on:click="openPreview($el)">
+        <x-ads.icon name="eye" type="line" />
+        {{ __('View ad preview') }}
+    </button>
     <form x-on:submit.prevent novalidate>
         <div class="ad-review-grid">
-            <details class="ad-review-panel ad-review-preview" wire:ignore.self :open="previewDesktop" x-effect="livePreview()"
-                x-data="{ fullPreview: false }" :class="{ 'ad-preview-fullscreen': fullPreview && !previewDesktop }"
-                x-on:keydown.escape.stop="fullPreview = false"
-                x-on:toggle="if (!$el.open) fullPreview = false">
-                <summary class="ad-field-label">{{ __('Ad preview') }}</summary>
-                <button type="button" class="ad-button" x-show="!previewDesktop" x-on:click="fullPreview = !fullPreview"
-                    x-text="fullPreview ? @js(__('Close full screen')) : @js(__('Open full screen'))"></button>
+            <dialog x-ref="previewDialog" class="ad-review-panel ad-review-preview" aria-labelledby="ad-placement-preview-title"
+                wire:ignore.self x-effect="livePreview()" x-on:close="finishPreview()">
+                <div class="ad-placement-preview-heading">
+                    <h2 id="ad-placement-preview-title" class="ad-field-label">{{ __('Ad preview') }}</h2>
+                    <button type="button" class="ad-button ad-placement-preview-close" x-on:click="$refs.previewDialog.close()" autofocus>{{ __('Close') }}</button>
+                </div>
                 <x-ads.preview :data="$previewData" :placements="$formData['placement_flags']" :advertiser="$adData->user" remember-placement />
-            </details>
+            </dialog>
             <div class="ad-sections ad-review-summary">
                 @foreach(array_slice(__('business/ads.builder.steps'), 0, 5, true) as $number => $step)
                     <section class="ad-section" data-ad-step="{{ $number }}" aria-labelledby="ad-step-title-{{ $number }}"

@@ -42,9 +42,10 @@ window.addEventListener('alpine:init', () => {
         inputRevision: 0,
         userChanged: false,
         reviewSnapshot: null,
-        previewDesktop: window.matchMedia('(min-width: 1024px)').matches,
         previewMedia: null,
         previewResize: null,
+        previewNavObserver: null,
+        previewOrigin: null,
         creativeTransfer: {},
         campaignRows: null,
         fallbackMedia: {},
@@ -136,8 +137,18 @@ window.addEventListener('alpine:init', () => {
             this.$watch?.('$wire.targetTopicChips', () => this.observeChanges());
             this.lastSaved = this.$root.dataset.savedAt || null;
             this.previewMedia = window.matchMedia('(min-width: 1024px)');
-            this.previewResize = event => { this.previewDesktop = event.matches; };
+            this.previewResize = () => this.syncPreviewLayout();
             this.previewMedia.addEventListener('change', this.previewResize);
+            this.$nextTick(() => {
+                this.syncPreviewLayout();
+                const nav = document.querySelector('.business-mobile-bottomnav');
+                if (!nav || !this.$root.isConnected) return;
+                this.previewNavObserver = new ResizeObserver(() => {
+                    const height = nav.offsetHeight;
+                    if (height) this.$root.style.setProperty('--ad-preview-nav-height', height + 'px');
+                });
+                this.previewNavObserver.observe(nav);
+            });
             this.interceptors = ['prepareReview', 'confirmSave', 'cancelConfirmation', 'cancelSubmission', 'saveManualDraft', 'saveAsNewDraft']
                 .map(action => this.$wire.$interceptRequest(action, ({ onError }) => onError(({ response, preventDefault }) => {
                     if (action === 'saveManualDraft') this.saveFailureStatus = response?.status;
@@ -149,6 +160,7 @@ window.addEventListener('alpine:init', () => {
             clearTimeout(this.autosaveTimer);
             this.autosaveEnabled = false;
             this.previewMedia?.removeEventListener('change', this.previewResize);
+            this.previewNavObserver?.disconnect();
             for (const file of Object.values(this.fallbackMedia)) URL.revokeObjectURL(file.url);
             this.interceptors.forEach(remove => remove());
         },
@@ -399,10 +411,35 @@ window.addEventListener('alpine:init', () => {
             this.focusSection(section);
         },
 
-        openPreview() {
-            const preview = this.$root.querySelector('.ad-review-preview');
-            preview.open = true;
-            this.scrollToControl(preview.querySelector('summary'));
+        syncPreviewLayout() {
+            const preview = this.$refs.previewDialog;
+            if (!preview) return;
+            if (this.previewMedia.matches) {
+                if (preview.matches(':modal')) preview.close();
+                preview.open = true;
+            } else if (!preview.matches(':modal')) {
+                preview.open = false;
+            }
+        },
+
+        openPreview(trigger) {
+            const preview = this.$refs.previewDialog;
+            if (preview.open) return;
+            this.previewOrigin = { trigger, scrollY: window.scrollY };
+            this.livePreview();
+            preview.scrollTop = 0;
+            preview.showModal();
+        },
+
+        finishPreview() {
+            this.$refs.previewDialog?.querySelectorAll('video').forEach(video => video.pause());
+            if (!this.previewOrigin) return;
+            const { trigger, scrollY } = this.previewOrigin;
+            this.previewOrigin = null;
+            if (trigger.isConnected) {
+                trigger.focus({ preventScroll: true });
+                window.scrollTo({ top: scrollY, behavior: 'instant' });
+            }
         },
 
         locateValidation(field) {
