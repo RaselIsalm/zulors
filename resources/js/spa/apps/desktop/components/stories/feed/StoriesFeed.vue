@@ -1,6 +1,14 @@
 <template>
-    <div class="max-w-full overflow-hidden py-1">
-        <swiper-container slides-per-view="auto" space-between="12" speed="220" mousewheel="true" grab-cursor="true" class="w-full">
+    <div class="relative max-w-full overflow-hidden py-1">
+        <swiper-container
+            ref="storySwiper"
+            slides-per-view="auto"
+            space-between="12"
+            speed="220"
+            mousewheel="true"
+            grab-cursor="true"
+            class="w-full"
+        >
             <swiper-slide v-if="userData" class="w-[96px] shrink-0">
                 <button v-on:click="createStory" class="group block w-full cursor-pointer rounded-2xl px-1 py-1 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900" type="button" v-bind:aria-label="$t('labels.new_story')">
                     <div class="relative isolate mx-auto mb-3 size-[80px] rounded-full bg-fill-qt p-1 shadow-sm transition-transform group-hover:scale-105" v-bind:class="{ 'p-[3px]': hasOwnActiveStory }">
@@ -51,16 +59,33 @@
                 </RouterLink>
             </swiper-slide>
         </swiper-container>
+        <button
+            v-if="canSlidePrevious"
+            type="button"
+            class="absolute left-1 top-10 z-30 inline-flex size-9 items-center justify-center rounded-full bg-bg-pr text-lab-pr shadow-md ring-1 ring-bord-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900"
+            aria-label="Previous stories"
+            v-on:click="slideStoriesPrevious"
+        >
+            <SvgIcon name="chevron-left" type="line" classes="size-5"></SvgIcon>
+        </button>
+        <button
+            v-if="canSlideNext"
+            type="button"
+            class="absolute right-1 top-10 z-30 inline-flex size-9 items-center justify-center rounded-full bg-bg-pr text-lab-pr shadow-md ring-1 ring-bord-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900"
+            aria-label="Next stories"
+            v-on:click="slideStoriesNext"
+        >
+            <SvgIcon name="chevron-right" type="line" classes="size-5"></SvgIcon>
+        </button>
     </div>
 </template>
 
 <script>
-    import { computed, defineComponent, onMounted, onUnmounted, watch } from 'vue';
+    import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
     import { register } from 'swiper/element/bundle';
     import { useStoriesEditorStore } from '@D/store/stories/editor.store.js';
     import { useStoriesStore } from '@D/store/stories/stories.store.js';
     import { useAuthStore } from '@D/store/auth/auth.store.js';
-    import { useRecommendStore } from '@D/store/recommend/recommend.store.js';
     import StoryRailSuggestion from '@/kernel/vue/components/story/StoryRailSuggestion.vue';
     import { nextStoryExpiry, storyHasActiveStory, storyIsExpired } from '@/kernel/helpers/story/rail.js';
     import { canOpenStory } from '@/kernel/helpers/story/can-open-story.js';
@@ -72,12 +97,37 @@
             const storiesEditorStore = useStoriesEditorStore();
             const storiesStore = useStoriesStore();
             const authStore = useAuthStore();
-            const recommendStore = useRecommendStore();
+            const storySwiper = ref(null);
+            const canSlidePrevious = ref(false);
+            const canSlideNext = ref(false);
+            let attachedSwiper = null;
             let processingPollTimer = null;
             let storyExpiryTimer = null;
             let lastStoryRefreshAt = 0;
 
             const userData = computed(() => authStore.userData);
+            const syncStorySwiper = () => {
+                const swiper = storySwiper.value?.swiper;
+                if(! swiper) return;
+
+                canSlidePrevious.value = ! swiper.isLocked && ! swiper.isBeginning;
+                canSlideNext.value = ! swiper.isLocked && ! swiper.isEnd;
+            };
+
+            const attachStorySwiper = () => {
+                const swiper = storySwiper.value?.swiper;
+                if(! swiper || attachedSwiper === swiper) {
+                    syncStorySwiper();
+                    return;
+                }
+
+                attachedSwiper = swiper;
+                swiper.on('slideChange', syncStorySwiper);
+                swiper.on('update', syncStorySwiper);
+                swiper.on('resize', syncStorySwiper);
+                syncStorySwiper();
+            };
+
             const railItems = computed(() => {
                 if(! config('features.story_discovery.enabled', true)) {
                     return (storiesStore.storiesFeed || []).map((storyData) => ({
@@ -87,18 +137,7 @@
                     })).filter((item) => item.type !== 'story' || ! storyIsExpired(item));
                 }
 
-                const cachedItems = storiesStore.storyRail || [];
-                const stories = cachedItems.filter((item) => item.type !== 'suggestion');
-                const storyOwnerIds = new Set(stories.map((item) => Number(item.user?.id || item.user_id || 0)));
-                const freshSuggestions = (recommendStore.followRecommendations || [])
-                    .filter((userData) => ! storyOwnerIds.has(Number(userData.id)))
-                    .map((userData) => ({
-                        type: 'suggestion',
-                        user: userData,
-                        has_active_story: false,
-                        reason: 'recommended'
-                    }));
-                return [...stories, ...freshSuggestions].filter((item) => item.type !== 'story' || ! storyIsExpired(item));
+                return (storiesStore.storyRail || []).filter((item) => item.type !== 'story' || ! storyIsExpired(item));
             });
             const hasOwnActiveStory = computed(() => railItems.value.some((item) => {
                 return item.type === 'story' && item.is_owner && storyHasActiveStory(item);
@@ -109,7 +148,6 @@
 
                 try {
                     if(config('features.story_discovery.enabled', true)) {
-                        recommendStore.fetchFollowRecommendations().catch(() => {});
                         await storiesStore.fetchStoriesRail();
                     }
                     else await storiesStore.fetchStoriesFeed();
@@ -165,6 +203,8 @@
             };
 
             onMounted(async () => {
+                await nextTick();
+                attachStorySwiper();
                 window.addEventListener('online', refreshStoriesOnResume);
                 document.addEventListener('visibilitychange', refreshStoriesOnResume);
                 await refreshStoriesFeed();
@@ -174,6 +214,12 @@
             onUnmounted(stopProcessingPoll);
             onUnmounted(stopStoryExpiryTimer);
             onUnmounted(() => {
+                if(! attachedSwiper) return;
+                attachedSwiper.off('slideChange', syncStorySwiper);
+                attachedSwiper.off('update', syncStorySwiper);
+                attachedSwiper.off('resize', syncStorySwiper);
+            });
+            onUnmounted(() => {
                 window.removeEventListener('online', refreshStoriesOnResume);
                 document.removeEventListener('visibilitychange', refreshStoriesOnResume);
             });
@@ -182,6 +228,12 @@
                 if(hasProcessingStories) startProcessingPoll();
                 else stopProcessingPoll();
             });
+
+            watch(railItems, async () => {
+                await nextTick();
+                storySwiper.value?.swiper?.update();
+                attachStorySwiper();
+            }, { deep: true });
 
             const isStoryProcessing = (storyData) => storyData.status === 'processing';
             const isStoryFailed = (storyData) => storyData.progress?.stage === 'failed';
@@ -200,6 +252,9 @@
             return {
                 userData: userData,
                 railItems: railItems,
+                storySwiper: storySwiper,
+                canSlidePrevious: canSlidePrevious,
+                canSlideNext: canSlideNext,
                 hasOwnActiveStory: hasOwnActiveStory,
                 itemKey: (item) => item.type === 'suggestion' ? `suggestion:${item.user?.id}` : `story:${item.story_uuid}`,
                 isStoryProcessing: isStoryProcessing,
@@ -215,6 +270,8 @@
                 },
                 storyLabel: (storyData) => isStoryProcessing(storyData) ? storyStageLabel(storyData) : storyData.user?.name,
                 createStory: () => storiesEditorStore.openEditor(),
+                slideStoriesPrevious: () => storySwiper.value?.swiper?.slidePrev(),
+                slideStoriesNext: () => storySwiper.value?.swiper?.slideNext(),
                 handleSuggestionFollowed: async () => await refreshStoriesFeed(),
                 replaceWithDefaultAvatar: (event) => {
                     const image = event?.target;

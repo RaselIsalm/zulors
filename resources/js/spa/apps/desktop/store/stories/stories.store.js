@@ -21,7 +21,7 @@ const getStoriesFeedCacheKey = function(viewerId = getStoryViewerId()) {
 };
 
 const getStoriesRailCacheKey = function(viewerId = getStoryViewerId()) {
-    return `colibri.desktop.stories.rail.v1.${viewerId || 'guest'}`;
+    return `colibri.desktop.stories.rail.v2.${viewerId || 'guest'}`;
 };
 
 const restoreStoryViewerCache = (store, viewerId) => {
@@ -202,7 +202,7 @@ const useStoriesStore = defineStore('stories_store', {
             }
 
             const startedAt = monotonicNow();
-            const promise = colibriAPI().stories().params({ limit: 10, include_suggestions: 0 }).getFrom('rail').then((response) => {
+            const promise = colibriAPI().stories().params({ limit: 12, include_suggestions: 1 }).getFrom('rail').then((response) => {
                 if(generation !== storyViewerGeneration || scope !== getStoryViewerScope(getStoryViewerId())) {
                     return this.storyRail;
                 }

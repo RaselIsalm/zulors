@@ -39,6 +39,56 @@ class StoryRailTest extends TestCase
         $this->assertSame('same_city', $payload['items'][0]['reason']);
     }
 
+    public function test_story_rail_shows_up_to_eight_unique_suggestions_when_no_one_followed_has_a_story(): void
+    {
+        $viewer = $this->createUser('rail-eight-viewer', 'Dhaka', 'BD');
+        for ($index = 1; $index <= 10; $index++) {
+            $this->createUser("rail-eight-{$index}", 'Dhaka', 'BD');
+        }
+
+        $payload = $this->actingAs($viewer)
+            ->withoutMiddleware()
+            ->getJson('/api/stories/rail?limit=12')
+            ->assertOk()
+            ->json('data');
+
+        $suggestions = collect($payload['items'])->where('type', 'suggestion');
+        $this->assertCount(8, $suggestions);
+        $this->assertSame(8, $payload['meta']['suggestion_count']);
+        $this->assertCount(8, $suggestions->pluck('user.id')->unique());
+    }
+
+    public function test_story_rail_shows_followed_users_active_stories_before_three_suggestions(): void
+    {
+        $viewer = $this->createUser('rail-active-viewer');
+        $followed = $this->createUser('rail-active-followed');
+        for ($index = 1; $index <= 6; $index++) {
+            $this->createUser("rail-active-recommendation-{$index}");
+        }
+
+        $this->actingAs($viewer)
+            ->withoutMiddleware()
+            ->postJson('/api/relations/follow/user', ['id' => $followed->id])
+            ->assertOk();
+
+        $story = $this->createStory($followed);
+        $this->createStoryFrame($story);
+
+        $payload = $this->actingAs($viewer)
+            ->withoutMiddleware()
+            ->getJson('/api/stories/rail?limit=12')
+            ->assertOk()
+            ->json('data');
+
+        $this->assertSame('story', $payload['items'][0]['type']);
+        $this->assertSame($followed->id, $payload['items'][0]['user']['id']);
+        $this->assertSame(3, $payload['meta']['suggestion_count']);
+        $this->assertSame(
+            ['story', 'suggestion', 'suggestion', 'suggestion'],
+            collect($payload['items'])->pluck('type')->all()
+        );
+    }
+
     public function test_following_a_suggestion_moves_it_into_the_story_rail(): void
     {
         $viewer = $this->createUser('rail-follow-viewer');
