@@ -502,6 +502,75 @@ class FeedRankingAndInterestGraphTest extends TestCase
         $this->assertNotContains($inactiveVideo->id, $postIds);
     }
 
+    public function test_reels_cursor_continues_past_200_without_repeating_or_reordering(): void
+    {
+        config(['features.reels_smooth_playback.enabled' => true, 'post.paginate_per' => 30]);
+        $viewer = $this->createUser('continuous-reels-viewer');
+        $author = $this->createUser('continuous-reels-author');
+        $expectedIds = [];
+        foreach (range(1, 230) as $index) {
+            $expectedIds[] = $this->createVideoPost($author, "Reel {$index}", now()->subMinutes($index))->id;
+        }
+
+        $this->withoutMiddleware()->actingAs($viewer);
+        $filter = ['type' => 'reels', 'session_id' => 'continuous-test', 'reels_continuation' => 1];
+        $fetch = function (array $params = []) use ($filter) {
+            $route = app('router')->getRoutes()->match(\Illuminate\Http\Request::create('/api/timeline/feed'));
+            $route->flushController();
+
+            return $this->getJson('/api/timeline/feed?'.http_build_query(['filter' => $params + $filter]));
+        };
+        $fetch(['page' => 2])->assertUnprocessable();
+        $cursor = null;
+        $ids = [];
+        $firstCursor = null;
+
+        for ($page = 1; $page <= 8; $page++) {
+            $response = $fetch($cursor ? ['cursor' => $cursor] : [])
+                ->assertOk()
+                ->assertJsonPath('meta.feed.page', $page)
+                ->assertJsonPath('meta.feed.reels_continuation', true)
+                ->assertJsonPath('meta.feed.has_more', $page < 8)
+                ->assertJsonCount($page === 8 ? 20 : 30, 'data');
+            $pageIds = array_column($response->json('data'), 'id');
+            if ($page === 5) {
+                $this->assertSame($pageIds, array_column($fetch(['cursor' => $cursor])->assertOk()->json('data'), 'id'));
+            }
+            $ids = array_merge($ids, $pageIds);
+            $cursor = $response->json('meta.feed.next_cursor');
+            $firstCursor ??= $cursor;
+        }
+
+        $this->assertNull($cursor);
+        $this->assertCount(230, array_unique($ids));
+        $this->assertEqualsCanonicalizing($expectedIds, $ids);
+        $this->actingAs($this->createUser('continuous-other-viewer'));
+        $fetch(['cursor' => $firstCursor])->assertUnprocessable();
+        $this->actingAs($viewer);
+        \Illuminate\Support\Facades\Cache::forget('timeline.reels.continuation.v1.'.sha1($viewer->id.'|continuous-test'));
+        $fetch(['cursor' => $firstCursor])->assertConflict();
+
+        $resumed = $fetch([
+            'session_id' => 'continuous-resume',
+            'reels_resume_ids' => implode(',', array_slice($ids, 0, 200)),
+        ])->assertOk()->assertJsonPath('meta.feed.has_more', false);
+        $this->assertEqualsCanonicalizing(array_slice($ids, 200), array_column($resumed->json('data'), 'id'));
+    }
+
+    public function test_reels_cursor_is_opt_in_and_obeys_the_rollout_flag(): void
+    {
+        config(['features.reels_smooth_playback.enabled' => false]);
+        $viewer = $this->createUser('reels-rollout-viewer');
+        $author = $this->createUser('reels-rollout-author');
+        $this->createVideoPost($author, 'A playable reel');
+
+        $this->withoutMiddleware()->actingAs($viewer)
+            ->getJson('/api/timeline/feed?filter[type]=reels&filter[reels_continuation]=1&filter[session_id]=reels-rollout-test')
+            ->assertOk()
+            ->assertJsonMissingPath('meta.feed.reels_continuation')
+            ->assertJsonCount(1, 'data');
+    }
+
     public function test_reels_seed_hash_appears_first_and_pagination_has_no_duplicates(): void
     {
         $viewer = $this->createUser('reels-seed-viewer');

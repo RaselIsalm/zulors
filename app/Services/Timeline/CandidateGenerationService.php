@@ -27,7 +27,7 @@ class CandidateGenerationService
     ) {
     }
 
-    public function getCandidates(User $user, string $type, array $filter = []): Collection
+    public function getCandidates(User $user, string $type, array $filter = [], array $sessionReelIds = []): Collection
     {
         $limit = $this->candidateLimit(data_get_integer($filter, 'candidate_limit', self::DEFAULT_CANDIDATE_LIMIT));
         $onset = data_get_integer($filter, 'onset', 0);
@@ -44,7 +44,7 @@ class CandidateGenerationService
             );
         }
 
-        return $this->forYouCandidates($user, $onset, $limit, $type);
+        return $this->forYouCandidates($user, $onset, $limit, $type, $sessionReelIds);
     }
 
     public function latestQuery(User $user, array $filter = []): Builder
@@ -57,6 +57,7 @@ class CandidateGenerationService
     public function visibleRankedPosts(User $user, string $type, array $ids): Collection
     {
         return $this->baseTimelineQuery($user, 0, $type)
+            ->when($type === FeedService::TYPE_REELS, fn($query) => $this->excludeSelected($query, $this->feedbackSuppressedReelIds($user)))
             ->whereIn('id', $ids)
             ->get();
     }
@@ -125,10 +126,10 @@ class CandidateGenerationService
         }
     }
 
-    private function forYouCandidates(User $user, int $onset, int $limit, string $type = FeedService::TYPE_FOR_YOU): Collection
+    private function forYouCandidates(User $user, int $onset, int $limit, string $type = FeedService::TYPE_FOR_YOU, array $sessionReelIds = []): Collection
     {
         if($type === FeedService::TYPE_REELS && $this->isReelsRankingV2Enabled()) {
-            return $this->reelsV2Candidates($user, $onset, $limit);
+            return $this->reelsV2Candidates($user, $onset, $limit, $sessionReelIds);
         }
 
         if($type === FeedService::TYPE_FOR_YOU && $this->isHomeRankingV2Enabled()) {
@@ -143,7 +144,7 @@ class CandidateGenerationService
             ? $this->recentlySeenReelIds($user)
             : [];
         $feedbackExcludeIds = $type === FeedService::TYPE_REELS
-            ? $this->feedbackSuppressedReelIds($user)
+            ? $this->mergeExcludedIds($this->feedbackSuppressedReelIds($user), $sessionReelIds)
             : [];
         $baselineExcludeIds = $this->mergeExcludedIds($seenExcludeIds, $feedbackExcludeIds);
 
@@ -245,14 +246,14 @@ class CandidateGenerationService
         return $selected->unique('id')->take($limit)->values();
     }
 
-    private function reelsV2Candidates(User $user, int $onset, int $limit): Collection
+    private function reelsV2Candidates(User $user, int $onset, int $limit, array $sessionReelIds): Collection
     {
         $selected = collect();
         $followedAuthorIds = $this->followedAuthorIds($user);
         $affinityAuthorIds = $this->interactedAuthorIds($user, 24);
         $userTopics = $this->positiveUserTopics($user);
         $seenExcludeIds = $this->recentlySeenReelIds($user);
-        $feedbackExcludeIds = $this->feedbackSuppressedReelIds($user);
+        $feedbackExcludeIds = $this->mergeExcludedIds($this->feedbackSuppressedReelIds($user), $sessionReelIds);
         $baselineExcludeIds = $this->mergeExcludedIds($seenExcludeIds, $feedbackExcludeIds);
 
         $this->appendCandidates($selected, $this->authorAffinityCandidates($user, $onset, $affinityAuthorIds, $baselineExcludeIds, (int) ceil($limit * 0.26), FeedService::TYPE_REELS, 'affinity_creators'));
@@ -435,7 +436,7 @@ class CandidateGenerationService
     private function excludeSelected(Builder $query, array $excludeIds): void
     {
         if(! empty($excludeIds)) {
-            $query->whereNotIn('id', $excludeIds);
+            $query->whereIntegerNotInRaw('id', $excludeIds);
         }
     }
 

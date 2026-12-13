@@ -19,6 +19,7 @@ class FeedService
     public const TYPE_FOLLOWING = 'following';
     public const TYPE_LATEST = 'latest';
     public const TYPE_REELS = 'reels';
+    public const REELS_CONTINUATION_CURSOR = 'reels-continuation';
     private const FAST_START_PUBLIC_IDS_TTL_SECONDS = 30;
     private const FAST_START_PUBLIC_IDS_MULTIPLIER = 2;
 
@@ -35,6 +36,11 @@ class FeedService
         $type = $this->normalizeType(data_get($filter, 'type'));
         $perPage = (int) config('post.paginate_per');
         $sessionId = $this->sessionId($filter);
+        if($type === self::TYPE_REELS && ($filter['reels_continuation'] ?? false) === true) {
+            abort_unless($sessionId, 422, 'Reels continuation requires a session.');
+            return $this->getContinuousReels($user, $filter, $sessionId, max(1, $page), max(1, min($perPage, 30)));
+        }
+
         $fastStartSessionKey = $type === self::TYPE_FOR_YOU && $sessionId
             ? $this->fastStartSessionKey($user, $sessionId)
             : null;
@@ -186,6 +192,88 @@ class FeedService
             'snapshot_id' => $snapshotId,
             'next_cursor' => $nextCursor,
         ]));
+    }
+
+    private function getContinuousReels(User $user, array $filter, string $sessionId, int $page, int $perPage): FeedResult
+    {
+        $type = self::TYPE_REELS;
+        $key = 'timeline.reels.continuation.v1.'.sha1($user->id.'|'.$sessionId);
+        $start = ($page - 1) * $perPage;
+        $end = $start + $perPage;
+        $seed = $this->seedHashId($filter);
+
+        $read = static fn() => Cache::get($key);
+        $needsBatch = static fn($snapshot) => !is_array($snapshot)
+            || (!$snapshot['exhausted'] && count($snapshot['ranking']) <= $end);
+
+        $snapshot = $read();
+        if($needsBatch($snapshot)) {
+            try {
+                $snapshot = Cache::lock($key.':build', 30)->block(5, function() use ($read, $needsBatch, $key, $user, $type, $filter, $seed, $page, $start) {
+                    $snapshot = $read();
+                    abort_if($page > 1 && !is_array($snapshot), 409, 'Reels session expired.');
+                    if(!$needsBatch($snapshot)) return $snapshot;
+
+                    $fresh = !is_array($snapshot);
+                    $snapshot ??= [
+                        'ranking' => [],
+                        'exhausted' => false,
+                        'seed' => $seed,
+                        'resume_ids' => ($filter['refresh_reason'] ?? null) === 'manual'
+                            ? array_values(array_filter(array_map('intval', array_merge(
+                                (array) data_get($filter, 'refresh_seen_ids', []),
+                                [data_get($filter, 'refresh_current_id', 0)],
+                            ))))
+                            : $this->reelsResumeIds($filter),
+                    ];
+                    abort_if($snapshot['seed'] !== $seed || $start > count($snapshot['ranking']), 409, 'Reels session changed.');
+                    $excluded = array_merge(array_keys($snapshot['ranking']), $snapshot['resume_ids']);
+                    $candidates = $this->candidateGenerationService->getCandidates($user, $type, [], $excluded);
+                    $ranked = $this->feedRankingService->rank($user, $candidates, $type, $filter);
+                    if($fresh && $seed !== '') {
+                        $ranked = $this->prependSeedReel($user, $ranked, $seed);
+                    }
+
+                    // Keep the order of issued pages unchanged when another batch is ranked.
+                    $snapshot['ranking'] += $this->cacheableRanking($ranked);
+                    $snapshot['exhausted'] = $candidates->count() < CandidateGenerationService::DEFAULT_CANDIDATE_LIMIT;
+                    Cache::put($key, $snapshot, now()->addMinutes(30));
+                    return $snapshot;
+                });
+            } catch (\Illuminate\Contracts\Cache\LockTimeoutException) {
+                abort(503, 'Reels are preparing. Retry shortly.');
+            }
+        }
+
+        abort_if($snapshot['seed'] !== $seed || $start > count($snapshot['ranking']), 409, 'Reels session changed.');
+        $ranking = $snapshot['ranking'];
+        $hasMore = $page < 1000 && ($end < count($ranking) || !$snapshot['exhausted']);
+        $posts = $this->postsFromCachedRanking($user, $type, array_slice($ranking, $start, $perPage, true));
+
+        return new FeedResult($posts, $this->meta($type, [
+            'feed_family' => $this->feedRankingService->feedFamily($type),
+            'rank_version' => $this->feedRankingService->rankVersion($type),
+            're_rank_allowed' => false,
+            'reels_continuation' => true,
+            'session_id' => $sessionId,
+            'page' => $page,
+            'per_page' => $perPage,
+            'has_more' => $hasMore,
+            'next_cursor' => $hasMore
+                ? app(FeedCursor::class)->encode($user->id, self::REELS_CONTINUATION_CURSOR, $sessionId, $page + 1)
+                : null,
+        ]));
+    }
+
+    private function reelsResumeIds(array $filter): array
+    {
+        $raw = data_get($filter, 'reels_resume_ids');
+        if(!is_string($raw) || strlen($raw) > 4096) return [];
+
+        return array_values(array_unique(array_filter(array_map(
+            static fn($value) => filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]),
+            array_slice(explode(',', $raw), 0, 256),
+        ))));
     }
 
     public function normalizeType(?string $type): string

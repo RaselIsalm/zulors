@@ -118,7 +118,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 	import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
 
 	export default defineComponent({
-		emits: ['double-tap', 'interaction', 'handoff-ready'],
+		emits: ['double-tap', 'interaction', 'handoff-ready', 'playback-ready'],
 		methods: { reelsCropStyle },
         props: {
             mediaPresentation: { type: Object, default: null },
@@ -269,7 +269,9 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				return props.active || props.isNear;
 			});
 
+			const smoothReels = config('features.reels_smooth_playback.enabled', false);
 			const preloadPolicy = computed(() => getReelPreloadPolicy({
+				smooth: smoothReels,
 				active: props.active,
 				isNext: props.isNext,
 				distanceFromActive: props.distanceFromActive,
@@ -281,7 +283,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			});
 
 			const shouldAttachPlaybackSource = computed(() => {
-				return canRenderVideo.value && ! props.blocked && (shouldWarmPlayback.value || state.hasVisualFrame);
+				return canRenderVideo.value && ! props.blocked && (shouldWarmPlayback.value || state.hasVisualFrame && !smoothReels);
 			});
 
 			const nativeVideoUrl = computed(() => {
@@ -293,7 +295,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					return state.networkProfile.activeVideoPreload;
 				}
 
-					return shouldWarmPlayback.value ? 'metadata' : 'none';
+					return shouldWarmPlayback.value ? (smoothReels ? 'auto' : 'metadata') : 'none';
 				});
 
 				const showBufferIndicator = computed(() => {
@@ -649,6 +651,9 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					cancelVisualFrameReveal = revealAfterDecodedFrame(videoPlayerRef.value, () => {
 						state.hasVisualFrame = true;
 						state.sourceSwitching = false;
+						if(smoothReels && props.active && videoPlayerRef.value && !videoPlayerRef.value.paused) {
+							context.emit('playback-ready');
+						}
 						if(! state.firstFrameMs && state.playbackActivatedAt) {
 							state.firstFrameMs = Math.max(0, Date.now() - state.playbackActivatedAt);
 						}
@@ -1587,7 +1592,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				}
 			});
 
-			watch(() => props.distanceFromActive, () => {
+			watch(() => [props.distanceFromActive, props.isNext], () => {
 				syncPlaybackWindow();
 			});
 

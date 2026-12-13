@@ -32,7 +32,7 @@
 			v-on:touchmove="handlePullMove"
 			v-on:touchend.passive="handlePullEnd"
 			v-on:touchcancel.passive="cancelPull"
-			class="h-full overflow-y-auto snap-y snap-mandatory overscroll-contain reels-scrollbar">
+			v-bind:class="{ 'overflow-anchor-none': smoothReels }" class="h-full overflow-y-auto snap-y snap-mandatory overscroll-contain reels-scrollbar">
 			<div class="snap-none" v-bind:style="{ height: `${virtualTopSpacerPx}px` }"></div>
 			<template v-for="(postData, index) in visiblePosts" v-bind:key="postData.id">
 				<SponsoredReel
@@ -46,19 +46,20 @@
 					v-bind:postData="postData"
 					v-bind:active="activeIndex === (visibleWindow.start + index)"
 					v-bind:isNear="Math.abs(activeIndex - (visibleWindow.start + index)) <= nearRadius"
-					v-bind:isNext="(visibleWindow.start + index) === activeIndex + 1"
+					v-bind:isNext="(visibleWindow.start + index) === preloadIndex"
 					v-bind:distanceFromActive="Math.abs(activeIndex - (visibleWindow.start + index))"
 					v-bind:position="visibleWindow.start + index + 1"
 					v-bind:feedSessionId="postData.feed_session_id || feedSessionId"
 					v-on:interaction="handleReelInteraction"
+					v-on:playback-ready="markActivePlaybackReady(postData.id)"
 				></ReelItem>
 			</template>
 			<div class="snap-none" v-bind:style="{ height: `${virtualBottomSpacerPx}px` }"></div>
 
-			<div v-if="state.isLoadingContent" class="h-24 inline-flex-center text-white/70">
+			<div v-if="!smoothReels && state.isLoadingContent" class="h-24 inline-flex-center text-white/70">
 				<div class="colibri-primary-animation"></div>
 			</div>
-			<div v-else-if="showRetryLoadMore" class="h-24 inline-flex-center">
+			<div v-else-if="!smoothReels && showRetryLoadMore" class="h-24 inline-flex-center">
 				<button type="button" class="rounded-full bg-white/15 px-5 py-2 text-par-s text-white" v-on:click="retryFeed">
 					{{ $t('labels.retry') }}
 				</button>
@@ -74,6 +75,16 @@
 					{{ $t('labels.retry') }}
 				</button>
 			</div>
+		</div>
+		<div v-if="smoothReels && posts.length && (showRetryLoadMore || (activeIndex >= posts.length - 1 && (state.noMoreContent || state.isLoadingContent || feedExhausted)))"
+			class="absolute inset-x-0 top-[18%] z-50 flex justify-center px-4">
+			<button v-if="showRetryLoadMore" type="button" class="rounded-full bg-black/75 px-5 py-2 text-par-s text-white" v-on:click="retryFeed">
+				{{ $t('labels.retry') }}
+			</button>
+			<span v-else-if="state.noMoreContent || feedExhausted" role="status" class="rounded-full bg-black/75 px-4 py-2 text-cap-l text-white">
+				{{ $t('labels.reels_end_of_feed') }}
+			</span>
+			<span v-else role="status" class="colibri-primary-animation"></span>
 		</div>
 	</div>
 </template>
@@ -132,6 +143,24 @@
 			let noNewReelsTimer = null;
 			let skipNextRouteLoad = false;
 			const seenReelIds = [];
+			const smoothReels = config('features.reels_smooth_playback.enabled', false);
+			const playbackDirection = ref(1);
+			const activePlaybackId = ref(null);
+			let lastIndexChangeAt = 0;
+			let fastScrollUntil = 0;
+
+			const preloadIndex = computed(() => {
+				if(!smoothReels) return activeIndex.value + 1;
+				return activePlaybackId.value !== null && activePlaybackId.value === posts.value[activeIndex.value]?.id
+					? activeIndex.value + playbackDirection.value
+					: -1;
+			});
+
+			const feedExhausted = computed(() => reelsStore.feedMeta.hasMore === false);
+			const markActivePlaybackReady = (id) => {
+				if(id === posts.value[activeIndex.value]?.id) activePlaybackId.value = id;
+			};
+
 
 			const posts = computed(() => {
 				return reelsStore.posts;
@@ -182,7 +211,7 @@
 			};
 
 			const warmPlaybackWindow = () => {
-				prefetchReelsPlaybackWindow(posts.value, activeIndex.value);
+				prefetchReelsPlaybackWindow(posts.value, activeIndex.value, { posterOnly: smoothReels, direction: playbackDirection.value });
 			};
 
 			const rememberSeenReel = (postData) => {
@@ -224,6 +253,13 @@
 
 			const activateIndex = (nextIndex) => {
 				if(activeIndex.value === nextIndex) return;
+				if(smoothReels) {
+					const now = performance.now();
+					if(now - lastIndexChangeAt < 350) fastScrollUntil = now + 2000;
+					lastIndexChangeAt = now;
+					playbackDirection.value = nextIndex > activeIndex.value ? 1 : -1;
+					activePlaybackId.value = null;
+				}
 				activeIndex.value = nextIndex;
 				rememberSeenReel(posts.value[nextIndex]);
 				reelsStore.activatePendingSession(nextIndex);
@@ -278,12 +314,15 @@
 			const maybeLoadMore = async (force = false) => {
 				const scroller = scrollerRef.value;
 
-				if(! scroller || state.isLoadingContent || state.noMoreContent || ! posts.value.length || (showRetryLoadMore.value && ! force)) {
+				if(! scroller || state.isLoadingContent || state.noMoreContent || feedExhausted.value || ! posts.value.length || (showRetryLoadMore.value && ! force)) {
 					return;
 				}
 
 				const remaining = scroller.scrollHeight - (scroller.scrollTop + scroller.clientHeight);
-				const lookaheadScreens = ['slow', 'very_slow'].includes(state.networkProfile.profile) ? 8 : 5;
+				const slowNetwork = ['slow', 'very_slow'].includes(state.networkProfile.profile);
+				const lookaheadScreens = smoothReels
+					? (slowNetwork || performance.now() < fastScrollUntil ? 15 : 10)
+					: (slowNetwork ? 8 : 5);
 
 				if(! force && remaining > scroller.clientHeight * lookaheadScreens) {
 					return;
@@ -291,23 +330,24 @@
 
 				state.isLoadingContent = true;
 				state.loadMoreFailed = false;
+				let shouldContinue = false;
 
 				try {
 					const response = await reelsStore.loadNextPage();
 					if(! response) return;
 					const newPosts = Array.isArray(response?.data?.data) ? response.data.data : [];
-					state.noMoreContent = newPosts.length === 0;
+					state.noMoreContent = reelsStore.feedMeta.hasMore === false || (reelsStore.feedMeta.hasMore === null && newPosts.length === 0);
 
-					if(newPosts.length) {
-						reelsStore.appendPosts(newPosts);
-						warmPlaybackWindow();
-					}
+					const addedPosts = newPosts.length && reelsStore.appendPosts(newPosts);
+					if(addedPosts) warmPlaybackWindow();
+					shouldContinue = !addedPosts && reelsStore.feedMeta.hasMore === true;
 				}
 				catch(error) {
 					state.loadMoreFailed = true;
 				}
 				finally {
 					state.isLoadingContent = false;
+					if(shouldContinue) nextTick(() => maybeLoadMore(force));
 				}
 			};
 
@@ -408,6 +448,10 @@
 			};
 
 			const refreshOnResume = () => {
+				if(smoothReels && reelsStore.feedMeta.reelsContinuation) {
+					maybeLoadMore();
+					return;
+				}
 				if(document.visibilityState === 'hidden' || ! posts.value.length || state.isRefreshing) return;
 
 				if(resumeRefreshTimer) window.clearTimeout(resumeRefreshTimer);
@@ -427,6 +471,7 @@
 
 			const handlePullStart = (event) => {
 				handleIndicatorTouchStart(event);
+				if(smoothReels) return;
 				if(event.touches.length !== 1 || isGestureBlocked(event.target)) {
 					touchGesture = null;
 					return;
@@ -443,6 +488,10 @@
 			};
 
 			const handlePullMove = (event) => {
+				if(smoothReels) {
+					handleIndicatorTouchMove(event);
+					return;
+				}
 				if(! touchGesture || event.touches.length !== 1) return;
 				handleIndicatorTouchMove(event);
 				const touch = event.touches[0];
@@ -467,6 +516,10 @@
 			};
 
 			const handlePullEnd = (event) => {
+				if(smoothReels) {
+					handleIndicatorTouchEnd(event);
+					return;
+				}
 				let action = null;
 				if(touchGesture && event.changedTouches.length === 1) {
 					const touch = event.changedTouches[0];
@@ -511,6 +564,7 @@
 			const loadReels = async () => {
 				state.isLoading = true;
 				state.noMoreContent = false;
+				activePlaybackId.value = null;
 				state.initialLoadFailed = false;
 				state.loadMoreFailed = false;
 				activeIndex.value = 0;
@@ -548,6 +602,14 @@
 
 			const handleResize = () => {
 				syncViewportHeight();
+				if(smoothReels && scrollerRef.value) {
+					const index = activeIndex.value;
+					nextTick(() => {
+						const scroller = scrollerRef.value;
+						if(scroller) scroller.scrollTop = index * scroller.clientHeight;
+					});
+					return;
+				}
 				updateActiveIndex();
 			};
 
@@ -598,6 +660,10 @@
 				});
 
 			return {
+				smoothReels,
+				feedExhausted,
+				preloadIndex,
+				markActivePlaybackReady,
 				isHeaderHidden,
 				state: state,
 				posts: posts,

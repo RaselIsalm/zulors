@@ -199,3 +199,24 @@ test('activating the warmed reel updates its adaptive estimate and expands the H
     assert.equal(hls.config.maxBufferLength, 16);
     assert.equal(hls.config.maxMaxBufferLength, 24);
 });
+
+test('smooth playback warms only the direction-selected neighbor at 360p', () => {
+    const networkProfile = { profile: 'fast', downlinkMbps: 20 };
+    const neighbor = getReelPreloadPolicy({ smooth: true, isNext: true, distanceFromActive: 1, networkProfile });
+    assert.equal(neighbor.shouldWarm, true);
+    assert.equal(neighbor.preferredShortEdge, 360);
+    assert.equal(neighbor.nextBufferSeconds, 2);
+    assert.equal(getReelPreloadPolicy({ smooth: true, distanceFromActive: 1, networkProfile }).shouldWarm, false);
+    assert.equal(getReelPreloadPolicy({ smooth: true, isNext: true, distanceFromActive: 2, networkProfile }).shouldWarm, false);
+    assert.equal(getReelPreloadPolicy({ smooth: true, isNext: true, networkProfile: { saveData: true } }).shouldWarm, false);
+});
+
+test('smooth active playback starts conservatively on slow and unmeasured networks', () => {
+    for (const networkProfile of [{}, { profile: 'slow', downlinkMbps: 1.4 }, { profile: 'fast', saveData: true }]) {
+        const policy = getReelPreloadPolicy({ smooth: true, active: true, networkProfile });
+        assert.equal(policy.preferredShortEdge, 360);
+        assert.equal(policy.autoLevelCapping, -1);
+    }
+    const measured = getReelPreloadPolicy({ smooth: true, active: true, networkProfile: { profile: 'fast', downlinkMbps: 10 } });
+    assert.equal(measured.preferredShortEdge, 720);
+});

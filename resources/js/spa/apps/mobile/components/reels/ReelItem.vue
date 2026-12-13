@@ -21,6 +21,7 @@
 			v-on:double-tap="handleDoubleTap"
 			v-on:interaction="handlePlaybackInteraction"
 			v-on:handoff-ready="clearPlaybackHandoff"
+			v-on:playback-ready="$emit('playback-ready')"
 		></ReelVideoPlayer>
 
 		<div v-else class="absolute inset-0 bg-black inline-flex-center overflow-hidden">
@@ -205,7 +206,7 @@
 	const defaultReactionId = '2764-fe0f';
 
 	export default defineComponent({
-		emits: ['interaction', 'hide-ad'],
+		emits: ['interaction', 'hide-ad', 'playback-ready'],
 		props: {
 			postData: {
 				type: Object,

@@ -152,21 +152,28 @@ export function applyReelPreloadPolicy(hlsInstance, policy) {
 	}
 }
 
-export function getReelPreloadPolicy({ active = false, isNext = false, distanceFromActive = isNext ? 1 : 0, networkProfile = {} } = {}) {
+export function getReelPreloadPolicy({ active = false, isNext = false, distanceFromActive = isNext ? 1 : 0, networkProfile = {}, smooth = false } = {}) {
 	const mayPrefetch = !networkProfile.offline && !networkProfile.saveData;
 	const lookaheadLimit = networkProfile.profile === 'slow' || networkProfile.profile === 'very_slow' ? 1 : 2;
-	const prewarmingNext = !active && distanceFromActive > 0 && distanceFromActive <= lookaheadLimit && mayPrefetch;
+	const prewarmingNext = !active && mayPrefetch && (smooth
+		? isNext && distanceFromActive === 1
+		: distanceFromActive > 0 && distanceFromActive <= lookaheadLimit);
 	const startupPolicy = getReelPlaybackStartupPolicy(networkProfile);
+	const conservativeStart = smooth && (
+		prewarmingNext || networkProfile.saveData || !Number(networkProfile.downlinkMbps)
+		|| ['slow', 'very_slow'].includes(networkProfile.profile)
+	);
+	const preferredShortEdge = conservativeStart ? 360 : startupPolicy.preferredShortEdge;
 
 	return {
 		prewarmingNext,
 		shouldWarm: Boolean(active || prewarmingNext),
 		startLevel: -1,
 		abrEwmaDefaultEstimate: startupPolicy.abrEwmaDefaultEstimate,
-		preferredShortEdge: startupPolicy.preferredShortEdge,
+		preferredShortEdge,
 		startupBufferSeconds: REEL_STARTUP_BUFFER_SECONDS,
 		startupHdWaitMs: REEL_STARTUP_HD_WAIT_MS,
-		nextBufferSeconds: REEL_NEXT_BUFFER_SECONDS,
+		nextBufferSeconds: smooth ? 2 : REEL_NEXT_BUFFER_SECONDS,
 		stallIndicatorDelayMs: REEL_STALL_INDICATOR_DELAY_MS,
 		autoLevelCapping: -1,
 		maxBufferLength: prewarmingNext ? 5 : Number(networkProfile.reelsMaxBufferLength || 16),
