@@ -248,14 +248,20 @@
     inset: 0;
     z-index: 120;
     overflow: auto;
-    padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+    padding: max(16px, var(--business-safe-top, env(safe-area-inset-top)))
+        max(16px, var(--business-safe-right, env(safe-area-inset-right)))
+        max(16px, var(--business-safe-bottom, env(safe-area-inset-bottom)))
+        max(16px, var(--business-safe-left, env(safe-area-inset-left)));
     background: var(--color-bg-pr);
 }
 .ad-review-preview.ad-preview-fullscreen { max-height: 100dvh; margin: 0; border-radius: 0; }
 @media (max-width: 767px) {
     .ad-campaign-library {
         width: 100%; height: 100dvh; max-width: none; max-height: none; border-radius: 0;
-        padding-block: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-bottom));
+        padding: max(16px, var(--business-safe-top, env(safe-area-inset-top)))
+            max(16px, var(--business-safe-right, env(safe-area-inset-right)))
+            max(16px, var(--business-safe-bottom, env(safe-area-inset-bottom)))
+            max(16px, var(--business-safe-left, env(safe-area-inset-left)));
     }
 }
 .ad-campaign-creative-list li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 8px; padding: 10px; border: 1px solid var(--color-bord-pr); border-radius: 12px; }
@@ -468,6 +474,22 @@ html:has(.ad-post-dialog[open]) { overflow: hidden; }
 .ad-section,
 .ad-review-panel {
     border-radius: 18px;
+}
+
+.ad-section-transition {
+    transition: opacity 160ms ease, transform 160ms ease;
+}
+
+.ad-section-enter-start,
+.ad-section-leave-end {
+    opacity: 0;
+    transform: translateX(var(--ad-section-direction, 12px));
+}
+
+.ad-section-enter-end,
+.ad-section-leave-start {
+    opacity: 1;
+    transform: translateX(0);
 }
 
 .ad-review-panel .ad-section-heading {
@@ -879,6 +901,63 @@ html:has(.ad-picker-dialog[open]) {
 @media (max-width: 350px) {
     .ad-placement-options {
         grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* Campaign details follow the available phone, tablet, and desktop width. */
+.business-ad-results-shell {
+    min-width: 0;
+}
+
+.business-ad-results-shell > .flex {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(16rem, 20rem);
+    align-items: start;
+    gap: 16px;
+}
+
+.business-ad-results-shell > .flex > .w-content,
+.business-ad-results-shell > .flex > .w-80 {
+    width: 100%;
+    min-width: 0;
+}
+
+.business-ad-results-shell #campaign-spend > .flex {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+    gap: clamp(12px, 2vw, 24px);
+}
+
+.business-ad-results-shell #campaign-spend > .flex > div {
+    min-width: 0;
+}
+
+.business-ad-results-shell #campaign-delivery .campaign-save-bar > label {
+    min-width: min(100%, 10rem);
+}
+
+.business-ad-results-shell #campaign-delivery .campaign-save-bar input {
+    max-width: 100%;
+}
+
+.business-ad-results-shell #campaign-activity {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.business-ad-results-shell #campaign-delivery :is(.overflow-x-auto, .table-scroll, .table-responsive) {
+    max-width: 100%;
+}
+
+@media (max-width: 1023px) {
+    .business-ad-results-shell > .flex {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ad-section-transition {
+        transition-duration: 0ms;
     }
 }
 

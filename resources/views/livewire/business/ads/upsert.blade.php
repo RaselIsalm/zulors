@@ -61,6 +61,7 @@
     x-on:ad-preview-source="livePreview()"
     x-bind:data-ad-pending="pendingAction"
     x-bind:data-ad-active-section="activeSection"
+    x-bind:style="{ '--ad-section-direction': sectionTransitionDirection }"
     x-bind:data-ad-dirty="!allowSubmissionRedirect && (dirty || uploadNeedsPage) ? 'true' : 'false'"
     x-on:input="if ($event.isTrusted && ($event.target.name?.startsWith('formData.') || $event.target.name === 'campaignName')) markDirty()"
     x-on:change="if ($event.isTrusted && ($event.target.type === 'file' || ($event.target.name?.startsWith('formData.') || $event.target.name === 'campaignName'))) markDirty()"
@@ -150,7 +151,10 @@
             <div class="ad-sections ad-review-summary">
                 @foreach(array_slice(__('business/ads.builder.steps'), 0, 5, true) as $number => $step)
                     <section class="ad-section" data-ad-step="{{ $number }}" aria-labelledby="ad-step-title-{{ $number }}"
-                        wire:key="ad-step-{{ $number }}" x-show="activeSection === {{ $number }}" x-cloak>
+                        wire:key="ad-step-{{ $number }}" x-show="activeSection === {{ $number }}"
+                        x-transition:enter="ad-section-transition" x-transition:enter-start="ad-section-enter-start"
+                        x-transition:enter-end="ad-section-enter-end" x-transition:leave="ad-section-transition"
+                        x-transition:leave-start="ad-section-leave-start" x-transition:leave-end="ad-section-leave-end" x-cloak>
                         <div class="ad-section-heading">
                             <x-ads.icon :name="$step['icon']" type="line" class="ad-section-icon" />
                             <div><h2 id="ad-step-title-{{ $number }}" tabindex="-1">{{ $step['title'] }}</h2><p>{{ $step['help'] }}</p></div>

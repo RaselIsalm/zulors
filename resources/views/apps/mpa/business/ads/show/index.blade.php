@@ -43,7 +43,7 @@
     @endif
 
     <x-page-title titleText=" {{ __('business/ads.show_title') }}"></x-page-title>
-    <div x-data="alpineComponent">
+    <div class="business-ad-results-shell" x-data="alpineComponent">
         @if($partialFunding && \App\Services\Ad\FixedViewCampaignBudget::canResume($adData))
             <form id="resume-campaign" method="POST" action="{{ route('business.ads.publish', $adData) }}" hidden>
                 @csrf

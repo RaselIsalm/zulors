@@ -10,6 +10,7 @@ function sameValue(a, b) {
 window.addEventListener('alpine:init', () => {
     Alpine.data('adBuilder', (hasPhone, settings) => ({
         activeSection: 1,
+        sectionTransitionDirection: 'next',
         draftStep: 1,
         completed: 0,
         saved: null,
@@ -645,6 +646,7 @@ window.addEventListener('alpine:init', () => {
         },
 
         focusSection(number, key = '') {
+            this.sectionTransitionDirection = number >= this.activeSection ? '12px' : '-12px';
             this.activeSection = number;
             this.$nextTick(() => requestAnimationFrame(() => {
                 if (this.activeSection !== number) return;

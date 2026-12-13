@@ -222,9 +222,18 @@ try {
         await bulk.close();
         console.log('Admin bulk campaign approval: selection, keyboard, cancel, refresh, filters, pagination and competing requests passed');
     }
-    const campaignWidths = process.env.CAMPAIGN_TEST_WIDTH ? [Number(process.env.CAMPAIGN_TEST_WIDTH)] : [320, 390, 768, 1440];
-    for (const width of process.env.CAMPAIGN_BATCH_ONLY ? [] : campaignWidths) {
-        const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 768 });
+    const campaignViewports = process.env.CAMPAIGN_TEST_WIDTH
+        ? [{ width: Number(process.env.CAMPAIGN_TEST_WIDTH), height: Number(process.env.CAMPAIGN_TEST_HEIGHT) || 900 }]
+        : [
+            { width: 320, height: 568 },
+            { width: 390, height: 844 },
+            { width: 430, height: 932 },
+            { width: 768, height: 1024 },
+            { width: 932, height: 430 },
+            { width: 1440, height: 900 },
+        ];
+    for (const { width, height } of process.env.CAMPAIGN_BATCH_ONLY ? [] : campaignViewports) {
+        const context = await browser.newContext({ viewport: { width, height }, hasTouch: width < 768 });
         const page = await context.newPage();
         const errors = [];
         page.on('pageerror', error => { if (error.message !== 'WebSocket closed without opened.') { errors.push(error.message); console.error(error.stack || error.message); } });
@@ -244,7 +253,7 @@ try {
             if (request.resourceType() === 'document') documents.push(request.url());
             if (/\/api\/(?:ads|.*messenger|.*wallet)\//.test(new URL(request.url()).pathname)) adEvents.push(request.url());
         });
-        const defaultsContext = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 768 });
+        const defaultsContext = await browser.newContext({ viewport: { width, height }, hasTouch: width < 768 });
         const defaultsPage = await defaultsContext.newPage();
         await defaultsPage.goto(origin + '/__ad-builder/start?entry=create&kind=empty', { waitUntil: 'domcontentloaded' });
         const defaultsBuilder = defaultsPage.locator('[data-ad-builder]');
@@ -348,7 +357,7 @@ try {
         await sidebarChoice.uncheck();
         await expect(preview.getByRole('tablist')).toHaveCount(0);
         await expect(preview.getByText('Select at least one placement.', { exact: true })).toBeVisible();
-        if (width === 390) {
+        if (width <= 430) {
             await openStep(6);
             await section(6).getByRole('button', { name: 'Submit for review', exact: true }).click();
             await expect(feedChoice).toBeFocused();
@@ -426,6 +435,15 @@ try {
         await expect(reviewRows.nth(3)).not.toContainText(/Feed|Sidebar/);
         await expect(reviewRows.nth(4)).toContainText('After approval and funding');
         await expect(reviewRows.nth(4)).toContainText(/No fixed end|days/);
+
+        await openStep(2);
+        await section(2).getByRole('button', { name: 'Continue', exact: true }).click();
+        await expect(section(3)).toBeVisible();
+        await expect(builder).toHaveAttribute('style', /--ad-section-direction:\s*12px/);
+        await section(3).getByRole('button', { name: 'Back', exact: true }).click();
+        await expect(section(2)).toBeVisible();
+        await expect(builder).toHaveAttribute('style', /--ad-section-direction:\s*-12px/);
+        await openStep(6);
 
         await section(6).getByRole('button', { name: 'Edit Content & CTA' }).click();
         await expect(section(3).getByRole('heading', { name: 'Content & CTA' })).toBeFocused();
@@ -616,6 +634,39 @@ try {
         await expect.poll(() => page.evaluate(() => history.state?.businessShell)).toBe(true);
         const submittedCampaign = page.getByRole('row').filter({ hasText: 'Independent ' + width });
         await expect(submittedCampaign).toContainText('In Review');
+        if (width === 390) {
+            const documentsBeforeResults = documents.length;
+            await submittedCampaign.getByRole('link', { name: 'View results', exact: true }).click();
+            await expect(page).toHaveURL(/\/business\/ads\/\d+\/show/);
+            const resultsLayout = await page.locator('.business-ad-results-shell > .flex').evaluate(element => {
+                const [main, sidebar] = element.children;
+                const mainBounds = main.getBoundingClientRect();
+                const sidebarBounds = sidebar.getBoundingClientRect();
+                const metrics = main.querySelector('#campaign-spend > .flex');
+
+                return {
+                    viewportWidth: innerWidth,
+                    documentWidth: document.documentElement.scrollWidth,
+                    columns: getComputedStyle(element).gridTemplateColumns.trim().split(/\s+/).length,
+                    mainRight: mainBounds.right,
+                    sidebarTop: sidebarBounds.top,
+                    mainBottom: mainBounds.bottom,
+                    metricsWidth: metrics.clientWidth,
+                    metricsScrollWidth: metrics.scrollWidth,
+                };
+            });
+            assert.ok(resultsLayout.documentWidth <= resultsLayout.viewportWidth + 1,
+                'Campaign results fit the phone viewport: ' + JSON.stringify(resultsLayout));
+            assert.equal(resultsLayout.columns, 1, 'Campaign results stack their details and preview on mobile');
+            assert.ok(resultsLayout.mainRight <= resultsLayout.viewportWidth + 1, 'Campaign details fit the viewport');
+            assert.ok(resultsLayout.metricsScrollWidth <= resultsLayout.metricsWidth + 1,
+                'Campaign metrics fit their grid: ' + JSON.stringify(resultsLayout));
+            assert.ok(resultsLayout.sidebarTop >= resultsLayout.mainBottom - 1, 'The campaign preview follows results on mobile');
+            await page.goBack();
+            await expect(page).toHaveURL(origin + '/business/ads');
+            await expect(submittedCampaign).toBeVisible();
+            assert.equal(documents.length, documentsBeforeResults, 'Campaign results and back navigation use the business shell');
+        }
         const campaignArt = submittedCampaign.locator('.campaign-label > .campaign-art');
         await expect(campaignArt).toBeVisible();
         await expect(campaignArt.locator('svg')).toBeVisible();

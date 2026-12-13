@@ -1,4 +1,7 @@
-<section class="ad-section ad-review-section" data-ad-step="6" aria-labelledby="ad-review-title" wire:key="ad-step-6" x-show="activeSection === 6" x-cloak>
+<section class="ad-section ad-review-section" data-ad-step="6" aria-labelledby="ad-review-title" wire:key="ad-step-6" x-show="activeSection === 6"
+    x-transition:enter="ad-section-transition" x-transition:enter-start="ad-section-enter-start"
+    x-transition:enter-end="ad-section-enter-end" x-transition:leave="ad-section-transition"
+    x-transition:leave-start="ad-section-leave-start" x-transition:leave-end="ad-section-leave-end" x-cloak>
     <div class="ad-section-heading">
         <x-ads.icon name="eye" type="line" class="ad-section-icon" />
         <div>
