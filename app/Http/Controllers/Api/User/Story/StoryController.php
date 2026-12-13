@@ -156,13 +156,16 @@ class StoryController extends Controller
             })
             ->values();
 
+        $suggestionLimit = $storyItems->contains(fn (array $item) => ! $item['is_owner']) ? 3 : 8;
+        $displayedSuggestions = $suggestions->take($suggestionLimit);
+
         return $this->responseSuccess([
             'data' => [
-                'items' => $storyItems->concat($suggestions)->take(24)->values()->all(),
+                'items' => $storyItems->take(24)->concat($displayedSuggestions)->values()->all(),
                 'meta' => [
                     'generated_at' => now()->toIso8601String(),
                     'story_count' => $storyItems->count(),
-                    'suggestion_count' => $suggestions->count(),
+                    'suggestion_count' => $displayedSuggestions->count(),
                 ],
             ],
         ]);

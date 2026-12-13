@@ -33,6 +33,7 @@
         'defaultFrequency' => __('business/ads.review.default_frequency'),
     ],
 ]))"
+    data-ad-upsert-type="{{ $upsertType }}"
     @if($fixedBudget && ($upsertType === 'edit' || $revisionId) && $adData->end_at)
         data-ad-schedule-end="{{ $adData->end_at->copy()->setTimezone(\App\Services\Ad\BangladeshAdBudget::ZONE)->format('Y-m-d\TH:i') }}"
     @endif
@@ -40,12 +41,19 @@
         data-draft-editor
         @if(config('ads.campaign_draft_writes_enabled') && ! $adData->creative_submitted_at)
             data-draft-recovery="zulors:draft:{{ $adData->user_id }}:{{ $adData->id ?: $editorToken }}"
-            @unless($adData->exists)
-                data-draft-start-url="{{ route('business.ads.create', ['draft_session' => $editorToken]) }}"
-            @endunless
+        @else
+            data-draft-recovery="zulors:campaign-recovery:{{ $adData->user_id }}:{{ $adData->id ?: $editorToken }}"
+            data-draft-recovery-only
         @endif
+        @unless($adData->exists)
+            data-draft-start-url="{{ route('business.ads.create', ['draft_session' => $editorToken]) }}"
+        @endunless
         data-saved-at="{{ $adData->last_edited_at?->toISOString() }}"
         data-draft-exit-url="{{ $revisionId ? route('business.ads.show', $adData->campaignRevision->ad_id) : route('business.ads.index', ['type' => 'draft']) }}"
+    @endif
+    @if($upsertType === 'edit')
+        data-draft-recovery="zulors:campaign-recovery:{{ $adData->user_id }}:{{ $adData->id }}"
+        data-draft-recovery-only
     @endif
     x-effect="queueAutosave()"
     x-on:offline.window="offline = true"
@@ -111,6 +119,7 @@
         </ul>
     </nav>
     <p class="ad-notice ad-error" role="alert" tabindex="-1" x-show="actionFailed" x-cloak>{{ __('business/ads.builder.action_retry') }}</p>
+    <p class="ad-notice ad-error" role="alert" x-show="navigationError" x-text="navigationErrorMessage" x-cloak></p>
     @if($savedMessage)<p class="ad-success" role="status" @if($adData->creative_submitted_at) x-show="!creativeTransfer.published && !creativeTransfer.submitted" @endif>{{ $savedMessage }}</p>@endif
     <p x-cloak x-show="creativeTransfer.submitted && !creativeTransfer.published && creativeTransfer.status !== 'failed' && creativeTransfer.status !== 'cancelled'" class="ad-notice" role="status">{{ __('business/ads.builder.preparing_video') }}</p>
     <p x-cloak x-show="creativeTransfer.submitted && ['failed', 'cancelled'].includes(creativeTransfer.status)" class="ad-error" role="alert">{{ __('business/ads.builder.creative_pending_failed') }}</p>

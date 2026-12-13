@@ -33,6 +33,7 @@ let businessHistoryIndex = 0;
 let businessPageTitleBase = document.title;
 let activeBusinessPagePathname = window.location.pathname;
 let revertingCancelledBusinessPop = false;
+let campaignNavigationPending = false;
 let businessApexChartsPromise = null;
 const businessFormBaselines = new Map();
 let businessFormMediaBaseline = '';
@@ -789,6 +790,68 @@ function askToLeaveDirtyBusinessForm() {
 	return window.confirm(document.body.dataset.businessUnsavedConfirm || 'You have unsaved changes. Leave this page?');
 }
 
+async function prepareCampaignForBusinessNavigation(adBuilder, preserveEditorUrl = false) {
+	const state = window.Alpine?.$data(adBuilder);
+	if(!state) return false;
+
+	state.navigationError = false;
+	state.navigationErrorMessage = '';
+	state.preserveEditorUrl = preserveEditorUrl;
+	state.queueAutosave(true);
+
+	if(state.uploadNeedsPage) {
+		state.navigationError = true;
+		state.navigationErrorMessage = state.creativeTransfer?.phase === 'starting'
+			? 'Wait for the selected media to finish uploading before leaving this page.'
+			: 'Wait for the campaign media upload to finish before leaving this page.';
+		state.preserveEditorUrl = false;
+		return false;
+	}
+
+	if(adBuilder.hasAttribute('data-draft-recovery-only')) {
+		if(!state.recoveryAvailable) {
+			state.navigationError = true;
+			state.navigationErrorMessage = 'This browser could not keep a recovery copy of your edits. Keep this page open and try again.';
+			state.preserveEditorUrl = false;
+			return false;
+		}
+		state.preserveEditorUrl = false;
+		return true;
+	}
+
+	const deadline = Date.now() + 12_000;
+	while(state.saving && Date.now() < deadline) {
+		await new Promise(resolve => window.setTimeout(resolve, 50));
+	}
+
+	if(state.saving) {
+		state.navigationError = true;
+		state.navigationErrorMessage = 'Campaign changes are still saving. Retry in a moment.';
+		state.preserveEditorUrl = false;
+		return false;
+	}
+
+	if(state.dirty) {
+		const saved = await state.saveDraft();
+		state.preserveEditorUrl = false;
+		if(!saved || state.dirty) {
+			state.navigationError = true;
+			state.navigationErrorMessage = state.saveMessage || 'Campaign changes could not be saved. Retry the save before leaving this page.';
+			return false;
+		}
+	}
+
+	state.preserveEditorUrl = false;
+	return true;
+}
+
+function showCampaignNavigationError(adBuilder, message = '') {
+	const state = window.Alpine?.$data(adBuilder);
+	if(!state) return;
+	state.navigationError = true;
+	state.navigationErrorMessage = message || state.saveMessage || 'Campaign changes could not be saved. Retry the save before leaving this page.';
+}
+
 function businessFormHasUnsavedChanges() {
 	const adBuilder = document.querySelector('[data-ad-builder]');
 	if (adBuilder) return adBuilder.dataset.adDirty === 'true';
@@ -1138,9 +1201,43 @@ function initBusinessShellNavigation() {
 			return;
 		}
 
-		if(businessFormHasUnsavedChanges() && !askToLeaveDirtyBusinessForm()) {
-			event.preventDefault();
-			return;
+		if(businessFormHasUnsavedChanges()) {
+			const adBuilder = document.querySelector('[data-ad-builder][data-draft-recovery]');
+			if(adBuilder) {
+				event.preventDefault();
+				if(campaignNavigationPending) return;
+				campaignNavigationPending = true;
+				const label = anchor.getAttribute('aria-label') || anchor.textContent.trim().replace(/\s+/g, ' ');
+				const campaignFilterScroll = path && isCampaignList(path) && isCampaignList(currentPath) ? window.scrollY : 0;
+				const editorEntry = path ? campaignEditorEntry(path, anchor, currentPath) : null;
+				clickedCampaignEditor = Boolean(editorEntry) && event.detail === 1;
+				void prepareCampaignForBusinessNavigation(adBuilder).then(prepared => {
+					if(!prepared) return;
+					if(path) {
+						void navigateBusinessShell(path, {
+							preferredLabel: label,
+							scrollTop: campaignFilterScroll,
+							editorEntry,
+						});
+					}
+					else {
+						window.location.assign(href);
+					}
+				}).catch(error => {
+					console.warn('Campaign changes could not be prepared for navigation.', error);
+					const state = window.Alpine?.$data(adBuilder);
+					if(state) state.preserveEditorUrl = false;
+					showCampaignNavigationError(adBuilder);
+				}).finally(() => {
+					campaignNavigationPending = false;
+				});
+				return;
+			}
+
+			if(!askToLeaveDirtyBusinessForm()) {
+				event.preventDefault();
+				return;
+			}
 		}
 
 		if(!path) return;
@@ -1188,13 +1285,41 @@ function initBusinessShellNavigation() {
 			return;
 		}
 
-		if(businessFormHasUnsavedChanges() && !askToLeaveDirtyBusinessForm()) {
-			const delta = businessHistoryIndex - targetIndex;
-			if(delta !== 0) {
-				revertingCancelledBusinessPop = true;
-				history.go(delta);
+		if(businessFormHasUnsavedChanges()) {
+			const adBuilder = document.querySelector('[data-ad-builder][data-draft-recovery]');
+			if(adBuilder) {
+				void prepareCampaignForBusinessNavigation(adBuilder, true).then(prepared => {
+					if(!prepared) {
+						const delta = businessHistoryIndex - targetIndex;
+						if(delta !== 0) {
+							revertingCancelledBusinessPop = true;
+							history.go(delta);
+						}
+						return;
+					}
+
+					void navigateBusinessShell(path, {
+						historyMode: 'pop',
+						historyState: event.state,
+						scrollTop: Number(event.state?.businessScrollTop) || 0,
+					});
+				}).catch(error => {
+					console.warn('Campaign changes could not be prepared for browser navigation.', error);
+					const state = window.Alpine?.$data(adBuilder);
+					if(state) state.preserveEditorUrl = false;
+					showCampaignNavigationError(adBuilder);
+				});
+				return;
 			}
-			return;
+
+			if(!askToLeaveDirtyBusinessForm()) {
+				const delta = businessHistoryIndex - targetIndex;
+				if(delta !== 0) {
+					revertingCancelledBusinessPop = true;
+					history.go(delta);
+				}
+				return;
+			}
 		}
 
 		void navigateBusinessShell(path, {
@@ -1517,7 +1642,11 @@ else {
 }
 
 window.addEventListener('beforeunload', event => {
-    if (document.querySelector('[data-ad-builder][data-ad-dirty="true"]')) {
+    const adBuilder = document.querySelector('[data-ad-builder][data-ad-dirty="true"]');
+    if(adBuilder) {
+		const state = window.Alpine?.$data(adBuilder);
+		state?.queueAutosave(true);
+		if(adBuilder.dataset.draftRecovery && state?.recoveryAvailable && !state.uploadNeedsPage) return;
         event.preventDefault();
         event.returnValue = '';
     }

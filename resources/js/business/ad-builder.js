@@ -19,6 +19,8 @@ window.addEventListener('alpine:init', () => {
         pendingSave: null,
         autosaveTimer: null,
         autosaveEnabled: false,
+        recoveryOnly: false,
+        recoveryAvailable: true,
         recoveryKey: null,
         recoveryOwner: null,
         offline: globalThis.navigator?.onLine === false,
@@ -26,6 +28,9 @@ window.addEventListener('alpine:init', () => {
         saveFailed: false,
         saveMessage: '',
         saveFailureStatus: null,
+        navigationError: false,
+        navigationErrorMessage: '',
+        preserveEditorUrl: false,
         conflict: false,
         lastSaved: null,
         draftEditor: false,
@@ -120,7 +125,8 @@ window.addEventListener('alpine:init', () => {
             this.draftStep = this.$wire.currentStep;
             this.completed = this.$wire.completedStep;
             this.saved = this.state();
-            this.autosaveEnabled = Boolean(this.$root.dataset.draftRecovery);
+            this.recoveryOnly = this.$root.hasAttribute('data-draft-recovery-only');
+            this.autosaveEnabled = Boolean(this.$root.dataset.draftRecovery) && !this.recoveryOnly;
             this.recoveryKey = this.$root.dataset.draftRecovery || null;
             if (this.recoveryKey) this.restoreRecovery();
             this.activeSection = this.draftStep;
@@ -188,14 +194,16 @@ window.addEventListener('alpine:init', () => {
                 const record = JSON.parse(window.localStorage.getItem(this.recoveryKey) || 'null');
                 if (record?.owner && record.owner !== this.recoveryOwner) return;
                 window.localStorage.removeItem(this.recoveryKey);
-            } catch { /* storage unavailable */ }
+            } catch {
+                // Browser storage is optional and can be unavailable in a WebView.
+            }
         },
 
-        queueAutosave() {
-            if (!this.$root || !this.autosaveEnabled || !this.userChanged || !this.dirty
+        queueAutosave(preserveUrl = false) {
+            if (!this.$root || (!this.autosaveEnabled && !this.recoveryOnly) || !this.userChanged || !this.dirty
                 || this.creativeTransfer.submitted || this.creativeTransfer.published) return;
             const locator = this.$root.dataset.draftStartUrl;
-            if (locator && window.history && window.location.href !== locator && !this.editUrl) {
+            if (!preserveUrl && locator && window.history && window.location.href !== locator && !this.editUrl) {
                 window.history.replaceState(window.history.state, '', locator);
             }
             try {
@@ -203,7 +211,11 @@ window.addEventListener('alpine:init', () => {
                     version: this.version, state: this.state(), savedAt: Date.now(),
                     owner: this.recoveryOwner ??= mutationId(),
                 }));
-            } catch { /* storage unavailable */ }
+                this.recoveryAvailable = true;
+            } catch {
+                this.recoveryAvailable = false;
+            }
+            if (this.recoveryOnly) return;
             if (this.offline || this.saving || this.conflict || this.saveFailed || this.pendingAction || this.reviewReady || this.uploadNeedsPage) return;
             clearTimeout(this.autosaveTimer);
             this.autosaveTimer = setTimeout(() => {
@@ -437,7 +449,7 @@ window.addEventListener('alpine:init', () => {
                 this.editUrl = result.edit_url;
                 this.clearRecovery();
                 this.recoveryKey = this.$root.dataset.draftRecovery || this.recoveryKey;
-                if (this.editUrl) window.history.replaceState(window.history.state, '', this.editUrl);
+                if (this.editUrl && !this.preserveEditorUrl) window.history.replaceState(window.history.state, '', this.editUrl);
                 window.dispatchEvent(new CustomEvent('ad-builder-saved'));
                 return true;
             } catch {

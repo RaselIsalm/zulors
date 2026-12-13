@@ -59,7 +59,6 @@
     import { register } from 'swiper/element/bundle';
     import { useStoriesStore } from '@M/store/stories/stories.store.js';
     import { useAuthStore } from '@M/store/auth/auth.store.js';
-    import { useRecommendStore } from '@M/store/recommend/recommend.store.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
     import { nextStoryExpiry, storyHasActiveStory, storyIsExpired } from '@/kernel/helpers/story/rail.js';
     import { canOpenStory } from '@/kernel/helpers/story/can-open-story.js';
@@ -71,7 +70,6 @@
         setup: function() {
             const storiesStore = useStoriesStore();
             const authStore = useAuthStore();
-            const recommendStore = useRecommendStore();
             let processingPollTimer = null;
             let storyExpiryTimer = null;
             let lastStoryRefreshAt = 0;
@@ -86,18 +84,7 @@
                     })).filter((item) => item.type !== 'story' || ! storyIsExpired(item));
                 }
 
-                const cachedItems = storiesStore.storyRail || [];
-                const stories = cachedItems.filter((item) => item.type !== 'suggestion');
-                const storyOwnerIds = new Set(stories.map((item) => Number(item.user?.id || item.user_id || 0)));
-                const freshSuggestions = (recommendStore.followRecommendations || [])
-                    .filter((userData) => ! storyOwnerIds.has(Number(userData.id)))
-                    .map((userData) => ({
-                        type: 'suggestion',
-                        user: userData,
-                        has_active_story: false,
-                        reason: 'recommended'
-                    }));
-                return [...stories, ...freshSuggestions].filter((item) => item.type !== 'story' || ! storyIsExpired(item));
+                return (storiesStore.storyRail || []).filter((item) => item.type !== 'story' || ! storyIsExpired(item));
             });
             const hasOwnActiveStory = computed(() => railItems.value.some((item) => {
                 return item.type === 'story' && item.is_owner && storyHasActiveStory(item);
@@ -108,7 +95,6 @@
 
                 try {
                     if(config('features.story_discovery.enabled', true)) {
-                        recommendStore.fetchFollowRecommendations().catch(() => {});
                         await storiesStore.fetchStoriesRail();
                     }
                     else {

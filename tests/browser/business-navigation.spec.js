@@ -45,6 +45,27 @@ test.describe('Business navigation', () => {
 	test.skip(!configured, 'Configure a local testing instance and a synthetic business account.');
 
 	for(const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+		test(`dirty campaign saves and opens another business page without a browser dialog at ${viewport.width}px`, async ({ page }) => {
+			await page.setViewportSize(viewport);
+			await signIn(page);
+			await page.goto(new URL('/business/ads/create', base).href);
+
+			const campaignName = `Navigation draft ${Date.now()}`;
+			await page.getByLabel('Campaign name').fill(campaignName);
+			let dialogCount = 0;
+			page.on('dialog', dialog => {
+				dialogCount++;
+				void dialog.dismiss();
+			});
+
+			await clickBusinessSection(page, viewport.width, 'settings');
+			await expect(page).toHaveURL(/\/business\/settings\/?$/);
+			expect(dialogCount).toBe(0);
+
+			await page.goto(new URL('/business/ads?type=draft', base).href);
+			await expect(page.getByRole('link', { name: campaignName, exact: true })).toBeVisible();
+		});
+
 		test(`business section links navigate and mark the active section at ${viewport.width}px`, async ({ page }) => {
 			await page.setViewportSize(viewport);
 			await signIn(page);
