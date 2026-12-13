@@ -10,6 +10,9 @@ const socket = createServer();
 await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve));
 const port = socket.address().port;
 await new Promise(resolve => socket.close(resolve));
+const openPlacementPreview = builder => builder.getByRole('button', { name: 'View ad preview', exact: true }).click();
+const closePlacementPreview = builder => builder.locator('.ad-review-preview').getByRole('button', { name: 'Close', exact: true }).click();
+
 const origin = 'http://127.0.0.1:' + port;
 const scratch = await mkdtemp(path.join(tmpdir(), 'zulors-campaign-e2e-'));
 const database = path.join(scratch, 'testing.sqlite');
@@ -278,11 +281,12 @@ try {
         await page.goto(origin + '/__ad-builder/start?entry=edit&kind=' + imageKind + '&theme=' + (width === 390 ? 'dark' : 'light'), { waitUntil: 'domcontentloaded' });
         const editUrl = page.url();
         await expect(section(6)).toBeVisible();
-        if (width < 1024) await builder.locator('details.ad-review-preview > summary').click();
+        if (width < 1024) await openPlacementPreview(builder);
         await expect(builder.getByRole('tab', { name: 'Feed', exact: true })).toBeVisible();
         const imageFrame = builder.locator('zulors-ad-preview .ad-preview-card.is-feed .content-image-frame');
         await expect.poll(() => imageFrame.locator('img').last().evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
         await expectFullWidthFeedMedia(imageFrame, 'img', imageRatio);
+        if (width < 1024) await closePlacementPreview(builder);
 
         if (width === 1440) {
             const second = await context.newPage();
@@ -342,12 +346,18 @@ try {
             return range.getClientRects().length === 1;
         })), 'Placement titles stay on one line at ' + width + 'px');
         await expect(reelsTab).toHaveCount(0);
+        if (width < 1024) await openPlacementPreview(builder);
         await expect(feedTab).toHaveAttribute('aria-selected', 'true');
+        if (width < 1024) await closePlacementPreview(builder);
         await feedChoice.uncheck();
+        if (width < 1024) await openPlacementPreview(builder);
         await expect(sidebarTab).toHaveAttribute('aria-selected', 'true');
+        if (width < 1024) await closePlacementPreview(builder);
         await sidebarChoice.uncheck();
+        if (width < 1024) await openPlacementPreview(builder);
         await expect(preview.getByRole('tablist')).toHaveCount(0);
         await expect(preview.getByText('Select at least one placement.', { exact: true })).toBeVisible();
+        if (width < 1024) await closePlacementPreview(builder);
         if (width === 390) {
             await openStep(6);
             await section(6).getByRole('button', { name: 'Submit for review', exact: true }).click();
@@ -438,14 +448,21 @@ try {
         await expect(section(6)).toBeHidden();
         await expect(builder.locator('.ad-error-summary')).toContainText(/headline|title/i);
         await headline.fill('Campaign preview at ' + width);
+        const previewScroll = await page.evaluate(() => window.scrollY);
+        if (width < 1024) await openPlacementPreview(builder);
         await builder.getByRole('tab', { name: width < 1024 ? 'Mobile Explore Card' : 'Sidebar', exact: true }).click();
         await expect(builder.locator('zulors-ad-preview')).toContainText('Campaign preview at ' + width);
         await builder.getByRole('tab', { name: 'Feed', exact: true }).click();
         if (width < 1024) {
-            await builder.locator('details.ad-review-preview > summary').click();
+            await page.keyboard.press('Escape');
+            await expect(builder.locator('.ad-review-preview')).toBeHidden();
+            await expect(builder.getByRole('button', { name: 'View ad preview', exact: true })).toBeFocused();
+            await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(previewScroll, 0);
+            await expect(headline).toHaveValue('Campaign preview at ' + width);
             await openStep(6);
-            await section(6).getByRole('button', { name: 'Ad preview', exact: true }).click();
+            await openPlacementPreview(builder);
             await expect(builder.getByRole('tab', { name: 'Feed', exact: true })).toBeVisible();
+            await closePlacementPreview(builder);
         }
 
         const writes = [];
@@ -548,9 +565,10 @@ try {
         }
         await expect(page).toHaveURL(editUrl);
         await expect(nav).toBeVisible();
-        if (width < 1024) await builder.locator('details.ad-review-preview > summary').click();
+        if (width < 1024) await openPlacementPreview(builder);
         await expect(feedTab).toBeVisible();
         await expect(sidebarTab).toHaveCount(0);
+        if (width < 1024) await closePlacementPreview(builder);
         await openStep(1);
         await expect(sidebarChoice).not.toBeChecked();
         await expect(objective).toContainText('Offers');
@@ -768,18 +786,16 @@ try {
             await expect(section(1)).toBeVisible();
             await expect(section(6)).toBeHidden();
             await expect(builder.getByLabel('Campaign name', { exact: true })).toHaveValue('');
-            if (await builder.locator('details.ad-review-preview').evaluate(element => !element.open)) {
-                await builder.locator('details.ad-review-preview > summary').click();
-            }
             // Give any unintended autosave a chance to run before editing the blank form.
             await new Promise(resolve => setTimeout(resolve, 1100));
             await expect(page).toHaveURL(origin + '/business/ads/create');
             await builder.getByLabel('Campaign name', { exact: true }).fill('Fresh campaign with image');
             await openStep(2);
-            await expect(builder.locator('zulors-ad-preview').getByRole('tab', { name: 'Feed', exact: true })).toBeVisible({ timeout: 15_000 });
             const image = section(2).locator('#ad-file-creative');
             await image.setInputFiles(path.join(scratch, 'public', 'portrait.png'));
+            await openPlacementPreview(builder);
             await expect(builder.locator('zulors-ad-preview [role="tabpanel"] img[src^="blob:"]:not([aria-hidden="true"]):visible')).toBeVisible();
+            await closePlacementPreview(builder);
             await openStep(3);
             const other = await context.newPage();
             await other.goto(origin + '/business/ads?type=draft');
@@ -788,7 +804,9 @@ try {
             await expect(builder.getByRole('status').filter({ hasText: 'Saved ·' })).toBeVisible();
             await page.reload();
             await openStep(3);
+            await openPlacementPreview(builder);
             await expect(builder.locator('zulors-ad-preview img:visible').first()).toBeVisible();
+            await closePlacementPreview(builder);
             const draftRow = other.getByRole('row').filter({ hasText: 'Fresh campaign with image' });
             await other.reload({ waitUntil: 'commit' });
             await expect(draftRow).toBeVisible({ timeout: 30_000 });
@@ -926,7 +944,7 @@ try {
     await expect(list.getByText('Ready', { exact: true })).toHaveCount(12, { timeout: 45_000 });
     await page.unroute(startUpload, failUpload);
     await builder.getByRole('button', { name: 'Review & preview', exact: true }).click();
-    await builder.locator('details.ad-review-preview > summary').click();
+    await openPlacementPreview(builder);
     await expect(builder.locator('.ad-preview-post-images img:not([aria-hidden="true"])')).toHaveCount(12);
     await expect(builder.locator('.ad-preview-post-images img:not([aria-hidden="true"])').first()).toHaveCSS('object-fit', 'contain');
     const imageGridBounds = await builder.locator('zulors-ad-preview .ad-preview-post-images').evaluate(element => ({
@@ -942,6 +960,7 @@ try {
     await gallery.getByRole('button', { name: 'Next image' }).click();
     await expect(gallery.getByText('2 / 12')).toBeVisible();
     await gallery.getByRole('button', { name: 'Close preview' }).click();
+    await closePlacementPreview(builder);
 
     const placements = builder.locator('[data-ad-step="1"]')
         .getByRole('group', { name: 'Placements *', exact: true });
@@ -950,6 +969,7 @@ try {
         .getByRole('button', { name: 'Campaign information', exact: true }).click();
     await expect(reelsPlacement).toBeEnabled();
     await reelsPlacement.check();
+    await openPlacementPreview(builder);
     const preview = builder.locator('zulors-ad-preview');
     const reelTab = preview.getByRole('tab', { name: 'Reels', exact: true });
     await reelTab.click();
@@ -965,6 +985,7 @@ try {
     const sidebarSequence = preview.locator('.is-sidebar [data-ad-media-sequence]');
     await sidebarSequence.getByRole('button', { name: 'Next media', exact: true }).click();
     await expect(sidebarSequence.getByText('2 / 12', { exact: true })).toBeVisible();
+    await closePlacementPreview(builder);
     await builder.getByRole('navigation', { name: 'Campaign sections' })
         .getByRole('button', { name: 'Creative', exact: true }).click();
     while (await list.locator('li').count()) {
@@ -981,12 +1002,13 @@ try {
             await route.fallback();
         };
         await page.route(uploadRoute, holdVideo);
-        await preview.getByRole('tab', { name: 'Feed', exact: true }).click();
         const feedVideo = builder.locator('zulors-ad-preview .ad-preview-card.is-feed .ad-preview-video');
         await videos.setInputFiles([videoFixture, portraitVideoFixture]);
         await expect(list.locator('li')).toHaveCount(2);
         try {
             await expect(list.getByText('Uploading', { exact: true }).first()).toBeVisible();
+            await openPlacementPreview(builder);
+            await preview.getByRole('tab', { name: 'Feed', exact: true }).click();
             await expect(feedVideo.getByRole('button', { name: 'Play video', exact: true })).toBeVisible();
             await expectFullWidthFeedMedia(feedVideo, 'video', 16 / 9);
         } finally {
@@ -998,26 +1020,30 @@ try {
         await expect(feedVideo).toHaveCount(1);
         await expect(feedVideo.getByRole('button', { name: 'Play video', exact: true })).toBeVisible();
         await expectFullWidthFeedMedia(feedVideo, 'video', 16 / 9);
+        await closePlacementPreview(builder);
         await builder.getByRole('navigation', { name: 'Campaign sections' })
             .getByRole('button', { name: 'Campaign information', exact: true }).click();
         await expect(reelsPlacement).toBeEnabled();
         await reelsPlacement.check();
+        await openPlacementPreview(builder);
         await expect(reelTab).toBeVisible();
         await reelTab.click();
         await expect(reelTab).toHaveAttribute('aria-selected', 'true');
         const reelVideo = reelSequence.locator('video');
         await expect(reelVideo).toHaveCount(1);
         await expect.poll(() => reelVideo.evaluate(video => video.videoHeight), { timeout: 12000 }).toBe(320);
+        await closePlacementPreview(builder);
 
         await builder.getByRole('navigation', { name: 'Campaign sections' })
             .getByRole('button', { name: 'Creative', exact: true }).click();
         await expect(videos).toBeEnabled();
         await list.locator('li').last().getByRole('button', { name: 'Remove', exact: true }).click();
         await expect(list.locator('li')).toHaveCount(1);
-        await builder.locator('zulors-ad-preview').getByRole('tab', { name: 'Feed', exact: true }).click();
         await list.locator('li').first().getByLabel('Replace', { exact: true }).setInputFiles(portraitVideoFixture);
         await expect(list.locator('li')).toContainText('vertical.mp4');
         await expect(list.getByText('Ready', { exact: true })).toBeVisible({ timeout: 30_000 });
+        await openPlacementPreview(builder);
+        await preview.getByRole('tab', { name: 'Feed', exact: true }).click();
         await expectFullWidthFeedMedia(feedVideo, 'video', 180 / 320);
         await feedVideo.getByRole('button', { name: 'Play video', exact: true }).click();
         await expect.poll(() => feedVideo.locator('video').evaluate(video => video.videoHeight)).toBeGreaterThan(0);

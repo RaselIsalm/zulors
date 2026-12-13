@@ -13,7 +13,7 @@ class ZulorsAdPreview extends HTMLElement {
     }
 
     connectedCallback() {
-        const panel = this.closest('details.ad-review-preview');
+        const panel = this.closest('dialog.ad-review-preview');
         if (panel && !panel.open) {
             this.openListener = () => {
                 this.mountWhenPanelOpens();

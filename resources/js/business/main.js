@@ -1424,14 +1424,9 @@ function initBusinessNativeBridge() {
 	const nativeBack = window.ZulorsNativeBack;
 	window.ZulorsNativeBack = {
 		handle() {
-			const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
+			const dialog = [...document.querySelectorAll('dialog[open]:not(.ad-review-preview), .ad-review-preview:modal')].at(-1);
 			if (dialog) {
 				dialog.close();
-				return true;
-			}
-			const preview = document.querySelector('.ad-preview-fullscreen');
-			if (preview) {
-				preview.open = false;
 				return true;
 			}
 			return Boolean(nativeBack?.handle());

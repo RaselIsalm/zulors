@@ -7,9 +7,6 @@
         </div>
     </div>
     <div class="ad-section-body">
-        <div class="ad-review-heading">
-            <button type="button" class="ad-button" x-show="!previewDesktop" x-on:click="openPreview()">{{ __('Ad preview') }}</button>
-        </div>
         <section class="ad-review-panel" aria-labelledby="ad-campaign-details">
             <h3 id="ad-campaign-details" tabindex="-1">{{ __('business/ads.builder.review_details') }}</h3>
             <ul class="ad-review-rows">
