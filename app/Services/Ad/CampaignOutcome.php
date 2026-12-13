@@ -12,6 +12,7 @@ final class CampaignOutcome
             'awareness' => 'reach',
             'traffic' => $ad->promoted_product_id ? 'landing_visits' : 'clicks',
             'message' => 'first_messages',
+            'lead' => 'leads',
             default => null,
         };
     }

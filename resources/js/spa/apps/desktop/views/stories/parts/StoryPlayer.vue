@@ -6,7 +6,9 @@
                 <StoryPlayback v-bind:storyData="storyData"></StoryPlayback>
                 <StoryHeader
                     v-on:play="playStory"
-                v-on:pause="pauseStory"></StoryHeader>
+                    v-on:pause="pauseStory"
+                    v-on:retry-music="retryStoryMusic"
+                ></StoryHeader>
             </template>
         </div>
         <div class="absolute left-3 z-10 top-half">
@@ -71,6 +73,8 @@
                 frameIndex: 0,
                 frameData: null,
                 isPaused: false,
+                isMuted: typeof localStorage !== 'undefined' && Boolean(localStorage.getItem('stories_videos_muted')),
+                musicPlaybackError: false,
                 startTime: null,
                 storyAuthor: storyData.value.relations.user,
                 permissions: storyData.value.permissions,
@@ -140,6 +144,10 @@
 
                 watch(() => playerState.isPaused, () => {
                     storyMusicPlayback.syncPauseState();
+                });
+
+                watch(() => playerState.isMuted, () => {
+                    storyMusicPlayback.syncMuteState();
                 });
             });
 
@@ -282,6 +290,10 @@
                 playerState.isPaused = true;
             }
 
+            const retryStoryMusic = () => {
+                storyMusicPlayback.retry();
+            };
+
             const isProcessingFrame = (frameItem) => {
                 return frameItem?.status === 'processing' || frameItem?.media?.status === 'processing';
             };
@@ -297,6 +309,7 @@
                 showPrevItem: showPrevItem,
                 pauseStory: pauseStory,
                 playStory: playStory,
+                retryStoryMusic: retryStoryMusic,
                 hasNextItems: computed(() => {
                     if(playerState.frameIndex < (storyData.value.relations.frames.length - 1)) {
                         return true;

@@ -7,6 +7,9 @@ use App\Models\UserAdPreference;
 use App\Services\Ad\UserAdInterestService;
 use App\Traits\Http\Api\SupportsApiResponses;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use App\Models\User;
+use App\Services\Ad\AdRelevanceSignals;
 
 class AdPersonalizationSettingsController extends Controller
 {
@@ -30,12 +33,15 @@ class AdPersonalizationSettingsController extends Controller
             && $interests->age($user) !== null
             && $interests->age($user) >= 18;
 
-        $preference = UserAdPreference::query()->firstOrNew(['user_id' => $user->id]);
-        $preference->personalized_ads = $enabled;
-        $preference->consented_at = $enabled ? now() : null;
-        $preference->consent_version = $enabled ? config('ads.personalization.consent_version') : null;
-        $preference->save();
-        if(! $enabled) $interests->forget($user);
+        DB::transaction(function () use ($user, $enabled, $interests) {
+            User::query()->lockForUpdate()->findOrFail($user->id);
+            $preference = UserAdPreference::query()->firstOrNew(['user_id' => $user->id]);
+            $preference->personalized_ads = $enabled;
+            $preference->consented_at = $enabled ? ($preference->consented_at ?? now()) : null;
+            $preference->consent_version = $enabled ? config('ads.personalization.consent_version') : null;
+            $preference->save();
+            if (! $enabled) $interests->forget($user);
+        }, 3);
 
         return $this->responseSuccess(['data' => ['personalized_ads' => $enabled, 'eligible' => $interests->age($user) >= 18]]);
     }
@@ -43,6 +49,13 @@ class AdPersonalizationSettingsController extends Controller
     public function interests(Request $request, UserAdInterestService $interests)
     {
         $scores = $interests->scores($request->user());
+        if (AdRelevanceSignals::collecting()) {
+            $profile = app(AdRelevanceSignals::class)->profile($request->user());
+            $scores = $profile['interest'];
+            foreach ($profile['search'] as $topic => $score) {
+                $scores[$topic] = ($scores[$topic] ?? 0) + $score;
+            }
+        }
         return $this->responseSuccess(['data' => collect($scores)->map(fn($score, $topic) => ['topic' => $topic, 'score' => round($score, 2)])->values()]);
     }
 

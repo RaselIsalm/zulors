@@ -3,9 +3,11 @@
 		<img v-bind:src="$embedder('assets.logos.url')" alt="Logo" class="zulors-boot-logo">
 	</div>
 
-	<div v-else ref="swipeSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchend.passive="handlePullEnd">
+	<div v-else ref="swipeSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchmove="handlePullMove" v-on:touchend.passive="handlePullEnd" v-on:touchcancel.passive="cancelPull">
+		<Teleport to="body">
+			<PullToRefreshIndicator v-bind:distance="pullDistance" v-bind:pulling="isPulling" v-bind:refreshing="isRefreshing"></PullToRefreshIndicator>
+		</Teleport>
 		<TimelineContainer>
-			<div v-if="state.isManualRefreshing" class="flex justify-center py-2" role="status" aria-label="Refreshing Home feed"><div class="colibri-primary-animation"></div></div>
 	        <div class="px-4 pb-3 pt-3">
 	            <StoriesFeed></StoriesFeed>
                 <PublicationOutbox @published="refreshPublishedMedia" />
@@ -56,11 +58,12 @@
 </template>
 
 <script>
-    import { defineComponent, reactive, onMounted, computed, onUnmounted, ref } from 'vue';
+    import { defineComponent, reactive, onMounted, computed, onUnmounted, ref, nextTick } from 'vue';
     import { useTimelineStore } from '@M/store/timeline/timeline.store.js';
     import { useDeletePost } from '@/kernel/vue/composables/delete-post/index.js';
     import { useInfiniteScroll } from '@/kernel/vue/composables/infinite-scroll/index.js';
     import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
+    import { usePullToRefresh } from '@/kernel/vue/composables/pull-to-refresh/index.js';
     import { homeScrollRefreshEvent, scrollWindowToTop } from '@/kernel/vue/composables/home-scroll-refresh/index.js';
     import { mobileHomeSwipeSequence, useSwipeRouteNavigation } from '@/kernel/vue/composables/swipe-route-navigation/index.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -75,6 +78,7 @@
     import PublicationOutbox from '@/kernel/vue/components/media/publications/PublicationOutbox.vue';
     import NativeSponsoredPost from '@M/components/ads/NativeSponsoredPost.vue';
     import FollowRecommendation from '@M/components/recommend/follow/FollowRecommendation.vue';
+    import PullToRefreshIndicator from '@M/components/general/pull-to-refresh/PullToRefreshIndicator.vue';
 
     const maxRouteLoaderMs = 120;
     const feedLoadTimeoutMs = 10000;
@@ -110,7 +114,6 @@
             let realtimeChannel = null;
             let routeLoaderTimer = null;
             let isHomeTapRefreshing = false;
-            let pullStart = null;
 
             const { postDeleter } = useDeletePost();
 
@@ -219,8 +222,9 @@
                 if(state.isManualRefreshing) return;
                 state.isManualRefreshing = true;
                 try {
+                    timelineStore.previewRefreshImmediately();
+                    await nextTick();
                     await timelineStore.refreshFirstPage({ refreshReason: 'pull' });
-                    await scrollWindowToTop();
                     timelineStore.applyUpdate();
                 }
                 finally {
@@ -228,21 +232,19 @@
                 }
             };
 
-            const handlePullStart = (event) => {
-                pullStart = window.scrollY <= 2 && event.touches.length === 1
-                    ? { x: event.touches[0].clientX, y: event.touches[0].clientY }
-                    : null;
-            };
-
-            const handlePullEnd = (event) => {
-                if(! pullStart || event.changedTouches.length !== 1) return;
-                const deltaX = event.changedTouches[0].clientX - pullStart.x;
-                const deltaY = event.changedTouches[0].clientY - pullStart.y;
-                pullStart = null;
-                if(deltaY > 80 && Math.abs(deltaX) < 40 && window.scrollY <= 2) {
-                    refreshHomeManually().catch(() => {});
-                }
-            };
+            const {
+                pullDistance: pullDistance,
+                isPulling: isPulling,
+                isRefreshing: isRefreshing,
+                handleTouchStart: handlePullStart,
+                handleTouchMove: handlePullMove,
+                handleTouchEnd: handlePullEnd,
+                handleTouchCancel: cancelPull
+            } = usePullToRefresh({
+                onRefresh: refreshHomeManually,
+                scrollTarget: () => window,
+                enabled: () => !state.isLoading
+            });
 
             onMounted(async () => {
                 colibriEventBus.on(homeScrollRefreshEvent, handleHomeScrollRefresh);
@@ -342,8 +344,13 @@
                     useStoriesStore().fetchStoriesFeed().catch(() => {});
                 },
                 swipeSurfaceRef: swipeSurfaceRef,
+                pullDistance: pullDistance,
+                isPulling: isPulling,
+                isRefreshing: isRefreshing,
                 handlePullStart: handlePullStart,
+                handlePullMove: handlePullMove,
                 handlePullEnd: handlePullEnd,
+                cancelPull: cancelPull,
                 timelinePosts: timelinePosts,
                 getTimelinePostKey: getTimelinePostKey,
                 timelineStore: timelineStore,
@@ -367,6 +374,7 @@
             StoriesFeed: StoriesFeed,
             NativeSponsoredPost: NativeSponsoredPost,
             FollowRecommendation: FollowRecommendation,
+            PullToRefreshIndicator: PullToRefreshIndicator,
         }
     });
 </script>

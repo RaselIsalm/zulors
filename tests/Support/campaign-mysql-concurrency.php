@@ -2,11 +2,14 @@
 
 use App\Enums\Ad\AdApproval;
 use App\Enums\Ad\AdStatus;
+use App\Enums\User\UserRole;
 use App\Models\Ad;
 use App\Models\AdDelivery;
 use App\Models\AdEvent;
+use App\Models\User;
 use App\Services\Ad\AdDeliveryService;
 use App\Services\Ad\AdRewardService;
+use App\Services\Ad\CampaignLifecycle;
 use App\Services\Ad\FixedViewCampaignBudget;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Http\Request;
@@ -38,6 +41,14 @@ function viewabilityRequest(): Request
         server: ['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_CLIENT_SESSION' => 'campaign-concurrency-viewer']);
 }
 
+function approveQueueItemAsAdmin(int $id, int $worker): void
+{
+    $admin = User::where('username', 'batch-race-admin-'.$worker)->firstOrFail();
+    auth()->login($admin);
+    $ad = Ad::findOrFail($id);
+    app(CampaignLifecycle::class)->approveFromQueue($ad->id, $ad->reviewSubmissionVersion());
+}
+
 [$script, $operation, $id, $barrier, $worker] = array_pad($argv, 5, null);
 if ($operation) {
     touch($barrier.'.ready-'.$worker);
@@ -50,10 +61,12 @@ if ($operation) {
     try {
         match ($operation) {
         'approve' => app(AdRewardService::class)->activate(Ad::findOrFail($id), approve: true),
+            'approve-queue' => approveQueueItemAsAdmin((int) $id, (int) $worker),
         'view', 'compete' => app(AdDeliveryService::class)->markViewable(AdDelivery::findOrFail($id), viewabilityRequest()),
         'refund' => app(AdRewardService::class)->refundUnusedAdBudget(Ad::findOrFail($id)),
         };
     } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+        if ($operation === 'approve-queue' && $exception->getStatusCode() === 409) exit(0);
         if ($operation !== 'compete' || ! in_array($exception->getStatusCode(), [404, 409], true)) throw $exception;
     }
     exit(0);
@@ -125,4 +138,22 @@ requireOutcome(AdEvent::where('ad_id', $fixed->id)->where('event_type', 'billabl
 runConcurrently('refund', $fixed->id);
 requireOutcome((float) $owner->wallet()->firstOrFail()->balance->getAmount() === 99.80,
     'The unusable fixed-rate budget remainder must be refunded exactly once.');
-echo "MySQL campaign concurrency passed: allocation, duplicate views, competing views and refunds.\n";
+
+for ($index = 1; $index <= 2; $index++) {
+    AdBuilderFixtures::createUser('batch-race-admin-'.$index)->update(['role' => UserRole::ADMIN]);
+}
+$bulk = $owner->advertising()->create([
+    'title' => 'Concurrent queue approval', 'source_type' => 'creative', 'type' => 'image',
+    'status' => AdStatus::PUBLISHED, 'approval' => AdApproval::PENDING, 'placement_flags' => ['feed'],
+    'total_budget' => 10, 'daily_budget' => 4, 'price_per_view' => 0.01, 'price_per_click' => 0.05,
+    'billing_policy_version' => FixedViewCampaignBudget::HYBRID_VERSION,
+]);
+$bulk->media()->create(['type' => 'image', 'status' => 'processed', 'disk' => 'public', 'source_path' => 'bulk.jpg']);
+$notifications = $owner->notifications()->count();
+runConcurrently('approve-queue', $bulk->id);
+requireOutcome($bulk->fresh()->approval === AdApproval::APPROVED
+    && $bulk->fresh()->approved_by !== null
+    && (float) $owner->wallet()->firstOrFail()->balance->getAmount() === 89.80
+    && $owner->notifications()->count() === $notifications + 1,
+    'Competing admin approvals must reserve funds and notify the advertiser exactly once.');
+echo "MySQL campaign concurrency passed: allocation, duplicate views, competing views, refunds and competing admin approvals.\n";

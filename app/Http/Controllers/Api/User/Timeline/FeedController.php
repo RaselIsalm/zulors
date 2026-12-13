@@ -22,8 +22,11 @@ use App\Enums\Post\PostStatus;
 use App\Http\Controllers\Controller;
 use App\Services\Timeline\FeedService;
 use App\Services\Timeline\FeedCursor;
+use App\Services\Timeline\TimelineFollowRelationshipEnricher;
 use App\Services\Timeline\CandidateGenerationService;
 use App\Http\Resources\Ad\AdResource;
+use App\Services\Ad\AdRelevanceSignals;
+use App\Services\Ad\CampaignRelevanceRanker;
 use App\Services\Ad\TargetedAdService;
 use Illuminate\Support\Facades\Cache;
 use App\Traits\Http\Api\SupportsApiResponses;
@@ -60,17 +63,8 @@ class FeedController extends Controller
         }
 
         if($canUseHomeSwr && is_array($cachedResponse) && is_array(data_get($cachedResponse, 'payload'))) {
-            $etag = data_get($cachedResponse, 'etag');
-            $snapshotHash = data_get($cachedResponse, 'snapshot_hash');
-
-            if($etag && $this->requestEtagMatches($etag)) {
-                return $this->homeFeedNotModifiedResponse($etag, $snapshotHash, $startedAt, 'hit');
-            }
-
-            return $this->homeFeedSuccessResponse(
-                $this->withNativeSponsoredAd($this->homeFeedPayloadForRequest($cachedResponse['payload'], $filter), 'feed'),
-                $etag,
-                $snapshotHash,
+            return $this->respondWithHomeFeed(
+                $this->homeFeedPayloadForRequest($cachedResponse['payload'], $filter),
                 $startedAt,
                 'hit'
             );
@@ -83,23 +77,35 @@ class FeedController extends Controller
         ];
 
         if(! $canUseHomeSwr) {
-            return $this->responseSuccess($this->withNativeSponsoredAd($payload, $this->nativeAdPlacement($filter)))
+            return $this->responseSuccess($this->withNativeSponsoredAd(
+                $this->withTimelineFollowRelationships($payload),
+                $this->nativeAdPlacement($filter)
+            ))
                 ->withHeaders([
                     'Server-Timing' => 'timeline-feed;dur=' . $this->toMilliseconds($startedAt),
                 ]);
         }
 
+        Cache::put($responseCacheKey, [
+            'payload' => $payload,
+        ], now()->addSeconds(self::HOME_FEED_RESPONSE_CACHE_TTL_SECONDS));
+
+        return $this->respondWithHomeFeed($payload, $startedAt, 'miss');
+    }
+
+    private function respondWithHomeFeed(array $payload, float $startedAt, string $cacheStatus)
+    {
+        $payload = $this->withTimelineFollowRelationships($payload);
         $snapshotHash = $this->homeFeedSnapshotHash($payload);
         $etag = $this->formatHomeFeedEtag($snapshotHash);
 
-        Cache::put($responseCacheKey, [
-            'payload' => $payload,
-            'etag' => $etag,
-            'snapshot_hash' => $snapshotHash,
-        ], now()->addSeconds(self::HOME_FEED_RESPONSE_CACHE_TTL_SECONDS));
-
         if($this->requestEtagMatches($etag)) {
-            return $this->homeFeedNotModifiedResponse($etag, $snapshotHash, $startedAt, 'miss-validated');
+            return $this->homeFeedNotModifiedResponse(
+                $etag,
+                $snapshotHash,
+                $startedAt,
+                $cacheStatus === 'miss' ? 'miss-validated' : $cacheStatus
+            );
         }
 
         return $this->homeFeedSuccessResponse(
@@ -107,7 +113,7 @@ class FeedController extends Controller
             $etag,
             $snapshotHash,
             $startedAt,
-            'miss'
+            $cacheStatus
         );
     }
 
@@ -127,11 +133,15 @@ class FeedController extends Controller
         
         if($postData && ($postData->status === PostStatus::ACTIVE || $postData->user_id === me()->id)) {
             $postComments = $request->boolean('without_comments') ? collect() : $this->fetchPostItemComments($postData);
+            $postResource = TimelineResource::make($postData)
+                ->response($request)
+                ->getData(true)['data'] ?? [];
+            $postResource = data_get($this->withTimelineFollowRelationships(['data' => [$postResource]]), 'data.0', $postResource);
 
             return $this->responseSuccess([
                 'data' => [
                     'author' => UserOverviewResource::make($postData->user),
-                    'post' => TimelineResource::make($postData),
+                    'post' => $postResource,
                     'comments' => CommentCollection::make($postComments),
                     'meta' => [
                         'comments_per_page' => config('post.comments.paginate_per')
@@ -211,6 +221,22 @@ class FeedController extends Controller
             $filter['sponsored_ad_id'] = request()->integer('filter.sponsored_ad_id');
         }
 
+        if(
+            app(FeedService::class)->normalizeType((string) data_get($filter, 'type')) === FeedService::TYPE_REELS
+            && data_get($filter, 'refresh_reason') === 'manual'
+        ) {
+            $currentId = filter_var(data_get($filter, 'refresh_current_id', 0), FILTER_VALIDATE_INT);
+            $filter['refresh_current_id'] = $currentId !== false && $currentId > 0 ? $currentId : 0;
+            $seenIds = data_get($filter, 'refresh_seen_ids', []);
+            $filter['refresh_seen_ids'] = collect(is_array($seenIds) ? $seenIds : [])
+                ->map(fn($id) => filter_var($id, FILTER_VALIDATE_INT))
+                ->filter(fn($id) => $id !== false && $id > 0)
+                ->unique()
+                ->take(-20)
+                ->values()
+                ->all();
+        }
+
         return $filter;
     }
 
@@ -226,6 +252,17 @@ class FeedController extends Controller
         return TimelineCollection::make($posts)
             ->response(request())
             ->getData(true)['data'] ?? [];
+    }
+
+    /**
+     * Add the viewer's follow state to feed creators in a few batched queries.
+     * This runs after cached feed payloads are read so relationship state stays fresh.
+     */
+    private function withTimelineFollowRelationships(array $payload): array
+    {
+        return $this->me
+            ? app(TimelineFollowRelationshipEnricher::class)->enrich($payload, $this->me)
+            : $payload;
     }
 
     private function homeFeedResponseCacheKey(array $filter): string
@@ -300,18 +337,30 @@ class FeedController extends Controller
             }
             $items = $payload['data'] ?? [];
             $insertAt = $placement === 'reels' ? 5 : 6;
-            if (! $isSponsoredEntry && count($items) < $insertAt) return $payload;
+            if (! $isSponsoredEntry && count($items) < $insertAt) {
+                \App\Services\Ad\AdDeliveryDiagnostics::record($request, $placement, 'no_slot', data: ['reason' => 'insufficient_feed_items']);
+                return $payload;
+            }
 
             if($isSponsoredEntry) {
                 $request->query->set('sponsored_ad_id', $sponsoredAdId);
             }
-            if (config('ads.campaign_topic_matching') && ! $isSponsoredEntry) {
-                $context = collect(array_slice($items, max(0, $insertAt - 3), 3))
-                    ->reject(fn ($item) => data_get($item, 'meta.is_sensitive'))
-                    ->flatMap(fn ($item) => \App\Services\Ad\AdInterestCatalog::matchText(
-                        mb_substr((string) data_get($item, 'content'), 0, 240),
-                    ))->unique()->take(10)->values()->all();
-                if ($context) $request->merge(['context_topics' => $context]);
+            $measureRelevance = in_array(CampaignRelevanceRanker::mode($request->user(), $placement), ['pilot', 'shadow'], true);
+            if ((config('ads.campaign_topic_matching') || $measureRelevance) && ! $isSponsoredEntry) {
+                $nearby = collect(array_slice($items, max(0, $insertAt - 3), 3))
+                    ->reject(fn ($item) => data_get($item, 'meta.is_sensitive'));
+                if ($measureRelevance) {
+                    $posts = Post::query()->active()->whereIn('id', $nearby->pluck('id')->filter())
+                        ->where('is_sensitive', false)->get(['id', 'title', 'content']);
+                    $request->attributes->set('ad_context_topics', $posts
+                        ->flatMap(fn (Post $post) => AdRelevanceSignals::topics($post->title.' '.mb_substr($post->content, 0, 240)))
+                        ->unique()->take(10)->values()->all());
+                }
+                if (config('ads.campaign_topic_matching')) {
+                    $request->merge(['context_topics' => $nearby->flatMap(fn ($item) => \App\Services\Ad\AdInterestCatalog::matchText(
+                        mb_substr((string) data_get($item, 'content'), 0, 240)))
+                        ->unique()->take(10)->values()->all()]);
+                }
             }
 
             $ad = app(TargetedAdService::class)->selectForRequest($request);
@@ -356,8 +405,8 @@ class FeedController extends Controller
             }
             $payload['data'] = $items;
         }
-        catch(\Throwable) {
-            // Native ads are optional; an ad delivery failure must not fail the feed.
+        catch(\Throwable $error) {
+            \App\Services\Ad\AdDeliveryDiagnostics::record($request, $placement, 'delivery_error', data: ['type' => $error::class]);
         }
 
         return $payload;
@@ -392,6 +441,7 @@ class FeedController extends Controller
                 'id' => data_get($postData, 'id'),
                 'hash_id' => data_get($postData, 'hash_id'),
                 'updated_at' => data_get($postData, 'date.updated_at') ?? data_get($postData, 'updated_at'),
+                'follow' => data_get($postData, 'relations.user.meta.relationship.follow'),
             ];
         })->values()->all();
 

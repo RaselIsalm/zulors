@@ -3,11 +3,13 @@
 namespace App\Services\Ad;
 
 use App\Actions\Ad\AdShowAction;
+use App\Enums\Ad\AdEventType;
 use App\Enums\Ad\CampaignStatus;
 use App\Models\Ad;
 use App\Models\AdDelivery;
 use App\Models\AdEvent;
 use App\Models\CampaignCreativeVariant;
+use App\Models\Block;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -53,6 +55,7 @@ class AdDeliveryService
             'served_at' => now(),
             'creative_asset_id' => $asset?->id,
             'approved_creative_version' => $ad->approvedCreativeVersion(),
+            ...(AdDeliveryDiagnostics::enabled() ? AdDeliveryDiagnostics::dimensions($request) : []),
             ...$assignment,
         ]);
     }
@@ -60,7 +63,7 @@ class AdDeliveryService
     private function selectAsset(Ad $ad, string $placement, string $viewerKey, ?CampaignCreativeVariant $variant, ?string $arm): ?\App\Models\Media
     {
         if (! $ad->rotatesPlacementCreative($placement)) {
-            return $placement === 'reels' && $ad->reelsMedia ? $ad->reelsMedia : $ad->displayMedia();
+            return $ad->mediaForPlacement($placement)->first();
         }
 
         $candidates = $ad->placementMedia($placement);
@@ -94,18 +97,26 @@ class AdDeliveryService
             ])->firstOrFail();
 
             abort_unless($this->isEligibleNow($ad, $delivery->placement), 404);
-            abort_unless(app(CampaignAudience::class)->matches($ad, $request->user(), $delivery->placement), 404);
+            abort_unless($this->viewerEligible($ad, $request, $delivery->placement, $this->usesRelevance($delivery)), 404);
             abort_if($delivery->approved_creative_version && $delivery->approved_creative_version !== $ad->approvedCreativeVersion(), 409,
                 'A newer creative has been approved.');
             $bangladesh = $ad->billing_policy_version === BangladeshAdBudget::VERSION;
             $fixedView = FixedViewCampaignBudget::applies($ad);
             $fixed = $bangladesh || $fixedView;
-            $media = $ad->rotatesPlacementCreative($delivery->placement)
-                ? $ad->placementMedia($delivery->placement)->firstWhere('id', $delivery->creative_asset_id)
-                : ($delivery->placement === 'reels' && $ad->reelsMedia ? $ad->reelsMedia : $ad->displayMedia());
-            $isVideo = $ad->rotatesPlacementCreative($delivery->placement)
-                ? $delivery->placement !== 'sidebar' && ($media?->type->isVideo() ?? false)
-                : ($fixed ? ($media ? $media->type->isVideo() : $ad->type === 'video') : $request->boolean('is_video'));
+            $rotation = $ad->rotatesPlacementCreative($delivery->placement);
+            $items = $ad->mediaForPlacement($delivery->placement);
+            $media = $items->firstWhere('id', $delivery->creative_asset_id);
+            $activeAssetId = $request->input('visible_creative_asset_id');
+            if ($activeAssetId !== null) {
+                abort_unless(filter_var($activeAssetId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
+                    && (! $rotation || (int) $activeAssetId === (int) $delivery->creative_asset_id), 422);
+                $media = $items->firstWhere('id', (int) $activeAssetId);
+                abort_unless($media, 422, 'This creative is unavailable for the delivery.');
+            }
+            $isVideo = $activeAssetId !== null || $rotation || $fixed
+                ? ($media ? $media->type->isVideo() : $ad->type === 'video')
+                : $request->boolean('is_video');
+            if ($rotation && $delivery->placement === 'sidebar' && $activeAssetId === null) $isVideo = false;
             $isVideo = $isVideo && ! in_array($delivery->placement, CampaignListingDestination::PLACEMENTS, true);
             $threshold = $isVideo ? self::VIDEO_VIEWABLE_SECONDS : self::IMAGE_VIEWABLE_SECONDS;
             $eligibleView = $ratio >= self::VIEWABLE_RATIO && $ratio <= 1 && $seconds >= $threshold;
@@ -119,9 +130,20 @@ class AdDeliveryService
             }
             abort_unless($eligibleView, 422, 'The ad has not met the viewability threshold.');
             abort_unless($this->targetedAds->withinViewCaps($ad, $viewerKey), 409, 'The viewer frequency cap was reached.');
-            $beforeCharge = \App\Services\Ad\BangladeshAdBudget::cents($ad->spent_budget);
+            $beforeCharge = BangladeshAdBudget::cents($ad->spent_budget);
+            $allocation = data_get($ad->funding_metadata, 'allocation_id');
             if ($bangladesh) abort_unless($this->bangladesh->charge($ad), 409);
-            if ($fixedView) abort_unless(app(FixedViewCampaignBudget::class)->charge($ad), 409);
+            if ($fixedView) {
+                $budget = app(FixedViewCampaignBudget::class);
+                if (! FixedViewCampaignBudget::billsViews($ad)) {
+                    $at = now();
+                    $daily = (int) ($budget->dailySpend([$ad], $at)[$ad->id] ?? 0);
+                    abort_if($budget->blockReason($ad, $daily, $at, 'click') !== null, 409);
+                } else {
+                    abort_unless($budget->charge($ad, 'view') > 0, 409);
+                }
+                $ad->update(['views_count' => $ad->views_count + 1, 'last_show_at' => now()]);
+            }
             $delivery->viewable_at = now();
             $delivery->save();
 
@@ -132,7 +154,7 @@ class AdDeliveryService
             }
             AdEvent::query()->firstOrCreate([
                 'delivery_id' => $delivery->delivery_id,
-                'event_type' => 'impression',
+                'event_type' => AdEventType::IMPRESSION->value,
             ], [
                 'ad_id' => $ad->id,
                 'campaign_id' => $ad->id,
@@ -142,19 +164,47 @@ class AdDeliveryService
                 'selection_lane' => $delivery->selection_lane,
                 'model_version' => $delivery->model_version,
             ]);
-            if($charged) {
-                AdEvent::query()->create([
+            if ($delivery->charged_cents > 0) {
+                $billableEvent = AdEvent::query()->create([
                     'ad_id' => $ad->id,
                     'campaign_id' => $ad->id,
                     'user_id' => $request->user()?->id,
                     'delivery_id' => $delivery->delivery_id,
-                    'event_type' => 'billable_impression',
+                    'event_type' => AdEventType::BILLABLE_IMPRESSION->value,
+                    ...($fixedView ? [
+                        'charged_cents' => $delivery->charged_cents,
+                        'billing_allocation_id' => $allocation,
+                    ] : []),
                     'placement' => $delivery->placement,
                     'device' => $request->userAgent() && preg_match('/mobile|android|iphone|ipad/i', $request->userAgent()) ? 'mobile' : 'desktop',
                     'selection_lane' => $delivery->selection_lane,
                     'model_version' => $delivery->model_version,
                 ]);
+                if ($fixedView) {
+                    app(AdChargeReceiptService::class)->record(
+                        $ad,
+                        $delivery->delivery_id,
+                        AdEventType::BILLABLE_IMPRESSION->value,
+                        (int) $delivery->charged_cents,
+                        $allocation,
+                        $billableEvent->id,
+                        $delivery->approved_creative_version,
+                        $delivery,
+                    );
+                }
             }
+
+            $chargedCents = (int) $delivery->charged_cents;
+            DB::afterCommit(function () use ($request, $delivery, $ad, $chargedCents) {
+                $metrics = ['model' => $delivery->model_version,
+                    'relevance_arm' => $delivery->relevance_arm ?? 'off',
+                    'delivery_client' => $delivery->delivery_client,
+                    'account_cohort' => $delivery->account_cohort];
+                AdDeliveryDiagnostics::record($request, $delivery->placement, 'qualified', $ad->id, $metrics);
+                if ($chargedCents > 0) {
+                    AdDeliveryDiagnostics::record($request, $delivery->placement, 'charged', $ad->id, $metrics + ['cents' => $chargedCents, 'event' => 'view']);
+                }
+            });
 
             return $delivery->refresh();
         }, 3);
@@ -162,21 +212,36 @@ class AdDeliveryService
 
     public function attach(Ad $ad, Request $request): ?AdDelivery
     {
-        if (! FixedViewCampaignBudget::applies($ad)) return $this->attachEligible($ad, $request);
+        $fixed = FixedViewCampaignBudget::applies($ad);
+        $relevance = $ad->selection_model_version === CampaignRelevanceRanker::VERSION;
+        if (! $fixed && ! $relevance) return $this->attachEligible($ad, $request);
 
-        return DB::transaction(function () use ($ad, $request) {
+        return DB::transaction(function () use ($ad, $request, $fixed, $relevance) {
             $current = Ad::query()->lockForUpdate()->find($ad->id);
             $placement = $this->placement($request);
             if (! $current || ! $this->isEligibleNow($current, $placement)
                 || $current->approvedCreativeVersion() !== $ad->approvedCreativeVersion()
-                || ! app(CampaignAudience::class)->matches($current, $request->user(), $placement)) {
+                || ! $this->viewerEligible($current, $request, $placement, $relevance)) {
+                AdDeliveryDiagnostics::record($request, $placement, 'attach_rejected', $ad->id, ['reason' => 'eligibility_changed']);
+                return null;
+            }
+            $viewerKey = $this->targetedAds->fingerprint($request, $request->user());
+            if ($relevance && AdDelivery::query()->where('ad_id', $current->id)->where('viewer_key', $viewerKey)
+                ->where('served_at', '>', now()->subMinutes(30))->exists()) {
+                AdDeliveryDiagnostics::record($request, $placement, 'attach_rejected', $ad->id, ['reason' => 'cooldown']);
                 return null;
             }
             $budget = app(FixedViewCampaignBudget::class);
             $now = now();
-            $spend = $budget->dailySpend([$current], $now);
-            if ($budget->blockReason($current, (int) ($spend[$ad->id] ?? 0), $now)
-                || ! $this->targetedAds->withinViewCaps($current, $this->targetedAds->fingerprint($request, $request->user()))) {
+            $spend = $fixed ? $budget->dailySpend([$current], $now) : [];
+            $reason = $fixed ? $budget->blockReason($current, (int) ($spend[$ad->id] ?? 0), $now) : null;
+            if ($relevance && $current->billing_policy_version === BangladeshAdBudget::VERSION
+                && (! $this->bangladesh->isBangladesh($request)
+                    || ! $this->bangladesh->canCharge($current, $this->bangladesh->spentToday($current), $now))) {
+                $reason = 'budget_or_country';
+            }
+            if ($reason || ! $this->targetedAds->withinViewCaps($current, $viewerKey)) {
+                AdDeliveryDiagnostics::record($request, $placement, 'attach_rejected', $ad->id, ['reason' => $reason ?? 'frequency_cap']);
                 return null;
             }
 
@@ -193,7 +258,38 @@ class AdDeliveryService
             (array) ($ad->selection_reasons ?: []),
         );
         $ad->setAttribute('delivery_id', $delivery->delivery_id);
+        DB::afterCommit(fn () => AdDeliveryDiagnostics::record($request, $delivery->placement, 'served', $ad->id));
         return $delivery;
+    }
+
+    public function chargeCta(Ad $ad, ?AdDelivery $delivery, Request $request): int
+    {
+        if (! $delivery?->viewable_at || $delivery->served_at->lt(now()->subMinutes(30))
+            || (int) $ad->user_id === (int) $request->user()?->id
+            || ! hash_equals($ad->approvedCreativeVersion(), (string) $delivery->approved_creative_version)
+            || ! $this->isEligibleNow($ad, $delivery->placement)
+            || ! $this->viewerEligible($ad, $request, $delivery->placement, $this->usesRelevance($delivery))) {
+            return 0;
+        }
+
+        return app(FixedViewCampaignBudget::class)->charge($ad, 'click');
+    }
+
+    private function usesRelevance(AdDelivery $delivery): bool
+    {
+        return $delivery->model_version === CampaignRelevanceRanker::VERSION;
+    }
+
+    private function viewerEligible(Ad $ad, Request $request, string $placement, bool $relevance): bool
+    {
+        $user = $request->user();
+        if (! app(CampaignAudience::class)->matches($ad, $user, $placement, $request, $relevance)) return false;
+        if (! $relevance || ! $user) return true;
+        if ((int) $ad->user_id === (int) $user->id || DB::table('ad_viewer_suppressions')
+            ->where('ad_id', $ad->id)->where('user_id', $user->id)->exists()) return false;
+
+        return ! Block::query()->where(fn ($query) => $query->where('blocker_id', $user->id)->where('blocked_id', $ad->user_id))
+            ->orWhere(fn ($query) => $query->where('blocker_id', $ad->user_id)->where('blocked_id', $user->id))->exists();
     }
 
     public function eventDelivery(Ad $ad, Request $request, bool $lock = false): ?AdDelivery
@@ -214,13 +310,13 @@ class AdDeliveryService
     public function applyEvent(AdDelivery $delivery, Request $request, string $eventType): void
     {
         $now = now();
-        if($eventType === 'cta_click' && ! $delivery->cta_clicked_at) {
+        if($eventType === AdEventType::CTA_CLICK->value && ! $delivery->cta_clicked_at) {
             $delivery->cta_clicked_at = $now;
-        } elseif(in_array($eventType, ['hide', 'report'], true) && ! $delivery->negative_feedback_at) {
+        } elseif(in_array($eventType, [AdEventType::HIDE->value, AdEventType::REPORT->value], true) && ! $delivery->negative_feedback_at) {
             $delivery->negative_feedback_at = $now;
-        } elseif($eventType === 'conversion' && ! $delivery->converted_at) {
+        } elseif($eventType === AdEventType::CONVERSION->value && ! $delivery->converted_at) {
             $delivery->converted_at = $now;
-        } elseif($eventType === 'video_watch') {
+        } elseif($eventType === AdEventType::VIDEO_WATCH->value) {
             $delivery->watch_time_seconds = (float) $delivery->watch_time_seconds + max(0, min(60, (float) $request->input('watch_time_seconds', 0)));
             $delivery->completion_rate = max((float) $delivery->completion_rate, min(1, max(0, (float) $request->input('completion_rate', 0))));
         }

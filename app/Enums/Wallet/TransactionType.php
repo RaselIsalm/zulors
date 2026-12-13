@@ -23,6 +23,7 @@ enum TransactionType: string
 	case PAYMENT = 'payment';
 	case REFUND = 'refund';
 	case ADVERTISING = 'advertising';
+	case ADJUSTMENT = 'adjustment';
 
 	public static function values(): array
 	{
@@ -38,6 +39,7 @@ enum TransactionType: string
 			self::PAYMENT => __('labels.transaction_type_labels.payment'),
 			self::REFUND => __('labels.transaction_type_labels.refund'),
 			self::ADVERTISING => __('labels.transaction_type_labels.advertising'),
+			self::ADJUSTMENT => __('labels.transaction_type_labels.adjustment'),
 		};
 	}	
 }

@@ -805,8 +805,7 @@ class ChatController extends Controller
                     $request->merge(['delivery_id' => null]);
                 }
                 $messenger->recordOpen($ad->id, $viewerId, $request->input('delivery_id'));
-                $ads->recordClick($ad, $request);
-                $ads->recordEvent($ad, $request->merge(['event_type' => 'cta_click']));
+                $ads->recordCtaClick($ad, $request);
 
                 return $chat->chat_id;
             }, 3);

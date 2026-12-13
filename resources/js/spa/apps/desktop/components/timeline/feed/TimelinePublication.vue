@@ -7,8 +7,8 @@
             <div class="ml-small-avatar pl-2">
                 <div class="overflow-hidden mb-1">
                     <div class="flex items-center overflow-hidden">
-                        <div class="leading-4 flex-1 overflow-hidden">
-                            <RouterLink v-bind:to="{ name: 'profile_index', params: { id: postData.relations.user.username } }" class="flex cursor-pointer gap-1">
+                        <div class="min-w-0 flex-1 leading-4 overflow-hidden">
+                            <RouterLink v-bind:to="{ name: 'profile_index', params: { id: postData.relations.user.username } }" class="flex min-w-0 cursor-pointer gap-1">
                                 <h3 class="text-par-m text-lab-pr2 truncate">
                                     <span class="flex items-center gap-1">
                                         <span class="shrink-0 font-semibold">
@@ -31,6 +31,13 @@
                                 </span>
                             </RouterLink>
                         </div>
+                        <FollowPillButton
+                            v-if="!sponsoredAdData && !postData.relations.user.is_auth_user && postData.relations.user.meta?.relationship?.follow?.can_follow"
+                            class="ml-2 shrink-0"
+                            buttonSize="md"
+                            v-bind:followableId="postData.relations.user.id"
+                            v-bind:relationship="postData.relations.user.meta.relationship.follow"
+                        ></FollowPillButton>
                     </div>
                 </div>
                 <div class="max-w-full">
@@ -54,14 +61,14 @@
 							</div>
                         </div>
                     </template>
-                    <div v-bind:class="sponsoredAdData ? 'overflow-hidden mb-0' : 'overflow-hidden mb-2'" v-if="postHasMedia">
+                    <div v-bind:class="sponsoredAdData ? '-mx-4 overflow-hidden' : 'mb-2 overflow-hidden'" v-if="postHasMedia">
                         <template v-if="PostTypeUtils.isImage(postData.type)">
-                            <div v-on:click="lightboxImages" class="block cursor-pointer rounded-2xl overflow-hidden border border-bord-card">
+                            <div v-on:click="lightboxImages" class="block cursor-pointer overflow-hidden" v-bind:class="{ 'rounded-2xl border border-bord-card': !sponsoredAdData }">
                                 <PublicationImage v-bind:key="postData.hash_id" v-bind:isSensitive="isSensitive" v-bind:isPriority="position === 1" v-bind:postMedia="postMedia" v-bind:sponsoredFeed="Boolean(sponsoredAdData)" v-on:select="lightboxImages"></PublicationImage>
                             </div>
                         </template>
                         <template v-if="PostTypeUtils.isGif(postData.type)">
-                            <PublicationGif v-on:click="lightboxImages" v-bind:postMedia="postMedia"></PublicationGif>
+                            <PublicationGif v-on:click="lightboxImages" v-bind:postMedia="postMedia" v-bind:sponsoredFeed="Boolean(sponsoredAdData)"></PublicationGif>
                         </template>
                         <template v-else-if="PostTypeUtils.isVideo(postData.type)">
                             <PublicationVideo
@@ -224,6 +231,7 @@
     import { useFeedPostTelemetry } from '@/kernel/vue/composables/feed-telemetry/index.js';
 
     import AvatarSmall from '@D/components/general/avatars/AvatarSmall.vue';
+    import FollowPillButton from '@D/components/inter-ui/buttons/follows/FollowPillButton.vue';
     import DropdownButton from '@D/components/general/dropdowns/parts/DropdownButton.vue';
     import AdDisclosureMenu from '@/kernel/vue/components/ads/AdDisclosureMenu.vue';
     import DropdownMenu from '@D/components/general/dropdowns/parts/DropdownMenu.vue';
@@ -527,6 +535,7 @@
         },
         components: {
             AvatarSmall: AvatarSmall,
+            FollowPillButton: FollowPillButton,
             DropdownButton: DropdownButton,
             AdDisclosureMenu: AdDisclosureMenu,
             DropdownMenu: DropdownMenu,

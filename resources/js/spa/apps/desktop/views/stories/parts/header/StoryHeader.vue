@@ -24,7 +24,7 @@
 			</template>
 
 			<template v-if="isVideo && ! isFrameProcessing">
-				<PrimaryIconButton v-if="state.isMuted" v-on:click="toggleVideosVolume" iconName="volume-x" iconSize="5" buttonColor="text-gray-300" hoverText="text-white" hoverBg="hover:bg-white/20"></PrimaryIconButton>
+				<PrimaryIconButton v-if="playerState.isMuted" v-on:click="toggleVideosVolume" iconName="volume-x" iconSize="5" buttonColor="text-gray-300" hoverText="text-white" hoverBg="hover:bg-white/20"></PrimaryIconButton>
 				<PrimaryIconButton v-else v-on:click="toggleVideosVolume" iconName="volume-max" iconSize="5" buttonColor="text-gray-300" hoverText="text-white" hoverBg="hover:bg-white/20"></PrimaryIconButton>
 			</template>
 			<div class="relative">
@@ -40,10 +40,14 @@
 			</div>
 		</div>
 	</div>
+	<div v-if="playerState.musicPlaybackError" class="mt-2 flex items-center justify-between gap-3 rounded-xl border border-white/15 bg-black/55 px-3 py-2 text-cap-l text-white/90" role="status">
+		<span>Story music could not be played.</span>
+		<button type="button" class="shrink-0 font-semibold underline" v-on:click.stop="$emit('retry-music')">Retry</button>
+	</div>
 </template>
 
 <script>
-	import { defineComponent, computed, reactive, onMounted, inject } from 'vue';
+	import { defineComponent, computed, reactive, inject } from 'vue';
 	import { useRouter } from 'vue-router';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import PrimaryIconButton from '@D/components/inter-ui/buttons/PrimaryIconButton.vue';
@@ -52,12 +56,9 @@
     import DropdownMenuItem from '@D/components/general/dropdowns/parts/DropdownMenuItem.vue';
 
 	export default defineComponent({
-		emits: ['play', 'pause'],
+		emits: ['play', 'pause', 'retry-music'],
 		setup: function(props, context) {
-			const state = reactive({
-				isMenuOpen: false,
-				isMuted: false
-			});
+			const state = reactive({ isMenuOpen: false });
 
 			const playerState = inject('playerState');
 			const router = useRouter();
@@ -75,12 +76,6 @@
 						id: storyAuthor.value.username
 					}
 				};
-			});
-
-			onMounted(() => {
-				if (localStorage.getItem('stories_videos_muted')) {
-					state.isMuted = true;       
-				}
 			});
 
 			const play = () => {
@@ -109,18 +104,15 @@
 				play: play,
 				pause: pause,
 				toggleVideosVolume: () => {
-                    if (localStorage.getItem('stories_videos_muted')) {
-                        localStorage.removeItem('stories_videos_muted');
-                        state.isMuted = false;
-
-						colibriEventBus.emit('story:unmute');
-                    }
-                    else{
-                        localStorage.setItem('stories_videos_muted', 1);
-                        state.isMuted = true;
-
+					playerState.isMuted = ! playerState.isMuted;
+					if(playerState.isMuted) {
+						localStorage.setItem('stories_videos_muted', 1);
 						colibriEventBus.emit('story:mute');
-                    }
+					}
+					else {
+						localStorage.removeItem('stories_videos_muted');
+						colibriEventBus.emit('story:unmute');
+					}
                 },
 				deleteStory: () => {
 					colibriEventBus.emit('story:delete', playerState.frameData.id);

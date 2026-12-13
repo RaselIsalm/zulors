@@ -435,6 +435,8 @@ class PostController extends Controller
 
             if($isReactionAdded) {
                 $userInterestService->recordPostInteraction(me(), $postData, UserInterestService::EVENT_REACTION);
+            } else {
+                app(\App\Services\Ad\AdRelevanceSignals::class)->post(me(), $postData, UserInterestService::EVENT_REACTION, undo: true);
             }
 
             return $this->responseSuccess([

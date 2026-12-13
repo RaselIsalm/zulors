@@ -1,12 +1,14 @@
 <template>
-	<div ref="swipeSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchend.passive="handlePullEnd">
+	<div ref="swipeSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchmove="handlePullMove" v-on:touchend.passive="handlePullEnd" v-on:touchcancel.passive="cancelPull">
+		<Teleport to="body">
+			<PullToRefreshIndicator v-bind:distance="pullDistance" v-bind:pulling="isPulling" v-bind:refreshing="isPullRefreshing"></PullToRefreshIndicator>
+		</Teleport>
 		<TimelineContainer>
 			<div class="mobile-safe-overlay-top sticky top-0 popup-background-tr z-10 transition-transform duration-300 will-change-transform"
 				v-bind:class="{ '-translate-y-full pointer-events-none': isHeaderHidden, 'translate-y-0': !isHeaderHidden }">
 	            <Soundbar></Soundbar>
 				<div class="px-4 pt-4">
-					<QuickSearch v-on:cancel="handleSearchCancel" v-on:focus="handleSearchFocus" v-model.lazy="postSearchQuery" v-bind:placeholder="$t('labels.search')"></QuickSearch>
-						<button type="button" v-on:click="refreshExplore" v-bind:disabled="state.isRefreshing" class="ml-auto mt-2 block rounded-full px-3 py-1 text-par-s text-lab-sc disabled:opacity-50" aria-label="Refresh Explore posts">{{ state.isRefreshing ? 'Refreshing…' : 'Refresh' }}</button>
+					<QuickSearch v-on:keydown.enter="recordSearchIntent" v-on:cancel="handleSearchCancel" v-on:focus="handleSearchFocus" v-model.lazy="postSearchQuery" v-bind:placeholder="$t('labels.search')"></QuickSearch>
 				</div>
 				<ExploreTabs></ExploreTabs>
 				<Border></Border>
@@ -52,12 +54,14 @@
 </template>
 
 <script>
-    import { defineComponent, reactive, computed, onMounted, onUnmounted, ref, watch } from 'vue';
+    import { defineComponent, reactive, computed, onMounted, onUnmounted, ref, watch, nextTick } from 'vue';
     import { useExplorePostsStore } from '@M/store/explore/posts.store.js';
     import { useInfiniteScroll } from '@/kernel/vue/composables/infinite-scroll/index.js';
+    import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 	import { useDeletePost } from '@/kernel/vue/composables/delete-post/index.js';
 	import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
 	import { mobileExploreSwipeSequence, useSwipeRouteNavigation } from '@/kernel/vue/composables/swipe-route-navigation/index.js';
+	import { usePullToRefresh } from '@/kernel/vue/composables/pull-to-refresh/index.js';
 	import BRD from '@/kernel/websockets/brd/index.js';
 	import { scrollToTop, useAutoHideHeader } from '@M/core/services/auto-hide-header.js';
 
@@ -69,9 +73,17 @@
     import FollowRecommendation from '@M/components/recommend/follow/FollowRecommendation.vue';
     import Soundbar from '@M/components/soundbar/Soundbar.vue';
 	import QuickSearch from '@M/components/general/search/QuickSearch.vue';
+	import PullToRefreshIndicator from '@M/components/general/pull-to-refresh/PullToRefreshIndicator.vue';
 
     export default defineComponent({
         setup: function() {
+            const recordSearchIntent = (event) => {
+                if (event.isComposing || event.repeat || event.target?.tagName !== 'INPUT') return;
+                const query = event.target.value.trim();
+                if (query.length >= 3 && query.length <= 160) {
+                    colibriAPI().explore().with({ query }).sendTo('search-intent').catch(() => {});
+                }
+            };
 			const postSearchQuery = ref('');
 			const swipeSurfaceRef = ref(null);
 			const { isHeaderHidden } = useAutoHideHeader({
@@ -90,8 +102,6 @@
 
             let updateIntervalId = null;
             let realtimeChannel = null;
-			let pullStart = null;
-
 			const { postDeleter } = useDeletePost();
 
             const explorePostsStore = useExplorePostsStore();
@@ -118,7 +128,7 @@
 			});
 
 			const refreshLatestFeed = async () => {
-				if(state.isUpdating || isSearchActive.value) {
+				if(state.isUpdating || state.isRefreshing || isSearchActive.value) {
 					return;
 				}
 
@@ -142,6 +152,8 @@
 				if(state.isRefreshing) return;
 				state.isRefreshing = true;
 				try {
+					explorePostsStore.previewRefreshImmediately();
+					await nextTick();
 					await explorePostsStore.refreshFirstPage({ refreshReason: 'manual' });
 					explorePostsStore.applyUpdate();
 				}
@@ -150,19 +162,19 @@
 				}
 			};
 
-			const handlePullStart = (event) => {
-				pullStart = window.scrollY <= 2 && event.touches.length === 1
-					? { x: event.touches[0].clientX, y: event.touches[0].clientY }
-					: null;
-			};
-
-			const handlePullEnd = (event) => {
-				if(! pullStart || event.changedTouches.length !== 1) return;
-				const deltaX = event.changedTouches[0].clientX - pullStart.x;
-				const deltaY = event.changedTouches[0].clientY - pullStart.y;
-				pullStart = null;
-				if(deltaY > 80 && Math.abs(deltaX) < 40 && window.scrollY <= 2) refreshExplore().catch(() => {});
-			};
+			const {
+				pullDistance: pullDistance,
+				isPulling: isPulling,
+				isRefreshing: isPullRefreshing,
+				handleTouchStart: handlePullStart,
+				handleTouchMove: handlePullMove,
+				handleTouchEnd: handlePullEnd,
+				handleTouchCancel: cancelPull
+			} = usePullToRefresh({
+				onRefresh: refreshExplore,
+				scrollTarget: () => window,
+				enabled: () => !state.isLoading
+			});
 
 			const setupFeedUpdateInterval = () => {
 				if(! updateIntervalId) {
@@ -268,14 +280,20 @@
 				},
                 state: state,
 				swipeSurfaceRef: swipeSurfaceRef,
+				pullDistance: pullDistance,
+				isPulling: isPulling,
+				isPullRefreshing: isPullRefreshing,
 				refreshExplore: refreshExplore,
 				handlePullStart: handlePullStart,
+				handlePullMove: handlePullMove,
 				handlePullEnd: handlePullEnd,
+				cancelPull: cancelPull,
 				posts: posts,
 				feedSessionId: feedSessionId,
 				feedType: feedType,
 				refreshReason: refreshReason,
 				postSearchQuery: postSearchQuery,
+                recordSearchIntent,
 				handleSearchCancel: () => {
 					postSearchQuery.value = '';
 				},
@@ -294,7 +312,8 @@
 			AdCard: AdCard,
 			Soundbar: Soundbar,
 			QuickSearch: QuickSearch,
-			FollowRecommendation: FollowRecommendation
+			FollowRecommendation: FollowRecommendation,
+			PullToRefreshIndicator: PullToRefreshIndicator
         }
     });
 </script>

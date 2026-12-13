@@ -21,6 +21,7 @@ class Wallet extends Component
             'default_balance' => $walletSettings->default_balance,
             'deposit_min_amount' => $walletSettings->deposit_min_amount,
             'deposit_max_amount' => $walletSettings->deposit_max_amount,
+            'campaign_deposit_min_amount' => $walletSettings->campaign_deposit_min_amount,
             'transfer_min_amount' => $walletSettings->transfer_min_amount,
             'transfer_max_amount' => $walletSettings->transfer_max_amount,
             'commission_deposit' => $walletSettings->commission_deposit,
@@ -43,6 +44,7 @@ class Wallet extends Component
             'formData.default_balance' => ['required', 'numeric', 'min:0', 'max:1000000'],
             'formData.deposit_min_amount' => ['required', 'numeric', 'min:0', 'max:1000000'],
             'formData.deposit_max_amount' => ['required', 'numeric', 'min:0', 'max:1000000'],
+            'formData.campaign_deposit_min_amount' => ['required', 'numeric', 'decimal:0,2', 'min:1', 'max:1000000'],
             'formData.transfer_min_amount' => ['required', 'numeric', 'min:0', 'max:1000000'],
             'formData.transfer_max_amount' => ['required', 'numeric', 'min:0', 'max:1000000'],
             'formData.commission_deposit' => ['required', 'numeric', 'min:0', 'max:100'],
@@ -76,6 +78,7 @@ class Wallet extends Component
         $walletSettings->default_balance = $this->formData['default_balance'];
         $walletSettings->deposit_min_amount = $this->formData['deposit_min_amount'];
         $walletSettings->deposit_max_amount = $this->formData['deposit_max_amount'];
+        $walletSettings->campaign_deposit_min_amount = $this->formData['campaign_deposit_min_amount'];
         $walletSettings->transfer_min_amount = $this->formData['transfer_min_amount'];
         $walletSettings->transfer_max_amount = $this->formData['transfer_max_amount'];
         $walletSettings->commission_deposit = $this->formData['commission_deposit'];

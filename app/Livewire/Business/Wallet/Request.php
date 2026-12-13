@@ -4,7 +4,6 @@ namespace App\Livewire\Business\Wallet;
 
 use App\Rules\X\XRule;
 use App\Services\Wallet\CashoutService;
-use App\Services\Wallet\WalletService;
 use App\Support\Views\Flash;
 use Illuminate\Validation\Rule;
 use Livewire\Component;
@@ -24,7 +23,7 @@ class Request extends Component
         })->toArray();
 
         $this->formData = [
-            'amount' => me()->wallet->balance->getAmount(),
+            'amount' => app(\App\Services\Wallet\WalletPostingService::class)->availableCents(me()->wallet) / 100,
             'payment_method' => null,
             'credentials' => null,
             'reviewer_notes' => null,
@@ -56,19 +55,8 @@ class Request extends Component
         ]);
 
         $cashoutService = new CashoutService(me());
-        $walletService = (new WalletService())->setUserData(me());
+        $cashoutService->createCashout($this->formData);
 
-        if (! me()->wallet->balance->canAfford($this->formData['amount'])) {
-            $this->addError('formData.amount', __('business/wallet.validation.amount.insufficient_balance'));
-        }
-        else if ($cashoutService->isPendingRequestExists()) {
-            $this->addError('formData.amount', __('business/wallet.validation.amount.pending_request'));
-        }
-        else {
-            $cashoutService->createCashout($this->formData);
-            $walletService->subtractWalletBalance($this->formData['amount']);
-
-            return redirect()->route('business.wallet.index')->with('flashMessage', (new Flash(content: __('business/flash.wallet.request_success')))->get());
-        }
+        return redirect()->route('business.wallet.index')->with('flashMessage', (new Flash(content: __('business/flash.wallet.request_success')))->get());
     }
 }

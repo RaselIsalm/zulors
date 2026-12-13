@@ -280,12 +280,16 @@
 .ad-upload progress { width: 100%; accent-color: var(--color-lab-sc); }
 .ad-upload-local-preview { margin-block: 12px; border-radius: 10px; overflow: hidden; background: var(--color-fill-qt); }
 .ad-upload-local-preview :is(video, img) { display: block; width: 100%; max-height: 230px; object-fit: contain; }
-.ad-topic-input { display: flex; gap: 8px; }
+.ad-topic-input { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; width: min(100%, 480px); }
+.ad-topic-input > input { min-width: 0; }
+.ad-topic-input > .ad-button { width: max-content; min-width: 76px; max-width: 100%; flex: 0 0 auto; flex-wrap: nowrap; gap: 6px; padding-inline: 12px; white-space: nowrap; word-break: keep-all; }
+.ad-topic-input > .ad-button > span { flex: 0 0 auto; white-space: nowrap; }
 .ad-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .ad-chips > span { display: inline-flex; align-items: center; gap: 4px; padding-inline-start: 12px; border: 1px solid var(--color-bord-pr); border-radius: 10px; background: var(--color-fill-fv); font-size: 14px; max-width: 100%; overflow-wrap: anywhere; }
 .ad-chips button { min-height: 44px; min-width: 44px; display: grid; place-items: center; }
 .ad-error, .ad-error-summary { color: var(--color-red-900); font-size: 14px; line-height: 1.5; margin-top: 8px; }
 .ad-error-summary, .ad-notice, .ad-success { border: 1px solid var(--color-bord-pr); border-radius: 10px; padding: 12px 16px; margin-block: 12px; font-size: 14px; line-height: 1.5; background: var(--color-bg-pr); }
+.ad-notice:not(.ad-error) { color: var(--color-lab-pr); }
 .ad-error-summary ul { list-style: disc; padding-left: 20px; }
 .ad-review-panel { min-width: 0; padding: 20px; border: 1px solid var(--color-bord-pr); border-radius: 16px; background: var(--color-bg-pr); }
 .ad-preview { display: block; width: 100%; min-width: 0; margin: 12px auto 0; }
@@ -937,18 +941,14 @@ html:has(.ad-picker-dialog[open]) {
 .ad-preview [role=tabpanel][hidden] { display: none; }
 .ad-preview-card.is-reels { max-width: 25rem; margin-inline: auto; }
 .business-ad-builder .ad-preview-card.is-reels { max-width: min(16rem, 34svh); width: 100%; }
-.business-ad-builder .ad-preview-card.is-feed :is(.content-image-frame, .ad-preview-video) {
-    max-height: min(25rem, 54svh);
-}
 .ad-preview-post-images { position: relative; isolation: isolate; width: 100%; margin-inline: auto; }
-.business-ad-builder .ad-preview-post-images img { max-height: min(25rem, 54svh); }
 .ad-preview-enlarge {
     position: absolute; z-index: 20; inset: .5rem .5rem auto auto;
     display: grid; place-items: center; min-width: 44px;
     background: rgb(0 0 0 / 75%); color: white;
 }
 .ad-reel-preview-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-.ad-reel-preview-frame { position: relative; isolation: isolate; aspect-ratio: 9 / 16; background: #171717; color: white; }
+.ad-reel-preview-frame { position: relative; isolation: isolate; container-type: size; aspect-ratio: 9 / 16; background: #171717; color: white; }
 .ad-reel-preview-placeholder { display: grid; place-items: center; height: 100%; padding: 1rem; }
 .ad-reel-preview-rail { position: absolute; inset-inline-end: 0; bottom: 1rem; display: grid; justify-items: center; gap: 1rem; width: 3.75rem; padding: .75rem 0; }
 .ad-reel-preview-frame.has-safe-zone :is(.ad-reel-overlay-content, .ad-reel-preview-rail, .ad-video-controls),
@@ -970,6 +970,8 @@ html:has(.ad-picker-dialog[open]) {
 .ad-preview-video:not(.is-reel) { margin-inline: auto; }
 .ad-preview-video-poster-probe { position: absolute; z-index: 0; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; pointer-events: none; }
 .ad-preview-video video { position: relative; z-index: 1; display: block; width: 100%; height: 100%; object-fit: contain; }
+.ad-preview-card.is-feed .ad-preview-video { width: 100%; }
+.ad-preview-card.is-feed .ad-preview-video video { position: absolute; inset: 0; object-fit: cover; }
 .ad-video-start, .ad-video-controls { position: absolute; z-index: 2; background: rgb(0 0 0 / 75%); }
 .ad-video-start { inset: 50% auto auto 50%; translate: -50% -50%; display: flex; align-items: center; gap: .5rem; min-height: 44px; padding: .5rem .875rem; border-radius: 9999px; white-space: nowrap; }
 .ad-video-controls { inset: auto .5rem .5rem; display: flex; align-items: center; gap: .25rem; border-radius: .5rem; }

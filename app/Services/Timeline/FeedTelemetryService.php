@@ -5,6 +5,7 @@ namespace App\Services\Timeline;
 use App\Models\FeedEvent;
 use App\Models\Post;
 use App\Models\User;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Log;
 
 class FeedTelemetryService
@@ -50,7 +51,7 @@ class FeedTelemetryService
         return in_array($eventType, self::POST_EVENT_TYPES, true);
     }
 
-    public function record(User|int|null $user, Post $post, array $payload): FeedEvent
+    public function record(User|int|null $user, Post $post, array $payload, ?CarbonInterface $occurredAt = null): FeedEvent
     {
         $userId = $user instanceof User ? $user->id : $user;
         $dwellSeconds = $this->dwellSeconds($payload);
@@ -83,7 +84,7 @@ class FeedTelemetryService
             ],
         ]);
 
-        $this->updateInterest($user, $post, $eventType, $dwellSeconds, $payload);
+        $this->updateInterest($user, $post, $eventType, $dwellSeconds, $payload, $occurredAt);
         Log::channel('timeline')->info('feed.telemetry.recorded', [
             'user_id' => $userId,
             'post_id' => $post->id,
@@ -99,20 +100,20 @@ class FeedTelemetryService
         return $event;
     }
 
-    private function updateInterest(User|int|null $user, Post $post, string $eventType, float $dwellSeconds, array $payload = []): void
+    private function updateInterest(User|int|null $user, Post $post, string $eventType, float $dwellSeconds, array $payload, ?CarbonInterface $occurredAt): void
     {
         if(empty($user) || $eventType === self::EVENT_POST_IMPRESSION) {
             return;
         }
 
         if($eventType === self::EVENT_POST_HIDE) {
-            $this->userInterestService->recordPostInteraction($user, $post, UserInterestService::EVENT_HIDE, -20.0);
+            $this->userInterestService->recordPostInteraction($user, $post, UserInterestService::EVENT_HIDE, -20.0, occurredAt: $occurredAt);
 
             return;
         }
 
         if($eventType === self::EVENT_POST_NOT_INTERESTED) {
-            $this->userInterestService->recordPostInteraction($user, $post, UserInterestService::EVENT_HIDE, -12.0);
+            $this->userInterestService->recordPostInteraction($user, $post, UserInterestService::EVENT_HIDE, -12.0, occurredAt: $occurredAt);
 
             return;
         }
@@ -132,7 +133,8 @@ class FeedTelemetryService
             $delta += 4.0;
         }
 
-        $this->userInterestService->recordPostInteraction($user, $post, UserInterestService::EVENT_VIEW, $delta);
+        $this->userInterestService->recordPostInteraction($user, $post, UserInterestService::EVENT_VIEW, $delta,
+            $eventType !== self::EVENT_POST_QUICK_SKIP && $dwellSeconds >= 2 ? 1 : 0, $occurredAt);
     }
 
     private function normalizeEventType(string $eventType, float $dwellSeconds): string

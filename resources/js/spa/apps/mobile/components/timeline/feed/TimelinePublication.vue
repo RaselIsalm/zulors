@@ -2,8 +2,17 @@
     <div ref="publicationRootRef" class="base-publication min-h-40 border-b border-b-bord-tr select-none [-webkit-user-select:none] [-webkit-touch-callout:none]" v-longpress="openContextMenu">
         <div class="pt-4 max-w-full">
             <div v-bind:class="sponsoredAdData ? 'overflow-visible' : 'overflow-hidden'" class="relative z-20 flex mb-2 px-4">
-                <div class="flex-1 pr-2">
-                    <PublicationHeader v-bind:postData="postData" v-bind:sponsored="Boolean(sponsoredAdData)"></PublicationHeader>
+                <div class="flex min-w-0 flex-1 items-center gap-2 pr-2">
+					<div class="min-w-0 flex-1">
+						<PublicationHeader v-bind:postData="postData" v-bind:sponsored="Boolean(sponsoredAdData)"></PublicationHeader>
+					</div>
+					<FollowPillButton
+						v-if="!sponsoredAdData && !postData.relations.user.is_auth_user && postData.relations.user.meta?.relationship?.follow?.can_follow"
+						class="shrink-0"
+						buttonSize="sm"
+						v-bind:followableId="postData.relations.user.id"
+						v-bind:relationship="postData.relations.user.meta.relationship.follow"
+					></FollowPillButton>
                 </div>
                 <div class="shrink-0">
                     <AdDisclosureMenu v-if="sponsoredAdData" v-bind:adData="sponsoredAdData" placement="feed" v-on:hide="$emit('hide-ad')"></AdDisclosureMenu>
@@ -27,7 +36,7 @@
                         </div>
                     </template>
                     <template v-if="PostTypeUtils.isGif(postData.type)">
-                        <PublicationGif v-bind:postMedia="postMedia"></PublicationGif>
+                        <PublicationGif v-bind:postMedia="postMedia" v-bind:sponsoredFeed="Boolean(sponsoredAdData)"></PublicationGif>
                     </template>
                     <template v-else-if="PostTypeUtils.isVideo(postData.type)">
                         <PublicationVideo
@@ -182,6 +191,7 @@
 
 	// Mobile components
 	import PublicationHeader from '@M/components/timeline/feed/parts/PublicationHeader.vue';
+	import FollowPillButton from '@M/components/inter-ui/buttons/follows/FollowPillButton.vue';
     import AdDisclosureMenu from '@/kernel/vue/components/ads/AdDisclosureMenu.vue';
     import PublicationText from '@M/components/timeline/feed/parts/text/PublicationText.vue';
     import PublicationImage from '@M/components/timeline/feed/parts/media/PublicationImage.vue';
@@ -493,6 +503,7 @@
         },
         components: {
 			PublicationHeader: PublicationHeader,
+			FollowPillButton: FollowPillButton,
             AdDisclosureMenu: AdDisclosureMenu,
             PublicationText: PublicationText,
             PublicationImage: PublicationImage,

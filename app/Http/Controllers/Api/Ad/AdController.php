@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Ad;
 
+use App\Enums\Ad\AdEventType;
 use App\Models\Ad;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
@@ -39,7 +40,13 @@ class AdController extends Controller
     public function viewable(string $deliveryId, Request $request, AdDeliveryService $deliveries)
     {
         $delivery = \App\Models\AdDelivery::query()->where('delivery_id', $deliveryId)->firstOrFail();
-        $delivery = $deliveries->markViewable($delivery, $request);
+        try {
+            $delivery = $deliveries->markViewable($delivery, $request);
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $error) {
+            \App\Services\Ad\AdDeliveryDiagnostics::record($request, $delivery->placement, 'viewability_rejected', $delivery->ad_id,
+                ['status' => $error->getStatusCode(), 'model' => $delivery->model_version]);
+            throw $error;
+        }
 
         return $this->responseSuccess(['data' => [
             'delivery_id' => $delivery->delivery_id,
@@ -61,11 +68,17 @@ class AdController extends Controller
         if ($adData->promoted_product_id && $request->filled('delivery_id')) {
             $destination = url()->query($destination, ['ad_delivery' => $request->string('delivery_id')->toString()]);
         }
+        if ($adData->objective === 'lead') {
+            $deliveryId = $request->string('delivery_id')->toString();
+            $delivery = \App\Models\AdDelivery::query()->where('ad_id', $adData->id)->where('delivery_id', $deliveryId)->firstOrFail();
+            abort_unless(hash_equals($delivery->viewer_key, $targetedAdService->fingerprint($request, $request->user())), 404);
+            $destination = url()->query($destination, ['delivery_id' => $deliveryId]);
+        }
 
-        \Illuminate\Support\Facades\DB::transaction(function () use ($targetedAdService, $adData, $request) {
-            $event = $targetedAdService->recordEvent($adData, $request->merge(['event_type' => 'cta_click']));
-            if ($event->wasRecentlyCreated) $targetedAdService->recordClick($adData, $request);
-        }, 3);
+        $purpose = strtolower($request->header('Sec-Purpose', '').' '.$request->header('Purpose', ''));
+        if (! $request->isMethod('HEAD') && ! str_contains($purpose, 'prefetch') && ! str_contains($purpose, 'prerender')) {
+            $targetedAdService->recordCtaClick($adData, $request);
+        }
 
         return redirect()->away($destination);
     }
@@ -88,9 +101,17 @@ class AdController extends Controller
     public function event(int $adId, Request $request, TargetedAdService $targetedAdService)
     {
         $adData = Ad::published()->approved()->findOrFail($adId);
-        abort_if($adData->promoted_product_id && in_array($request->input('event_type'), ['landing_visit', 'conversion', 'lead'], true), 422);
+        $eventType = $request->input('event_type');
+        abort_if($adData->objective === 'lead' && $eventType === AdEventType::LEAD->value, 422,
+            'Lead campaign results must come from the consented lead form.');
+        abort_if($adData->promoted_product_id && in_array($eventType, AdEventType::values(
+            AdEventType::LANDING_VISIT, AdEventType::CONVERSION, AdEventType::LEAD,
+        ), true), 422);
         abort_if(\App\Services\Ad\FixedViewCampaignBudget::applies($adData)
-            && in_array($request->input('event_type'), ['impression', 'unique_impression', 'cta_click', 'landing_visit', 'conversion', 'lead'], true), 422);
+            && in_array($eventType, AdEventType::values(
+                AdEventType::IMPRESSION, AdEventType::UNIQUE_IMPRESSION, AdEventType::CTA_CLICK,
+                AdEventType::LANDING_VISIT, AdEventType::CONVERSION, AdEventType::LEAD,
+            ), true), 422);
         $event = $targetedAdService->recordEvent($adData, $request);
 
         return $this->responseSuccess(['data' => ['id' => $event->id]]);
@@ -109,7 +130,7 @@ class AdController extends Controller
             'counts' => [
                 'likes' => $ad->engagements()->where('type', 'like')->count(),
                 'comments' => $ad->engagements()->where('type', 'comment')->count(),
-                'shares' => $ad->events()->where('event_type', 'share')->count(),
+                'shares' => $ad->events()->where('event_type', AdEventType::SHARE->value)->count(),
                 'saves' => $ad->engagements()->where('type', 'save')->count(),
             ],
             'viewer' => [

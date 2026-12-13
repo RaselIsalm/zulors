@@ -6,6 +6,7 @@ import {
     evictViewerFeedSnapshots,
     feedSnapshotIdbLimit,
     feedSnapshotMaxAgeMs,
+    feedSnapshotStaleAfterMs,
     isAuthCachePurgeError,
     isNotModifiedResponse,
     readFeedSnapshot,
@@ -17,6 +18,7 @@ import {
 } from '@/kernel/services/cache/feed-cache.js';
 import { defaultFeedMeta, extractFeedMeta } from '@/kernel/services/feed-session/index.js';
 import { prefetchTimelineMedia, warmHomeFeedMedia } from '@/kernel/services/media-prefetch/index.js';
+import { queueMetric } from '@/kernel/services/performance/index.js';
 import { useAuthStore } from '@D/store/auth/auth.store.js';
 
 const getTimelineCacheKey = function() {
@@ -30,6 +32,9 @@ const getPublicFeedCacheKey = function() {
 const timelineCacheLimit = feedSnapshotIdbLimit;
 const sharedFeedCacheTtl = 1000 * 60 * 20;
 const sharedFeedCacheMaxAge = feedSnapshotMaxAgeMs;
+let timelineScopeStore = null;
+let timelineScopeEventsInstalled = false;
+let activeTimelineViewerScope = null;
 
 const createFeedSessionId = function() {
     return `feed-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -46,6 +51,10 @@ const getBootAuthUserId = function() {
         return null;
     }
 
+    if(Object.prototype.hasOwnProperty.call(window.__zulorsBoot || {}, 'authUserId')) {
+        return window.__zulorsBoot.authUserId;
+    }
+
     return window.__zulorsBoot?.authUserId
         ?? window.__zulorsBoot?.cachedBootstrap?.auth?.user?.id
         ?? null;
@@ -57,9 +66,68 @@ const getFeedViewerKey = function() {
     return authUserId ? `user:${authUserId}` : 'guest';
 };
 
+const installTimelineScopeEvents = function(store) {
+    timelineScopeStore = store;
+
+    if(activeTimelineViewerScope === null) {
+        activeTimelineViewerScope = getFeedViewerKey();
+    }
+
+    if(timelineScopeEventsInstalled || typeof window === 'undefined') {
+        return;
+    }
+
+    timelineScopeEventsInstalled = true;
+    window.addEventListener('zulors:account-scope-changed', (event) => {
+        const currentStore = timelineScopeStore;
+
+        if(! currentStore) {
+            return;
+        }
+
+        activeTimelineViewerScope = event.detail?.viewerId ? `user:${event.detail.viewerId}` : 'guest';
+        currentStore.abortFeedRequest();
+        currentStore.refreshRequestId++;
+        currentStore.viewerScopeGeneration++;
+        currentStore.warmPromise = null;
+        currentStore.cacheHydrationPromise = null;
+        currentStore.posts = [];
+        currentStore.update = [];
+        currentStore.pendingSnapshot = null;
+        currentStore.isRefreshingFirstPage = false;
+        currentStore.feedType = 'for_you';
+        currentStore.feedMeta = { ...defaultFeedMeta };
+        currentStore.feedEtag = null;
+        currentStore.feedSnapshotHash = null;
+        currentStore.feedCacheHydratedAt = 0;
+        currentStore.lastFirstPageLoadedAt = 0;
+        currentStore.lastPreparedOpenAt = 0;
+        currentStore.filter.page = 1;
+        currentStore.filter.onset = null;
+        currentStore.feedSessionId = createFeedSessionId();
+        currentStore.refreshReason = 'initial';
+
+        if(window.__zulorsBoot?.cachedBootstrap) {
+            window.__zulorsBoot.cachedBootstrap.home_feed = null;
+        }
+
+        const cachedSnapshot = readFeedSnapshotSync(getFeedViewerKey(), getTimelineCacheKey(), []);
+
+        if(cachedSnapshot.posts.length) {
+            currentStore.applyCachedFeedSnapshot(cachedSnapshot);
+        }
+
+        currentStore.warmFirstPage().catch(() => {});
+    });
+};
+
 const isAuthenticatedBoot = function() {
     if(typeof window === 'undefined') {
         return Boolean(getBootAuthUserId());
+    }
+
+    if(Object.prototype.hasOwnProperty.call(window.__zulorsBoot || {}, 'isAuthenticated')) {
+        return Boolean(window.__zulorsBoot.isAuthenticated);
     }
 
     return Boolean(window.__zulorsBoot?.isAuthenticated || getBootAuthUserId());
@@ -157,6 +225,7 @@ const useTimelineStore = defineStore('timeline_store', {
             feedSnapshotHash: cachedSnapshot.snapshotHash,
             feedCacheHydratedAt: cachedSnapshot.timestamp,
             feedSessionId: createFeedSessionId(),
+            viewerScopeGeneration: 0,
             refreshReason: 'initial',
             isRefreshingFirstPage: false,
             refreshRequestId: 0,
@@ -173,6 +242,8 @@ const useTimelineStore = defineStore('timeline_store', {
 	},
     actions: {
         updateFeed: async function() {
+            installTimelineScopeEvents(this);
+            const viewerScopeGeneration = this.viewerScopeGeneration;
             let state = this;
 
             if(! state.posts.length) {
@@ -189,9 +260,13 @@ const useTimelineStore = defineStore('timeline_store', {
                     refresh_reason: 'update'
                 }
             }).getFrom('feed').then((response) => {
+                if(viewerScopeGeneration !== this.viewerScopeGeneration) {
+                    return;
+                }
+
                 state.update = response.data.data;
             }).catch((error) => {
-                if(error.response) {
+                if(viewerScopeGeneration === this.viewerScopeGeneration && error.response) {
                     state.update = [];
                 }
             });
@@ -231,7 +306,28 @@ const useTimelineStore = defineStore('timeline_store', {
             this.update = [];
             this.persistFirstPage();
         },
+        previewRefreshImmediately: function() {
+            const firstPostId = this.posts[0]?.id;
+
+            if(this.pendingSnapshot || this.update.length) {
+                this.applyUpdate();
+
+                if(this.posts[0]?.id !== firstPostId) {
+                    return true;
+                }
+            }
+
+            if(this.posts.length < 2) {
+                return false;
+            }
+
+            this.posts = [...this.posts.slice(1), this.posts[0]];
+
+            return true;
+        },
         initialLoad: async function() {
+            installTimelineScopeEvents(this);
+
             if(this.posts.length) {
                 return;
             }
@@ -301,8 +397,22 @@ const useTimelineStore = defineStore('timeline_store', {
             return await this.fetchFirstPageWithRetry(options.attempts || 1, { requestId, sessionId, refreshReason, signal: requestController?.signal });
         },
         warmFirstPage: function() {
+            installTimelineScopeEvents(this);
+
             if(this.posts.length) {
                 warmHomeFeedMedia(this.posts);
+
+                const cachedAt = this.lastFirstPageLoadedAt || this.feedCacheHydratedAt;
+                if(! this.warmPromise && cachedAt && Date.now() - cachedAt > feedSnapshotStaleAfterMs) {
+                    const warmPromise = this.refreshFirstPage({ refreshReason: 'warm', attempts: 1 })
+                        .catch(() => this.posts)
+                        .finally(() => {
+                            if(this.warmPromise === warmPromise) {
+                                this.warmPromise = null;
+                            }
+                        });
+                    this.warmPromise = warmPromise;
+                }
 
                 return Promise.resolve(this.posts);
             }
@@ -322,7 +432,7 @@ const useTimelineStore = defineStore('timeline_store', {
             }
 
             const requestId = ++this.refreshRequestId;
-            this.warmPromise = this.fetchFirstPageWithRetry(2, {
+            const warmPromise = this.fetchFirstPageWithRetry(2, {
                 requestId,
                 sessionId: createFeedSessionId(),
                 refreshReason: 'warm'
@@ -334,8 +444,11 @@ const useTimelineStore = defineStore('timeline_store', {
                     return this.posts;
                 })
                 .finally(() => {
-                    this.warmPromise = null;
+                    if(this.warmPromise === warmPromise) {
+                        this.warmPromise = null;
+                    }
                 });
+            this.warmPromise = warmPromise;
 
             return this.warmPromise;
         },
@@ -366,7 +479,9 @@ const useTimelineStore = defineStore('timeline_store', {
             throw lastError;
         },
         fetchFirstPage: async function(options = {}) {
+            installTimelineScopeEvents(this);
             this.isRefreshingFirstPage = true;
+            const startedAt = performance.now();
             const requestId = options.requestId ?? ++this.refreshRequestId;
             const sessionId = options.sessionId || createFeedSessionId();
             const refreshReason = options.refreshReason || 'refresh';
@@ -393,6 +508,10 @@ const useTimelineStore = defineStore('timeline_store', {
             return await request.getFrom('feed').then((response) => {
                 if(requestId !== this.refreshRequestId) {
                     return response;
+                }
+
+                if(['initial', 'warm'].includes(refreshReason)) {
+                    queueMetric('home_feed_ready', performance.now() - startedAt, { category: 'timeline' });
                 }
 
                 if(isNotModifiedResponse(response)) {
@@ -456,6 +575,7 @@ const useTimelineStore = defineStore('timeline_store', {
             });
         },
         hydrateBootFeed: function(homeFeed) {
+            installTimelineScopeEvents(this);
             const posts = Array.isArray(homeFeed?.posts) ? homeFeed.posts : [];
 
             if(! posts.length) {
@@ -486,27 +606,35 @@ const useTimelineStore = defineStore('timeline_store', {
 
             const timeoutMs = Math.max(0, Number(options.timeoutMs || 120));
             const readPromise = readFeedSnapshot(getFeedViewerKey(), getTimelineCacheKey(), []);
+            const viewerScopeGeneration = this.viewerScopeGeneration;
 
-            this.cacheHydrationPromise = Promise.race([
+            const cacheHydrationPromise = Promise.race([
                 readPromise,
                 wait(timeoutMs).then(() => null)
             ]).then((snapshot) => {
+                if(viewerScopeGeneration !== this.viewerScopeGeneration) {
+                    return false;
+                }
+
                 if(snapshot?.posts?.length) {
                     return this.applyCachedFeedSnapshot(snapshot);
                 }
 
                 readPromise.then((lateSnapshot) => {
-                    if(! this.posts.length && lateSnapshot?.posts?.length) {
+                    if(viewerScopeGeneration === this.viewerScopeGeneration && ! this.posts.length && lateSnapshot?.posts?.length) {
                         this.applyCachedFeedSnapshot(lateSnapshot);
                     }
                 }).catch(() => {});
 
                 return false;
             }).finally(() => {
-                this.cacheHydrationPromise = null;
+                if(this.cacheHydrationPromise === cacheHydrationPromise) {
+                    this.cacheHydrationPromise = null;
+                }
             });
+            this.cacheHydrationPromise = cacheHydrationPromise;
 
-            return this.cacheHydrationPromise;
+            return cacheHydrationPromise;
         },
         applyCachedFeedSnapshot: function(snapshot) {
             const posts = Array.isArray(snapshot?.posts) ? snapshot.posts : [];
@@ -526,10 +654,12 @@ const useTimelineStore = defineStore('timeline_store', {
             return true;
         },
         loadNextPage: async function() {
+            installTimelineScopeEvents(this);
             this.abortFeedRequest();
             const requestController = typeof AbortController !== 'undefined' ? new AbortController() : null;
             this.requestController = requestController;
             const previousPage = this.filter.page;
+            const viewerScopeGeneration = this.viewerScopeGeneration;
             const sessionId = this.feedSessionId;
             this.filter.page += 1;
 
@@ -541,7 +671,9 @@ const useTimelineStore = defineStore('timeline_store', {
                 return response;
             }
             catch(error) {
-                this.filter.page = previousPage;
+                if(viewerScopeGeneration === this.viewerScopeGeneration) {
+                    this.filter.page = previousPage;
+                }
                 throw error;
             }
             finally {

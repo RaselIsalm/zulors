@@ -33,7 +33,7 @@
 			></video>
 		</template>
 		<template v-else-if="posterUrl">
-			<img v-bind:src="posterUrl" alt="" class="relative z-10 size-full object-contain bg-transparent" :style="reelsCropStyle(mediaPresentation)">
+			<img v-bind:src="posterUrl" alt="" class="relative z-10 size-full object-contain bg-transparent" :style="reelsCropStyle(mediaPresentation)" v-on:load="handlePosterLoaded">
 		</template>
 		<template v-else>
 			<div class="relative z-10 size-full bg-gradient-to-b from-slate-900 via-slate-950 to-slate-900" aria-hidden="true"></div>
@@ -46,6 +46,7 @@
 			v-bind:fetchpriority="active ? 'high' : 'auto'"
 			decoding="async"
 			class="pointer-events-none absolute inset-0 z-20 size-full object-contain bg-transparent" :style="reelsCropStyle(mediaPresentation)"
+			v-on:load="handlePosterLoaded"
 		>
 
 		<div v-if="state.manualPaused && active && ! blocked" class="pointer-events-none absolute inset-0 z-30 inline-flex-center">
@@ -168,6 +169,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 		},
 		setup: function(props, context) {
 			const videoPlayerRef = ref(null);
+			const posterMetricStartedAt = performance.now();
+			let posterMetricReported = false;
 			const state = reactive({
 				isMuted: true,
 				isLoaded: false,
@@ -221,6 +224,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			let sponsoredVideoStarted = false;
 			let handoffReported = false;
 			let startupBufferTimeout = null;
+			let playbackRequestSequence = 0;
 			let transferredMediaReady = false;
 			let sponsoredThreeSecondView = false;
 			let sponsoredCompletedView = false;
@@ -251,6 +255,15 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			const posterUrl = computed(() => {
 				return props.mediaItem?.thumbnail_url || props.mediaItem?.poster_url || props.mediaItem?.lqip_base64 || '';
 			});
+
+			const handlePosterLoaded = () => {
+				if(posterMetricReported) {
+					return;
+				}
+
+				posterMetricReported = true;
+				queueMetric('reel_poster_ready', performance.now() - posterMetricStartedAt, { category: 'explore' });
+			};
 
 			const canRenderVideo = computed(() => {
 				return props.active || props.isNear;
@@ -946,9 +959,12 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 						return false;
 					}
 
+					const requestSequence = ++playbackRequestSequence;
+					const requestedVideo = videoPlayerRef.value;
+
 					state.playRequested = true;
 
-					if(! state.isLoaded || ! state.isReadyForPlayback || ! videoPlayerRef.value) {
+					if(! state.isLoaded || ! state.isReadyForPlayback || ! requestedVideo) {
 						if(props.active && ! state.manualPaused) {
 							state.isBuffering = true;
 							showBufferingAfterGrace();
@@ -962,7 +978,12 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					setMuted();
 					colibriEventBus.emit('media:pause-all');
 
-					videoPlayerRef.value.play().then(() => {
+					requestedVideo.play().then(() => {
+						if(requestSequence !== playbackRequestSequence || ! props.active || requestedVideo !== videoPlayerRef.value) {
+							if(! props.active) requestedVideo.pause();
+							return;
+						}
+
 						state.playRequested = true;
 						if(! state.isPlaying) {
 							state.isPlaying = true;
@@ -975,6 +996,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 						state.isBuffering = false;
 						state.showRetry = false;
 					}).catch((error) => {
+						if(requestSequence !== playbackRequestSequence || ! props.active) return;
 						if(error?.name === 'AbortError') {
 							return;
 						}
@@ -999,6 +1021,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				};
 
 			const pauseVideo = (options = {}) => {
+				playbackRequestSequence++;
 				clearStartupBufferTimeout();
 				persistResumePosition();
 				if(videoPlayerRef.value) {
@@ -1102,6 +1125,11 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 				const handlePlaying = () => {
+					if(! props.active || ! videoPlayerRef.value || videoPlayerRef.value.paused) {
+						videoPlayerRef.value?.pause?.();
+						return;
+					}
+
 					if(state.stallStartedAt > 0) {
 						recordPlaybackMetric('media_stall_duration', Math.min(600000, Math.max(0, performance.now() - state.stallStartedAt)), {
 							rendition: hlsInstance ? 'hls' : 'mp4'
@@ -1650,6 +1678,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				state: state,
 				sourceUrl: sourceUrl,
 				posterUrl: posterUrl,
+				handlePosterLoaded: handlePosterLoaded,
 					nativeVideoUrl: nativeVideoUrl,
 					videoPreload: videoPreload,
 					showBufferIndicator: showBufferIndicator,

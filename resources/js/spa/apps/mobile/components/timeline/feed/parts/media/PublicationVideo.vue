@@ -10,7 +10,7 @@
 			ref="mediaViewportRef"
 			v-bind:style="mediaFrameStyle"
 		class="relative w-full overflow-hidden bg-black">
-			<img v-if="posterUrl" v-bind:src="posterUrl" alt="" aria-hidden="true" v-bind:loading="isPriority ? 'eager' : 'lazy'" v-bind:fetchpriority="isPriority ? 'high' : 'auto'" decoding="async" class="pointer-events-none absolute inset-0 size-full object-cover">
+			<img v-if="posterUrl" v-bind:src="posterUrl" alt="" aria-hidden="true" v-bind:loading="isPriority ? 'eager' : 'lazy'" v-bind:fetchpriority="isPriority ? 'high' : 'auto'" decoding="async" class="pointer-events-none absolute inset-0 size-full object-cover" v-on:load="readPoster">
 			<VideoPlayer
 				v-if="isNearViewport"
 				v-bind:key="mediaItem.id"
@@ -18,11 +18,12 @@
 				v-bind:mediaId="mediaItem.id"
 				v-bind:mediaItem="mediaItem"
 				v-bind:thumbnailUrl="posterUrl"
-				v-bind:duration="mediaItem.metadata.duration"
+			v-bind:duration="mediaItem.metadata?.duration"
 				v-bind:isPortrait="isPortrait"
 				v-bind:metadata="mediaItem.metadata"
 				v-bind:aspectRatio="mediaAspectRatio"
 			v-bind:sponsoredFeed="sponsoredFeed"
+			v-on:video-dimensions="videoDimensions = $event"
 				v-bind:surfaceClickAction="openReelsOnTap ? 'emit' : 'toggle'"
 			v-on:surface-click="$emit('open-reels', $event)"
 			></VideoPlayer>
@@ -31,7 +32,7 @@
 </template>
 
 <script>
-	import { defineComponent, computed, defineAsyncComponent, onMounted, onUnmounted } from 'vue';
+	import { defineComponent, computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 	import { useNearViewport } from '@/kernel/vue/composables/near-viewport/index.js';
 	import { useTimelineStore } from '@M/store/timeline/timeline.store.js';
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
@@ -39,6 +40,7 @@
 	import { canPlayVideoImmediately } from '@/kernel/services/media/immediate-video-playback.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { isVideoPortrait, normalizeVideoAspectRatio } from '@/kernel/services/media/video-metadata.js';
+	import { campaignFeedVideoStyle } from '@/kernel/services/media/ad-presentation.js';
 	import BRD from '@/kernel/websockets/brd/index.js';
 
 	export default defineComponent({
@@ -63,6 +65,13 @@
 				return props.postMedia[0] || {};
 			});
 			const posterUrl = computed(() => mediaItem.value.thumbnail_url || mediaItem.value.poster_url || mediaItem.value.lqip_base64 || '');
+			const videoDimensions = ref(null);
+			const posterDimensions = ref(null);
+			const readPoster = ({ target }) => {
+				if(!props.sponsoredFeed) return;
+				posterDimensions.value = { url: posterUrl.value, width: target.naturalWidth, height: target.naturalHeight };
+			};
+			watch(() => [mediaItem.value.id, mediaItem.value.source_url], () => { videoDimensions.value = null; });
 			const canPlayImmediately = computed(() => canPlayVideoImmediately(mediaItem.value));
 
 			const replaceCurrentMedia = (mediaData) => {
@@ -115,13 +124,17 @@
 				return normalizeVideoAspectRatio(mediaItem.value.metadata, isPortrait.value);
 			});
 
-			const mediaFrameStyle = computed(() => ({
-				aspectRatio: String(mediaAspectRatio.value)
-			}));
+			const mediaFrameStyle = computed(() => {
+				if (!props.sponsoredFeed) return { aspectRatio: String(mediaAspectRatio.value) };
+				const posterSize = posterDimensions.value?.url === posterUrl.value ? posterDimensions.value : null;
+				return campaignFeedVideoStyle(mediaItem.value.metadata, videoDimensions.value, posterSize);
+			});
 
 			return {
 				mediaItem: mediaItem,
 				posterUrl: posterUrl,
+				readPoster: readPoster,
+				videoDimensions: videoDimensions,
 				mediaViewportRef: mediaViewportRef,
 				isNearViewport: isNearViewport,
 				canPlayImmediately: canPlayImmediately,

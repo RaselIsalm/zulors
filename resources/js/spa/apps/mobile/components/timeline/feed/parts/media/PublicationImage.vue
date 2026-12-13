@@ -4,6 +4,7 @@
         v-bind:isSensitive="isSensitive"
         v-bind:isPriority="isPriority"
         v-bind:isSelectable="true"
+        v-bind:sponsoredFeed="sponsoredFeed"
         v-on:select="$emit('select', $event)"
     ></PostContentImageLayout>
 </template>

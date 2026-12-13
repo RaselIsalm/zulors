@@ -2,6 +2,7 @@
 
 namespace App\Jobs\Media;
 
+use Alchemy\BinaryDriver\Exception\ExecutionFailureException;
 use App\Enums\Ad\AdStatus;
 use App\Enums\Media\MediaStatus;
 use App\Models\Ad;
@@ -30,10 +31,14 @@ final class ProcessAdCreative implements ShouldQueue
     public int $timeout = 1800;
     public array $backoff = [20, 120];
 
-    public function __construct(public string $uploadId, public int $generation, bool $library = false)
+    public function __construct(public string $uploadId, public int $generation, bool $library = false, string $type = 'video')
     {
         $this->onConnection(config('media.queue_connection'));
-        $this->onQueue(config($library ? 'media.queues.campaign_library' : 'media.queues.video_high'));
+        $this->onQueue(config(match (true) {
+            $library => 'media.queues.campaign_library',
+            $type === 'image' => 'media.queues.image',
+            default => 'media.queues.campaign_creative',
+        }));
     }
 
     public function middleware(): array
@@ -139,29 +144,70 @@ final class ProcessAdCreative implements ShouldQueue
             'video/mpeg', 'video/x-m4v', 'video/3gpp', 'video/3gpp2', 'video/x-matroska'], true)) {
             throw new \InvalidArgumentException('invalid_media');
         }
+        $durationLimit = min((float) config('media.uploads.video.max_duration_seconds', 600),
+            (float) config('ads.ad.validation.video.max_duration_seconds', 30));
         try {
-            $video->validateVideoSource($input);
+            $size = Storage::disk('local')->size($input);
+            if (! $size || $size > (int) config('media.uploads.video.max_bytes', 1073741824)) {
+                throw new \InvalidArgumentException('invalid_media');
+            }
             $seconds = (float) $video->getVideoDuration($input);
+            if ($seconds <= 0 && in_array($mime, ['video/webm', 'video/x-matroska'], true)) {
+                // Browser recordings may omit the duration from the container header.
+                $indexed = $folder.'/indexed.mkv';
+                $video->getFFMpeg()->getFFMpegDriver()->command([
+                    '-nostdin', '-y', '-protocol_whitelist', 'file', '-i', storage_local_path($input),
+                    '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-t', (string) ($durationLimit + 1),
+                    storage_local_path($indexed),
+                ]);
+                $input = $indexed;
+                $seconds = (float) $video->getVideoDuration($input);
+            }
+            $dimensions = $video->getVideoDimensions($input);
+            $streams = $video->getFFProbe()->streams(storage_local_path($input));
         } catch (Throwable) {
             throw new \InvalidArgumentException('invalid_media');
         }
-        if ($seconds <= 0) throw new \InvalidArgumentException('invalid_media');
-        if ($seconds > (float) config('ads.ad.validation.video.max_duration_seconds', 30)) {
+        if ($seconds <= 0 || min($dimensions) <= 0) throw new \InvalidArgumentException('invalid_media');
+        if ($seconds > $durationLimit) {
             throw new \InvalidArgumentException('duration_limit');
         }
 
-        $profile = MediaEncodingProfile::resolve($profile);
         $encoded = $folder.'/creative.mp4';
-        $format = MediaEncodingProfile::x264($profile['video_crf'], $profile['video_preset'], $profile['audio_bitrate']);
-        $source = $video->getFFMpeg()->open(storage_local_path($input));
-        $source->filters()->custom('scale=w=\'min(1920,iw)\':h=\'min(1920,ih)\':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1');
-        $source->save($format, storage_local_path($encoded));
+        $videoStream = $streams->videos()->first();
+        $audioStream = $streams->audios()->first();
+        $canRemux = $videoStream?->get('codec_name') === 'h264'
+            && $videoStream->get('pix_fmt') === 'yuv420p'
+            && in_array($videoStream->get('sample_aspect_ratio'), [null, 'N/A', '1:1'], true)
+            && max($dimensions) <= 1920
+            && $dimensions['width'] % 2 === 0 && $dimensions['height'] % 2 === 0
+            && (! $audioStream || ($audioStream->get('codec_name') === 'aac' && $audioStream->get('profile') === 'LC'));
+        $remuxed = false;
+        if ($canRemux) {
+            try {
+                $video->getFFMpeg()->getFFMpegDriver()->command([
+                    '-nostdin', '-y', '-protocol_whitelist', 'file', '-i', storage_local_path($input), '-map', '0:v:0', '-map', '0:a:0?',
+                    '-c', 'copy', '-movflags', '+faststart', storage_local_path($encoded),
+                ]);
+                $remuxed = true;
+            } catch (ExecutionFailureException) {
+                // An incompatible container can still be decoded and converted below.
+            }
+        }
+        if (! $remuxed) {
+            $profile = MediaEncodingProfile::resolve($profile);
+            $format = MediaEncodingProfile::x264($profile['video_crf'], $profile['video_preset'], $profile['audio_bitrate']);
+            $source = $video->getFFMpeg()->open(storage_local_path($input));
+            $source->filters()->custom('scale=w=\'min(1920,iw)\':h=\'min(1920,ih)\':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1');
+            $source->save($format, storage_local_path($encoded));
+            $dimensions = $video->getVideoDimensions($encoded);
+        }
+        if ($dimensions['width'] <= 0 || $dimensions['height'] <= 0) throw new \InvalidArgumentException('invalid_media');
+
         $thumbnail = app(VideoThumbnailService::class)->generateThumbnail($encoded);
         try {
             $this->store($disk, $prefix.'/creative.mp4', storage_local_path($encoded), 'video/mp4');
             $this->store($disk, $prefix.'/poster.jpeg', $thumbnail, 'image/jpeg');
-            $dimensions = $video->getVideoDimensions($encoded);
-            if ($dimensions['width'] <= 0 || $dimensions['height'] <= 0) throw new \InvalidArgumentException('invalid_media');
 
             return [
                 'disk' => $disk, 'source_path' => $prefix.'/creative.mp4', 'mime' => 'video/mp4', 'extension' => 'mp4',

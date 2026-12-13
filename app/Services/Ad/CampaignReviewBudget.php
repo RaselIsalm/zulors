@@ -13,14 +13,17 @@ class CampaignReviewBudget
     public function summarize(Ad $campaign, ?Ad $existing, array $form, ?Carbon $start, ?Carbon $end): array
     {
         $total = $this->minorUnits($form['total_budget']);
-        $bid = $this->minorUnits($form['price_per_view']);
         $remaining = max(0, $total - $this->minorUnits($existing?->spent_budget));
         $policy = $form['billing_policy_version'] ?? null;
+        $hybrid = $policy === FixedViewCampaignBudget::HYBRID_VERSION;
+        $billsViews = in_array($policy, [FixedViewCampaignBudget::VERSION, FixedViewCampaignBudget::HYBRID_VERSION], true);
+        $billsClicks = in_array($policy, [FixedViewCampaignBudget::CLICK_VERSION, FixedViewCampaignBudget::HYBRID_VERSION], true);
+        $bid = $this->minorUnits($billsViews ? ($form['price_per_view'] ?? 0) : ($form['price_per_click'] ?? 0));
         $bangladesh = $policy === BangladeshAdBudget::VERSION;
-        $fixed = $bangladesh || $policy === FixedViewCampaignBudget::VERSION;
+        $fixed = $bangladesh || in_array($policy, FixedViewCampaignBudget::VERSIONS, true);
         $timezone = match ($policy) {
             BangladeshAdBudget::VERSION => BangladeshAdBudget::ZONE,
-            FixedViewCampaignBudget::VERSION => CampaignDeliverySchedule::zone($existing ?? $campaign),
+            FixedViewCampaignBudget::VERSION, FixedViewCampaignBudget::CLICK_VERSION, FixedViewCampaignBudget::HYBRID_VERSION => CampaignDeliverySchedule::zone($existing ?? $campaign),
             default => config('app.timezone', 'UTC'),
         };
         $minutes = $start && $end ? max(0, (int) $start->diffInMinutes($end, false)) : null;
@@ -33,8 +36,12 @@ class CampaignReviewBudget
             $funding = 'reward_unavailable';
         } elseif ($existing?->pause_reason === 'insufficient_funds'
             || (! $existing?->funding_metadata && $existing?->approval !== AdApproval::APPROVED)) {
-            $balance = $this->rewards->getWalletSummary($campaign->user)['balance']['raw'];
+            $balance = $this->rewards->getAvailableAdFunds($campaign->user);
             $shortfall = max(0, $remaining - $this->minorUnits($balance));
+            if ($fixed && ! $bangladesh && (config('ads.campaign_partial_funding')
+                || ($existing && FixedViewCampaignBudget::usesPartialFunding($existing)))) {
+                $shortfall = FixedViewCampaignBudget::fundingShortfall($existing ?? $campaign, $campaign->user, $bid);
+            }
             $funding = $shortfall > 0 ? 'shortfall' : 'available';
         }
 
@@ -42,7 +49,11 @@ class CampaignReviewBudget
             'total' => $total / 100,
             'remaining' => $existing ? $remaining / 100 : null,
             'bid' => $bid / 100,
-            'max_views' => $bid > 0 ? intdiv($remaining + ($fixed ? 0 : $bid - 1), $bid) : null,
+            'hybrid' => $hybrid,
+            'bills_views' => $billsViews,
+            'bills_clicks' => $billsClicks,
+            'max_views' => $billsViews && ! $hybrid && $bid > 0 ? intdiv($remaining + ($fixed ? 0 : $bid - 1), $bid) : null,
+            'max_clicks' => $billsClicks && ! $hybrid && $bid > 0 ? intdiv($remaining, $bid) : null,
             'viewable_percent' => (int) (AdDeliveryService::VIEWABLE_RATIO * 100),
             'image_viewable_seconds' => AdDeliveryService::IMAGE_VIEWABLE_SECONDS,
             'video_viewable_seconds' => AdDeliveryService::VIDEO_VIEWABLE_SECONDS,

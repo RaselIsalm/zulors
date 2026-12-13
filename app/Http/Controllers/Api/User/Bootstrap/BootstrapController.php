@@ -20,8 +20,10 @@ use App\Models\Post;
 use Illuminate\Support\Str;
 use App\Http\Controllers\Controller;
 use App\Services\Timeline\FeedService;
+use App\Services\Timeline\TimelineFollowRelationshipEnricher;
 use App\Support\Bootstrap\AuthenticatedUserData;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Http\Request;
 use App\Traits\Http\Api\SupportsApiResponses;
 use App\Http\Resources\User\Timeline\TimelineCollection;
 
@@ -32,14 +34,15 @@ class BootstrapController extends Controller
     private const PUBLIC_HOME_FEED_SEED_CACHE_KEY = 'bootstrap.public_home_feed_seed.v2';
     private const PUBLIC_HOME_FEED_SEED_TTL_SECONDS = 1800;
 
-    public function bootstrap()
+    public function bootstrap(Request $request)
     {
         $startedAt = microtime(true);
         $userStartedAt = microtime(true);
         $userData = $this->getUserData();
         $userDurationMs = $this->toMilliseconds($userStartedAt);
         $feedStartedAt = microtime(true);
-        $homeFeedData = $this->getHomeFeedData();
+        $includesHomeFeed = $request->boolean('include_home_feed', true);
+        $homeFeedData = $includesHomeFeed ? $this->getHomeFeedData() : null;
         $feedDurationMs = $this->toMilliseconds($feedStartedAt);
         $response = $this->responseSuccess([
             'data' => [
@@ -62,11 +65,11 @@ class BootstrapController extends Controller
             'Server-Timing' => implode(', ', array_filter([
                 'bootstrap;dur=' . $this->toMilliseconds($startedAt),
                 'user;dur=' . $userDurationMs,
-                auth_check() ? 'feed;dur=' . $feedDurationMs : null
+                auth_check() && $includesHomeFeed ? 'feed;dur=' . $feedDurationMs : null
             ])),
             'X-Zulors-Home-Feed-Cache' => ! auth_check()
                 ? 'skip'
-                : 'personalized'
+                : ($includesHomeFeed ? 'personalized' : 'deferred')
         ]);
     }
 
@@ -110,12 +113,17 @@ class BootstrapController extends Controller
             'session_id' => $sessionId,
             'refresh_reason' => $refreshReason,
         ]);
+        $timelinePosts = TimelineCollection::make($feedResult->posts)
+            ->response(request())
+            ->getData(true)['data'] ?? [];
+        $timelinePosts = app(TimelineFollowRelationshipEnricher::class)
+            ->enrich(['data' => $timelinePosts], me())['data'];
 
         return [
             'type' => FeedService::TYPE_FOR_YOU,
             'session_id' => $sessionId,
             'refresh_reason' => $refreshReason,
-            'posts' => TimelineCollection::make($feedResult->posts)->resolve(request()),
+            'posts' => $timelinePosts,
             'meta' => $feedResult->meta,
         ];
     }

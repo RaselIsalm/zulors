@@ -16,6 +16,7 @@
         <video
             v-bind:key="reloadToken"
             ref="storyVideo"
+            v-bind:muted="playerState.isMuted"
             v-bind:src="hlsUrl ? null : mediaSourceUrl"
             v-bind:poster="previewUrl"
             v-bind:class="[foregroundFitClass, ((isLoading || sourceSwitching) && !hasVisualFrame) || hasError ? 'opacity-0' : 'opacity-100']"
@@ -35,7 +36,6 @@
     import { computed, defineComponent, ref, inject, onMounted, watch, onBeforeUnmount, nextTick } from 'vue';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
     import { elementVideoDimensions, shouldUseStoryBlurBackdrop, storyMediaObjectFitClass } from '@/kernel/services/media/story-media-presentation.js';
-    import { frameHasStoryMusic } from '@/kernel/services/media/story-music-playback.js';
     import { createAdaptiveVideoPlaybackController } from '@/kernel/services/media/adaptive-video/playback.js';
     import { buildAdaptiveVideoSource, getDirectPlaybackFallback } from '@/kernel/services/media/adaptive-video/index.js';
     import { revealAfterDecodedFrame } from '@/kernel/services/media/visual-frame.js';
@@ -89,15 +89,14 @@
             });
             
             onMounted(() => {
-                if (hasAttachedMusic() || localStorage.getItem('stories_videos_muted')) {
-                    storyVideo.value.muted = true;
-                }
-                else{
-                    storyVideo.value.muted = false;
-                }
+                storyVideo.value.muted = Boolean(playerState.isMuted);
 
                 watch(() => { return playerState.isPaused; }, () => {
                     pauseToggle();
+                });
+
+                watch(() => playerState.isMuted, (isMuted) => {
+                    if(storyVideo.value) storyVideo.value.muted = Boolean(isMuted);
                 });
 
                 colibriEventBus.on('story:unmute', unmuteVideo);
@@ -142,16 +141,7 @@
             }
 
             const unmuteVideo = () => {
-                if(hasAttachedMusic()) {
-                    storyVideo.value.muted = true;
-                    return;
-                }
-
                 storyVideo.value.muted = false;
-            }
-
-            const hasAttachedMusic = () => {
-                return frameHasStoryMusic(frameData.value);
             }
 
             const pauseToggle = () => {
@@ -181,6 +171,7 @@
                 if(playPromise?.catch) {
                     playPromise.catch((error) => {
                         if(error?.name === 'NotAllowedError' && videoElement && ! videoElement.muted) {
+                            playerState.isMuted = true;
                             videoElement.muted = true;
                             playVideo(videoElement);
                             return;
@@ -212,6 +203,7 @@
                 isLoading: isLoading,
                 sourceSwitching: sourceSwitching,
                 hasVisualFrame: hasVisualFrame,
+                playerState: playerState,
                 frameData: frameData,
                 storyVideo: storyVideo,
                 mediaSourceUrl: mediaSourceUrl,

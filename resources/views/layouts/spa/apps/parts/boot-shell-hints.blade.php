@@ -12,10 +12,10 @@
         ? 'colibri.desktop.timeline.public_feed.first_page.shared.v1'
         : 'colibri.mobile.timeline.public_feed.first_page.shared.v1';
     $bootCacheTtl = 1000 * 60 * 15;
-    $bootCacheMaxAge = 1000 * 60 * 60 * 24 * 7;
+    $bootCacheMaxAge = 1000 * 60 * 60 * 24;
     $sharedFeedCacheTtl = 1000 * 60 * 20;
-    $sharedFeedCacheMaxAge = 1000 * 60 * 60 * 24 * 7;
-    $bootBootstrapUrl = url('/api/bootstrap/bootstrap');
+    $sharedFeedCacheMaxAge = 1000 * 60 * 60 * 24;
+    $bootBootstrapUrl = url('/api/bootstrap/bootstrap?include_home_feed=0');
     $sharedFeedUrl = url('/api/bootstrap/home-feed-seed');
     $runtimeReverb = config('realtime.reverb', []);
     $runtimeReverbScheme = $runtimeReverb['scheme'] ?: (request()->isSecure() ? 'https' : 'http');

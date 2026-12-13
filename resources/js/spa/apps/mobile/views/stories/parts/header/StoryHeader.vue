@@ -21,11 +21,15 @@
 		<div class="inline-flex gap-1 items-center">
 			<PrimaryIconButton v-if="playerState.isPaused && ! isFrameProcessing" v-on:click="play" iconName="play" iconSize="5" buttonColor="text-gray-300" hoverText="text-white" hoverBg="hover:bg-white/20"></PrimaryIconButton>
 			<template v-if="isVideo && ! isFrameProcessing">
-				<PrimaryIconButton v-if="state.isMuted" v-on:click="toggleVideosVolume" iconName="volume-x" iconSize="5" buttonColor="text-gray-300" hoverText="text-white" hoverBg="hover:bg-white/20"></PrimaryIconButton>
+				<PrimaryIconButton v-if="playerState.isMuted" v-on:click="toggleVideosVolume" iconName="volume-x" iconSize="5" buttonColor="text-gray-300" hoverText="text-white" hoverBg="hover:bg-white/20"></PrimaryIconButton>
 				<PrimaryIconButton v-else v-on:click="toggleVideosVolume" iconName="volume-max" iconSize="5" buttonColor="text-gray-300" hoverText="text-white" hoverBg="hover:bg-white/20"></PrimaryIconButton>
 			</template>
 			<PrimaryIconButton v-on:click.stop="openMenu" iconName="dots-horizontal" buttonColor="text-gray-300" hoverText="text-white" hoverBg="hover:bg-white/20"></PrimaryIconButton>
 		</div>
+	</div>
+	<div v-if="playerState.musicPlaybackError" class="mt-2 flex items-center justify-between gap-3 rounded-xl border border-white/15 bg-black/55 px-3 py-2 text-cap-l text-white/90" role="status">
+		<span>Story music could not be played.</span>
+		<button type="button" class="shrink-0 font-semibold underline" v-on:click.stop="$emit('retry-music')">Retry</button>
 	</div>
 
 	<Teleport to="body">
@@ -43,7 +47,7 @@
 </template>
 
 <script>
-	import { defineComponent, computed, reactive, onMounted, inject } from 'vue';
+	import { defineComponent, computed, reactive, inject } from 'vue';
 	import { useRouter } from 'vue-router';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { useMenu } from '@/kernel/vue/composables/menu/index.js';
@@ -55,10 +59,9 @@
 	import ActionSheetGroup from '@M/components/general/sheets/ActionSheetGroup.vue';
 
 	export default defineComponent({
-		emits: ['pause', 'play'],
+		emits: ['pause', 'play', 'retry-music'],
 		setup: function(props, context) {
 			const state = reactive({
-				isMuted: false,
 				mainMenu: useMenu()
 			});
 
@@ -78,12 +81,6 @@
 						id: storyAuthor.value.username
 					}
 				};
-			});
-
-			onMounted(() => {
-				if (localStorage.getItem('stories_videos_muted')) {
-					state.isMuted = true;       
-				}
 			});
 
 			const pause = () => {
@@ -112,18 +109,15 @@
 				pause: pause,
 				play: play,
 				toggleVideosVolume: () => {
-                    if (localStorage.getItem('stories_videos_muted')) {
-                        localStorage.removeItem('stories_videos_muted');
-                        state.isMuted = false;
-
-						colibriEventBus.emit('story:unmute');
-                    }
-                    else{
-                        localStorage.setItem('stories_videos_muted', 1);
-                        state.isMuted = true;
-
+					playerState.isMuted = ! playerState.isMuted;
+					if(playerState.isMuted) {
+						localStorage.setItem('stories_videos_muted', 1);
 						colibriEventBus.emit('story:mute');
-                    }
+					}
+					else {
+						localStorage.removeItem('stories_videos_muted');
+						colibriEventBus.emit('story:unmute');
+					}
                 },
 				deleteStory: () => {
 					colibriEventBus.emit('story:delete', playerState.frameData.id);

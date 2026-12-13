@@ -24,6 +24,9 @@ use App\Enums\User\UserType;
 use App\Enums\NotificationType;
 use App\Models\UserNotificationSettings;
 use App\Services\User\AutoVerifyUserService;
+use App\Enums\Wallet\TransactionDirection;
+use App\Enums\Wallet\TransactionType;
+use App\Services\Wallet\WalletPostingService;
 
 class CreateUserAction
 {
@@ -56,11 +59,23 @@ class CreateUserAction
 
         app(AutoVerifyUserService::class)->verifyIfEnabled($userData);
 
-        $userData->wallet()->create([
+        $defaultBalanceCents = (int) round((float) config('wallet.default_balance') * 100);
+        $wallet = $userData->wallet()->create([
             'wallet_number' => $this->generateUniqueWalletNumber(),
-            'balance' => config('wallet.default_balance'),
+            'balance' => 0,
             'currency' => config('app.default_currency') ?: 'USD',
         ]);
+        if ($defaultBalanceCents > 0) {
+            app(WalletPostingService::class)->post(
+                $userData,
+                $defaultBalanceCents,
+                TransactionDirection::INCOMING,
+                TransactionType::ADJUSTMENT,
+                ['reason' => 'wallet_opening_balance'],
+                'wallet-opening-balance:'.$wallet->id,
+                $wallet->currency,
+            );
+        }
 
         // Create privacy settings (Default all are set to: false)
         $userData->privacySettings()->create([]);

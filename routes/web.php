@@ -45,6 +45,11 @@ Route::name('user.')->prefix('auth')->middleware(['auth'])->group(function() {
     Route::get('/logout', [App\Http\Controllers\User\Auth\AuthController::class, 'logout'])->name('auth.logout');
 });
 
+Route::get('/ads/{adId}/lead', [App\Http\Controllers\Ad\AdLeadController::class, 'form'])
+    ->middleware('throttle:30,1')->whereNumber('adId')->name('ads.leads.form');
+Route::post('/ads/{adId}/lead', [App\Http\Controllers\Ad\AdLeadController::class, 'submit'])
+    ->middleware('throttle:10,1')->whereNumber('adId')->name('ads.leads.submit');
+
 Route::name('user.')->prefix('onboarding')->middleware(['auth'])->group(function() {
     Route::get('/step/{step}', [App\Http\Controllers\User\Onboarding\OnboardingController::class, 'index'])->name('onboarding.index');
 });

@@ -1,5 +1,10 @@
 /* Desktop specific styles */
 
+html,
+body {
+    overscroll-behavior-y: none;
+}
+
 body.sticky-bar-open {
     @apply pb-14;
 }

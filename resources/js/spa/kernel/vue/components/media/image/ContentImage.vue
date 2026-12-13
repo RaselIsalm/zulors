@@ -1,6 +1,7 @@
 <template>
     <div ref="frame" class="content-image-frame relative w-full overflow-hidden bg-fill-tr" v-bind:style="frameStyle">
         <ProgressiveImageLoader
+            v-bind:key="sponsoredFeed ? imageSource : undefined"
             v-bind:base64Image="base64Image || mediaItem?.lqip_base64"
             v-bind:src="imageSource"
             v-bind:isSensitive="isSensitive"
@@ -8,7 +9,7 @@
             v-bind:fetchPriority="fetchPriority"
             v-bind:alt="alt"
             class="content-image-loader"
-            v-bind:class="{ 'bg-transparent': fitToViewport }"
+            v-bind:class="{ 'bg-transparent': fitToViewport, 'content-image-loader-cover': sponsoredFeed }"
             v-on:load="captureDimensions"
         ></ProgressiveImageLoader>
         <slot></slot>
@@ -18,6 +19,7 @@
 <script>
     import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
     import { getImageAspectRatio } from '@/kernel/services/media/image-presentation.js';
+    import { campaignFeedImageStyle } from '@/kernel/services/media/ad-presentation.js';
     import ProgressiveImageLoader from '@/kernel/vue/components/media/image/ProgressiveImageLoader.vue';
 
     export default defineComponent({
@@ -31,10 +33,11 @@
             loading: { type: String, default: 'lazy' },
             fetchPriority: { type: String, default: 'auto' },
             fitToViewport: { type: Boolean, default: false },
+            sponsoredFeed: { type: Boolean, default: false },
         },
         setup(props, context) {
             const frame = ref(null);
-            const loadedDimensions = ref({});
+            const loadedDimensions = ref(null);
             const bounds = ref({ width: 0, height: 0 });
             let resizeObserver = null;
             let observedContainer = null;
@@ -44,17 +47,24 @@
                 || props.mediaItem?.metadata?.preview_url
                 || '');
             const frameStyle = computed(() => {
+                if(props.sponsoredFeed) return {
+                    position: 'relative',
+                    ...campaignFeedImageStyle(props.mediaItem, loadedDimensions.value),
+                };
                 const ratio = getImageAspectRatio(props.mediaItem, loadedDimensions.value);
-                if(! props.fitToViewport) return { aspectRatio: String(ratio) };
+                if(! props.fitToViewport) return { position: 'relative', aspectRatio: String(ratio) };
 
                 const width = Number(bounds.value.width || 0);
                 const viewportHeight = Number(bounds.value.height || 0);
                 const windowHeight = typeof window === 'undefined' ? 740 : window.innerHeight;
                 const maxHeight = Math.min(400, Math.max(160, windowHeight * 0.54), viewportHeight || 400);
-                if(width <= 0) return { width: '100%', aspectRatio: String(ratio), maxHeight: 'min(25rem, 54svh)' };
+                if(width <= 0) return {
+                    position: 'relative', width: '100%', aspectRatio: String(ratio), maxHeight: 'min(25rem, 54svh)',
+                };
 
                 const fittedWidth = Math.min(width, maxHeight * ratio);
                 return {
+                    position: 'relative',
                     width: `${fittedWidth}px`,
                     height: `${fittedWidth / ratio}px`,
                     aspectRatio: String(ratio),
@@ -63,7 +73,7 @@
             });
 
             watch(imageSource, () => {
-                loadedDimensions.value = {};
+                loadedDimensions.value = null;
             });
 
             const stopObservingBounds = () => {
@@ -137,5 +147,9 @@
         height: 100%;
         min-height: 0;
         object-fit: contain;
+    }
+
+    .content-image-loader-cover :deep(img) {
+        object-fit: cover;
     }
 </style>

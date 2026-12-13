@@ -8,13 +8,15 @@ use App\Models\Wallet;
 use App\Rules\X\XRule;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use App\Http\Controllers\Controller;
 use App\Enums\Wallet\TransactionType;
 use App\Services\Wallet\WalletService;
 use App\Services\Ad\AdRewardService;
-use App\Enums\Wallet\TransactionStatus;
+use App\Services\Ad\CampaignLifecycle;
+use App\Services\Ad\FixedViewCampaignBudget;
 use Illuminate\Support\Facades\Validator;
-use App\Enums\Wallet\TransactionDirection;
+use App\Services\Wallet\WalletPostingService;
 use App\Traits\Http\Api\SupportsApiResponses;
 use App\Services\Currency\Fiat\FiatCurrencyService;
 use App\Http\Resources\User\Wallet\TransactionCollection;
@@ -83,12 +85,13 @@ class WalletController extends Controller
 
     public function createDepositPayment(Request $request, WalletService $walletService)
     {
-        $validator = Validator::make(data: [
-            'amount' => $request->amount,
-            'provider' => $request->provider
-        ], rules: [
-            'amount' => ['required', 'numeric', XRule::join('min', config('wallet.deposit.min_amount')), XRule::join('max', config('wallet.deposit.max_amount'))],
-            'provider' => ['required', 'string', Rule::in($this->activeProviders->pluck('driver')->toArray())]
+        $campaignDeposit = $request->filled('campaign_id');
+        $minimum = $campaignDeposit ? config('wallet.deposit.campaign_min_amount', 1) : config('wallet.deposit.min_amount');
+
+        $validator = Validator::make(data: $request->only('amount', 'provider', 'campaign_id'), rules: [
+            'amount' => ['required', 'numeric', ...($campaignDeposit ? ['decimal:0,2'] : []), XRule::join('min', $minimum), XRule::join('max', config('wallet.deposit.max_amount'))],
+            'provider' => ['required', 'string', Rule::in($this->activeProviders->pluck('driver')->toArray())],
+            'campaign_id' => ['nullable', 'integer', 'min:1']
         ], attributes: [
             'amount' => __('labels.amount'),
             'provider' => __('labels.provider')
@@ -98,9 +101,23 @@ class WalletController extends Controller
             $this->throwValidationError($validator);
         }
 
+        $campaignId = null;
+        $providerData = $this->activeProviders->get($request->provider);
+        if ($campaignDeposit) {
+            $campaign = me()->advertising()->campaigns()->findOrFail($validator->validated()['campaign_id']);
+            abort_unless(config('ads.campaign_fixed_view_enabled') && config('wallet.enabled')
+                && FixedViewCampaignBudget::usesPartialFunding($campaign)
+                && FixedViewCampaignBudget::canResume($campaign)
+                && app(CampaignLifecycle::class)->hasEligibleCreative($campaign), 409, __('This campaign cannot receive a top-up.'));
+
+            $currency = $providerData['currency'] ?? (config('app.default_currency') ?: 'USD');
+            abort_unless($request->provider === 'stripe' && strtoupper($currency) === 'USD'
+                && me()->wallet?->currency === 'USD', 422, __('A USD wallet and Stripe are required for campaign top-ups.'));
+            $campaignId = $campaign->id;
+        }
+
         try {
             $responseData = [];
-            $providerData = $this->activeProviders->get($request->provider);
             $missingCredentials = $this->missingProviderCredentials($providerData);
 
             if(! empty($missingCredentials)) {
@@ -117,7 +134,10 @@ class WalletController extends Controller
             }
 
             $paymentIntentResult = $walletService->setUserData(me())
-                ->initiateDeposit($request->amount, $providerData);
+                ->initiateDeposit($request->amount, [
+                    ...$providerData,
+                    ...($request->hasHeader('Idempotency-Key') ? ['request_idempotency_key' => $request->header('Idempotency-Key')] : []),
+                ], $campaignId);
 
             if(! $paymentIntentResult->success) {
                 $message = $paymentIntentResult->message ?: __('wallet.validation.deposit.intent_failed');
@@ -235,56 +255,31 @@ class WalletController extends Controller
         $walletData = Wallet::excludeSelf()->whereWalletNumber($walletNumber)->with('user')->first();
 
         if($walletData) {
-            if(me()->wallet->balance->canAfford($transferAmount)) {
-                $walletService = app(WalletService::class);
-                $walletService->setUserData(me())->subtractWalletBalance($transferAmount)->addWalletTransaction([
-                    'amount' => $transferAmount,
-                    'transaction_type' => TransactionType::TRANSFER,
-                    'status' => TransactionStatus::COMPLETED,
-                    'direction' => TransactionDirection::OUTGOING,
-                    'commission' => config('wallet.commission.transfer'),
-                    'currency' => me()->wallet->currency,
-                    'metadata' => [
-                        'wallet_number' => $walletData->wallet_number,
-                        'source' => [
-                            'name' => $walletData->user->name
-                        ]
-                    ]
-                ]);
+            try {
+                $amountCents = (int) round((float) $transferAmount * 100);
+                $netAmountCents = app(WalletPostingService::class)->transfer(
+                    me(),
+                    $walletData,
+                    $amountCents,
+                    (float) config('wallet.commission.transfer'),
+                    $request->header('Idempotency-Key'),
+                    $request->get('message'),
+                );
+                if ($netAmountCents !== null) {
+                    $walletData->user->notify(new PaymentReceivedNotification(Num::currency($netAmountCents / 100, me()->wallet->currency)));
+                }
 
-                $transferAmount = ($transferAmount - ($transferAmount * config('wallet.commission.transfer') / 100));
+                return $this->responseSuccess(['data' => null]);
+            } catch (ValidationException $exception) {
+                $errors = $exception->errors();
+                $amountError = $errors['formData.amount'][0] ?? $errors['amount'][0] ?? null;
+                $message = $amountError
+                    ?? $errors['Idempotency-Key'][0]
+                    ?? __('wallet.validation.transfer.amount.can_afford');
 
-                $walletService->setUserData($walletData->user)->addWalletBalance($transferAmount)->addWalletTransaction([
-                    'amount' => $transferAmount,
-                    'transaction_type' => TransactionType::TRANSFER,
-                    'status' => TransactionStatus::COMPLETED,
-                    'direction' => TransactionDirection::INCOMING,
-                    'commission' => config('wallet.commission.transfer'),
-                    'currency' => me()->wallet->currency,
-                    'metadata' => [
-                        'wallet_number' => me()->wallet->wallet_number,
-                        'source' => [
-                            'name' => me()->name
-                        ],
-                        'message' => $request->get('message')
-                    ]
-                ]);
-
-                $walletData->user->notify(new PaymentReceivedNotification(Num::currency($transferAmount, me()->wallet->currency)));
-
-                return $this->responseSuccess([
-                    'data' => null
-                ]);
-            }
-
-            else {
                 return $this->responseValidationError([
-                    'message' => __('wallet.validation.transfer.amount.can_afford'),
-                    'errors' => [
-                        'amount' => [
-                            __('wallet.validation.transfer.amount.can_afford')
-                        ]
-                    ]
+                    'message' => $message,
+                    'errors' => $amountError ? ['amount' => [$amountError]] : $errors,
                 ]);
             }
         }

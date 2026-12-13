@@ -36,11 +36,20 @@ class StripeDriver implements PaymentGatewayInterface
 			'line_items' => $lineItems,
 			'mode' => 'payment',
 			'success_url' => $this->appendCheckoutSessionId($paymentIntent->returnUrl),
-			'cancel_url' => $paymentIntent->cancelUrl
+			'cancel_url' => $paymentIntent->cancelUrl,
+			'metadata' => array_filter([
+				'payment_uuid' => $paymentIntent->metadata['payment_uuid'] ?? null,
+			]),
+			'payment_intent_data' => [
+				'metadata' => array_filter([
+					'payment_uuid' => $paymentIntent->metadata['payment_uuid'] ?? null,
+				]),
+			],
 		];
 
         try {
-            $session = $this->stripeClient->checkout->sessions->create($sessionData);
+			$key = $paymentIntent->metadata['idempotency_key'] ?? null;
+			$session = $this->stripeClient->checkout->sessions->create($sessionData, $key ? ['idempotency_key' => $key.':methods'] : []);
 
             return new PaymentIntentResult(
 				referenceId: $session->id,
@@ -55,7 +64,7 @@ class StripeDriver implements PaymentGatewayInterface
 
 				try {
 					$sessionData['payment_method_types'] = ['card'];
-					$session = $this->stripeClient->checkout->sessions->create($sessionData);
+					$session = $this->stripeClient->checkout->sessions->create($sessionData, $key ? ['idempotency_key' => $key.':card'] : []);
 
 					return new PaymentIntentResult(
 						referenceId: $session->id,

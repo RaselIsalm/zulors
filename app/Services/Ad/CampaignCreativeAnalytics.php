@@ -2,6 +2,7 @@
 
 namespace App\Services\Ad;
 
+use App\Enums\Ad\AdEventType;
 use App\Models\Ad;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -11,11 +12,17 @@ final class CampaignCreativeAnalytics
     public function forCampaign(Ad $ad, ?array $window): Collection
     {
         $engagement = DB::table('ad_events')->where('ad_id', $ad->id)->whereNotNull('delivery_id')
-            ->whereIn('event_type', ['completed_view', 'hide', 'report', 'landing_visit'])
-            ->selectRaw("delivery_id,
-                MAX(CASE WHEN event_type = 'completed_view' THEN 1 ELSE 0 END) as completed,
-                MAX(CASE WHEN event_type IN ('hide', 'report') THEN 1 ELSE 0 END) as rejected,
-                MAX(CASE WHEN event_type = 'landing_visit' THEN 1 ELSE 0 END) as landing")
+            ->whereIn('event_type', AdEventType::values(
+                AdEventType::COMPLETED_VIEW, AdEventType::HIDE, AdEventType::REPORT, AdEventType::LANDING_VISIT, AdEventType::CTA_CLICK,
+            ))
+            ->selectRaw('delivery_id,
+                MAX(CASE WHEN event_type = ? THEN 1 ELSE 0 END) as completed,
+                MAX(CASE WHEN event_type IN (?, ?) THEN 1 ELSE 0 END) as rejected,
+                MAX(CASE WHEN event_type = ? THEN 1 ELSE 0 END) as landing,
+                SUM(CASE WHEN event_type = ? THEN charged_cents ELSE 0 END) as click_spend', AdEventType::values(
+                    AdEventType::COMPLETED_VIEW, AdEventType::HIDE, AdEventType::REPORT, AdEventType::LANDING_VISIT,
+                    AdEventType::CTA_CLICK,
+                ))
             ->groupBy('delivery_id');
         $messages = DB::table('ad_messenger_attributions')->where('ad_id', $ad->id)->whereNotNull('delivery_id')
             ->whereNotNull('first_message_id')->selectRaw('delivery_id, COUNT(*) as total')->groupBy('delivery_id');
@@ -28,7 +35,8 @@ final class CampaignCreativeAnalytics
                 COUNT(*) as served, COUNT(delivery.viewable_at) as viewable,
                 COUNT(DISTINCT CASE WHEN delivery.viewable_at IS NOT NULL THEN delivery.viewer_key END) as reach,
                 SUM(CASE WHEN delivery.charged_cents > 0 THEN 1 ELSE 0 END) as billable,
-                SUM(delivery.charged_cents) as charged_cents, SUM(delivery.watch_time_seconds) as watch_seconds,
+                SUM(CASE WHEN events.click_spend > 0 THEN 1 ELSE 0 END) as billable_clicks,
+                SUM(COALESCE(delivery.charged_cents, 0) + COALESCE(events.click_spend, 0)) as charged_cents, SUM(delivery.watch_time_seconds) as watch_seconds,
                 SUM(events.completed) as completions, COUNT(delivery.cta_clicked_at) as clicks,
                 SUM(events.rejected) as hide_report, SUM(events.landing) as landing_visits, SUM(messages.total) as first_messages")
             ->orderByDesc('viewable')->orderBy('delivery.creative_asset_id')->limit(100)->get();

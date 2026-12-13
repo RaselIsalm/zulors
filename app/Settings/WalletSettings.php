@@ -13,6 +13,7 @@ class WalletSettings extends Settings
     public float $default_balance;
     public float $deposit_min_amount;
     public float $deposit_max_amount;
+    public float $campaign_deposit_min_amount = 1;
     public float $transfer_min_amount;
     public float $transfer_max_amount;
     public float $commission_deposit;

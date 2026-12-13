@@ -232,6 +232,12 @@
                                             </button>
                                         @endif
                                         @if(! $draft)
+                                            @if(\App\Services\Ad\FixedViewCampaignBudget::usesPartialFunding($ad) && \App\Services\Ad\FixedViewCampaignBudget::canResume($ad))
+                                                <form method="POST" action="{{ route('business.ads.publish', $ad) }}">
+                                                    @csrf
+                                                    <button type="submit" class="campaign-option"><x-ui-icon name="eye" type="line" aria-hidden="true" />{{ __('Resume') }}</button>
+                                                </form>
+                                            @endif
                                             @if(config('ads.campaign_revisions_enabled') && $ad->approval->isApproved() && ! $ad->working_updates_count)
                                                 <form method="POST" action="{{ route('business.ads.revisions.start', $ad) }}">
                                                     @csrf

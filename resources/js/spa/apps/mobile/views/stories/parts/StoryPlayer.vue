@@ -4,7 +4,7 @@
         <div class="absolute top-0 left-0 right-0 z-10 text-white px-4 pb-6 from-black/60 to-transparent bg-gradient-to-b" style="padding-top: calc(var(--mobile-safe-top, 0px) + 1rem);">
             <template v-if="playerState.isInitialized">
                 <StoryPlayback v-bind:storyData="storyData" v-bind:key="storyData.story_uuid"></StoryPlayback>
-                <StoryHeader v-on:pause="pauseStory" v-on:play="playStory"></StoryHeader>
+                <StoryHeader v-on:pause="pauseStory" v-on:play="playStory" v-on:retry-music="retryStoryMusic"></StoryHeader>
             </template>
         </div>
         <div class="absolute w-20 left-0 z-10 top-22 bottom-22 cursor-pointer" v-if="hasPrevItems" v-on:click="showPrevItem">
@@ -68,6 +68,8 @@
                 frameIndex: 0,
                 frameData: null,
                 isPaused: false,
+                isMuted: typeof localStorage !== 'undefined' && Boolean(localStorage.getItem('stories_videos_muted')),
+                musicPlaybackError: false,
                 startTime: null,
                 storyAuthor: storyData.value.relations.user,
                 permissions: storyData.value.permissions,
@@ -136,6 +138,10 @@
 
                 watch(() => playerState.isPaused, () => {
                     storyMusicPlayback.syncPauseState();
+                });
+
+                watch(() => playerState.isMuted, () => {
+                    storyMusicPlayback.syncMuteState();
                 });
             });
 
@@ -278,6 +284,10 @@
                 playerState.isPaused = true;
             }
 
+            const retryStoryMusic = () => {
+                storyMusicPlayback.retry();
+            };
+
             const isProcessingFrame = (frameItem) => {
                 return frameItem?.status === 'processing' || frameItem?.media?.status === 'processing';
             };
@@ -293,6 +303,7 @@
                 showPrevItem: showPrevItem,
                 pauseStory: pauseStory,
                 playStory: playStory,
+                retryStoryMusic: retryStoryMusic,
                 toggleStory: () => {
                     if(isProcessingFrame(playerState.frameData)) {
                         return;

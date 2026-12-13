@@ -15,6 +15,7 @@
         if (value !== this.value) {
             if (this.field === 'cta_type' && typeof setCta === 'function') setCta(value);
             else if (this.field === 'destination_type' && typeof setDestination === 'function') setDestination(value);
+            else if (this.field === 'objective' && typeof setObjective === 'function') setObjective(value);
             else {
                 this.$wire.$set('formData.' + this.field, value, @js($live));
                 markDirty();

@@ -27,7 +27,6 @@
             'reselect' => __('Select this file again to continue.'),
             'sameFile' => __('Select the original file to resume, or choose a replacement.'),
             'mediaMode' => __('business/ads.builder.image_or_video_help'),
-            'singleVideo' => __('business/ads.builder.one_video_only'),
         ],
     ]))">
     <p class="ad-help" x-show="$wire.formData.source_type === 'creative'">{{ __('business/ads.builder.image_or_video_help') }}</p>
@@ -41,8 +40,8 @@
         </label>
         <label class="ad-button ad-file-button" x-show="$wire.formData.source_type === 'creative'">
             <x-ads.icon name="film-02" type="line" />{{ __('Add videos') }}
-            <input type="file" class="sr-only" accept="{{ $videoAccept }}"
-                :disabled="mediaMode !== null" x-on:change="add($event.target, 'video')">
+            <input type="file" class="sr-only" multiple accept="video/*,{{ $videoAccept }}"
+                :disabled="mediaMode === 'image' || mediaMode === 'mixed'" x-on:change="add($event.target, 'video')">
         </label>
     </div>
     <ol class="ad-campaign-creative-list" x-show="!$wire.formData.product_mode && rows.length">
@@ -73,7 +72,7 @@
                     </label>
                     <label class="ad-button ad-file-button">
                         {{ __('Replace') }}
-                        <input type="file" class="sr-only" :accept="asset(row)?.type === 'video' ? @js($videoAccept) : @js($imageAccept)"
+                        <input type="file" class="sr-only" :accept="asset(row)?.type === 'video' ? @js('video/*,'.$videoAccept) : @js($imageAccept)"
                             x-on:change="replace(row, $event.target)">
                     </label>
                     <button type="button" class="ad-button" x-show="row.replacement" x-on:click="cancelReplacement(row)">{{ __('Cancel replacement') }}</button>

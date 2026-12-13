@@ -4,6 +4,21 @@
     @if(session('campaign-action'))
         <p class="ad-notice" role="status">{{ session('campaign-action') }}</p>
     @endif
+    @if($campaignDeposit)
+        @php
+            $depositFailed = session('campaign-deposit-error') === $campaignDeposit->payment_uuid;
+        @endphp
+        <div class="ad-notice" role="status">
+            @if($campaignDeposit->status->isCompleted())
+                {{ \App\Services\Ad\FixedViewCampaignBudget::canResume($adData) ? __('Funds added. Resume your campaign.') : __('Funds added to your wallet.') }}
+            @elseif($campaignDeposit->status->isPending() && ! $depositFailed)
+                {{ __('Your deposit is awaiting payment confirmation.') }}
+                <a class="underline" href="{{ route('business.ads.show', ['adId' => $adData->id, 'deposit' => $campaignDeposit->payment_uuid]) }}">{{ __('Check payment status') }}</a>
+            @else
+                {{ __('Your deposit could not be confirmed. Check your balance before trying again.') }}
+            @endif
+        </div>
+    @endif
     @if($adData->archived_at)
         <p class="ad-notice">{{ __('Archived') }}</p>
     @endif
@@ -29,6 +44,11 @@
 
     <x-page-title titleText=" {{ __('business/ads.show_title') }}"></x-page-title>
     <div x-data="alpineComponent">
+        @if($partialFunding && \App\Services\Ad\FixedViewCampaignBudget::canResume($adData))
+            <form id="resume-campaign" method="POST" action="{{ route('business.ads.publish', $adData) }}" hidden>
+                @csrf
+            </form>
+        @endif
         <x-sided-content>
             <x-slot:sideContent>
                 <div id="campaign-creative"><x-entity.previews.ad :adData="$adData"></x-entity.previews.ad></div>
@@ -102,7 +122,7 @@
                                 </span>
                             </x-slot:dropdownButton>
                             @if($adData->approval->isApproved() && ! $adData->archived_at)
-                                @if($adData->status->isPaused())
+                                @if($partialFunding ? \App\Services\Ad\FixedViewCampaignBudget::canResume($adData) : (($adData->status->isPaused() || $adData->pause_reason === 'insufficient_funds') && $adData->pause_reason !== 'admin_pause' && !$resumeBlockedByFunds))
                                     <x-ui.dropdown.item x-on:click="publishAd" itemText="{{ __('Resume') }}">
                                         <x-slot:itemIcon>
                                             <x-ui-icon type="line" name="eye"></x-ui-icon>
@@ -139,6 +159,9 @@
                 @endforeach
                 @if(config('ads.campaign_advanced') && $adData->approval->isApproved())
                     <a class="ad-button" href="{{ route('business.ads.advanced', $adData) }}">{{ __('Ad sets and tests') }}</a>
+                @endif
+                @if($adData->objective === 'lead')
+                    <a class="ad-button" href="{{ route('business.ads.leads', $adData) }}">{{ __('View leads (:count)', ['count' => $adData->leads()->count()]) }}</a>
                 @endif
             </nav>
             <div class="mb-4" id="campaign-overview">
@@ -192,6 +215,12 @@
                         <x-slot:labelText>CTA clicks</x-slot:labelText>
                         <x-slot:labelValue>{{ $adAnalytics['cta_clicks'] }}</x-slot:labelValue>
                     </x-line-table.row>
+                    @if($adData->objective === 'lead')
+                        <x-line-table.row>
+                            <x-slot:labelText>{{ __('Leads') }}</x-slot:labelText>
+                            <x-slot:labelValue>{{ $adAnalytics['leads'] }}</x-slot:labelValue>
+                        </x-line-table.row>
+                    @endif
                     @if($adData->promoted_product_id)
                         <x-line-table.row>
                             <x-slot:labelText>{{ __('Verified Marketplace visits') }}</x-slot:labelText>
@@ -222,7 +251,15 @@
                     @foreach($adAnalytics['placements'] as $placement => $stats)
                         <x-line-table.row>
                             <x-slot:labelText>{{ ucfirst($placement) }} performance</x-slot:labelText>
-                            <x-slot:labelValue>{{ $stats['served'] }} served / {{ $stats['viewable_impressions'] }} viewable / {{ $stats['billable_impressions'] }} billable / {{ $stats['reach'] }} reach / {{ number_format($stats['frequency'], 2) }} avg frequency / {{ $stats['video_views'] }} video views / {{ $stats['three_second_views'] }} 3-second views / {{ $stats['completions'] }} completions / {{ number_format($stats['watch_seconds'], 1) }} watch seconds / {{ $stats['clicks'] }} CTA clicks / {{ number_format($stats['ctr'], 2) }}% CTR / {{ $stats['reported_conversions'] }} reported conversions / {{ $stats['hide_report'] }} hide/report</x-slot:labelValue>
+                            <x-slot:labelValue>
+                                {{ $stats['served'] }} served / {{ $stats['viewable_impressions'] }} viewable /
+                                @if(\App\Services\Ad\FixedViewCampaignBudget::isHybrid($adData))
+                                    {{ $stats['billable_impressions'] }} billable impressions + {{ $stats['billable_clicks'] }} billable clicks /
+                                @else
+                                    {{ \App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData) ? $stats['billable_clicks'].' '.__('billable clicks') : $stats['billable_impressions'].' '.__('billable impressions') }} /
+                                @endif
+                                {{ $stats['reach'] }} reach / {{ number_format($stats['frequency'], 2) }} avg frequency / {{ $stats['video_views'] }} video views / {{ $stats['three_second_views'] }} 3-second views / {{ $stats['completions'] }} completions / {{ number_format($stats['watch_seconds'], 1) }} watch seconds / {{ $stats['clicks'] }} CTA clicks / {{ number_format($stats['ctr'], 2) }}% CTR / {{ $stats['reported_conversions'] }} reported conversions / {{ $stats['hide_report'] }} hide/report
+                            </x-slot:labelValue>
                         </x-line-table.row>
                     @endforeach
                 </x-line-table.table>
@@ -237,10 +274,15 @@
                                         @if($creative->experiment_arm) · {{ __('Variant :id', ['id' => $creative->campaign_variant_id]) }} ({{ $creative->experiment_arm }}) @endif
                                     </x-slot:labelText>
                                     <x-slot:labelValue>
-                                        {{ __(':served served · :views viewable · :billable billable · :watch watch seconds · :completed completed · :clicks CTA clicks · :negative hide/report', [
-                                            'served' => $creative->served, 'views' => $creative->viewable, 'billable' => (int) $creative->billable,
-                                            'watch' => number_format((float) $creative->watch_seconds, 1),
-                                            'completed' => (int) $creative->completions, 'clicks' => $creative->clicks, 'negative' => (int) $creative->hide_report,
+                                        {{ __(':served served · :views viewable', ['served' => $creative->served, 'views' => $creative->viewable]) }}
+                                        @if(\App\Services\Ad\FixedViewCampaignBudget::isHybrid($adData))
+                                            · {{ __(':views billable impressions + :clicks billable clicks', ['views' => (int) $creative->billable, 'clicks' => (int) $creative->billable_clicks]) }}
+                                        @else
+                                            · {{ __(':billable billable', ['billable' => (int) (\App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData) ? $creative->billable_clicks : $creative->billable)]) }}
+                                        @endif
+                                        · {{ __(':watch watch seconds · :completed completed · :clicks CTA clicks · :negative hide/report', [
+                                            'watch' => number_format((float) $creative->watch_seconds, 1), 'completed' => (int) $creative->completions,
+                                            'clicks' => $creative->clicks, 'negative' => (int) $creative->hide_report,
                                         ]) }}
                                         · {{ number_format($creative->ctr, 2) }}% CTR
                                         · {{ \App\Support\Num::currency($creative->charged_cents / 100, $adData->user?->wallet?->currency) }} {{ __('spent') }}
@@ -283,14 +325,25 @@
                         </x-slot:labelValue>
                     </x-line-table.row>
 
-                    <x-line-table.row>
-                        <x-slot:labelText>
-                            {{ __('business/ads.price_per_view') }}
-                        </x-slot:labelText>
-                        <x-slot:labelValue>
-                            {{ $adData->formatted_price_per_view }}
-                        </x-slot:labelValue>
-                    </x-line-table.row>
+                    @if(\App\Services\Ad\FixedViewCampaignBudget::applies($adData))
+                        <x-line-table.row>
+                            <x-slot:labelText>{{ __('Billing events') }}</x-slot:labelText>
+                            <x-slot:labelValue>
+                                @if(\App\Services\Ad\FixedViewCampaignBudget::isHybrid($adData))
+                                    {{ __('Qualified views, plus qualified ad button clicks when a button is present') }}
+                                @elseif(\App\Services\Ad\FixedViewCampaignBudget::billsClicks($adData))
+                                    {{ __('Qualified ad button clicks') }}
+                                @else
+                                    {{ __('Qualified views') }}
+                                @endif
+                            </x-slot:labelValue>
+                        </x-line-table.row>
+                    @else
+                        <x-line-table.row>
+                            <x-slot:labelText>{{ __('business/ads.price_per_view') }}</x-slot:labelText>
+                            <x-slot:labelValue>{{ $adData->formatted_price_per_view }}</x-slot:labelValue>
+                        </x-line-table.row>
+                    @endif
 
                     <x-line-table.row>
                         <x-slot:labelText>
@@ -441,6 +494,11 @@
                 });
             },
             publishAd: () => {
+                const resume = document.getElementById('resume-campaign');
+                if (resume) {
+                    resume.requestSubmit();
+                    return;
+                }
                 Alpine.store('confirmModal').open({
                     title: "{{ __('business/prompt.publish_ad.title') }}",
                     desc: "{{ __('business/prompt.publish_ad.description') }}",

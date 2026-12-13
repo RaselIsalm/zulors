@@ -1,29 +1,24 @@
 <template>
 	<div ref="swipeSurfaceRef" class="mobile-reels-viewport relative overflow-hidden bg-black text-white">
+		<Teleport to="body">
+			<PullToRefreshIndicator surface="dark" v-bind:distance="pullDistance" v-bind:pulling="isPulling" v-bind:refreshing="isPullRefreshing"></PullToRefreshIndicator>
+		</Teleport>
 		<div class="mobile-safe-overlay-top pointer-events-none absolute inset-x-0 top-0 z-40 bg-gradient-to-b from-black/90 via-black/55 to-transparent transition-transform duration-300 will-change-transform"
 			v-bind:class="{ '-translate-y-full': isHeaderHidden }">
-			<div class="pointer-events-auto flex h-11 items-center px-2">
+				<div class="pointer-events-auto relative flex h-11 items-center px-2">
 				<button type="button" v-on:click="goBack" class="size-10 rounded-full inline-flex-center text-white hover:bg-white/10">
 					<SvgIcon name="arrow-left" type="solid" classes="size-6"></SvgIcon>
 				</button>
 				<div class="flex-1 text-center text-par-l font-bold">
 					{{ $t('labels.reels') }}
 				</div>
-			<button type="button" v-on:click="refreshReels" v-bind:disabled="state.isRefreshing" class="size-10 inline-flex-center text-white disabled:opacity-50" aria-label="Refresh Reels">
-				<SvgIcon name="refresh-cw-04" type="line" classes="size-5"></SvgIcon>
-			</button>
 			</div>
 			<div class="pointer-events-auto">
 				<ExploreTabs surface="dark"></ExploreTabs>
 			</div>
-			<button
-				v-if="hasPendingRefresh"
-				type="button"
-				class="pointer-events-auto absolute left-1/2 top-20 -translate-x-1/2 rounded-full bg-white/15 px-4 py-1.5 text-cap-l font-semibold text-white backdrop-blur"
-				v-on:click="applyPendingRefresh"
-			>
-				{{ $t('labels.new_posts') }}
-			</button>
+			<div v-if="state.noNewReels" class="pointer-events-none absolute left-1/2 top-20 -translate-x-1/2 rounded-full bg-black/60 px-4 py-1.5 text-cap-l font-semibold text-white backdrop-blur" role="status">
+				{{ $t('labels.no_new_reels') }}
+			</div>
 		</div>
 
 		<div v-if="showInitialLoader" class="size-full inline-flex-center">
@@ -34,8 +29,10 @@
 			ref="scrollerRef"
 			v-on:scroll.passive="handleScroll"
 			v-on:touchstart.passive="handlePullStart"
+			v-on:touchmove="handlePullMove"
 			v-on:touchend.passive="handlePullEnd"
-		class="h-full overflow-y-auto snap-y snap-mandatory overscroll-contain reels-scrollbar">
+			v-on:touchcancel.passive="cancelPull"
+			class="h-full overflow-y-auto snap-y snap-mandatory overscroll-contain reels-scrollbar">
 			<div class="snap-none" v-bind:style="{ height: `${virtualTopSpacerPx}px` }"></div>
 			<template v-for="(postData, index) in visiblePosts" v-bind:key="postData.id">
 				<SponsoredReel
@@ -85,16 +82,19 @@
 	import { computed, defineComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 	import { useRoute, useRouter } from 'vue-router';
 	import { buildViewportWindow } from '@/kernel/services/feed-session/index.js';
+	import { resolveReelTouchAction } from '@/kernel/services/feed-session/reels-touch-navigation.js';
 	import { getNetworkProfileSnapshot, subscribeNetworkProfile } from '@/kernel/services/network/index.js';
 	import { prefetchReelsPlaybackWindow } from '@/kernel/services/media-prefetch/index.js';
 	import { useExploreReelsStore } from '@M/store/explore/reels.store.js';
 	import { mobileExploreSwipeSequence, useSwipeRouteNavigation } from '@/kernel/vue/composables/swipe-route-navigation/index.js';
+	import { usePullToRefresh } from '@/kernel/vue/composables/pull-to-refresh/index.js';
 	import { useAutoHideHeader } from '@M/core/services/auto-hide-header.js';
 
 	import ReelItem from '@M/components/reels/ReelItem.vue';
 	import SponsoredReel from '@M/components/reels/SponsoredReel.vue';
 	import ExploreTabs from '@M/views/explore/parts/ExploreTabs.vue';
 	import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
+	import PullToRefreshIndicator from '@M/components/general/pull-to-refresh/PullToRefreshIndicator.vue';
 
 	export default defineComponent({
 		props: {
@@ -121,13 +121,17 @@
 				loadMoreFailed: false,
 				networkProfile: getNetworkProfileSnapshot(),
 				viewportHeight: 0,
-				isRefreshing: false
+				isRefreshing: false,
+				noNewReels: false
 			});
 
 			let scrollFrame = null;
-			let pullStart = null;
+			let touchGesture = null;
 			let unsubscribeNetworkProfile = null;
 			let resumeRefreshTimer = null;
+			let noNewReelsTimer = null;
+			let skipNextRouteLoad = false;
+			const seenReelIds = [];
 
 			const posts = computed(() => {
 				return reelsStore.posts;
@@ -181,6 +185,15 @@
 				prefetchReelsPlaybackWindow(posts.value, activeIndex.value);
 			};
 
+			const rememberSeenReel = (postData) => {
+				const id = Number(postData?.id || 0);
+				if(postData?.type === 'ad' || ! Number.isSafeInteger(id) || id <= 0) return;
+				const existingIndex = seenReelIds.indexOf(id);
+				if(existingIndex >= 0) seenReelIds.splice(existingIndex, 1);
+				seenReelIds.push(id);
+				if(seenReelIds.length > 20) seenReelIds.splice(0, seenReelIds.length - 20);
+			};
+
 			const reelsLifecycleKey = 'zulors.reels.lifecycle.v1';
 			const currentFeedKey = () => `${props.hash_id || 'default'}:${route.query.ad_id || ''}`;
 			const saveReelsPosition = () => {
@@ -209,6 +222,17 @@
 				}
 			};
 
+			const activateIndex = (nextIndex) => {
+				if(activeIndex.value === nextIndex) return;
+				activeIndex.value = nextIndex;
+				rememberSeenReel(posts.value[nextIndex]);
+				reelsStore.activatePendingSession(nextIndex);
+				saveReelsPosition();
+				reelsStore.recordSwipe();
+				reelsStore.maybeRerankTail({ activeIndex: nextIndex }).catch(() => {});
+				warmPlaybackWindow();
+			};
+
 			const updateActiveIndex = () => {
 				const scroller = scrollerRef.value;
 
@@ -226,14 +250,7 @@
 					return;
 				}
 
-				activeIndex.value = nextIndex;
-				reelsStore.activatePendingSession(nextIndex);
-				saveReelsPosition();
-				reelsStore.recordSwipe();
-				reelsStore.maybeRerankTail({
-					activeIndex: nextIndex
-				}).catch(() => {});
-				warmPlaybackWindow();
+				activateIndex(nextIndex);
 			};
 
 			const handleReelInteraction = (signal) => {
@@ -303,21 +320,86 @@
 				await maybeLoadMore(true);
 			};
 
+			const previewNextReelImmediately = async () => {
+				const nextIndex = activeIndex.value + 1;
+				const nextPost = posts.value[nextIndex];
+
+				if(! nextPost) return false;
+
+				rememberSeenReel(posts.value[activeIndex.value]);
+				if(scrollerRef.value?.clientHeight) {
+					scrollerRef.value.scrollTop = nextIndex * scrollerRef.value.clientHeight;
+				}
+				activeIndex.value = nextIndex;
+				rememberSeenReel(nextPost);
+				reelsStore.lastActivePostId = String(nextPost?.hash_id || nextPost?.id || '');
+				saveReelsPosition();
+				warmPlaybackWindow();
+
+				return true;
+			};
+
 			const refreshReels = async () => {
-				if(state.isRefreshing) return;
+				if(state.isRefreshing || reelsStore.refreshInProgress || ! posts.value.length) return false;
+				if(noNewReelsTimer) window.clearTimeout(noNewReelsTimer);
+				state.noNewReels = false;
 				state.isRefreshing = true;
 				try {
+					await previewNextReelImmediately();
 					const activePost = posts.value[activeIndex.value];
-					await reelsStore.refreshFirstPage({
+					const activePostId = activePost?.type === 'ad' ? 0 : Number(activePost?.id || 0);
+					const response = await reelsStore.refreshFirstPage({
 						refreshReason: 'manual',
 						activeIndex: activeIndex.value,
-						activePostId: activePost?.hash_id || activePost?.id
+						activePostId,
+						seenPostIds: seenReelIds
 					});
+					if(!response) return false;
+					const refreshedPosts = Array.isArray(response?.data?.data) ? response.data.data : [];
+					if(! refreshedPosts.length || Number(refreshedPosts[0]?.id) === activePostId) {
+						state.noNewReels = true;
+						noNewReelsTimer = window.setTimeout(() => { state.noNewReels = false; }, 2200);
+						return false;
+					}
+
+					seenReelIds.splice(0, seenReelIds.length);
+					activeIndex.value = 0;
+					state.noMoreContent = false;
+					state.loadMoreFailed = false;
+					await nextTick();
+					if(scrollerRef.value) scrollerRef.value.scrollTop = 0;
+					rememberSeenReel(posts.value[0]);
+					saveReelsPosition();
+					warmPlaybackWindow();
+					if(props.hash_id) {
+						skipNextRouteLoad = true;
+						await router.replace({ name: 'explore_reels' }).catch(() => { skipNextRouteLoad = false; });
+						saveReelsPosition();
+					}
+					return true;
+				}
+				catch(error) {
+					return false;
 				}
 				finally {
 					state.isRefreshing = false;
 				}
 			};
+
+			const {
+				pullDistance: pullDistance,
+				isPulling: isPulling,
+				isRefreshing: isPullRefreshing,
+				handleTouchStart: handleIndicatorTouchStart,
+				handleTouchMove: handleIndicatorTouchMove,
+				handleTouchEnd: handleIndicatorTouchEnd,
+				handleTouchCancel: cancelIndicatorPull
+			} = usePullToRefresh({
+				onRefresh: refreshReels,
+				scrollTarget: () => scrollerRef.value,
+				enabled: () => !state.isLoading && !state.isRefreshing && !reelsStore.refreshInProgress,
+				canStart: () => activeIndex.value === 0
+			});
 
 			const applyPendingRefresh = () => {
 				if(! hasPendingRefresh.value) return;
@@ -326,11 +408,12 @@
 			};
 
 			const refreshOnResume = () => {
-				if(document.visibilityState === 'hidden' || ! posts.value.length) return;
+				if(document.visibilityState === 'hidden' || ! posts.value.length || state.isRefreshing) return;
 
 				if(resumeRefreshTimer) window.clearTimeout(resumeRefreshTimer);
 				resumeRefreshTimer = window.setTimeout(() => {
 					resumeRefreshTimer = null;
+					if(state.isRefreshing || reelsStore.refreshInProgress) return;
 					const activePost = posts.value[activeIndex.value];
 					reelsStore.refreshFirstPage({
 						refreshReason: 'resume',
@@ -340,20 +423,77 @@
 				}, 120);
 			};
 
+			const isGestureBlocked = (target) => Boolean(target?.closest?.('button, a, input, textarea, select, [role="dialog"], [data-reel-swipe-block]'));
+
 			const handlePullStart = (event) => {
-				pullStart = scrollerRef.value?.scrollTop <= 2 && event.touches.length === 1
-					? { x: event.touches[0].clientX, y: event.touches[0].clientY }
-					: null;
+				handleIndicatorTouchStart(event);
+				if(event.touches.length !== 1 || isGestureBlocked(event.target)) {
+					touchGesture = null;
+					return;
+				}
+
+				const touch = event.touches[0];
+				touchGesture = {
+					x: touch.clientX,
+					y: touch.clientY,
+					startIndex: activeIndex.value,
+					startScrollTop: scrollerRef.value?.scrollTop || 0,
+					axis: null
+				};
+			};
+
+			const handlePullMove = (event) => {
+				if(! touchGesture || event.touches.length !== 1) return;
+				handleIndicatorTouchMove(event);
+				const touch = event.touches[0];
+				const deltaX = touch.clientX - touchGesture.x;
+				const deltaY = touch.clientY - touchGesture.y;
+				if(! touchGesture.axis && Math.max(Math.abs(deltaX), Math.abs(deltaY)) >= 8) {
+					touchGesture.axis = Math.abs(deltaX) > Math.abs(deltaY) ? 'horizontal' : 'vertical';
+				}
+				if(touchGesture.axis === 'vertical' && event.cancelable) event.preventDefault();
+			};
+
+			const navigateOneReel = (direction) => {
+				if(! posts.value.length || ! scrollerRef.value?.clientHeight) return;
+				const nextIndex = Math.max(0, Math.min(posts.value.length - 1, activeIndex.value + direction));
+				if(nextIndex === activeIndex.value) {
+					if(direction > 0) maybeLoadMore();
+					return;
+				}
+				scrollerRef.value.scrollTop = nextIndex * scrollerRef.value.clientHeight;
+				activateIndex(nextIndex);
+				maybeLoadMore();
 			};
 
 			const handlePullEnd = (event) => {
-				if(! pullStart || event.changedTouches.length !== 1) return;
-				const deltaX = event.changedTouches[0].clientX - pullStart.x;
-				const deltaY = event.changedTouches[0].clientY - pullStart.y;
-				pullStart = null;
-				if(deltaY > 80 && Math.abs(deltaX) < 40 && scrollerRef.value?.scrollTop <= 2) {
-					refreshReels().catch(() => {});
+				let action = null;
+				if(touchGesture && event.changedTouches.length === 1) {
+					const touch = event.changedTouches[0];
+					action = resolveReelTouchAction({
+						startIndex: touchGesture.startIndex,
+						deltaX: touch.clientX - touchGesture.x,
+						deltaY: touch.clientY - touchGesture.y,
+						scrollTop: scrollerRef.value?.scrollTop ?? touchGesture.startScrollTop
+					});
 				}
+				handleIndicatorTouchEnd(event, { forceRefresh: action === 'refresh' });
+				if(! touchGesture || event.changedTouches.length !== 1) {
+					touchGesture = null;
+					return;
+				}
+				if(touchGesture.axis === 'horizontal') {
+					touchGesture = null;
+					return;
+				}
+				touchGesture = null;
+				if(action === 'next') navigateOneReel(1);
+				else if(action === 'previous') navigateOneReel(-1);
+			};
+
+			const cancelPull = () => {
+				touchGesture = null;
+				cancelIndicatorPull();
 			};
 
 			const handleScroll = () => {
@@ -399,6 +539,7 @@
 						}
 
 						updateActiveIndex();
+						rememberSeenReel(posts.value[activeIndex.value]);
 						saveReelsPosition();
 						warmPlaybackWindow();
 					});
@@ -429,6 +570,7 @@
 				window.removeEventListener('pageshow', refreshOnResume);
 				window.removeEventListener('zulors:app-resume', refreshOnResume);
 				if(resumeRefreshTimer) window.clearTimeout(resumeRefreshTimer);
+				if(noNewReelsTimer) window.clearTimeout(noNewReelsTimer);
 				unsubscribeNetworkProfile?.();
 				window.removeEventListener('resize', handleResize);
 
@@ -438,6 +580,10 @@
 			});
 
 				watch(() => [props.hash_id, route.query.ad_id], async () => {
+					if(skipNextRouteLoad) {
+						skipNextRouteLoad = false;
+						return;
+					}
 					await loadReels();
 				});
 
@@ -461,8 +607,13 @@
 				applyPendingRefresh: applyPendingRefresh,
 				retryFeed: retryFeed,
 				refreshReels: refreshReels,
+				pullDistance: pullDistance,
+				isPulling: isPulling,
+				isPullRefreshing: isPullRefreshing,
 				handlePullStart: handlePullStart,
+				handlePullMove: handlePullMove,
 				handlePullEnd: handlePullEnd,
+				cancelPull: cancelPull,
 				feedSessionId: feedSessionId,
 				nearRadius: nearRadius,
 				visibleWindow: visibleWindow,
@@ -488,6 +639,7 @@
 			};
 		},
 		components: {
+			PullToRefreshIndicator: PullToRefreshIndicator,
 			ReelItem: ReelItem,
 			SponsoredReel: SponsoredReel,
 			ExploreTabs: ExploreTabs,

@@ -66,13 +66,22 @@
 		<div class="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-1/2 bg-gradient-to-t from-black/85 via-black/35 to-transparent"></div>
 
 		<div v-if="!sponsoredAd" class="absolute left-4 right-20 bottom-5 z-20">
-			<RouterLink v-bind:to="{ name: 'profile_index', params: { id: postUser.username } }" class="inline-flex max-w-full items-center gap-2 mb-3">
-				<img v-bind:src="postUser.avatar_url" v-bind:alt="postUser.username" class="size-9 rounded-full object-cover border border-white/30">
-				<span class="min-w-0 truncate text-par-m font-bold text-white">
-					{{ postUser.username }}
-				</span>
-				<VerificationBadge v-if="postUser.verified" size="xs"></VerificationBadge>
-			</RouterLink>
+			<div class="mb-3 flex max-w-full items-center gap-3">
+				<RouterLink v-bind:to="{ name: 'profile_index', params: { id: postUser.username } }" class="inline-flex min-w-0 flex-1 items-center gap-2">
+					<img v-bind:src="postUser.avatar_url" v-bind:alt="postUser.username" class="size-9 shrink-0 rounded-full object-cover border border-white/30">
+					<span class="min-w-0 truncate text-par-m font-bold text-white">
+						{{ postUser.username }}
+					</span>
+					<VerificationBadge v-if="postUser.verified" size="xs"></VerificationBadge>
+				</RouterLink>
+				<FollowPillButton
+					v-if="!postUser.is_auth_user && postUser.meta?.relationship?.follow?.can_follow"
+					class="shrink-0 !border-white/75 !bg-black/45 !text-white shadow-sm"
+					buttonSize="sm"
+					v-bind:followableId="postUser.id"
+					v-bind:relationship="postUser.meta.relationship.follow"
+				></FollowPillButton>
+			</div>
 
 			<div v-if="postContent" class="text-par-s leading-5 text-white/95 line-clamp-3 content-text" v-html="$mdInline(postContent)"></div>
 
@@ -186,6 +195,7 @@
 	import ReactionBurst from '@/kernel/vue/components/reactions/ReactionBurst.vue';
 	import FeedReactionPopover from '@M/components/timeline/feed/parts/reactions/FeedReactionPopover.vue';
 	import VerificationBadge from '@/kernel/vue/components/general/badges/VerificationBadge.vue';
+	import FollowPillButton from '@M/components/inter-ui/buttons/follows/FollowPillButton.vue';
 	import AdReelOverlay from '@/kernel/vue/components/ads/AdReelOverlay.vue';
 	import ActionSheet from '@M/components/general/sheets/ActionSheet.vue';
 	import ActionSheetItem from '@M/components/general/sheets/ActionSheetItem.vue';
@@ -564,6 +574,7 @@
 		},
 		components: {
 			ReelVideoPlayer: ReelVideoPlayer,
+			FollowPillButton: FollowPillButton,
 			SvgIcon: SvgIcon,
 			ReactionActionButton: ReactionActionButton,
 			ReactionBurst: ReactionBurst,

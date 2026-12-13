@@ -48,7 +48,7 @@ window.addEventListener('alpine:init', () => {
         interceptors: [],
 
         get uploadNeedsPage() { return Object.values(this.fallbackUploading).some(Boolean) || this.creativeTransfer.phase === 'starting'; },
-        get reelsMediaUrl() { return this.previewAsset?.reels_media_type === 'video' ? this.previewAsset.reels_media_url : null; },
+        get reelsMediaUrl() { return this.previewAsset?.reels_media_url || null; },
         get campaignItems() {
             if (this.campaignRows === null) return null;
             const form = this.$wire.formData;
@@ -59,7 +59,12 @@ window.addEventListener('alpine:init', () => {
             const form = this.$wire.formData;
             if (!form) return false;
             if (form.product_mode) return placement === 'feed' && Boolean(form.product_id);
-            if (placement === 'reels') return Boolean(this.reelsMediaUrl && !this.campaignReelsPending);
+            if (placement === 'reels') {
+                if (form.source_type === 'creative' && this.campaignItems !== null) {
+                    return this.campaignItems.some(row => !row.reelsOnly && row.status === 'ready') && !this.campaignReelsPending;
+                }
+                return Boolean(this.reelsMediaUrl && !this.previewAsset?.upload_status);
+            }
             if (form.source_type === 'post') return Boolean(form.source_post_id);
             if (this.campaignItems !== null) {
                 return this.campaignItems.some(row => !row.reelsOnly && row.status === 'ready');
@@ -70,25 +75,14 @@ window.addEventListener('alpine:init', () => {
             if (placement !== 'reels') return true;
             const form = this.$wire.formData;
             if (!form || form.product_mode) return false;
-            if (!form.source_post_id && form.source_type === 'post') return true;
-            if (form.source_type === 'post') return this.previewAsset?.reels_media_type === 'video';
-            if (this.campaignItems !== null) {
-                const types = new Set(this.campaignItems.filter(row => !row.reelsOnly)
-                    .map(row => row.asset?.type).filter(type => type === 'image' || type === 'video'));
-                return types.size === 0 || (types.size === 1 && types.has('video'));
-            }
-            return !this.previewAsset?.media_url || this.previewAsset.media_type === 'video';
+            return form.source_type !== 'post' || !form.source_post_id || Boolean(this.reelsMediaUrl);
         },
         get campaignReels() {
             const form = this.$wire.formData;
             if (!form) return null;
             const selected = this.$wire.creativeList?.reels_id;
             const legacy = selected && this.campaignItems?.find(item => item.id === selected && item.reelsOnly);
-            if (form.source_type === 'creative') {
-                return this.campaignItems?.find(row => !row.reelsOnly && row.status === 'ready' && row.asset?.type === 'video')
-                    ?? (legacy?.status === 'ready' && legacy.asset?.type === 'video' ? legacy : null);
-            }
-            return legacy || null;
+            return form.source_type === 'creative' ? legacy || null : null;
         },
         get campaignReelsPending() { return Boolean(this.campaignReels && this.campaignReels.status !== 'ready'); },
         get reelsEnabled() { return this.$wire.formData?.placement_flags?.includes('reels') ?? false; },
@@ -99,7 +93,13 @@ window.addEventListener('alpine:init', () => {
         get campaignReviewIssue() {
             if (this.unfinishedCreatives.length || this.campaignReelsPending
                 || ['uploading', 'processing'].includes(this.creativeTransfer.status)) return settings.messages.creativesPending;
-            if (this.reelsEnabled && !this.reelsMediaUrl) return settings.messages.reelsRequired;
+            if (this.reelsEnabled && !this.placementReady('reels')) return settings.messages.reelsRequired;
+            return '';
+        },
+        get campaignReviewIssueKind() {
+            if (this.unfinishedCreatives.length || this.campaignReelsPending
+                || ['uploading', 'processing'].includes(this.creativeTransfer.status)) return 'creative';
+            if (this.reelsEnabled && !this.placementReady('reels')) return 'reels';
             return '';
         },
         get reviewReady() { return this.reviewSnapshot !== null && this.reviewSnapshot === this.snapshot(); },
@@ -300,6 +300,23 @@ window.addEventListener('alpine:init', () => {
             this.markDirty();
         },
 
+        setObjective(value) {
+            const previous = this.$wire.formData.objective;
+            if (previous === value) return;
+            this.$wire.$set('formData.objective', value, false);
+            if (value === 'lead') {
+                this.$wire.$set('formData.destination_type', 'lead_form', false);
+                this.$wire.$set('formData.target_url', null, false);
+                this.setCta('SIGN_UP');
+            } else if (previous === 'lead') {
+                this.$wire.$set('formData.destination_type', 'external_url', false);
+                this.$wire.$set('formData.target_url', null, false);
+                this.markDirty();
+            } else {
+                this.markDirty();
+            }
+        },
+
         setDestination(value) {
             this.$wire.$set('formData.destination_type', value, false);
             if (value === 'zulors_message') {
@@ -325,7 +342,7 @@ window.addEventListener('alpine:init', () => {
 
         get suggestedCta() {
             return { traffic: 'VISIT_WEBSITE', message: 'SEND_MESSAGE', booking: 'BOOK_NOW',
-                offer: 'GET_OFFER', awareness: 'NO_BUTTON' }[this.$wire.formData?.objective] ?? 'LEARN_MORE';
+                offer: 'GET_OFFER', awareness: 'NO_BUTTON', lead: 'SIGN_UP' }[this.$wire.formData?.objective] ?? 'LEARN_MORE';
         },
 
         applyGoalTemplate() {
@@ -536,11 +553,10 @@ window.addEventListener('alpine:init', () => {
             const fallback = this.fallbackMedia.creative;
             const localUrl = creative && !form.product_mode && (upload.previewType === form.media_type ? upload.preview
                 : fallback?.type === form.media_type ? fallback.url : null);
-            const reelsUrl = form.media_type === 'video' ? localUrl : null;
             const useAsset = sourceMatches && (!creative || (base.media_type === form.media_type && !this.$wire.removeMain
                 && (!base.upload_id || base.upload_id === (this.$wire.directCreativeId ?? null))));
             const noButton = form.cta_type === 'NO_BUTTON';
-            const derived = ['profile', 'zulors_message'].includes(form.destination_type)
+            const derived = ['profile', 'zulors_message', 'lead_form'].includes(form.destination_type)
                 || (form.destination_type === 'product' && form.product_mode)
                 || (['phone', 'whatsapp'].includes(form.destination_type) && hasPhone)
                 || (form.destination_type === 'internal_post' && Boolean(form.source_post_id));
@@ -565,11 +581,13 @@ window.addEventListener('alpine:init', () => {
                 message_card_source: creative ? 'ad' : 'post',
                 media_type: localUrl ? form.media_type : useAsset ? base.media_type : 'text',
                 media_url: localUrl || (useAsset ? base.media_url : null),
+                media_metadata: !localUrl && useAsset ? base.media_metadata : null,
                 thumbnail_url: localUrl || !useAsset ? null : base.thumbnail_url,
+                creative_items: !localUrl && useAsset ? base.creative_items : [],
                 media_items: !localUrl && useAsset ? base.media_items : [],
-                reels_media_type: reelsUrl ? 'video' : localUrl ? 'text' : useAsset ? base.reels_media_type : 'text',
-                reels_media_url: reelsUrl || (!localUrl && useAsset ? base.reels_media_url : null),
-                reels_thumbnail_url: localUrl || reelsUrl || !useAsset ? null : base.reels_thumbnail_url,
+                reels_media_type: localUrl ? form.media_type : useAsset ? base.reels_media_type : 'text',
+                reels_media_url: localUrl || (useAsset ? base.reels_media_url : null),
+                reels_thumbnail_url: localUrl || !useAsset ? null : base.reels_thumbnail_url,
                 reels_framing_key: sourceMatches ? base.reels_framing_key : null,
                 media_presentation: form.media_presentation,
             };
@@ -585,15 +603,21 @@ window.addEventListener('alpine:init', () => {
                         compact_media_url: compact?.type === 'video' ? compact.thumbnail_url : compact?.source_url,
                     });
                 }
-                const reel = this.campaignReels?.asset ?? (!creative && sourceMatches ? base.post_reels : null);
-                if (creative || base.post_reels || this.$wire.creativeList?.reels_id) {
+                preview.upload_status = this.campaignItems.find(row => ['registering', 'queued', 'uploading', 'processing'].includes(row.status))?.status;
+            }
+            if (!form.product_mode) {
+                const legacy = this.campaignReels?.asset;
+                preview.reels_items = legacy?.source_url ? [{ ...legacy, id: this.campaignReels.id }]
+                    : preview.creative_items ?? [];
+                if (preview.reels_items.length || this.campaignItems !== null && creative) {
+                    const reel = preview.reels_items[0];
                     preview.reels_media_type = reel?.type ?? 'text';
                     preview.reels_media_url = reel?.source_url;
                     preview.reels_thumbnail_url = reel?.thumbnail_url;
                     preview.reels_metadata = reel?.metadata;
                     preview.reels_framing_key = reel?.framing_key ?? null;
                 }
-                preview.upload_status = this.campaignItems.find(row => ['registering', 'queued', 'uploading', 'processing'].includes(row.status))?.status;
+                preview.sidebar_items = preview.creative_items;
             }
             const crop = form.media_presentation?.reels;
             if (localUrl || (crop && (crop.asset ?? null) !== (preview.reels_framing_key ?? null))) {

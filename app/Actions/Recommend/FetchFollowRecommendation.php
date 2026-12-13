@@ -5,6 +5,7 @@ namespace App\Actions\Recommend;
 use App\Models\User;
 use App\Database\Configs\Table;
 use App\Enums\User\FollowStatus;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class FetchFollowRecommendation
@@ -13,32 +14,65 @@ class FetchFollowRecommendation
     {
         $limit = max(1, $limit);
         $viewer = me();
+        $candidateLimit = max($limit * 8, 30);
+        $cacheKey = "recommend.follow.ranked.v2.{$viewer->id}.{$candidateLimit}";
+        $candidateIds = Cache::remember($cacheKey, now()->addMinutes(3), function() use ($viewer, $candidateLimit) {
+            $followingIds = $this->followingIds($viewer->id);
+            $candidates = $this->eligibleUsersQuery($viewer, $followingIds)
+                ->limit($candidateLimit)
+                ->orderByDesc('followers_count')
+                ->orderByDesc('publications_count')
+                ->get();
+
+            $topicMatches = $this->topicMatches($candidates->pluck('id')->all(), $this->userTopics($viewer));
+
+            return $candidates->sortByDesc(function(User $user) use ($viewer, $topicMatches) {
+                return $this->scoreUser($viewer, $user, (int) data_get($topicMatches, $user->id, 0));
+            })->pluck('id')->map(fn($id) => (int) $id)->values()->all();
+        });
+
+        if(empty($candidateIds)) {
+            return collect();
+        }
+
+        // Cached ranking only supplies candidate order. Recheck follow/block and
+        // activity eligibility on every response so a recent safety change applies
+        // immediately even while the ranking cache is warm.
         $followingIds = $this->followingIds($viewer->id);
+        $usersById = $this->eligibleUsersQuery($viewer, $followingIds)
+            ->whereIn('id', $candidateIds)
+            ->get()
+            ->keyBy(fn(User $user) => (string) $user->id);
 
-        $recommendations = User::active()->author()->excludeSelf()->whereNotIn('id', function ($query) {
-            $query->select('following_id')->from(Table::FOLLOWS)->where('follower_id', me()->id);
-        })->whereNotIn('id', function ($query) {
-            $query->select('blocked_id')->from(Table::BLOCKS)->where('blocker_id', me()->id);
-        })->whereNotIn('id', function ($query) {
-            $query->select('blocker_id')->from(Table::BLOCKS)->where('blocked_id', me()->id);
-        })->withCount(['followers as mutual_followers_count' => function($query) use ($followingIds) {
-            if(empty($followingIds)) {
-                $query->whereRaw('1 = 0');
-            }
-            else {
-                $query->whereIn('follower_id', $followingIds)
-                    ->where('status', FollowStatus::FOLLOWING->value);
-            }
-        }])->limit(max($limit * 8, 30))
-            ->orderByDesc('followers_count')
-            ->orderByDesc('publications_count')
-            ->get();
+        return collect($candidateIds)
+            ->map(fn($id) => $usersById->get((string) $id))
+            ->filter()
+            ->take($limit)
+            ->values();
+    }
 
-        $topicMatches = $this->topicMatches($recommendations->pluck('id')->all(), $this->userTopics($viewer));
-
-        return $recommendations->sortByDesc(function(User $user) use ($viewer, $topicMatches) {
-            return $this->scoreUser($viewer, $user, (int) data_get($topicMatches, $user->id, 0));
-        })->take($limit)->values();
+    private function eligibleUsersQuery(User $viewer, array $followingIds)
+    {
+        return User::active()->author()
+            ->where('id', '!=', $viewer->id)
+            ->whereNotIn('id', function ($query) use ($viewer) {
+                $query->select('following_id')->from(Table::FOLLOWS)->where('follower_id', $viewer->id);
+            })
+            ->whereNotIn('id', function ($query) use ($viewer) {
+                $query->select('blocked_id')->from(Table::BLOCKS)->where('blocker_id', $viewer->id);
+            })
+            ->whereNotIn('id', function ($query) use ($viewer) {
+                $query->select('blocker_id')->from(Table::BLOCKS)->where('blocked_id', $viewer->id);
+            })
+            ->withCount(['followers as mutual_followers_count' => function($query) use ($followingIds) {
+                if(empty($followingIds)) {
+                    $query->whereRaw('1 = 0');
+                }
+                else {
+                    $query->whereIn('follower_id', $followingIds)
+                        ->where('status', FollowStatus::FOLLOWING->value);
+                }
+            }]);
     }
 
     private function scoreUser(User $viewer, User $user, int $topicMatches): float

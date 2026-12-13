@@ -18,7 +18,8 @@
                 this.pending = count;
                 this.stale ||= changed || force;
                 const results = document.querySelector('[data-campaign-review-results]');
-                if (!this.stale || !results || results.contains(document.activeElement)) return;
+                if (!this.stale || !results || results.contains(document.activeElement)
+                    || results.querySelector('[data-campaign-bulk-approval][data-selection-active]')) return;
                 this.stale = false;
                 location.reload();
             } catch {} finally { this.refreshing = false; }

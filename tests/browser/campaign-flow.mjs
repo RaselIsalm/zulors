@@ -17,17 +17,48 @@ await writeFile(database, '');
 const ffmpeg = process.env.AD_TEST_FFMPEG || 'ffmpeg';
 const ffprobe = process.env.AD_TEST_FFPROBE || 'ffprobe';
 const videoFixture = path.join(scratch, 'public', 'landscape.mp4');
+const portraitVideoFixture = path.join(scratch, 'public', 'vertical.mp4');
+const imageFixtures = {
+    320: ['vertical', 360 / 640],
+    390: ['portrait', 4 / 5],
+    768: ['square', 1],
+    1440: ['landscape', 16 / 9],
+};
+
+async function expectFullWidthFeedMedia(frame, mediaSelector, ratio) {
+    await expect(frame).toBeVisible();
+    await expect.poll(() => frame.evaluate((element, selector) => {
+        const card = element.closest('.ad-preview-card');
+        const bounds = element.getBoundingClientRect();
+        const media = element.querySelector(selector);
+        if (!media) return null;
+        const mediaBounds = media.getBoundingClientRect();
+        const left = card.getBoundingClientRect().left + card.clientLeft;
+        return {
+            fillsCard: Math.abs(bounds.left - left) <= 1 && Math.abs(bounds.width - card.clientWidth) <= 1,
+            fillsFrame: Math.abs(mediaBounds.width - bounds.width) <= 1 && Math.abs(mediaBounds.height - bounds.height) <= 1,
+            ratio: Math.round(100 * bounds.width / bounds.height) / 100,
+            fit: getComputedStyle(media).objectFit,
+        };
+    }, mediaSelector)).toEqual({
+        fillsCard: true, fillsFrame: true, ratio: Math.round(ratio * 100) / 100, fit: 'cover',
+    });
+}
 const env = {
     ...process.env, APP_ENV: 'testing', APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
     APP_URL: origin, DB_CONNECTION: 'sqlite', DB_DATABASE: database, AD_BUILDER_TEST_DIR: scratch,
     BROADCAST_CONNECTION: 'null', CACHE_STORE: 'array', SESSION_DRIVER: 'file', QUEUE_CONNECTION: 'sync',
+    ...(process.env.CAMPAIGN_FUNDING_ONLY ? { ADS_CAMPAIGN_FIXED_VIEW_ENABLED: 'true', ADS_CAMPAIGN_PARTIAL_FUNDING: 'true' } : {}),
+    ...(process.env.CAMPAIGN_RELEVANCE_ONLY ? { ADS_CAMPAIGN_RELEVANCE_SIGNALS: 'true' } : {}),
     MAIL_MAILER: 'array', BACKUP_EMAIL: 'tests@example.test', MAIL_FROM_ADDRESS: 'tests@example.test',
 };
 execFileSync('php', ['tests/browser/ad-builder-setup.php'], { env, stdio: 'inherit' });
 let videoChecksAvailable = false;
 try {
-    execFileSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=12',
-        '-t', '2', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', videoFixture], { stdio: 'ignore' });
+    for (const [size, fixture] of [['320x180', videoFixture], ['180x320', portraitVideoFixture]]) {
+        execFileSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `testsrc2=size=${size}:rate=12`,
+            '-t', '2', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', fixture], { stdio: 'ignore' });
+    }
     execFileSync(ffprobe, ['-version'], { stdio: 'ignore' });
     videoChecksAvailable = true;
 } catch (error) {
@@ -56,6 +87,141 @@ try {
     }
     assert.equal(serverReady, true, 'PHP fixture server did not return a healthy response at startup');
     browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
+    if (process.env.CAMPAIGN_RELEVANCE_ONLY) {
+        for (const [label, device] of [['Desktop', {}], ['Mobile', {
+            viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+            userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
+        }]]) {
+            const page = await browser.newPage(device);
+            const requests = [];
+            page.on('request', request => {
+                if (new URL(request.url()).pathname === '/api/explore/search-intent') requests.push(request.postDataJSON());
+            });
+            await page.goto(origin + '/__ad-builder/start?entry=campaign-relevance');
+            const search = page.getByPlaceholder('Search', { exact: true }).last();
+            await search.fill('সস্তা cPanel hosting');
+            const refreshButton = page.getByRole('button', { name: 'Refresh Explore posts' });
+            if (label === 'Mobile') await expect(refreshButton).toHaveCount(0);
+            else await expect(refreshButton).toBeVisible();
+            assert.equal(requests.length, 0);
+            const result = page.waitForResponse(response => new URL(response.url()).pathname === '/api/explore/search-intent');
+            await search.press('Enter');
+            assert.equal((await result).status(), 204);
+            assert.deepEqual(requests, [{ query: 'সস্তা cPanel hosting' }]);
+            await page.close();
+            console.log(`${label} Explore: search intent submitted once on Enter`);
+        }
+    }
+    if (process.env.CAMPAIGN_FUNDING_ONLY) {
+        const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+        await page.goto(origin + '/__ad-builder/start?entry=campaign-funding');
+        await page.getByRole('button', { name: 'More actions for Partial funding fixture' }).click();
+        await page.getByRole('dialog').getByRole('button', { name: 'Resume', exact: true }).click();
+        await expect(page.getByRole('region', { name: 'Campaign funding and delivery' }).getByText('Your campaign is paused because there are not enough funds.', { exact: true })).toBeVisible();
+        await expect(page.getByText('Additional funds needed')).toContainText('$0.02');
+
+        await page.getByRole('link', { name: 'Add funds', exact: true }).click();
+        await expect(page).toHaveURL(/\/wallet\?action=deposit&campaign_id=\d+/);
+        const dialog = page.getByRole('dialog');
+        await expect(dialog.getByRole('radio', { name: 'Stripe' })).toBeChecked();
+        await expect(dialog.getByRole('spinbutton')).toHaveValue('1');
+        await page.route('**/api/wallet/deposit', async route => {
+            const deposit = route.request().postDataJSON();
+            assert.equal(Number(deposit.amount), 1);
+            assert.equal(deposit.provider, 'stripe');
+            assert.equal(deposit.campaign_id, new URL(page.url()).searchParams.get('campaign_id'));
+            await route.fulfill({ json: { data: { is_hosted_checkout: true, checkout_url: origin + '/up' } } });
+        });
+        await dialog.getByRole('button', { name: 'Continue' }).click();
+        await expect(page).toHaveURL(origin + '/up');
+        console.log('Campaign funding: list Resume, insufficient balance, and $1 Stripe checkout handoff passed');
+    }
+    if (!process.env.CAMPAIGN_FUNDING_ONLY && !process.env.CAMPAIGN_RELEVANCE_ONLY) {
+    if (!process.env.CAMPAIGN_BATCH_ONLY && !process.env.CAMPAIGN_SKIP_ADMIN) {
+        const admin = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+        await admin.goto(origin + '/__ad-builder/start?entry=admin&kind=vertical&theme=dark');
+        await expect(admin).toHaveURL(/\/admin\/ads\/show\/\d+/);
+        const frame = admin.locator('zulors-ad-preview .ad-preview-card.is-feed .content-image-frame');
+        await expect.poll(() => frame.locator('img').last().evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
+        await expectFullWidthFeedMedia(frame, 'img', 360 / 640);
+        await admin.close();
+    }
+
+    if (!process.env.CAMPAIGN_BATCH_ONLY && !process.env.CAMPAIGN_SKIP_ADMIN_BULK) {
+        const bulk = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+        let pendingRequests = 0;
+        await bulk.route('**/admin/ads/pending-count', async route => {
+            pendingRequests++;
+            await route.fulfill({ json: { count: 99 } });
+        });
+        await bulk.goto(origin + '/__ad-builder/start?entry=admin-bulk');
+        const rows = bulk.getByRole('list', { name: 'Pending Approval' }).getByRole('listitem');
+        const all = bulk.getByRole('checkbox', { name: 'Select all on this page' });
+        const approve = bulk.getByRole('button', { name: /Approve selected/ });
+        await expect(rows).toHaveCount(6);
+        await expect(approve).toBeDisabled();
+        await bulk.goto(origin + '/admin/ads?type=in_review&search=Bulk');
+        await expect(rows).toHaveCount(10);
+        await all.check();
+        await expect(approve).toHaveText('Approve selected (10)');
+        await bulk.locator('a[href*="page=2"]').first().click();
+        await expect(rows).toHaveCount(1);
+        await expect(approve).toBeDisabled();
+        await bulk.goto(origin + '/admin/ads?type=in_review&search=Bulk%20selection%20fixture');
+        await all.check();
+        await expect(approve).toHaveText('Approve selected (6)');
+        const deferred = rows.filter({ hasText: 'Bulk selection fixture 3' });
+        await deferred.getByRole('checkbox').press('Space');
+        await expect(deferred.getByRole('checkbox')).not.toBeChecked();
+        await expect.poll(() => all.evaluate(input => input.indeterminate)).toBe(true);
+        await approve.click();
+        const confirmation = bulk.getByRole('dialog', { name: 'Confirm campaign approval' });
+        await expect(confirmation).toContainText('Selected campaigns 5');
+        await confirmation.getByRole('button', { name: 'Cancel' }).click();
+        await expect(confirmation).not.toBeVisible();
+        await expect(approve).toHaveText('Approve selected (5)');
+        await bulk.evaluate(() => {
+            document.activeElement.blur();
+            window.dispatchEvent(new Event('campaign:review-changed'));
+        });
+        await expect.poll(() => pendingRequests).toBeGreaterThan(0);
+        await expect(bulk.locator('[data-campaign-pending-count]')).toContainText('99');
+        await expect(approve).toHaveText('Approve selected (5)');
+        await bulk.unroute('**/admin/ads/pending-count');
+        await approve.click();
+        await confirmation.getByRole('button', { name: 'Confirm approval' }).click();
+        await expect(bulk.getByRole('status', { name: 'Bulk approval results' })).toContainText('5 active');
+        await expect(rows).toHaveCount(1);
+        await expect(deferred.getByRole('link', { name: 'Review' })).toBeVisible();
+        await expect(approve).toBeDisabled();
+
+        await bulk.goto(origin + '/admin/ads?type=in_review&search=Bulk&page=1');
+        await expect(rows).toHaveCount(6);
+        await all.check();
+        await bulk.goto(origin + '/admin/ads?type=in_review&search=Bulk%20pagination%20fixture');
+        await expect(rows).toHaveCount(5);
+        await expect(approve).toBeDisabled();
+
+        const otherAdmin = await browser.newPage();
+        await otherAdmin.goto(origin + '/__ad-builder/start?entry=admin&kind=vertical');
+        const pendingUrl = origin + '/admin/ads?type=in_review&search=Bulk%20selection%20fixture';
+        await Promise.all([bulk.goto(pendingUrl), otherAdmin.goto(pendingUrl)]);
+        async function buildApprovalRequest(page) {
+            await page.getByRole('checkbox', { name: 'Select all on this page' }).check();
+            return page.locator('[data-campaign-bulk-approval]').evaluate(form => Object.fromEntries(new FormData(form)));
+        }
+        const [firstForm, secondForm] = await Promise.all([buildApprovalRequest(bulk), buildApprovalRequest(otherAdmin)]);
+        const decisions = await Promise.all([
+            bulk.request.post(origin + '/admin/ads/bulk-approve', { form: firstForm }),
+            otherAdmin.request.post(origin + '/admin/ads/bulk-approve', { form: secondForm }),
+        ]);
+        const outcomes = await Promise.all(decisions.map(response => response.text()));
+        assert.equal(outcomes.filter(html => html.includes('1 active · 0 scheduled')).length, 1);
+        assert.equal(outcomes.filter(html => html.includes('1 skipped · 0 failed')).length, 1);
+        await otherAdmin.close();
+        await bulk.close();
+        console.log('Admin bulk campaign approval: selection, keyboard, cancel, refresh, filters, pagination and competing requests passed');
+    }
     const campaignWidths = process.env.CAMPAIGN_TEST_WIDTH ? [Number(process.env.CAMPAIGN_TEST_WIDTH)] : [320, 390, 768, 1440];
     for (const width of process.env.CAMPAIGN_BATCH_ONLY ? [] : campaignWidths) {
         const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 768 });
@@ -108,11 +274,15 @@ try {
         await expect(defaultsReels).toBeChecked();
         await defaultsContext.close();
 
-        await page.goto(origin + '/__ad-builder/start?entry=edit&theme=' + (width === 390 ? 'dark' : 'light'), { waitUntil: 'domcontentloaded' });
+        const [imageKind, imageRatio] = imageFixtures[width] || imageFixtures[390];
+        await page.goto(origin + '/__ad-builder/start?entry=edit&kind=' + imageKind + '&theme=' + (width === 390 ? 'dark' : 'light'), { waitUntil: 'domcontentloaded' });
         const editUrl = page.url();
         await expect(section(6)).toBeVisible();
         if (width < 1024) await builder.locator('details.ad-review-preview > summary').click();
         await expect(builder.getByRole('tab', { name: 'Feed', exact: true })).toBeVisible();
+        const imageFrame = builder.locator('zulors-ad-preview .ad-preview-card.is-feed .content-image-frame');
+        await expect.poll(() => imageFrame.locator('img').last().evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
+        await expectFullWidthFeedMedia(imageFrame, 'img', imageRatio);
 
         if (width === 1440) {
             const second = await context.newPage();
@@ -123,12 +293,15 @@ try {
             await name.pressSequentially('Newest server save');
             await expect.poll(() => name.evaluate(input => window.Alpine.$data(input).$wire.campaignName)).toBe('Newest server save');
             await expect(builder.getByRole('status').filter({ hasText: 'Unsaved changes' })).toBeVisible();
-            await builder.getByRole('button', { name: 'Save Draft', exact: true }).click();
+            // Autosave may begin while Playwright is resolving the manual-save
+            // locator. A clean draft intentionally disables Save Draft, so
+            // wait for the save outcome instead of clicking through that state.
             await expect(builder.getByRole('status').filter({ hasText: 'Saved ·' })).toBeVisible();
             const conflictingName = second.getByLabel('Campaign name', { exact: true });
             await conflictingName.press('ControlOrMeta+a');
             await conflictingName.pressSequentially('Preserved conflicting draft');
-            await second.getByRole('button', { name: 'Save Draft', exact: true }).click();
+            // The second tab has an older version. Its autosave must surface
+            // the version conflict and offer the explicit save-as-new action.
             await expect(second.getByRole('button', { name: 'Save as new draft' })).toBeVisible();
             await second.getByRole('button', { name: 'Save as new draft' }).click();
             await expect(second).not.toHaveURL(editUrl);
@@ -157,7 +330,7 @@ try {
         await expect(placementTitles).toHaveCount(3);
         await expect(feedChoice).toBeChecked();
         await expect(reelsChoice).not.toBeChecked();
-        await expect(reelsChoice).toBeDisabled();
+        await expect(reelsChoice).toBeEnabled();
         await expect(sidebarChoice).toBeChecked();
         await expect(section(1).getByRole('button', { name: 'Use goal template', exact: true })).toHaveCount(0);
         await expect(placementOptions.getByRole('button', { name: 'Add recommended placements', exact: true })).toHaveCount(0);
@@ -185,7 +358,7 @@ try {
         await sidebarChoice.check();
         await expect(feedChoice).toBeChecked();
         await expect(reelsChoice).not.toBeChecked();
-        await expect(reelsChoice).toBeDisabled();
+        await expect(reelsChoice).toBeEnabled();
         await expect(sidebarChoice).toBeChecked();
         await section(1).getByRole('button', { name: 'Continue', exact: true }).click();
         await expect(section(2).getByRole('heading', { name: 'Creative', exact: true })).toBeFocused();
@@ -198,6 +371,22 @@ try {
         await expect(section(3).getByLabel('Ad caption *', { exact: true })).toBeVisible();
         await openStep(4);
         await expect(section(4)).not.toContainText('Placements');
+        const targetingRow = section(4).locator('.ad-topic-input');
+        const targetingLayout = await targetingRow.evaluate(row => {
+            const button = row.querySelector('button');
+            const bounds = row.getBoundingClientRect();
+            const buttonBounds = button.getBoundingClientRect();
+            return {
+                display: getComputedStyle(row).display,
+                width: bounds.width,
+                buttonWhiteSpace: getComputedStyle(button).whiteSpace,
+                buttonInside: buttonBounds.left >= bounds.left && buttonBounds.right <= bounds.right,
+            };
+        });
+        assert.equal(targetingLayout.display, 'grid');
+        assert.ok(targetingLayout.width <= 561, 'Detailed targeting stays compact');
+        assert.equal(targetingLayout.buttonWhiteSpace, 'nowrap', 'Add button label does not wrap');
+        assert.ok(targetingLayout.buttonInside, 'Add button remains inside the keyword field row');
         await openStep(5);
         await expect(section(5)).toContainText('When to start');
         await openStep(6);
@@ -427,13 +616,15 @@ try {
         await expect.poll(() => page.evaluate(() => history.state?.businessShell)).toBe(true);
         const submittedCampaign = page.getByRole('row').filter({ hasText: 'Independent ' + width });
         await expect(submittedCampaign).toContainText('In Review');
-        const campaignArtBounds = await submittedCampaign.locator('.campaign-label > .campaign-art').evaluate(art => {
+        const campaignArt = submittedCampaign.locator('.campaign-label > .campaign-art');
+        await expect(campaignArt).toBeVisible();
+        await expect(campaignArt.locator('svg')).toBeVisible();
+        await expect.poll(() => campaignArt.evaluate(art => {
             const icon = art.querySelector('svg')?.getBoundingClientRect();
             const box = art.getBoundingClientRect();
             return { width: box.width, height: box.height, iconWidth: icon?.width, iconHeight: icon?.height };
-        });
-        assert.deepEqual(campaignArtBounds, { width: 44, height: 44, iconWidth: 20, iconHeight: 20 },
-            'Campaign placeholder icons stay contained in their thumbnail frame');
+        }), { message: 'Campaign placeholder icons stay contained in their thumbnail frame' })
+            .toEqual({ width: 44, height: 44, iconWidth: 20, iconHeight: 20 });
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1,
             'Campaign list does not overflow the device viewport');
         const documentsBeforeCampaignFilters = documents.length;
@@ -685,7 +876,7 @@ try {
     const list = builder.locator('.ad-campaign-creative-list');
     const photos = builder.locator('#ad-file-creative');
     await expect(builder.getByLabel('Add images', { exact: true })).toHaveAttribute('multiple', '');
-    await expect(builder.getByLabel('Add videos', { exact: true })).not.toHaveAttribute('multiple', '');
+    await expect(builder.getByLabel('Add videos', { exact: true })).toHaveAttribute('multiple', '');
     await expect(builder.locator('[data-ad-step="2"]')).not.toContainText(/Add Reels video|Media Library|Reels framing|Turn off Reels/);
     await photos.setInputFiles([path.join(scratch, 'public', 'landscape.png'), path.join(scratch, 'public', 'vertical.png')]);
     await expect(list.locator('li')).toHaveCount(3);
@@ -737,6 +928,7 @@ try {
     await builder.getByRole('button', { name: 'Review & preview', exact: true }).click();
     await builder.locator('details.ad-review-preview > summary').click();
     await expect(builder.locator('.ad-preview-post-images img:not([aria-hidden="true"])')).toHaveCount(12);
+    await expect(builder.locator('.ad-preview-post-images img:not([aria-hidden="true"])').first()).toHaveCSS('object-fit', 'contain');
     const imageGridBounds = await builder.locator('zulors-ad-preview .ad-preview-post-images').evaluate(element => ({
         width: element.getBoundingClientRect().width,
         cardWidth: element.closest('.ad-preview-card').getBoundingClientRect().width,
@@ -756,7 +948,23 @@ try {
     const reelsPlacement = placements.getByRole('checkbox', { name: 'Reels', exact: true });
     await builder.getByRole('navigation', { name: 'Campaign sections' })
         .getByRole('button', { name: 'Campaign information', exact: true }).click();
-    await expect(reelsPlacement).toBeDisabled();
+    await expect(reelsPlacement).toBeEnabled();
+    await reelsPlacement.check();
+    const preview = builder.locator('zulors-ad-preview');
+    const reelTab = preview.getByRole('tab', { name: 'Reels', exact: true });
+    await reelTab.click();
+    const reelSequence = preview.locator('.is-reels [data-ad-media-sequence]');
+    const reelImage = reelSequence.locator('img');
+    await expect.poll(() => reelImage.evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
+    await expect(reelImage).toHaveCSS('object-fit', 'contain');
+    await expect(reelSequence.getByText('2 / 12', { exact: true })).toBeVisible({ timeout: 8000 });
+    await reelSequence.getByRole('button', { name: 'Previous media', exact: true }).click();
+    await expect(reelSequence.getByText('1 / 12', { exact: true })).toBeVisible();
+    const sidebarTab = preview.getByRole('tab', { name: /Sidebar|Mobile Explore Card/ });
+    await sidebarTab.click();
+    const sidebarSequence = preview.locator('.is-sidebar [data-ad-media-sequence]');
+    await sidebarSequence.getByRole('button', { name: 'Next media', exact: true }).click();
+    await expect(sidebarSequence.getByText('2 / 12', { exact: true })).toBeVisible();
     await builder.getByRole('navigation', { name: 'Campaign sections' })
         .getByRole('button', { name: 'Creative', exact: true }).click();
     while (await list.locator('li').count()) {
@@ -765,37 +973,58 @@ try {
     const videos = builder.getByLabel('Add videos', { exact: true });
     await expect(videos).toBeEnabled();
     if (videoChecksAvailable) {
-        await videos.setInputFiles(videoFixture);
-        await expect(list.locator('li')).toHaveCount(1);
-        await expect(list.getByText('Ready', { exact: true })).toBeVisible({ timeout: 30_000 });
-        await expect(builder.getByLabel('Add images', { exact: true })).toBeDisabled();
+        let releaseVideo;
+        const videoGate = new Promise(resolve => { releaseVideo = resolve; });
+        const uploadRoute = 'https://r2-campaign-fixture.example.test/**';
+        const holdVideo = async route => {
+            if (route.request().method() === 'PUT') await videoGate;
+            await route.fallback();
+        };
+        await page.route(uploadRoute, holdVideo);
+        await preview.getByRole('tab', { name: 'Feed', exact: true }).click();
         const feedVideo = builder.locator('zulors-ad-preview .ad-preview-card.is-feed .ad-preview-video');
+        await videos.setInputFiles([videoFixture, portraitVideoFixture]);
+        await expect(list.locator('li')).toHaveCount(2);
+        try {
+            await expect(list.getByText('Uploading', { exact: true }).first()).toBeVisible();
+            await expect(feedVideo.getByRole('button', { name: 'Play video', exact: true })).toBeVisible();
+            await expectFullWidthFeedMedia(feedVideo, 'video', 16 / 9);
+        } finally {
+            releaseVideo();
+            await page.unroute(uploadRoute, holdVideo);
+        }
+        await expect(list.getByText('Ready', { exact: true })).toHaveCount(2, { timeout: 45_000 });
+        await expect(builder.getByLabel('Add images', { exact: true })).toBeDisabled();
         await expect(feedVideo).toHaveCount(1);
         await expect(feedVideo.getByRole('button', { name: 'Play video', exact: true })).toBeVisible();
-        const feedVideoBounds = await feedVideo.evaluate(element => {
-            const frame = element.getBoundingClientRect();
-            return { width: frame.width, height: frame.height, cardWidth: element.closest('.ad-preview-card').getBoundingClientRect().width };
-        });
-        assert.ok(feedVideoBounds.width <= feedVideoBounds.cardWidth + 1 && feedVideoBounds.height <= 400,
-            `Feed video stays within its responsive bounds: ${JSON.stringify(feedVideoBounds)}`);
-        assert.ok(Math.abs(feedVideoBounds.width / feedVideoBounds.height - 16 / 9) < 0.08,
-            `Feed video retains its source aspect ratio: ${JSON.stringify(feedVideoBounds)}`);
+        await expectFullWidthFeedMedia(feedVideo, 'video', 16 / 9);
         await builder.getByRole('navigation', { name: 'Campaign sections' })
             .getByRole('button', { name: 'Campaign information', exact: true }).click();
         await expect(reelsPlacement).toBeEnabled();
         await reelsPlacement.check();
-        const reelTab = builder.locator('zulors-ad-preview').getByRole('tab', { name: 'Reels', exact: true });
         await expect(reelTab).toBeVisible();
         await reelTab.click();
         await expect(reelTab).toHaveAttribute('aria-selected', 'true');
-        const reelPreview = builder.locator('zulors-ad-preview [role="tabpanel"]');
-        await expect(reelPreview.locator('.ad-preview-video video')).toHaveCount(1);
-        await expect(reelPreview.getByRole('button', { name: 'Play video', exact: true })).toBeVisible();
+        const reelVideo = reelSequence.locator('video');
+        await expect(reelVideo).toHaveCount(1);
+        await expect.poll(() => reelVideo.evaluate(video => video.videoHeight), { timeout: 12000 }).toBe(320);
 
         await builder.getByRole('navigation', { name: 'Campaign sections' })
             .getByRole('button', { name: 'Creative', exact: true }).click();
-        await expect(videos).toBeDisabled();
+        await expect(videos).toBeEnabled();
+        await list.locator('li').last().getByRole('button', { name: 'Remove', exact: true }).click();
         await expect(list.locator('li')).toHaveCount(1);
+        await builder.locator('zulors-ad-preview').getByRole('tab', { name: 'Feed', exact: true }).click();
+        await list.locator('li').first().getByLabel('Replace', { exact: true }).setInputFiles(portraitVideoFixture);
+        await expect(list.locator('li')).toContainText('vertical.mp4');
+        await expect(list.getByText('Ready', { exact: true })).toBeVisible({ timeout: 30_000 });
+        await expectFullWidthFeedMedia(feedVideo, 'video', 180 / 320);
+        await feedVideo.getByRole('button', { name: 'Play video', exact: true }).click();
+        await expect.poll(() => feedVideo.locator('video').evaluate(video => video.videoHeight)).toBeGreaterThan(0);
+        await expectFullWidthFeedMedia(feedVideo, 'video', 180 / 320);
+        await expect(feedVideo.getByRole('slider', { name: 'Video position' })).toBeEnabled();
+        await feedVideo.getByRole('button', { name: 'Unmute video' }).click();
+        await expect(feedVideo.getByRole('button', { name: 'Mute video', exact: true })).toBeVisible();
     } else {
         console.log('Campaign video/Reels browser check skipped: ffmpeg and ffprobe are unavailable.');
     }
@@ -803,6 +1032,7 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
     console.log('Creative batch: append, upload, draft during transfer, reload, reorder, replace and remove passed');
+    }
 } catch (error) {
     console.error(serverOutput.slice(-4000));
     const serverStatus = server.signalCode ?? server.exitCode;

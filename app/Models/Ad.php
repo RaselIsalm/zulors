@@ -7,8 +7,10 @@ use App\Enums\Ad\AdStatus;
 use App\Enums\Ad\AdApproval;
 use App\Enums\Ad\CampaignStatus;
 use App\Enums\Post\PostStatus;
+use App\Services\Ad\CampaignCreativeList;
 use Illuminate\Database\Eloquent\Model;
 use App\Support\Casts\ModelTimestampCast;
+use Illuminate\Support\Collection;
 
 class Ad extends Model
 {
@@ -65,6 +67,12 @@ class Ad extends Model
                     $ad->user_id,
                     in_array(CampaignStatus::IN_REVIEW, [$ad->campaign_status, $ad->getOriginal('campaign_status')], true)
                 );
+            }
+        });
+        static::saved(function (Ad $ad) {
+            if (\App\Services\Ad\CampaignRelevanceRanker::enabled()
+                && ($ad->wasRecentlyCreated || $ad->wasChanged(['title', 'content', 'target_topics', 'target_category', 'approval']))) {
+                app(\App\Services\Ad\CampaignRelevanceRanker::class)->index($ad);
             }
         });
     }
@@ -168,6 +176,11 @@ class Ad extends Model
     public function events()
     {
         return $this->hasMany(AdEvent::class, 'ad_id');
+    }
+
+    public function leads()
+    {
+        return $this->hasMany(AdLead::class, 'ad_id');
     }
 
     public function engagements()
@@ -281,9 +294,8 @@ class Ad extends Model
             return true;
         }
 
-        $media = $this->displayMedia();
-
-        return ! empty($media) && $media->status->isProcessed();
+        return ($this->reviewed_post_snapshot ? $this->campaignMedia()->filter(CampaignCreativeList::supportsMedia(...))
+            : CampaignCreativeList::postMedia($post))->isNotEmpty();
     }
 
     public function isSourceAvailableForPlacement(string $placement): bool
@@ -306,23 +318,29 @@ class Ad extends Model
                 && self::supportsStoryMedia($this->displayMedia());
         }
 
-        if($placement !== 'reels') {
-            return true;
+        return $placement !== 'reels' || $this->mediaForPlacement('reels')->isNotEmpty();
+    }
+
+    public function mediaForPlacement(string $placement): Collection
+    {
+        if ($this->rotatesPlacementCreative($placement)) return $this->placementMedia($placement);
+
+        if (! in_array($placement, ['feed', 'reels', 'sidebar'], true) || $this->promoted_product_id) {
+            return collect([$this->displayMedia()])->filter();
         }
 
-        if($this->reels_media_id) {
-            $media = $this->reelsMedia;
+        $items = $this->isPostSourced() && ! $this->reviewed_post_snapshot
+            ? CampaignCreativeList::postMedia($this->sourcePost)
+            : $this->campaignMedia()->filter(CampaignCreativeList::supportsMedia(...))->values();
 
-            return $media && $media->type->isVideo() && $media->status->isProcessed();
+        if ($placement === 'reels' && $this->reelsMedia && ! $items->contains('id', $this->reels_media_id)) {
+            // Older campaigns can have a separate, explicitly reviewed Reels asset.
+            if (CampaignCreativeList::supportsMedia($this->reelsMedia)) {
+                return collect([$this->reelsMedia]);
+            }
         }
 
-        $media = $this->displayMedia();
-
-        if(! $media || ! $media->status->isProcessed()) {
-            return false;
-        }
-
-        return ! $this->isPostSourced() || $media->type->isVideo();
+        return $items;
     }
 
     public function rotatesPlacementCreative(string $placement): bool
@@ -331,7 +349,7 @@ class Ad extends Model
             && in_array($placement, ['feed', 'sidebar', 'reels'], true);
     }
 
-    public function placementMedia(string $placement): \Illuminate\Support\Collection
+    public function placementMedia(string $placement): Collection
     {
         $media = $this->media->keyBy('id');
         $manifest = $this->creative_manifest;
@@ -340,8 +358,8 @@ class Ad extends Model
             $asset = $media->get($entry['media_id'] ?? null);
 
             return $asset?->status->isProcessed()
-                && \App\Services\Ad\CampaignCreativeList::assignedTo($entry, $asset, $placement, $manifest['reels_id']) ? $asset : null;
-        })->filter()->take(\App\Services\Ad\CampaignCreativeList::MAX_PLACEMENT_ASSETS)->values();
+                && CampaignCreativeList::assignedTo($entry, $asset, $placement, $manifest['reels_id']) ? $asset : null;
+        })->filter()->take(CampaignCreativeList::MAX_PLACEMENT_ASSETS)->values();
     }
 
     public function approvedCreativeVersion(): string

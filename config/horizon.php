@@ -86,6 +86,7 @@ $horizon = [
     'waits' => [
         'redis:default' => 60,
         'redis:'.env('MEDIA_VIDEO_HIGH_QUEUE', 'media-video-high') => 180,
+        'redis:'.env('MEDIA_CAMPAIGN_CREATIVE_QUEUE', 'media-campaign-creative') => 60,
         'redis:'.env('MEDIA_VIDEO_QUEUE', env('MEDIA_VIDEO_NORMAL_QUEUE', 'media-video-normal')) => 300,
         'redis:'.env('MEDIA_AUDIO_QUEUE', 'media-audio') => 180,
         'redis:'.env('MEDIA_IMAGE_QUEUE', 'media-image') => 120,
@@ -245,6 +246,18 @@ $horizon = [
             'timeout' => (int) env('MEDIA_VIDEO_HIGH_TIMEOUT', env('MEDIA_VIDEO_TIMEOUT', 3600)),
             'nice' => 3,
         ],
+        'supervisor-campaign-creative' => [
+            'connection' => 'redis',
+            'queue' => [env('MEDIA_CAMPAIGN_CREATIVE_QUEUE', 'media-campaign-creative')],
+            'balance' => 'simple',
+            'maxProcesses' => 1,
+            'maxTime' => 0,
+            'maxJobs' => 0,
+            'memory' => 768,
+            'tries' => 3,
+            'timeout' => 1850,
+            'nice' => 3,
+        ],
         'supervisor-campaign-library' => [
             'connection' => 'redis',
             'queue' => [env('MEDIA_CAMPAIGN_LIBRARY_QUEUE', 'media-campaign-library')],
@@ -297,6 +310,7 @@ $horizon = [
 
     'environments' => [
         'media' => [
+            'supervisor-campaign-creative' => [],
             'supervisor-campaign-library' => [],
             'supervisor-media-video' => [],
             'supervisor-media-video-high' => [],
@@ -310,6 +324,7 @@ $horizon = [
             'supervisor-low' => [],
         ],
         'production' => [
+            'supervisor-campaign-creative' => [],
             'supervisor-default' => [
                 'maxProcesses' => (int) env('QUEUE_DEFAULT_MAX_PROCESSES', 6),
             ],
@@ -339,6 +354,7 @@ $horizon = [
         // The testing site runs with APP_ENV=staging. Give it an explicit
         // Horizon profile so its isolated Redis queues are actually consumed.
         'staging' => [
+            'supervisor-campaign-creative' => [],
             'supervisor-campaign-library' => [],
             'supervisor-default' => [
                 'maxProcesses' => 1,
@@ -367,6 +383,7 @@ $horizon = [
         ],
 
         'local' => [
+            'supervisor-campaign-creative' => [],
             'supervisor-campaign-library' => [],
             'supervisor-default' => [
                 'maxProcesses' => 2,

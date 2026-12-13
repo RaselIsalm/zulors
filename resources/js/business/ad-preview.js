@@ -16,21 +16,33 @@ class ZulorsAdPreview extends HTMLElement {
         const panel = this.closest('details.ad-review-preview');
         if (panel && !panel.open) {
             this.openListener = () => {
-                if (!panel.open) return;
-                this.stopWaitingForPanel();
-                void this.mountPreview();
+                this.mountWhenPanelOpens();
             };
             this.previewPanel = panel;
             panel.addEventListener('toggle', this.openListener);
+            // Alpine and Livewire can change <details open> while reconnecting
+            // this custom element. In that case the toggle event may have
+            // already fired before the listener was attached.
+            this.panelObserver = new MutationObserver(() => this.mountWhenPanelOpens());
+            this.panelObserver.observe(panel, { attributes: true, attributeFilter: ['open'] });
+            queueMicrotask(() => this.mountWhenPanelOpens());
             return;
         }
         void this.mountPreview();
     }
 
+    mountWhenPanelOpens() {
+        if (!this.previewPanel?.open) return;
+        this.stopWaitingForPanel();
+        void this.mountPreview();
+    }
+
     stopWaitingForPanel() {
         this.previewPanel?.removeEventListener('toggle', this.openListener);
+        this.panelObserver?.disconnect();
         this.previewPanel = null;
         this.openListener = null;
+        this.panelObserver = null;
     }
 
     async mountPreview() {

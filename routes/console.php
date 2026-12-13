@@ -1,4 +1,5 @@
 <?php
+use App\Jobs\Payment\ProcessStripeWebhookEvent;
 /*
 |--------------------------------------------------------------------------
 | Zulors - The Ultimate Zulors Web Application.
@@ -202,6 +203,9 @@ Artisan::command('ads:prune-delivery-data', function () {
             $query->whereNotNull('user_id')->orWhereNotNull('delivery_id')->orWhereNotNull('session_id');
         })->update(['user_id' => null, 'delivery_id' => null, 'session_id' => null]);
     $deletedDeliveries = \App\Models\AdDelivery::query()->where('served_at', '<', $cutoff)->delete();
+    DB::table('ad_relevance_signals')->where('occurred_at', '<', now()->subDays(90))
+        ->orWhere(fn ($query) => $query->where('action', 'search')->where('occurred_at', '<', now()->subDays(7)))
+        ->delete();
 
     $this->info("Scrubbed {$scrubbedEvents} old event identities and removed {$deletedDeliveries} delivery records.");
 });
@@ -217,6 +221,12 @@ Schedule::call(fn () => app(\App\Services\Ad\CampaignLifecycle::class)->reconcil
 
 Schedule::command('ads:audit-fixed-view-spend')->hourly()->withoutOverlapping();
 
+Artisan::command('ads:index-relevance-topics', function () {
+    $ranker = app(\App\Services\Ad\CampaignRelevanceRanker::class);
+    \App\Models\Ad::query()->approved()->eachById(fn ($ad) => $ranker->index($ad));
+    $this->info('Indexed approved campaign relevance topics.');
+});
+
 Schedule::call(function () {
     \App\Models\Payment::query()->where('status', \App\Enums\Payment\PaymentStatus::COMPLETED)
         ->where('payment_type', \App\Enums\Payment\PaymentType::DEPOSIT)
@@ -224,3 +234,20 @@ Schedule::call(function () {
         ->where('metadata->campaign_funds_check', 'pending')->orderBy('id')->limit(100)->pluck('id')
         ->each(fn ($id) => \App\Jobs\Ad\NotifyCampaignFundsAvailable::dispatch($id));
 })->name('recover-campaign-funding-notifications')->everyFiveMinutes()->withoutOverlapping();
+
+Schedule::call(function () {
+    DB::table('payment_webhook_events')
+        ->where('provider', 'stripe')->where('attempts', '<', 8)
+        ->where(function ($query): void {
+            $query->where(function ($queued): void {
+                $queued->whereIn('status', ['queued', 'retry'])->where('updated_at', '<=', now()->subMinutes(5));
+            })->orWhere(function ($processing): void {
+                $processing->where('status', 'processing')->where('updated_at', '<=', now()->subMinutes(10));
+            });
+        })
+        ->orderBy('id')->limit(100)->pluck('provider_event_id')
+        ->each(fn ($eventId) => ProcessStripeWebhookEvent::dispatch($eventId));
+})->name('payment-webhook-recovery')->everyFiveMinutes()->withoutOverlapping();
+Schedule::command('payments:reconcile-stripe-pending')
+    ->everyFiveMinutes()
+    ->withoutOverlapping();

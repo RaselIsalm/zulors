@@ -212,6 +212,7 @@ class SettingsServiceProvider extends ServiceProvider
             'wallet.default_balance' => $walletSettings->default_balance,
             'wallet.deposit.min_amount' => $walletSettings->deposit_min_amount,
             'wallet.deposit.max_amount' => $walletSettings->deposit_max_amount,
+            'wallet.deposit.campaign_min_amount' => $walletSettings->campaign_deposit_min_amount,
             'wallet.transfer.min_amount' => $walletSettings->transfer_min_amount,
             'wallet.transfer.max_amount' => $walletSettings->transfer_max_amount,
             'wallet.commission.deposit' => $walletSettings->commission_deposit,

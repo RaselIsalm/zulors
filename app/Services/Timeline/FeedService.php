@@ -66,7 +66,7 @@ class FeedService
                 ? $allPosts->slice(($page - 1) * $perPage, $perPage)->values()
                 : $allPosts;
 
-            $posts = $this->withProcessingPosts($user, $page, $timelinePosts);
+            $posts = $this->withProcessingPosts($user, $page, $timelinePosts, $type);
             $nextCursor = $useStableSession && $page * $perPage < $allPosts->count()
                 ? app(FeedCursor::class)->encode($user->id, $type, $sessionId, $page + 1)
                 : null;
@@ -116,6 +116,14 @@ class FeedService
 
             if($type === self::TYPE_REELS) {
                 $rankedPosts = $this->prependSeedReel($user, $rankedPosts, $seedHashId);
+
+                if($page === 1 && data_get($filter, 'refresh_reason') === 'manual') {
+                    $rankedPosts = $this->prioritizeManualRefreshReels(
+                        $rankedPosts,
+                        data_get_integer($filter, 'refresh_current_id', 0),
+                        data_get($filter, 'refresh_seen_ids', [])
+                    );
+                }
             }
 
             if($cacheKey) {
@@ -143,7 +151,7 @@ class FeedService
         }
 
         $pagePosts = $rankedPosts->slice(($page - 1) * $perPage, $perPage)->values();
-        $posts = $this->withProcessingPosts($user, $page, $pagePosts);
+        $posts = $this->withProcessingPosts($user, $page, $pagePosts, $type);
         $sessionWindowSize = $usedLatestFallback ? 0 : $this->feedRankingService->sessionWindowSize($type);
         $snapshot = $this->feedSessionSnapshotService->remember($user, $type, $sessionId, $rankedPosts, $sessionWindowSize);
         $mixStats = $usedLatestFallback ? [] : $this->mixStats($rankedPosts);
@@ -191,9 +199,9 @@ class FeedService
         return self::TYPE_FOR_YOU;
     }
 
-    private function withProcessingPosts(User $user, int $page, Collection $posts): Collection
+    private function withProcessingPosts(User $user, int $page, Collection $posts, string $type): Collection
     {
-        if($page > 1) {
+        if($page > 1 || $type === self::TYPE_REELS) {
             return $posts;
         }
 
@@ -203,6 +211,31 @@ class FeedService
     private function processingPosts(User $user)
     {
         return $user->posts()->where('status', PostStatus::PROCESSING_VIDEO)->get();
+    }
+
+    private function prioritizeManualRefreshReels(Collection $posts, int $currentId, mixed $seenIds): Collection
+    {
+        $seenIds = collect(is_array($seenIds) ? $seenIds : [])
+            ->map(fn($id) => filter_var($id, FILTER_VALIDATE_INT))
+            ->filter(fn($id) => $id !== false && $id > 0)
+            ->unique()
+            ->take(-20)
+            ->all();
+
+        $eligiblePosts = $posts
+            ->reject(fn(Post $post) => $currentId > 0 && (int) $post->id === $currentId)
+            ->values();
+
+        if(empty($seenIds) || $eligiblePosts->isEmpty()) {
+            return $eligiblePosts;
+        }
+
+        $seenLookup = array_fill_keys($seenIds, true);
+        [$freshPosts, $recentPosts] = $eligiblePosts->partition(
+            fn(Post $post) => ! isset($seenLookup[(int) $post->id])
+        );
+
+        return $freshPosts->concat($recentPosts)->values();
     }
 
     private function meta(string $type, array $meta): array

@@ -1,17 +1,19 @@
 <template>
 	<div
 		v-bind:style="playerFrameStyle"
-	class="relative flex w-full justify-center cursor-pointer group bg-slate-950 overflow-hidden">
+		v-bind:class="sponsoredFeed ? 'absolute inset-0' : 'relative'"
+	class="flex w-full justify-center cursor-pointer group bg-slate-950 overflow-hidden">
 		<img
 			v-if="thumbnailUrl && !state.hasVisualFrame"
 			v-bind:src="thumbnailUrl"
 			alt=""
 			aria-hidden="true"
-			class="pointer-events-none absolute inset-0 z-10 size-full object-contain bg-slate-950"
+			v-bind:class="sponsoredFeed ? 'object-cover' : 'object-contain'"
+			class="pointer-events-none absolute inset-0 z-10 size-full bg-slate-950"
 		>
 		<video
 			v-on:click="handleVideoSurfaceClick"
-			v-bind:class="state.hasVisualFrame ? 'relative z-0 opacity-100' : 'relative z-0 opacity-0'"
+			v-bind:class="[state.hasVisualFrame ? 'relative z-0 opacity-100' : 'relative z-0 opacity-0', sponsoredFeed ? 'object-cover' : 'object-contain']"
 			ref="videoPlayerRef"
 			v-bind:poster="thumbnailUrl"
 			preload="metadata"
@@ -22,7 +24,7 @@
 			v-on:waiting="handleVideoWaiting"
 			v-on:stalled="handleVideoWaiting"
 			v-on:progress="handlePlaybackProgress"
-		class="size-full object-contain"
+		class="size-full"
 		>
 		</video>
 		<div v-if="state.showBufferIndicator" class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center" aria-live="polite" aria-label="Video buffering">
@@ -126,7 +128,7 @@
 	import VideoDurationTime from '@/kernel/vue/components/media/video/VideoDurationTime.vue';
 
 	export default defineComponent({
-		emits: ['surface-click'],
+		emits: ['surface-click', 'video-dimensions'],
 		props: {
 			videoUrl: {
 				type: String,
@@ -244,6 +246,7 @@
 			const scrubSeekIntervalMs = 90;
 
 			const playerFrameStyle = computed(() => {
+				if (props.sponsoredFeed) return null;
 				return videoFrameAspectStyle({
 					...(props.metadata || {}),
 					...(state.presentationMetadata || {}),
@@ -481,6 +484,9 @@
 					videoElement.videoHeight,
 					videoElement.duration
 				);
+				if (props.sponsoredFeed) {
+					context.emit('video-dimensions', state.presentationMetadata.dimensions);
+				}
 			};
 
 			onMounted(() => {

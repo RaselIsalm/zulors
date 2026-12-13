@@ -14,6 +14,7 @@ use Livewire\Attributes\Renderless;
 use App\Services\Ad\AdCreativeUpload;
 use App\Services\Ad\AdImageGallery;
 use App\Services\Ad\CampaignReviewBudget;
+use App\Services\Ad\FixedViewCampaignBudget;
 use App\Services\Ad\CampaignCreativeList;
 use App\Services\Ad\CampaignRevisions;
 use App\Services\Ad\AdCreativeTransfer;
@@ -139,6 +140,8 @@ class Upsert extends Component
             'message_greeting' => $this->adData->message_greeting,
             'total_budget' => $this->adData->total_budget,
             'price_per_view' => $this->adData->price_per_view ?: config('ads.price_per_view'),
+            // Kept only for loading old saved drafts; new campaigns no longer choose a billing mode.
+            'billing_mode' => 'view',
             'target_topics' => $this->adData->target_topics_text,
             'target_url' => $ctaType === 'NO_BUTTON' ? null : $this->adData->target_url,
             'schedule_mode' => $savedStart ? 'scheduled' : 'automatic',
@@ -177,6 +180,19 @@ class Upsert extends Component
         if ($this->adData->status === AdStatus::DRAFT && ! $this->adData->builder_payload
             && $this->adData->source_type && ! $this->revisionId && ! $this->adData->creative_submitted_at) {
             $this->restoreLegacyProgress();
+        }
+        // Keep new campaigns and older incomplete drafts ready to submit with clear budget values.
+        // A campaign total is the hard lifetime cap, so its daily cap may be higher than the remaining total.
+        if ($this->isNewCampaign()) {
+            if (blank($this->formData['total_budget'] ?? null)) {
+                $this->formData['total_budget'] = config('ads.campaign_budget_defaults.total', 10);
+            }
+            if ($this->usesFixedViewBudget() && blank($this->formData['daily_budget'] ?? null)) {
+                $this->formData['daily_budget'] = config('ads.campaign_budget_defaults.daily', 4);
+            }
+        }
+        if ($this->usesFixedViewBudget()) {
+            unset($this->formData['price_per_view'], $this->formData['price_per_click'], $this->formData['billing_mode']);
         }
         if ($this->adData->creative_submitted_at) {
             $this->currentStep = 2;
@@ -524,9 +540,8 @@ class Upsert extends Component
                 $rows = $list->read($this->adData, $this->editorToken, $manifest);
                 $row = $list->reelsRow($rows, null);
                 $legacy = $rows->firstWhere('entry.id', $manifest['reels_id']);
-                $manifest['reels_id'] = $row['entry']['id']
-                    ?? ($legacy && $legacy['entry']['reels_only'] && $list->rowMedia($legacy)?->type->isVideo()
-                        ? $legacy['entry']['id'] : null);
+                $manifest['reels_id'] = $legacy && $legacy['entry']['reels_only'] && $list->rowMedia($legacy)?->type->isVideo()
+                    ? $legacy['entry']['id'] : ($row['entry']['id'] ?? null);
             }
         } else {
             $manifest['reels_id'] = null;
@@ -539,7 +554,7 @@ class Upsert extends Component
     private function reelsMediaForReview(?array $manifest): ?Media
     {
         if (($this->formData['source_type'] ?? '') === 'post') {
-            return CampaignCreativeList::postReelsMedia($this->selectedSourcePost());
+            return CampaignCreativeList::postMedia($this->selectedSourcePost())->first();
         }
         if ($manifest !== null && $manifest['reels_id'] !== null) {
             $list = app(CampaignCreativeList::class);
@@ -615,13 +630,14 @@ class Upsert extends Component
                         throw ValidationException::withMessages(['formData.source_post_id' => __('business/ads.form.source_post_required')]);
                     }
                     if (! $draft && $post && ! $post->type->isTextified()
-                        && ! $post->media->first()?->status->isProcessed()) {
+                        && CampaignCreativeList::postMedia($post)->isEmpty()) {
                         throw ValidationException::withMessages(['formData.source_post_id' => __('business/ads.builder.invalid_media')]);
                     }
                 } elseif (! $draft && $this->creativeList !== null) {
-                    $rows = app(CampaignCreativeList::class)->read($this->adData, $this->editorToken, $this->submissionCreatives());
-                    if (! $rows->contains(fn ($row) => ! $row['entry']['reels_only'] && ($row['media']?->status->isProcessed()
-                        || in_array($row['upload']?->status, ['queued', 'uploading', 'processing', 'ready'], true)))) {
+                    $list = app(CampaignCreativeList::class);
+                    $rows = $list->read($this->adData, $this->editorToken, $this->submissionCreatives());
+                    if (! $rows->contains(fn ($row) => ! $row['entry']['reels_only'] && ($list->rowMedia($row)
+                        || in_array($row['upload']?->status, ['queued', 'uploading', 'processing'], true)))) {
                         throw ValidationException::withMessages(['creative' => __('business/ads.form.creative_required')]);
                     }
                 } elseif (! $draft && ! $this->creative) {
@@ -642,10 +658,6 @@ class Upsert extends Component
                 $list = app(CampaignCreativeList::class);
                 $requiresMain = ($this->formData['source_type'] ?? '') === 'creative' && ! ($this->formData['product_mode'] ?? false);
                 $placements = $this->formData['placement_flags'] ?? [];
-                if (in_array('reels', $placements, true) && $manifest['reels_id'] === null
-                    && ($requiresMain || ! CampaignCreativeList::postReelsMedia($this->selectedSourcePost()))) {
-                    throw ValidationException::withMessages(['creative' => __('business/ads.builder.reels_required')]);
-                }
                 $list->assertReady($this->adData, $this->editorToken, $manifest, $placements, $requiresMain);
             }
             if (($step === null || $step === 4) && ($this->upsertType === 'edit' || $this->revisionId)
@@ -677,26 +689,13 @@ class Upsert extends Component
 
                 if ($sourceType === 'post' && $reelsSelected) {
                     $sourcePost = $this->selectedSourcePost();
-                    if ($this->reelsCreative || ! CampaignCreativeList::postReelsMedia($sourcePost)) {
+                    if (CampaignCreativeList::postMedia($sourcePost)->isEmpty()) {
                         throw ValidationException::withMessages([
                             'creative' => __('business/ads.builder.reels_required'),
                         ]);
                     }
                 }
 
-                if ($sourceType === 'creative' && ! ($this->formData['product_mode'] ?? false)
-                    && $reelsSelected) {
-                    if ($this->reelsCreative) {
-                        throw ValidationException::withMessages([
-                            'creative' => __('business/ads.builder.one_video_only'),
-                        ]);
-                    }
-                    if ($this->creativeList === null && ($this->formData['media_type'] ?? '') !== 'video') {
-                        throw ValidationException::withMessages([
-                            'creative' => __('business/ads.builder.reels_required'),
-                        ]);
-                    }
-                }
             }
             if (! $draft && $step === null && in_array('stories', $this->formData['placement_flags'] ?? [], true)) {
                 $list = app(CampaignCreativeList::class);
@@ -761,6 +760,8 @@ class Upsert extends Component
                 $this->targetTopicChips,
             )) : [],
             'fixedRateCents' => $this->fixedRateCents(),
+            'canChooseBillingMode' => $this->usesFixedViewBudget() && $this->isNewCampaign(),
+            'dailyBudgetMinimum' => $this->dailyBudgetMinimum(),
             'budgetBalance' => $budgetBalance,
             'dailyViewHistory' => $fixedBudget && $this->currentStep === 6
                 ? app(BangladeshAdBudget::class)->historicalRange($this->formData['objective'], $this->formData['placement_flags'] ?? []) : null,
@@ -789,11 +790,11 @@ class Upsert extends Component
             'formData.source_type' => ['required', Rule::in(['creative', 'post'])],
             'formData.product_mode' => ['sometimes', 'boolean'],
             'formData.product_id' => ['nullable', 'integer', 'min:1'],
-            'formData.objective' => ['required', Rule::in(['traffic', 'message', 'booking', 'offer', 'awareness'])],
+            'formData.objective' => ['required', Rule::in(['traffic', 'message', 'booking', 'offer', 'awareness', 'lead'])],
             'formData.placement_flags' => ['required', 'array', 'min:1'],
             'formData.placement_flags.*' => [Rule::in(\App\Services\Ad\AdDeliveryService::placements())],
             'formData.cta_type' => ['required', Rule::in(['NO_BUTTON', 'ORDER_NOW', 'BOOK_NOW', 'GET_OFFER', 'SIGN_UP', 'SEND_MESSAGE', 'LEARN_MORE', 'VISIT_WEBSITE', 'CALL_NOW', 'WHATSAPP_MESSAGE'])],
-            'formData.destination_type' => ['required', Rule::in(['external_url', 'internal_post', 'profile', 'message', ...((config('ads.messenger_enabled') || $this->adData->destination_type === 'zulors_message') ? ['zulors_message'] : []), 'product', 'offer', 'booking', 'phone', 'whatsapp'])],
+            'formData.destination_type' => ['required', Rule::in(['external_url', 'internal_post', 'profile', 'message', ...((config('ads.messenger_enabled') || $this->adData->destination_type === 'zulors_message') ? ['zulors_message'] : []), 'product', 'offer', 'booking', 'phone', 'whatsapp', ...(($this->formData['objective'] ?? null) === 'lead' ? ['lead_form'] : [])])],
             'formData.start_at' => ['nullable', 'date_format:Y-m-d\\TH:i'],
             'formData.end_at' => array_filter(['nullable', 'date_format:Y-m-d\\TH:i', filled($this->formData['start_at'] ?? null) ? 'after_or_equal:formData.start_at' : null]),
             'formData.frequency_cap' => ['nullable', 'integer', 'min:1', 'max:100'],
@@ -830,13 +831,13 @@ class Upsert extends Component
             unset($rules['formData.price_per_view']);
             $rules['formData.total_budget'][] = 'decimal:0,2';
             $rules['formData.daily_budget'] = [
-                'required', 'numeric', 'decimal:0,2', 'min:'.($this->fixedRateCents() / 100), 'lte:formData.total_budget',
+                'required', 'numeric', 'decimal:0,2', 'min:'.$this->dailyBudgetMinimum(),
             ];
         }
         $hasAdvertiserPhone = filled($this->adData->user?->phone);
         $hasSourcePost = ($this->formData['source_type'] ?? 'creative') === 'post'
             && filled($this->formData['source_post_id'] ?? null);
-        $derivedDestination = in_array($destinationType, ['profile', 'zulors_message'], true)
+        $derivedDestination = in_array($destinationType, ['profile', 'zulors_message', 'lead_form'], true)
             || ($destinationType === 'internal_post' && $hasSourcePost)
             || ($destinationType === 'product' && ($this->formData['product_mode'] ?? false))
             || in_array($destinationType, ['phone', 'whatsapp'], true) && $hasAdvertiserPhone;
@@ -1133,12 +1134,26 @@ class Upsert extends Component
     private function fixedRateCents(): int
     {
         if ($this->usesFixedViewBudget()) {
-            return max(1, BangladeshAdBudget::cents(\App\Services\Ad\FixedViewCampaignBudget::applies($this->adData)
-                ? $this->adData->price_per_view : config('ads.price_per_view')));
+            if (! $this->isNewCampaign()) {
+                $original = $this->revisionId ? $this->adData->campaignRevision->ad : $this->adData;
+                return FixedViewCampaignBudget::rateCents($original);
+            }
+
+            return max(1, BangladeshAdBudget::cents(config('ads.price_per_view')));
         }
 
         return $this->adData->billing_policy_version === BangladeshAdBudget::VERSION
             ? BangladeshAdBudget::cents($this->adData->price_per_view) : BangladeshAdBudget::rateCents();
+    }
+
+    private function dailyBudgetMinimum(): float
+    {
+        $minimum = $this->fixedRateCents() / 100;
+        if ($this->isNewCampaign()) {
+            $minimum = max($minimum, (float) config('ads.campaign_budget_defaults.minimum_daily', 4));
+        }
+
+        return $minimum;
     }
 
     private function plannedStart(): ?Carbon
@@ -1153,13 +1168,14 @@ class Upsert extends Component
         if ($this->usesFixedViewBudget()) {
             if (! $this->isNewCampaign()) {
                 $original = $this->revisionId ? $this->adData->campaignRevision->ad : $this->adData;
-                return $original->only(['billing_policy_version', 'price_per_view', 'total_budget', 'daily_budget',
+                return $original->only(['billing_policy_version', 'price_per_view', 'price_per_click', 'total_budget', 'daily_budget',
                     'start_at', 'end_at', 'renew_once']);
             }
 
             return [
-                'billing_policy_version' => \App\Services\Ad\FixedViewCampaignBudget::VERSION,
+                'billing_policy_version' => FixedViewCampaignBudget::HYBRID_VERSION,
                 'price_per_view' => $this->fixedRateCents() / 100,
+                'price_per_click' => BangladeshAdBudget::cents(config('ads.price_per_click')) / 100,
                 'daily_budget' => BangladeshAdBudget::cents($this->formData['daily_budget']) / 100,
                 'country_code' => null,
                 'renew_once' => false,
@@ -1242,7 +1258,7 @@ class Upsert extends Component
                 ? (blank($greeting = trim((string) ($this->formData['message_greeting'] ?? ''))) ? null : $greeting)
                 : null,
             'cta_message' => $isNoButton ? null : (trim((string) ($this->formData['cta_message'] ?? '')) ?: null),
-            'price_per_view' => $this->formData['price_per_view'] ?: config('ads.price_per_view'),
+            'price_per_view' => ($this->formData['price_per_view'] ?? null) ?: config('ads.price_per_view'),
             'target_topics' => $this->normalizeTargetTopics(),
             'campaign_audience' => array_filter($this->formData['campaign_audience'] ?? [], 'filled') ?: null,
             'target_url' => $product || $isNoButton || $derivedDestination || blank($this->formData['target_url'] ?? null) ? null : app(AdUrlNormalizer::class)->normalize($this->formData['target_url']),
@@ -1569,7 +1585,9 @@ class Upsert extends Component
             ->where('user_id', me()->id)
             ->where('status', PostStatus::ACTIVE)
             ->whereIn('type', $this->supportedBoostPostTypes())
-            ->when(in_array($type, $this->supportedBoostPostTypes(), true), fn ($query) => $query->where('type', $type))
+            ->when(in_array($type, ['image', 'video'], true), fn ($query) => $query->whereHas('media',
+                fn ($media) => $media->where('type', $type)->where('status', 'processed')))
+            ->when(in_array($type, ['text', 'gif'], true), fn ($query) => $query->where('type', $type))
             ->with(['media' => fn($mediaQuery) => $mediaQuery->orderBy('order')->orderBy('id')]);
 
         if ($search !== '') {
@@ -1611,7 +1629,7 @@ class Upsert extends Component
 
     private function boostPostSummary(Post $post): array
     {
-        $media = $post->media->first();
+        $media = CampaignCreativeList::postMedia($post)->first();
         $label = $post->type->label();
         $title = trim($post->title ?: strip_tags($post->content));
 
@@ -1671,7 +1689,7 @@ class Upsert extends Component
 
     private function postAdType(?Post $post): string
     {
-        $media = $post?->media?->first();
+        $media = CampaignCreativeList::postMedia($post)->first();
 
         return $media?->type->value ?: ($post?->type->value ?: MediaType::IMAGE->value);
     }
@@ -1732,16 +1750,17 @@ class Upsert extends Component
 
     private function previewData(?Post $post, ?\App\Models\Product $product): array
     {
-        $media = $post ? $post->media->first() : ($this->removeMain ? null : $this->adMedia->first());
+        $postItems = CampaignCreativeList::postMedia($post);
+        $media = $post ? $postItems->first() : ($this->removeMain ? null : $this->adMedia->first());
         $upload = $this->directCreative();
         if ($upload?->status === 'ready') $media = new \App\Models\Media($upload->items->first()->output);
         if ($product) $media = $this->productMedia($product);
         $temporary = ! $post && $this->creative && ! $this->getErrorBag()->has('creative') ? $this->creative : null;
         $title = $post ? $this->postPreviewTitle($post) : ($this->formData['title'] ?? '');
         $content = $post ? $post->content : ($this->formData['content'] ?? '');
-        $postReels = CampaignCreativeList::postReelsMedia($post);
+        $postReels = $postItems->first();
         $temporaryReels = $post ? null : $this->temporaryReelsMedia();
-        $reels = $post ? $postReels : ($temporaryReels ?: ($media?->type->isVideo() ? $media : null));
+        $reels = $post ? $postReels : ($temporaryReels ?: $media);
         $reelsPreviewMedia = $reels;
         $reelsPreviewUrl = $post ? $postReels?->source_url
             : ($temporaryReels && $temporary ? $temporary->temporaryUrl() : $reels?->source_url);
@@ -1752,8 +1771,6 @@ class Upsert extends Component
         $destination = $product?->url ?? app(AdDestinationResolver::class)->resolve($previewAd);
         $nativeMessage = config('ads.messenger_enabled') && $previewAd->destination_type === 'zulors_message'
             && $previewAd->cta_type !== 'NO_BUTTON';
-        $postItems = $post?->media->filter(fn ($item) => $item->status->isProcessed() && ($item->type->isImage() || $item->type->isVideo()))
-            ->sortBy(fn ($item) => sprintf('%010d-%010d', $item->order, $item->id))->values() ?? collect();
         $gallery = AdImageGallery::presentation($postItems);
         $metadataKeys = ['dimensions', 'display_dimensions', 'aspect_ratio'];
         $mediaType = $temporary ? $this->formData['media_type'] : ($media?->type->value ?: 'text');
@@ -1765,7 +1782,6 @@ class Upsert extends Component
             'media_metadata' => \Illuminate\Support\Arr::only($media?->metadata ?? [], $metadataKeys),
             'reels_metadata' => \Illuminate\Support\Arr::only($reelsPreviewMedia?->metadata ?? [], $metadataKeys),
             'reels_framing_key' => $reelsPreviewMedia?->type->isVideo() ? CampaignCreativeList::framingKey($reelsPreviewMedia) : null,
-            'post_reels' => $postReels ? CampaignCreativeList::presentation($postReels) : null,
             'title' => $title,
             'source_post_id' => $post?->id,
             'product_id' => $product?->id,

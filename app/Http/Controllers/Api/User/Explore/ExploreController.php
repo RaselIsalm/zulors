@@ -23,7 +23,8 @@ use App\Database\Configs\Table;
 use App\Http\Controllers\Controller;
 use App\Services\Timeline\FeedService;
 use App\Services\Timeline\FeedCursor;
-use App\Services\Ad\UserAdInterestService;
+use App\Services\Timeline\TimelineFollowRelationshipEnricher;
+use App\Services\Ad\AdRelevanceSignals;
 use Illuminate\Support\Facades\DB;
 use App\Traits\Http\Api\SupportsApiResponses;
 use App\Http\Resources\User\People\PeopleCollection;
@@ -99,8 +100,12 @@ class ExploreController extends Controller
                 'cursor' => $cursor,
             ]);
 
+            $timelineData = app(TimelineFollowRelationshipEnricher::class)->enrich([
+                'data' => $this->timelineCollectionData($feedResult->posts, $request),
+            ], $this->me);
+
             return $this->responseSuccess([
-                'data' => TimelineCollection::make($feedResult->posts),
+                'data' => $timelineData['data'],
                 'meta' => $feedResult->meta,
             ]);
         }
@@ -138,13 +143,26 @@ class ExploreController extends Controller
 
         $timelinePosts = $feedORMQuery->simplePaginateManual(config('post.paginate_per'), $this->filter['page']);
 
-        if($timelinePosts->count() > 0 && $this->me) {
-            app(UserAdInterestService::class)->recordSearch($this->me, $this->filter['query']);
-        }
+        $timelineData = app(TimelineFollowRelationshipEnricher::class)->enrich([
+            'data' => $this->timelineCollectionData($timelinePosts, $request),
+        ], $this->me);
 
-        return $this->responseSuccess([
-            'data' => TimelineCollection::make($timelinePosts)
-        ]);
+        return $this->responseSuccess(['data' => $timelineData['data']]);
+    }
+
+    private function timelineCollectionData($posts, Request $request): array
+    {
+        return TimelineCollection::make($posts)
+            ->response($request)
+            ->getData(true)['data'] ?? [];
+    }
+
+    public function recordSearchIntent(Request $request, AdRelevanceSignals $signals)
+    {
+        $data = $request->validate(['query' => ['required', 'string', 'max:160']]);
+        $signals->search($request->user(), $data['query']);
+
+        return response()->noContent();
     }
 
     private function applyPeopleSearchFilters(Builder $query, string $searchQuery): void

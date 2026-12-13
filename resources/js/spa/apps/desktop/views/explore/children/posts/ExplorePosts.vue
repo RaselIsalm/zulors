@@ -1,4 +1,5 @@
 <template>
+    <div ref="pullSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchmove="handlePullMove" v-on:touchend.passive="handlePullEnd" v-on:touchcancel.passive="cancelPull">
     <SidedContentLayout>
         <template v-slot:content>
             <TimelineContainer>
@@ -6,8 +7,10 @@
                 <Border></Border>
 
                 <div class="p-4">
-                    <SearchBar v-model.lazy="postSearchQuery" v-bind:placeholder="$t('labels.search')"></SearchBar>
-                    <button type="button" v-on:click="refreshExplore" v-bind:disabled="state.isRefreshing" class="ml-auto mt-2 block rounded-full px-3 py-1 text-par-s text-lab-sc hover:bg-fill-tr disabled:opacity-50" aria-label="Refresh Explore posts">{{ state.isRefreshing ? 'Refreshing…' : 'Refresh' }}</button>
+                    <SearchBar v-on:keydown.enter="recordSearchIntent" v-model.lazy="postSearchQuery" v-bind:placeholder="$t('labels.search')"></SearchBar>
+                    <button type="button" v-on:click="refreshExplore" v-bind:disabled="state.isRefreshing" class="ml-auto mt-2 size-9 rounded-full text-lab-sc inline-flex-center hover:bg-fill-tr disabled:opacity-50" aria-label="Refresh Explore posts" title="Refresh Explore posts">
+                        <SvgIcon name="refresh-cw-04" type="line" classes="size-5" v-bind:class="{ 'animate-spin': state.isRefreshing }"></SvgIcon>
+                    </button>
                 </div>
                 <Border></Border>
 
@@ -43,14 +46,18 @@
 
     <Teleport to="body">
         <ScrollTopButton></ScrollTopButton>
+        <PullToRefreshIndicator v-bind:distance="pullDistance" v-bind:pulling="isPulling" v-bind:refreshing="isPullRefreshing"></PullToRefreshIndicator>
     </Teleport>
+    </div>
 </template>
 
 <script>
-    import { defineComponent, reactive, computed, onMounted, onUnmounted, ref, watch } from 'vue';
+    import { defineComponent, reactive, computed, onMounted, onUnmounted, ref, watch, nextTick } from 'vue';
     import { useExplorePostsStore } from '@D/store/explore/posts.store.js';
     import { useInfiniteScroll } from '@/kernel/vue/composables/infinite-scroll/index.js';
+    import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
     import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
+    import { usePullToRefresh } from '@/kernel/vue/composables/pull-to-refresh/index.js';
     import BRD from '@/kernel/websockets/brd/index.js';
 
     import SidedContentLayout from '@D/components/layout/SidedContentLayout.vue';
@@ -63,10 +70,20 @@
     import ScrollTopButton from '@D/components/inter-ui/buttons/ScrollTopButton.vue';
     import SearchBar from '@D/components/general/search/SearchBar.vue';
     import ExploreTabs from '@D/views/explore/parts/ExploreTabs.vue';
+    import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
+    import PullToRefreshIndicator from '@/apps/mobile/components/general/pull-to-refresh/PullToRefreshIndicator.vue';
 
     export default defineComponent({
         setup: function() {
+            const recordSearchIntent = (event) => {
+                if (event.isComposing || event.repeat || event.target?.tagName !== 'INPUT') return;
+                const query = event.target.value.trim();
+                if (query.length >= 3 && query.length <= 160) {
+                    colibriAPI().explore().with({ query }).sendTo('search-intent').catch(() => {});
+                }
+            };
             const postSearchQuery = ref('');
+            const pullSurfaceRef = ref(null);
 
 			const state = reactive({
 				isLoading: true,
@@ -125,6 +142,8 @@
                 if(state.isRefreshing) return;
                 state.isRefreshing = true;
                 try {
+					explorePostsStore.previewRefreshImmediately();
+					await nextTick();
                     await explorePostsStore.refreshFirstPage({ refreshReason: 'manual' });
 					explorePostsStore.applyUpdate();
                 }
@@ -132,6 +151,20 @@
                     state.isRefreshing = false;
                 }
             };
+
+            const {
+                pullDistance: pullDistance,
+                isPulling: isPulling,
+                isRefreshing: isPullRefreshing,
+                handleTouchStart: handlePullStart,
+                handleTouchMove: handlePullMove,
+                handleTouchEnd: handlePullEnd,
+                handleTouchCancel: cancelPull
+            } = usePullToRefresh({
+                onRefresh: refreshExplore,
+                scrollTarget: () => window,
+                enabled: () => !state.isLoading
+            });
 
             const setupFeedUpdateInterval = () => {
                 if(! updateIntervalId) {
@@ -215,11 +248,20 @@
 
             return {
                 state: state,
+				pullSurfaceRef: pullSurfaceRef,
+				pullDistance: pullDistance,
+				isPulling: isPulling,
+				isPullRefreshing: isPullRefreshing,
+				handlePullStart: handlePullStart,
+				handlePullMove: handlePullMove,
+				handlePullEnd: handlePullEnd,
+				cancelPull: cancelPull,
 				posts: posts,
                 feedSessionId: feedSessionId,
                 feedType: feedType,
                 refreshReason: refreshReason,
                 postSearchQuery: postSearchQuery,
+                recordSearchIntent,
                 refreshExplore: refreshExplore,
             };
         },
@@ -233,7 +275,8 @@
             TimelinePublicationSkeleton: TimelinePublicationSkeleton,
             ScrollTopButton: ScrollTopButton,
             SearchBar: SearchBar,
-            ExploreTabs: ExploreTabs
+            ExploreTabs: ExploreTabs,
+            SvgIcon: SvgIcon
         }
     });
 </script>

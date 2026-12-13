@@ -74,6 +74,25 @@ class AdBuilderWorkflowTest extends TestCase
             ->call('nextStep')->assertHasErrors('formData.title')->assertSet('currentStep', 1);
     }
 
+    public function test_fixed_view_campaign_accepts_one_dollar_total_budget_and_rejects_less(): void
+    {
+        config([
+            'ads.campaign_fixed_view_enabled' => true,
+            'ads.campaign_fixed_view_builder' => true,
+            'ads.ad.validation.total_budget.min' => 1,
+        ]);
+
+        $component = $this->validBuilder()
+            ->set('formData.total_budget', '1.00')
+            ->set('formData.daily_budget', '4.00');
+
+        $this->review($component)->assertHasNoErrors();
+
+        $component->set('formData.total_budget', '0.99')
+            ->call('requestConfirmation')
+            ->assertHasErrors('formData.total_budget');
+    }
+
     public function test_campaign_shell_returns_a_private_editor_fragment_and_keeps_direct_pages_working(): void
     {
         $this->existingMedia();
@@ -277,7 +296,7 @@ class AdBuilderWorkflowTest extends TestCase
             ->assertDispatched('ad-builder-saved');
         $this->assertSame(AdStatus::DRAFT, $this->ad->fresh()->status);
         $this->assertNull($this->ad->fresh()->funding_metadata);
-        $this->builder()->assertSet('formData.title', 'Draft & planning')->assertSet('formData.total_budget', null);
+        $this->builder()->assertSet('formData.title', 'Draft & planning')->assertSet('formData.total_budget', 10);
     }
 
     public function test_draft_and_submission_share_the_destination_url_length_limit(): void
@@ -563,13 +582,12 @@ class AdBuilderWorkflowTest extends TestCase
         $this->assertEquals(20, $this->ad->fresh()->total_budget);
     }
 
-    public function test_new_image_creatives_keep_selected_placements_and_require_a_reels_video(): void
+    public function test_new_image_creatives_keep_all_selected_placements_for_review(): void
     {
         $builder = $this->validBuilder();
         $builder->set('formData.placement_flags', ['feed', 'reels', 'sidebar'])
             ->call('nextStep')->assertHasNoErrors()->assertSet('currentStep', 2)
-            ->call('nextStep')->assertHasErrors(['creative' => __('business/ads.builder.reels_required')])
-            ->assertSet('currentStep', 2)
+            ->call('nextStep')->assertHasNoErrors()->assertSet('currentStep', 3)
             ->assertSet('formData.placement_flags', ['feed', 'reels', 'sidebar']);
         $this->assertSame(AdStatus::DRAFT, $this->ad->fresh()->status);
     }
@@ -667,9 +685,11 @@ class AdBuilderWorkflowTest extends TestCase
             'media.cloudflare.r2.final_disk' => 'public']);
         foreach ([29.9, 30, 30.1] as $seconds) {
             $upload = $this->upload('video', 'processing');
-            $path = 'source-'.Str::uuid().'.mp4';
+            $recording = $seconds === 30;
+            $path = 'source-'.Str::uuid().($recording ? '.webm' : '.mp4');
             (new \Symfony\Component\Process\Process([$ffmpeg, '-hide_banner', '-loglevel', 'error',
-                '-f', 'lavfi', '-i', 'color=size=160x90:rate=10', '-t', (string) $seconds, '-c:v', 'libx264',
+                '-f', 'lavfi', '-i', 'color=size=160x90:rate=10', '-t', (string) $seconds,
+                '-c:v', $recording ? 'libvpx-vp9' : 'libx264', '-pix_fmt', 'yuv420p', ...($recording ? ['-live', '1'] : []),
                 Storage::disk('local')->path($path)]))->mustRun();
             $upload->items()->first()->update([
                 'upload' => ['disk' => 'local', 'path' => $path],
@@ -684,6 +704,15 @@ class AdBuilderWorkflowTest extends TestCase
                 $asset = $upload->items()->first()->output;
                 $this->assertEquals($seconds, data_get($asset, 'metadata.duration_seconds'));
                 Storage::disk('public')->assertExists([$asset['source_path'], $asset['thumbnail_path']]);
+                $output = Storage::disk('public')->path($asset['source_path']);
+                $codec = (new \Symfony\Component\Process\Process([$ffprobe, '-v', 'error', '-select_streams', 'v:0',
+                    '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', $output]))->mustRun()->getOutput();
+                $this->assertSame('h264', trim($codec));
+                if (! $recording) {
+                    $streamHash = fn ($file) => (new \Symfony\Component\Process\Process([$ffmpeg, '-v', 'error',
+                        '-i', $file, '-map', '0:v:0', '-c', 'copy', '-f', 'hash', '-']))->mustRun()->getOutput();
+                    $this->assertSame($streamHash(Storage::disk('local')->path($path)), $streamHash($output));
+                }
             }
         }
     }

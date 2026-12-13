@@ -15,8 +15,49 @@ $loginRoute = Illuminate\Support\Facades\Route::middleware('web')->get('/__ad-bu
     $user->update(['theme' => request('theme') === 'dark' ? 'dark' : 'light']);
     $user->wallet()->create(['wallet_number' => 'TEST-' . $user->id, 'balance' => 0, 'currency' => 'USD']);
     Illuminate\Support\Facades\Auth::guard('web')->login($user);
+    if (request('entry') === 'campaign-relevance') {
+        $user->update(['birth_year' => 1990, 'birth_month' => 1, 'birth_day' => 1]);
+        $user->adPreference()->create(['personalized_ads' => true, 'consented_at' => now()->subMinute()]);
+
+        return redirect('/explore/posts');
+    }
+    if (request('entry') === 'campaign-funding') {
+        $ad = $user->advertising()->create([
+            'campaign_name' => 'Partial funding fixture',
+            'status' => App\Enums\Ad\AdStatus::PAUSED,
+            'approval' => App\Enums\Ad\AdApproval::APPROVED,
+            'pause_reason' => 'insufficient_funds',
+            'source_type' => 'creative', 'type' => 'image', 'total_budget' => 10,
+            'price_per_view' => .02, 'daily_budget' => 4, 'placement_flags' => ['feed'],
+            'billing_policy_version' => App\Services\Ad\FixedViewCampaignBudget::VERSION,
+        ]);
+        $ad->media()->create(['type' => 'image', 'status' => 'processed', 'disk' => 'public', 'source_path' => 'square.png']);
+        $stripe = app(App\Settings\Acquiring\StripeSettings::class);
+        $stripe->stripe_status = true;
+        $stripe->stripe_secret_key = 'sk_test_browser_fixture';
+        $stripe->save();
+
+        return redirect()->route('business.ads.index');
+    }
     if (request('entry') === 'campaign-list') {
         return redirect()->route('business.ads.index');
+    }
+    if (request('entry') === 'admin-bulk') {
+        $admin = Tests\Support\AdBuilderFixtures::createUser('browser-bulk-admin-' . bin2hex(random_bytes(5)));
+        $admin->update(['role' => App\Enums\User\UserRole::ADMIN, 'theme' => $user->theme]);
+        $user->wallet()->update(['balance' => 100]);
+        for ($index = 1; $index <= 11; $index++) {
+            $ad = $user->advertising()->create([
+                'campaign_name' => ($index <= 6 ? 'Bulk selection fixture ' : 'Bulk pagination fixture ') . $index,
+                'status' => App\Enums\Ad\AdStatus::PUBLISHED, 'approval' => App\Enums\Ad\AdApproval::PENDING,
+                'source_type' => 'creative', 'type' => 'image', 'total_budget' => 10,
+                'placement_flags' => ['feed'], 'updated_at' => now()->addSeconds($index),
+            ]);
+            $ad->media()->create(['type' => 'image', 'status' => 'processed', 'disk' => 'public', 'source_path' => 'square.png']);
+        }
+        Illuminate\Support\Facades\Auth::guard('web')->login($admin);
+
+        return redirect()->route('admin.ads.index', ['type' => 'in_review', 'search' => 'Bulk selection fixture']);
     }
     for ($index = 1; $index <= min(100, request()->integer('picker')); $index++) {
         $user->posts()->create([
@@ -49,6 +90,14 @@ $loginRoute = Illuminate\Support\Facades\Route::middleware('web')->get('/__ad-bu
         'source_path' => $kind === 'video' ? 'vertical.mp4' : "$kind.png",
         'mime' => $kind === 'video' ? 'video/mp4' : 'image/png',
     ]);
+    if (request('entry') === 'admin') {
+        $admin = Tests\Support\AdBuilderFixtures::createUser('browser-admin-' . bin2hex(random_bytes(5)));
+        $admin->update(['role' => App\Enums\User\UserRole::ADMIN, 'theme' => $user->theme]);
+        $ad->update(['status' => App\Enums\Ad\AdStatus::PUBLISHED, 'approval' => App\Enums\Ad\AdApproval::PENDING]);
+        Illuminate\Support\Facades\Auth::guard('web')->login($admin);
+
+        return redirect()->route('admin.ads.show', $ad);
+    }
     return request('entry') === 'edit'
         ? redirect()->route('business.ads.edit', $ad)
         : redirect()->route('business.ads.create');

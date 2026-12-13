@@ -6,7 +6,6 @@ use App\Enums\Wallet\CashoutStatus;
 use App\Http\Controllers\Controller;
 use App\Models\Cashout;
 use App\Services\Wallet\CashoutService;
-use App\Services\Wallet\WalletService;
 use App\Support\Views\Flash;
 use Illuminate\Http\Request;
 
@@ -59,14 +58,11 @@ class CashoutController extends Controller
         $cashoutData = $this->getCashoutData($cashoutId);
 
         if($cashoutData->status->isPending()) {
-            // Return the amount to the user's wallet.
-
             (new CashoutService($cashoutData->user))
-                ->returnAmountToWallet($cashoutData->amount);
+                ->deletePendingCashout($cashoutId);
+        } else {
+            $cashoutData->delete();
         }
-
-        // TODO: Move logic to CashoutService.
-        $cashoutData->delete();
 
         return redirect()->route('admin.cashouts.index')->with('flashMessage', (new Flash(content: __('admin/flash.cashout.deleted_success')))->get());
     }
@@ -78,10 +74,6 @@ class CashoutController extends Controller
         if($cashoutData->status->isPending()) {
             (new CashoutService($cashoutData->user))
                 ->rejectCashout($cashoutId);
-
-            // Return the amount to the user's wallet.
-            (new CashoutService($cashoutData->user))
-                ->returnAmountToWallet($cashoutData->amount);
 
             return redirect()->route('admin.cashouts.show', $cashoutId)->with('flashMessage', (new Flash(content: __('admin/flash.cashout.rejected_success')))->get());
         }

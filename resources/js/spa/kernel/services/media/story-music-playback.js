@@ -24,16 +24,39 @@ function createStoryMusicPlayback(playerState) {
 		catch (error) {}
 	};
 
-	const play = () => {
+	const setPlaybackError = (value) => {
+		playerState.musicPlaybackError = Boolean(value);
+	};
+
+	audio.addEventListener('error', () => {
+		if(audio.src) setPlaybackError(true);
+	});
+
+	const attemptPlayback = () => {
 		if(! audio.src || playerState.isPaused) {
 			return;
 		}
 
+		const token = requestToken;
 		const playPromise = audio.play();
 
 		if(playPromise?.catch) {
-			playPromise.catch(() => {});
+			playPromise.then(() => {
+				if(token === requestToken) setPlaybackError(false);
+			}).catch((error) => {
+				if(token === requestToken && error?.name !== 'AbortError') setPlaybackError(true);
+			});
 		}
+	};
+
+	const syncMuteState = () => {
+		audio.muted = Boolean(playerState.isMuted);
+		if(! playerState.isMuted) attemptPlayback();
+	};
+
+	const play = () => {
+		audio.muted = Boolean(playerState.isMuted);
+		attemptPlayback();
 	};
 
 	const pause = () => {
@@ -56,38 +79,56 @@ function createStoryMusicPlayback(playerState) {
 
 		resetAudio();
 		audio.removeAttribute('src');
+		setPlaybackError(false);
+		syncMuteState();
 
-			if(! musicData?.track_id) {
-				return;
-			}
+		if(! musicData?.track_id) return;
 
-			if(musicData.baked_into_media) {
-				return;
-			}
+		if(musicData.baked_into_media) return;
 
-			try {
+		try {
 			const response = await colibriAPI().storyMusic().getFrom(`tracks/${musicData.track_id}/play-url`);
 
 			if(token !== requestToken || playerState.frameData?.id !== frameData?.id) {
 				return;
 			}
 
-			audio.src = response.data.data.play_url;
+			const playUrl = response?.data?.data?.play_url;
+			if(! playUrl) throw new Error('Story music URL is unavailable.');
+
+			audio.src = playUrl;
+			audio.load();
 			audio.currentTime = 0;
 			play();
 		}
-		catch (error) {}
+		catch (error) {
+			if(token === requestToken && playerState.frameData?.id === frameData?.id) setPlaybackError(true);
+		}
 	};
 
 	const destroy = () => {
 		requestToken += 1;
 		resetAudio();
 		audio.removeAttribute('src');
+		setPlaybackError(false);
+	};
+
+	const retry = () => {
+		if(audio.src && ! audio.error && ! playerState.isPaused) {
+			setPlaybackError(false);
+			audio.muted = Boolean(playerState.isMuted);
+			play();
+			return;
+		}
+
+		syncFrame();
 	};
 
 	return {
 		syncFrame,
 		syncPauseState,
+		syncMuteState,
+		retry,
 		destroy
 	};
 }

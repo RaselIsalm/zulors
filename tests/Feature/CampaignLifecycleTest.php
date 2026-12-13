@@ -87,6 +87,34 @@ class CampaignLifecycleTest extends TestCase
         $this->assertEquals(15, $wallet->refresh()->balance->getAmount());
     }
 
+    public function test_approved_campaign_edit_route_renders_the_revision_editor_and_starts_a_working_copy(): void
+    {
+        $owner = AdBuilderFixtures::createUser('campaign-revision-editor');
+        $campaign = $owner->advertising()->create([
+            'campaign_name' => 'Editable approved campaign',
+            'status' => AdStatus::PUBLISHED,
+            'approval' => AdApproval::APPROVED,
+            'total_budget' => 10,
+        ]);
+        $this->actingAs($owner);
+
+        $this->get(route('business.ads.edit', $campaign))
+            ->assertOk()->assertSee('Edit campaign')
+            ->assertSeeHtml('data-business-refresh-region')
+            ->assertDontSeeHtml('data-business-editor-shell');
+
+        $fragment = $this->get(route('business.ads.edit', $campaign), ['X-Business-Shell' => '1'])
+            ->assertOk()->assertSee('Edit campaign')
+            ->assertSeeHtml('data-business-editor-shell')
+            ->assertSeeHtml('data-business-refresh-region');
+        $this->assertContains('X-Business-Shell', $fragment->baseResponse->getVary());
+
+        $startRevision = $this->post(route('business.ads.revisions.start', $campaign));
+        $draft = Ad::query()->where('user_id', $owner->id)->where('status', AdStatus::DRAFT)->firstOrFail();
+        $startRevision->assertRedirect(route('business.ads.edit', $draft));
+        $this->get(route('business.ads.edit', $draft))->assertOk()->assertSeeHtml('data-ad-builder');
+    }
+
     public function test_campaign_review_actions_record_the_selected_decision_and_reject_stale_submissions(): void
     {
         $owner = AdBuilderFixtures::createUser('campaign-decision-owner');
@@ -257,7 +285,10 @@ class CampaignLifecycleTest extends TestCase
             'status' => AdStatus::PUBLISHED, 'approval' => AdApproval::APPROVED, 'campaign_name' => 'Archive campaign',
             'total_budget' => 20, 'placement_flags' => ['feed'],
         ]);
-        $this->actingAs($owner)->postJson(route('business.ads.archive', $ad))->assertOk();
+        $this->actingAs($owner)->get(route('business.ads.show', $ad))
+            ->assertOk()->assertSeeHtml('x-on:click="deleteAd"')
+            ->assertSee(str_replace('/', '\\/', route('business.ads.archive', $ad)), false);
+        $this->postJson(route('business.ads.archive', $ad))->assertOk();
         $this->assertFalse(Ad::published()->whereKey($ad)->exists());
         $this->get(route('business.ads.index', ['type' => 'archived']))->assertOk()->assertSee('Archive campaign');
         $this->get(route('business.ads.show', $ad))->assertOk()->assertSee('Archived');
@@ -326,6 +357,43 @@ class CampaignLifecycleTest extends TestCase
         $this->assertNull($late->fresh()->viewable_at);
         config(['ads.campaign_story_ads' => false]);
         $this->getJson('/api/ads/ad?placement=stories')->assertOk()->assertJsonPath('data', null);
+    }
+
+    public function test_selector_scans_later_campaign_pages_when_first_page_has_no_usable_creative(): void
+    {
+        $owner = AdBuilderFixtures::createUser('campaign-candidate-page-owner');
+        $viewer = AdBuilderFixtures::createUser('campaign-candidate-page-viewer');
+
+        for ($index = 0; $index < 200; $index++) {
+            $owner->advertising()->create([
+                'campaign_name' => 'Unusable creative '.$index,
+                'status' => AdStatus::PUBLISHED,
+                'approval' => AdApproval::APPROVED,
+                'approved_at' => now(),
+                'source_type' => 'creative',
+                'type' => 'image',
+                'total_budget' => 20,
+                'placement_flags' => ['feed'],
+            ]);
+        }
+
+        $deliverable = $owner->advertising()->create([
+            'campaign_name' => 'Later deliverable campaign',
+            'status' => AdStatus::PUBLISHED,
+            'approval' => AdApproval::APPROVED,
+            'source_type' => 'creative',
+            'type' => 'image',
+            'total_budget' => 20,
+            'placement_flags' => ['feed'],
+        ]);
+        $deliverable->media()->create([
+            'type' => 'image', 'status' => 'processed', 'disk' => 'public', 'source_path' => 'later-candidate.jpg',
+        ]);
+
+        $request = Request::create('/api/ads/ad', 'GET', ['placement' => 'feed']);
+        $request->setUserResolver(fn () => $viewer);
+
+        $this->assertSame($deliverable->id, app(TargetedAdService::class)->selectForRequest($request)?->id);
     }
 
     public function test_marketplace_landing_visit_is_verified_and_counted_once(): void

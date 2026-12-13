@@ -11,4 +11,9 @@ enum TransactionDirection: string
 	{
 		return $this === self::INCOMING;
 	}
+
+	public function isOutgoing(): bool
+	{
+		return $this === self::OUTGOING;
+	}
 }

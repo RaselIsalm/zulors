@@ -2,7 +2,7 @@
 
 html {
     touch-action: manipulation;
-    overscroll-behavior: contain;
+    overscroll-behavior-y: none;
     -webkit-text-size-adjust: 100%;
     text-rendering: optimizeLegibility;
     font-kerning: normal;
@@ -15,6 +15,10 @@ html {
     padding: 0;
     overflow-x: hidden;
     overflow-y: auto;
+}
+
+body {
+    overscroll-behavior-y: none;
 }
 
 :root {

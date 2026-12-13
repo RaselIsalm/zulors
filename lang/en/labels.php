@@ -128,7 +128,8 @@ return array_replace_recursive($apiLabels, [
         'transfer' => 'Transfer',
         'payment' => 'Payment',
         'refund' => 'Refund',
-        'advertising' => 'Advertising Budget'
+        'advertising' => 'Advertising Budget',
+        'adjustment' => 'Balance adjustment',
     ],
     'transaction_status_labels' => [
         'pending' => 'Pending',

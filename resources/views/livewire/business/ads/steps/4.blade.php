@@ -3,16 +3,16 @@
 @else
 <div class="ad-field-grid">
 <x-form.text-input labelIcon="wallet-03" labelIconType="line" name="formData.total_budget" wire:model="formData.total_budget" labelText="{{ __('business/ads.builder.budget') }}" inputType="number" :isReadonly="$upsertType === 'edit' || $revisionId" step="0.01" min="{{ config('ads.ad.validation.total_budget.min') }}" max="{{ config('ads.ad.validation.total_budget.max') }}">
- <x-slot:feedbackInfo>{{ __('business/ads.form.budget_helper') }}</x-slot:feedbackInfo>
+ <x-slot:feedbackInfo>{{ __('business/ads.form.' . ($fixedViewBudget ? 'fixed_budget_helper' : 'budget_helper')) }}</x-slot:feedbackInfo>
 </x-form.text-input>
 @if($fixedViewBudget)
-    <x-form.text-input labelIcon="wallet-03" labelIconType="line" name="formData.daily_budget" wire:model="formData.daily_budget" labelText="{{ __('Daily budget (USD)') }}" inputType="number" :isReadonly="$upsertType === 'edit' || $revisionId" step="0.01" min="{{ $fixedRateCents / 100 }}" />
+    <x-form.text-input labelIcon="wallet-03" labelIconType="line" name="formData.daily_budget" wire:model="formData.daily_budget" labelText="{{ __('Daily budget (USD)') }}" inputType="number" :isReadonly="$upsertType === 'edit' || $revisionId" step="0.01" min="{{ $dailyBudgetMinimum }}" />
 @else
     <x-form.text-input labelIcon="coins-stacked-01" labelIconType="line" name="formData.price_per_view" wire:model="formData.price_per_view" labelText="{{ __('business/ads.builder.bid') }}" inputType="number" step="0.01" min="{{ config('ads.price_per_view_limits.min') }}" max="{{ config('ads.price_per_view_limits.max') }}" />
 @endif
 </div>
 @if($fixedViewBudget)
-    <p class="ad-help">{{ __('Fixed rate per viewable impression') }} · USD {{ number_format($fixedRateCents / 100, 2) }}</p>
+    <p class="ad-help">{{ __('Qualified views count toward campaign spend. A qualified ad button click adds a separate charge when the creative has a button. Likes, comments, shares and saves are free. Daily and total budgets cap spend.') }}</p>
 @else
 <p class="ad-help">{{ __('business/ads.form.price_per_view_helper', ['min' => config('ads.price_per_view_limits.min'), 'max' => config('ads.price_per_view_limits.max')]) }}</p>
 @endif
@@ -22,7 +22,7 @@
         'health' => 'shield-02', 'jobs' => 'briefcase-01', 'technology' => 'monitor-03', 'travel' => 'pin-02']" />
 <div x-data="{ topic: '' }"><label for="ad-topic" class="ad-field-label"><x-ads.icon name="tag-03" type="line" />{{ __('business/ads.form.detailed_targeting') }}</label>
 <div class="ad-topic-input"><input id="ad-topic" type="text" x-model="topic" maxlength="320" x-on:keydown.enter.prevent="if(topic.trim()) { $wire.addTargetTopic(topic); topic = ''; }" placeholder="{{ __('business/ads.form.detailed_targeting_placeholder') }}" aria-describedby="ad-topic-help">
-<button type="button" class="ad-button" x-on:click="if(topic.trim()) { $wire.addTargetTopic(topic); topic = ''; }"><x-ads.icon name="plus" type="solid" />{{ __('business/ads.builder.add') }}</button></div>
+<button type="button" class="ad-button" x-on:click="if(topic.trim()) { $wire.addTargetTopic(topic); topic = ''; }"><x-ads.icon name="plus" type="solid" /><span>{{ __('business/ads.builder.add') }}</span></button></div>
 <p id="ad-topic-help" class="ad-help">{{ __('business/ads.builder.topics_help') }}</p>
 @if($suggestedTopics)
     <div class="ad-chips" aria-label="{{ __('Suggested topics') }}">

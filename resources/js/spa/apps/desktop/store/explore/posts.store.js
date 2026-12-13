@@ -15,6 +15,7 @@ const getExplorePostsCacheKey = function(query = '') {
 };
 
 const explorePostsCacheLimit = 30;
+const explorePostsCacheTtl = 1000 * 60 * 60 * 24;
 
 const createFeedSessionId = function() {
 	return `explore-posts-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -23,7 +24,7 @@ const createFeedSessionId = function() {
 const useExplorePostsStore = defineStore('explore_posts_store', {
 	deleteAware: true,
     state: function() {
-		const cachedPosts = readCache(getExplorePostsCacheKey(), []);
+		const cachedPosts = readCache(getExplorePostsCacheKey(), [], explorePostsCacheTtl);
 
 		prefetchTimelineMedia(cachedPosts);
 
@@ -97,6 +98,25 @@ const useExplorePostsStore = defineStore('explore_posts_store', {
             this.update = [];
 			this.persistFirstPage();
         },
+		previewRefreshImmediately: function() {
+			const firstPostId = this.posts[0]?.id;
+
+			if(this.pendingSnapshot || this.update.length) {
+				this.applyUpdate();
+
+				if(this.posts[0]?.id !== firstPostId) {
+					return true;
+				}
+			}
+
+			if(this.posts.length < 2) {
+				return false;
+			}
+
+			this.posts = [...this.posts.slice(1), this.posts[0]];
+
+			return true;
+		},
 		makeLoadRequest: async function (filter = this.filter, sessionId = this.feedSessionId, refreshReason = this.refreshReason) {
 			return await colibriAPI().explore().with({
 				filter: this.requestFilter(filter, sessionId, refreshReason)
@@ -168,7 +188,7 @@ const useExplorePostsStore = defineStore('explore_posts_store', {
 			}
 		},
 		hydrateCachedFirstPage: function(query = this.filter.query) {
-			const cachedPosts = readCache(getExplorePostsCacheKey(query), []);
+			const cachedPosts = readCache(getExplorePostsCacheKey(query), [], explorePostsCacheTtl);
 
 			if(cachedPosts.length) {
 				this.posts = cachedPosts;

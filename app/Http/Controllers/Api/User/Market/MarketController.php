@@ -15,6 +15,7 @@
 
 namespace App\Http\Controllers\Api\User\Market;
 
+use App\Enums\Ad\AdEventType;
 use App\Models\Product;
 use App\Models\Category;
 use Illuminate\Http\Request;
@@ -78,7 +79,7 @@ class MarketController extends Controller
             if (! $delivery) return;
 
             \App\Models\AdEvent::query()->firstOrCreate([
-                'delivery_id' => $id, 'event_type' => 'landing_visit',
+                'delivery_id' => $id, 'event_type' => AdEventType::LANDING_VISIT->value,
             ], [
                 'ad_id' => $delivery->ad_id, 'campaign_id' => $delivery->ad_id, 'user_id' => $delivery->user_id,
                 'placement' => 'feed', 'device' => 'web',

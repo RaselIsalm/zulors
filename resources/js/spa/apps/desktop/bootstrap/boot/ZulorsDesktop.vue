@@ -151,7 +151,7 @@
                     return;
                 }
 
-                postVisualStartupHandle = deferStartupTask(runPostVisualStartupTasks, 900);
+                postVisualStartupHandle = deferStartupTask(runPostVisualStartupTasks, 500);
 
                 if(! postVisualStartupHandle) {
                     runPostVisualStartupTasks();
@@ -196,6 +196,12 @@
                 }
             };
 
+            const refreshHomeFeedOnResume = () => {
+                if(authStore.authCheck && document.visibilityState === 'visible') {
+                    timelineStore.warmFirstPage().catch(() => {});
+                }
+            };
+
             const clearReelsWarmup = () => {
                 if(! reelsWarmupHandle || typeof window === 'undefined') {
                     return;
@@ -225,11 +231,11 @@
 
                 if('requestIdleCallback' in window) {
                     reelsWarmupHandle = window.requestIdleCallback(runWarmup, {
-                        timeout: 1800
+                        timeout: 700
                     });
                 }
                 else {
-                    reelsWarmupHandle = window.setTimeout(runWarmup, 1100);
+                    reelsWarmupHandle = window.setTimeout(runWarmup, 400);
                 }
             };
 
@@ -253,6 +259,9 @@
             };
 
             onMounted(async () => {
+                window.addEventListener('online', refreshHomeFeedOnResume);
+                document.addEventListener('visibilitychange', refreshHomeFeedOnResume);
+
                 if(hasCachedBootstrap || authStore.authCheck) {
                     markStartupEvent('bootstrap_cache_reused', {
                         variant: 'desktop',
@@ -304,6 +313,8 @@
                 removeInteractionListeners();
                 clearReelsWarmup();
                 cancelDeferredStartupTask(postVisualStartupHandle);
+                window.removeEventListener('online', refreshHomeFeedOnResume);
+                document.removeEventListener('visibilitychange', refreshHomeFeedOnResume);
 
                 if(realtimeChannel) {
                     realtimeChannel.stopListening(BRD.getEvent('TIMELINE_POST_UPDATED'));

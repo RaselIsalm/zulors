@@ -6,7 +6,11 @@ use App\Models\Ad;
 use App\Models\AdDelivery;
 use App\Models\AdEvent;
 use App\Models\AdImpression;
+use App\Models\Block;
 use App\Models\User;
+use App\Models\Wallet;
+use App\Enums\Ad\AdEventType;
+use App\Enums\Ad\AdApproval;
 use App\Enums\Ad\CampaignStatus;
 use App\Services\Timeline\TopicExtractionService;
 use Illuminate\Database\Eloquent\Builder;
@@ -15,6 +19,10 @@ use Illuminate\Support\Facades\DB;
 
 class TargetedAdService
 {
+    private const CANDIDATE_SCAN_BATCH_SIZE = 200;
+    private const CANDIDATE_SCAN_LIMIT = 2000;
+    private const ELIGIBLE_CANDIDATE_LIMIT = 200;
+
     public function __construct(
         private TopicExtractionService $topicExtractionService,
         private UserAdInterestService $interests,
@@ -24,6 +32,34 @@ class TargetedAdService
 
     public function selectForRequest(Request $request): ?Ad
     {
+        $viewer = $request->user() ?: auth()->user();
+        $placement = $this->placement($request);
+        $mode = CampaignRelevanceRanker::mode($viewer, $placement);
+        $request->attributes->set('ad_relevance_arm', $mode);
+        AdDeliveryDiagnostics::record($request, $placement, 'slot_requested');
+        $started = hrtime(true);
+        $winner = $this->selectCandidate($request, $mode === 'pilot');
+        $selectionMs = (hrtime(true) - $started) / 1e6;
+        AdDeliveryDiagnostics::record($request, $placement, $winner ? 'selected' : 'empty',
+            $winner?->id, ['selection_ms' => round($selectionMs, 2)]);
+        if ($mode === 'shadow') {
+            $started = hrtime(true);
+            try {
+                $challenger = $this->selectCandidate($request, true);
+                AdDeliveryDiagnostics::record($request, $placement, 'shadow', $challenger?->id, [
+                    'winner_changed' => $winner?->id !== $challenger?->id,
+                    'selection_ms' => round((hrtime(true) - $started) / 1e6, 2),
+                ]);
+            } catch (\Throwable $error) {
+                report($error);
+            }
+        }
+
+        return $winner;
+    }
+
+    private function selectCandidate(Request $request, bool $relevance): ?Ad
+    {
         $started = hrtime(true);
         $user = $request->user() ?: auth()->user();
         $viewerKey = $this->fingerprint($request, $user);
@@ -31,16 +67,25 @@ class TargetedAdService
         $sponsoredAdId = $request->integer('sponsored_ad_id');
         $prevAdId = $request->integer('prev_ad_id');
         $inBangladesh = config('ads.bangladesh.delivery_enabled') && $this->bangladesh->isBangladesh($request);
+        $ranker = app(CampaignRelevanceRanker::class);
+        $profile = $relevance ? app(AdRelevanceSignals::class)->profile($user) : ['search' => [], 'interest' => []];
+        $context = collect((array) ($relevance ? $request->attributes->get('ad_context_topics', []) : $request->input('context_topics', [])))
+            ->filter(fn ($topic) => is_string($topic))->take(12)
+            ->flatMap(function (string $topic) use ($relevance) {
+                if ($relevance) return AdRelevanceSignals::topics(mb_substr($topic, 0, 160));
+                if (! config('ads.campaign_topic_matching')) return [$this->topicPolicy->normalizeAllowed($topic)];
+                return AdInterestCatalog::matchText(mb_substr($topic, 0, 160));
+            })->filter()->unique()->values()->all();
 
-        $ads = Ad::query()->where('campaign_status', CampaignStatus::ACTIVE)
-            ->withCount([
-                'events as completed_views' => fn ($query) => $query->where('event_type', 'completed_view'),
-                'events as negative_feedback' => fn ($query) => $query->whereIn('event_type', ['hide', 'report']),
-            ])
+        $candidateQuery = Ad::query()->where('campaign_status', CampaignStatus::ACTIVE)
+            ->when(! $relevance, fn ($query) => $query->withCount([
+                'events as completed_views' => fn ($query) => $query->where('event_type', AdEventType::COMPLETED_VIEW->value),
+                'events as negative_feedback' => fn ($query) => $query->whereIn('event_type', [AdEventType::HIDE->value, AdEventType::REPORT->value]),
+            ]))
             ->when($sponsoredAdId > 0, fn($q) => $q->whereKey($sponsoredAdId))
             ->when($prevAdId > 0, fn($q) => $q->whereKeyNot($prevAdId))
             ->when(! config('ads.campaign_fixed_view_enabled'), fn ($q) => $q->where(fn ($policy) => $policy
-                ->whereNull('billing_policy_version')->orWhere('billing_policy_version', '!=', FixedViewCampaignBudget::VERSION)))
+                ->whereNull('billing_policy_version')->orWhereNotIn('billing_policy_version', FixedViewCampaignBudget::VERSIONS)))
             ->when(! $inBangladesh, fn ($q) => $q->where(fn ($policy) => $policy->whereNull('billing_policy_version')
                 ->orWhere('billing_policy_version', '!=', BangladeshAdBudget::VERSION)))
             ->whereColumn('spent_budget', '<', 'total_budget')
@@ -49,50 +94,124 @@ class TargetedAdService
             ->where(fn ($query) => $query->whereJsonContains('placement_flags', $placement)
                 ->when($placement === 'sidebar', fn ($default) => $default->orWhereNull('placement_flags')
                     ->orWhereJsonLength('placement_flags', 0)))
-            ->orderBy('last_show_at')->orderBy('id')->limit(200)
-            ->get();
+            ->orderBy('last_show_at')->orderBy('id');
+        if ($relevance && $user) {
+            $candidateQuery->where('user_id', '!=', $user->id)->where('approval', AdApproval::APPROVED)
+                ->whereNotIn('user_id', Block::query()->select('blocked_id')->where('blocker_id', $user->id))
+                ->whereNotIn('user_id', Block::query()->select('blocker_id')->where('blocked_id', $user->id))
+                ->whereNotIn('ads.id', DB::table('ad_viewer_suppressions')->select('ad_id')->where('user_id', $user->id));
+        }
         $rollout = hexdec(substr(hash('sha256', $viewerKey.'|campaign-ranking-rollout'), 0, 7)) % 100;
         $pilot = $user && app()->environment('staging', 'testing')
             && in_array((string) $user->id, array_map('strval', config('ads.campaign_ranking_pilot_users', [])), true);
         $rankV2 = $pilot && config('ads.campaign_ranking_v2') && $rollout < min(10, max(0, config('ads.campaign_ranking_v2_percent')));
         $shadow = $pilot && config('ads.campaign_ranking_shadow');
         $budgetTime = now();
-        $fixedIds = $ads->where('billing_policy_version', BangladeshAdBudget::VERSION)->modelKeys();
-        $dailySpend = $fixedIds && $inBangladesh ? DB::table('ad_daily_spend')
-            ->where('day', $this->bangladesh->today($budgetTime))->whereIn('ad_id', $fixedIds)
-            ->pluck('spent_cents', 'ad_id') : [];
-        $ads = $ads->filter(fn (Ad $ad) => $ad->billing_policy_version !== BangladeshAdBudget::VERSION
-            || $this->bangladesh->canCharge($ad, (int) ($dailySpend[$ad->id] ?? 0), $budgetTime));
         $fixedView = app(FixedViewCampaignBudget::class);
-        $fixedSpend = $fixedView->dailySpend($ads->filter(FixedViewCampaignBudget::applies(...)), $budgetTime);
-        $ads = $ads->filter(fn (Ad $ad) => ! FixedViewCampaignBudget::applies($ad)
-            || $fixedView->blockReason($ad, (int) ($fixedSpend[$ad->id] ?? 0), $budgetTime) === null);
         $personalized = $placement !== 'jobs' && $this->interests->isEnabled($user);
-        $fixedFrequency = $this->filterFrequency($ads->filter(FixedViewCampaignBudget::applies(...)), $viewerKey);
-        $legacyAds = $ads->reject(FixedViewCampaignBudget::applies(...));
-        $legacyFrequency = $rankV2 && $personalized ? $this->filterFrequency($legacyAds, $viewerKey)
-            : $legacyAds->filter(fn (Ad $ad) => $this->underFrequencyCap($ad, $viewerKey, $personalized));
-        $eligibleIds = $fixedFrequency->merge($legacyFrequency)->modelKeys();
-        $ads = $ads->whereIn('id', $eligibleIds);
-        $ads->load([
-            'media:id,mediaable_type,mediaable_id,type,status,metadata',
-            'reelsMedia:id,type,status',
-            'sourcePost:id,type,status',
-            'sourcePost.media:id,mediaable_type,mediaable_id,type,status',
-            'promotedProduct:id,user_id,status,approval,stock_quantity',
-            'promotedProduct.media:id,mediaable_type,mediaable_id,status',
-        ]);
         $audience = app(CampaignAudience::class);
-        $ads = $ads->filter(fn (Ad $ad) => $this->eligible($ad, $placement) && $audience->matches($ad, $user, $placement));
+        $ads = collect();
+        $dailySpend = [];
+        $fixedSpend = [];
+        $budgetBlocked = $frequencyBlocked = $scheduleBlocked = $creativeBlocked = $audienceBlocked = 0;
 
+        $pools = [[$candidateQuery, self::ELIGIBLE_CANDIDATE_LIMIT]];
+        if ($relevance && ! $sponsoredAdId) {
+            $topics = array_keys(array_filter($profile['search'], fn ($score) => $score > 0)
+                + array_filter($profile['interest'], fn ($score) => $score > 0));
+            $pools = [];
+            foreach ([[$topics, 90], [$context, 60]] as [$wanted, $limit]) {
+                if (! $wanted) continue;
+                $pools[] = [(clone $candidateQuery)->whereIn('ads.id', DB::table('ad_relevance_topics')
+                    ->select('ad_id')->whereIn('topic', $wanted)), $limit];
+            }
+            $pools[] = [$candidateQuery, self::ELIGIBLE_CANDIDATE_LIMIT];
+        }
+        foreach ($pools as [$pool, $limit]) {
+            $scanned = 0;
+            $eligibleLimit = min(self::ELIGIBLE_CANDIDATE_LIMIT, $ads->count() + $limit);
+            // Continue within each pool so an ineligible early page cannot hide later campaigns.
+            while ($scanned < self::CANDIDATE_SCAN_LIMIT && $ads->count() < $eligibleLimit) {
+                $pageSize = min(self::CANDIDATE_SCAN_BATCH_SIZE, self::CANDIDATE_SCAN_LIMIT - $scanned);
+                $page = (clone $pool)->offset($scanned)->limit($pageSize)->get();
+                if ($page->isEmpty()) break;
+                $candidateCount = $page->count();
+                $scanned += $candidateCount;
+
+                $fixedIds = $page->where('billing_policy_version', BangladeshAdBudget::VERSION)->modelKeys();
+                $pageDailySpend = $fixedIds && $inBangladesh ? DB::table('ad_daily_spend')
+                    ->where('day', $this->bangladesh->today($budgetTime))->whereIn('ad_id', $fixedIds)
+                    ->pluck('spent_cents', 'ad_id')->all() : [];
+                $dailySpend += $pageDailySpend;
+                $beforeBudget = $page->count();
+                $page = $page->filter(fn (Ad $ad) => $ad->billing_policy_version !== BangladeshAdBudget::VERSION
+                    || $this->bangladesh->canCharge($ad, (int) ($pageDailySpend[$ad->id] ?? 0), $budgetTime));
+
+                $pageFixedSpend = $fixedView->dailySpend($page->filter(FixedViewCampaignBudget::applies(...)), $budgetTime);
+                $fixedSpend += $pageFixedSpend;
+                $underReview = Wallet::query()->whereIn('user_id', $page->pluck('user_id')->unique())
+                    ->where(fn ($query) => $query->where('payment_review_required', true)->orWhere('payment_hold_cents', '>', 0))
+                    ->pluck('user_id')->flip();
+                $page = $page->filter(fn (Ad $ad) => ! FixedViewCampaignBudget::applies($ad)
+                    || $fixedView->blockReason($ad, (int) ($pageFixedSpend[$ad->id] ?? 0), $budgetTime,
+                        walletUnderReview: $underReview->has($ad->user_id)) === null);
+                $budgetBlocked += $beforeBudget - $page->count();
+
+                $fixedFrequency = $this->filterFrequency($page->filter(FixedViewCampaignBudget::applies(...)), $viewerKey);
+                $legacyAds = $page->reject(FixedViewCampaignBudget::applies(...));
+                $legacyFrequency = $this->filterFrequency($legacyAds, $viewerKey, $personalized);
+                $eligibleIds = $fixedFrequency->merge($legacyFrequency)->modelKeys();
+                $beforeFrequency = $page->count();
+                $page = $page->whereIn('id', $eligibleIds);
+                if ($relevance) {
+                    $cooling = AdDelivery::query()->whereIn('ad_id', $eligibleIds)->where('viewer_key', $viewerKey)
+                        ->where('served_at', '>', now()->subMinutes(30))->distinct()->pluck('ad_id');
+                    $page = $page->whereNotIn('id', $cooling);
+                }
+                $frequencyBlocked += $beforeFrequency - $page->count();
+                $page->load([
+                    'media:id,mediaable_type,mediaable_id,type,status,metadata',
+                    'reelsMedia:id,type,status',
+                    'sourcePost:id,type,status',
+                    'sourcePost.media:id,mediaable_type,mediaable_id,type,status,order',
+                    'promotedProduct:id,user_id,status,approval,stock_quantity',
+                    'promotedProduct.media:id,mediaable_type,mediaable_id,status',
+                ]);
+                $beforeSchedule = $page->count();
+                $page = $page->filter(fn (Ad $ad) => $this->eligibleSlot($ad, $placement));
+                $scheduleBlocked += $beforeSchedule - $page->count();
+                $beforeCreative = $page->count();
+                $page = $page->filter(fn (Ad $ad) => $ad->isSourceAvailableForPlacement($placement));
+                $creativeBlocked += $beforeCreative - $page->count();
+                if ($relevance) {
+                    $beforeBudget = $page->count();
+                    $page = $page->reject(fn (Ad $ad) => data_get($ad->funding_metadata, 'settled_at'));
+                    $budgetBlocked += $beforeBudget - $page->count();
+                }
+                $beforeAudience = $page->count();
+                $page = $page->filter(fn (Ad $ad) => $audience->matches($ad, $user, $placement, $request, $relevance));
+                $audienceBlocked += $beforeAudience - $page->count();
+                $ads = $ads->merge($page)->unique('id')->take($eligibleLimit);
+
+                if ($candidateCount < $pageSize) break;
+            }
+        }
+
+        AdDeliveryDiagnostics::record($request, $placement, 'candidates', data: [
+            'eligible' => $ads->count(), 'budget_blocked' => $budgetBlocked, 'frequency_blocked' => $frequencyBlocked,
+            'schedule_blocked' => $scheduleBlocked, 'creative_unavailable' => $creativeBlocked,
+            'audience_blocked' => $audienceBlocked,
+            'challenger' => $relevance,
+        ]);
         if($ads->isEmpty()) return null;
 
-        $context = collect((array) $request->input('context_topics', []))
-            ->filter(fn ($topic) => is_string($topic))->take(12)
-            ->flatMap(function (string $topic) {
-                if (! config('ads.campaign_topic_matching')) return [$this->topicPolicy->normalizeAllowed($topic)];
-                return AdInterestCatalog::matchText(mb_substr($topic, 0, 160));
-            })->filter()->unique()->values()->all();
+        $spend = $fixedSpend + $dailySpend;
+        if ($relevance) {
+            $winner = $ranker->rank($ads, $profile, $context, $this->recentResults($ads->pluck('id')->all(), $placement, true),
+                $spend, $viewerKey, $placement, $sponsoredAdId > 0);
+            $winner->setAttribute('selection_model_version', CampaignRelevanceRanker::VERSION);
+            return $this->loadWinner($winner);
+        }
         $bucket = $rankV2 ? 'campaign-ranking-v2' : now()->format('Y-m-d-H');
         $hash = hexdec(substr(hash('sha256', $viewerKey . '|' . $bucket), 0, 7)) % 100;
         $rankingEnabled = (bool) config('ads.personalization.ranking_enabled', false);
@@ -102,7 +221,6 @@ class TargetedAdService
         if (! $personalized) $lane = 'contextual';
         $userScores = $user && ! $holdout && $lane === 'relevance' ? $this->interests->scores($user) : [];
 
-        $spend = $fixedSpend + (is_array($dailySpend) ? $dailySpend : $dailySpend->all());
         $ranked = $ads->map(function(Ad $ad) use ($userScores, $context, $lane, $holdout, $spend) {
             $score = $this->scoreAd($ad, $userScores, $context, $holdout, (int) ($spend[$ad->id] ?? 0));
             $ad->setAttribute('selection_lane', $lane);
@@ -134,16 +252,28 @@ class TargetedAdService
         }
         $winner->setAttribute('selection_model_version', $model);
 
+        return $this->loadWinner($winner);
+    }
+
+    private function loadWinner(Ad $winner): Ad
+    {
         return $winner->load([
             'user', 'media', 'reelsMedia', 'sourcePost' => fn ($query) => $query->timelineFormatPosts(), 'promotedProduct.media',
         ]);
     }
 
-    private function recentResults(array $ids, string $placement): array
+    private function recentResults(array $ids, string $placement, bool $qualifiedOnly = false): array
     {
         $counts = AdEvent::query()->whereIntegerInRaw('ad_id', $ids)->where('placement', $placement)
             ->where('created_at', '>=', now()->subDays(14))
-            ->whereIn('event_type', ['impression', 'cta_click', 'completed_view', 'landing_visit', 'hide', 'report'])
+            ->when($qualifiedOnly, fn ($query) => $query->whereIn('delivery_id', AdDelivery::query()
+                ->select('delivery_id')->whereNotNull('viewable_at')->whereIn('ad_id', $ids))
+                ->where(fn ($event) => $event->where('event_type', '!=', AdEventType::CTA_CLICK->value)
+                    ->orWhere('verified_cta', true)))
+            ->whereIn('event_type', AdEventType::values(
+                AdEventType::IMPRESSION, AdEventType::CTA_CLICK, AdEventType::COMPLETED_VIEW,
+                AdEventType::LANDING_VISIT, AdEventType::HIDE, AdEventType::REPORT, AdEventType::LEAD,
+            ))
             ->selectRaw('ad_id, event_type, COUNT(DISTINCT delivery_id) as total')
             ->groupBy('ad_id', 'event_type')->get()->groupBy('ad_id')
             ->map(fn ($events) => $events->pluck('total', 'event_type')->all())->all();
@@ -151,6 +281,7 @@ class TargetedAdService
             ->join('messages', 'messages.id', '=', 'ad_messenger_attributions.first_message_id')
             ->join('ad_deliveries', 'ad_deliveries.delivery_id', '=', 'ad_messenger_attributions.delivery_id')
             ->where('ad_deliveries.placement', $placement)
+            ->when($qualifiedOnly, fn ($query) => $query->whereNotNull('ad_deliveries.viewable_at'))
             ->where('messages.created_at', '>=', now()->subDays(14))
             ->selectRaw('ad_messenger_attributions.ad_id, COUNT(*) as total')
             ->groupBy('ad_messenger_attributions.ad_id')->pluck('total', 'ad_id');
@@ -165,20 +296,20 @@ class TargetedAdService
 
     private function resultScore(Ad $ad, array $counts): float
     {
-        $views = (int) ($counts['impression'] ?? 0);
+        $views = (int) ($counts[AdEventType::IMPRESSION->value] ?? 0);
         $results = CampaignOutcome::count($ad, [
             'reach' => $counts['reach'] ?? 0,
-            'clicks' => $counts['cta_click'] ?? 0,
-            'landing_visits' => $counts['landing_visit'] ?? 0,
+            'clicks' => $counts[AdEventType::CTA_CLICK->value] ?? 0,
+            'landing_visits' => $counts[AdEventType::LANDING_VISIT->value] ?? 0,
             'first_messages' => $counts['first_message'] ?? 0,
         ]) ?? 0;
 
-        $negative = (int) ($counts['hide'] ?? 0) + (int) ($counts['report'] ?? 0);
+        $negative = (int) ($counts[AdEventType::HIDE->value] ?? 0) + (int) ($counts[AdEventType::REPORT->value] ?? 0);
 
         return min(120, 400 * min($results, $views) / ($views + 30)) - min(80, 400 * $negative / ($views + 30));
     }
 
-    private function filterFrequency(\Illuminate\Database\Eloquent\Collection $ads, string $viewerKey): \Illuminate\Database\Eloquent\Collection
+    private function filterFrequency(\Illuminate\Database\Eloquent\Collection $ads, string $viewerKey, bool $personalized = true): \Illuminate\Database\Eloquent\Collection
     {
         if ($ads->isEmpty()) return $ads;
         $base = AdDelivery::query()->whereIntegerInRaw('ad_id', $ads->modelKeys())->where('viewer_key', $viewerKey);
@@ -186,19 +317,31 @@ class TargetedAdService
             ->orWhereNotNull('converted_at'))->distinct()->pluck('ad_id')->flip();
         $views = (clone $base)->whereNotNull('viewable_at')->where('viewable_at', '>=', now()->subDays(7))
             ->latest('viewable_at')->get()->groupBy('ad_id');
-        $clicks = (clone $base)->whereNotNull('viewable_at')->whereNotNull('cta_clicked_at')
-            ->selectRaw('ad_id, MAX(cta_clicked_at) as latest_click')->groupBy('ad_id')->pluck('latest_click', 'ad_id');
-        $engagedDeliveries = AdEvent::query()->whereIn('delivery_id', $views->flatten()->pluck('delivery_id'))
-            ->whereIn('event_type', ['like', 'comment', 'share', 'save', 'conversion'])->distinct()->pluck('delivery_id')->flip();
         $today = now()->subDay();
-        $cooldown = now()->subHours((int) config('ads.personalization.post_click_cooldown_hours', 24));
-
-        return $ads->filter(function (Ad $ad) use ($blocked, $views, $clicks, $engagedDeliveries, $today, $cooldown) {
+        $eligible = $ads->filter(function (Ad $ad) use ($blocked, $views, $today) {
             if ($blocked->has($ad->id)) return false;
             $recent = $views->get($ad->id, collect());
             $cap = $ad->frequency_cap ?: PHP_INT_MAX;
-            if ($recent->where('viewable_at', '>=', $today)->count() >= min($cap, (int) config('ads.personalization.daily_viewable_cap', 2))
-                || $recent->count() >= min($cap, (int) config('ads.personalization.weekly_viewable_cap', 4))) return false;
+
+            return $recent->where('viewable_at', '>=', $today)->count() < min($cap, (int) config('ads.personalization.daily_viewable_cap', 2))
+                && $recent->count() < min($cap, (int) config('ads.personalization.weekly_viewable_cap', 4));
+        });
+        if (! $personalized || $eligible->isEmpty()) return $eligible;
+
+        $eligibleIds = $eligible->modelKeys();
+        $base = AdDelivery::query()->whereIntegerInRaw('ad_id', $eligibleIds)->where('viewer_key', $viewerKey);
+        $clicks = (clone $base)->whereNotNull('viewable_at')->whereNotNull('cta_clicked_at')
+            ->selectRaw('ad_id, MAX(cta_clicked_at) as latest_click')->groupBy('ad_id')->pluck('latest_click', 'ad_id');
+        $recentDeliveryIds = $views->filter(fn ($deliveries, $adId) => in_array((int) $adId, $eligibleIds, true))
+            ->flatten()->pluck('delivery_id');
+        $engagedDeliveries = AdEvent::query()->whereIn('delivery_id', $recentDeliveryIds)
+            ->whereIn('event_type', AdEventType::values(
+                AdEventType::LIKE, AdEventType::COMMENT, AdEventType::SHARE, AdEventType::SAVE, AdEventType::CONVERSION,
+            ))->distinct()->pluck('delivery_id')->flip();
+        $cooldown = now()->subHours((int) config('ads.personalization.post_click_cooldown_hours', 24));
+
+        return $eligible->filter(function (Ad $ad) use ($views, $clicks, $engagedDeliveries, $today, $cooldown) {
+            $recent = $views->get($ad->id, collect());
             $lastClick = $clicks->get($ad->id);
             if ($lastClick) {
                 $clickedAt = \Illuminate\Support\Carbon::parse($lastClick);
@@ -242,15 +385,26 @@ class TargetedAdService
         return $impression;
     }
 
-    public function recordEvent(Ad $ad, Request $request): AdEvent
+    public function recordCtaClick(Ad $ad, Request $request): AdEvent
+    {
+        return $this->recordEvent($ad, $request->merge(['event_type' => AdEventType::CTA_CLICK->value]), verifiedCta: true);
+    }
+
+    public function recordEvent(Ad $ad, Request $request, bool $verifiedCta = false): AdEvent
     {
         $eventType = $request->string('event_type')->toString();
-        abort_unless(in_array($eventType, ['impression','unique_impression','click','cta_click','reel_open','like','comment','share','share_sheet_opened','link_copy','save','hide','report','video_start','three_second_view','six_second_view','video_watch','completed_view','landing_visit','lead','conversion'], true), 422);
+        abort_unless(in_array($eventType, AdEventType::clientTrackableValues(), true), 422);
         $user = $request->user() ?: auth()->user();
         $eventId = $request->validate(['event_id' => ['nullable', 'uuid']])['event_id'] ?? null;
-        return DB::transaction(function () use ($ad, $request, $eventType, $eventId, $user) {
+        return DB::transaction(function () use ($ad, $request, $eventType, $eventId, $user, $verifiedCta) {
             $service = app(AdDeliveryService::class);
             $delivery = $service->eventDelivery($ad, $request, lock: true);
+            $isCta = $eventType === AdEventType::CTA_CLICK->value;
+            $fixed = FixedViewCampaignBudget::applies($ad);
+            abort_if($isCta && $fixed && ! $verifiedCta, 422);
+            if ($delivery && $isCta) {
+                abort_unless($delivery->placement === $this->placement($request), 404);
+            }
             if ($eventId !== null) {
                 abort_unless($delivery, 422);
                 $receipt = AdEvent::query()->where('delivery_id', $delivery->delivery_id)->where('event_id', $eventId)->first();
@@ -259,22 +413,59 @@ class TargetedAdService
                     return $receipt;
                 }
             }
-            if ($delivery && $eventType === 'cta_click' && FixedViewCampaignBudget::applies($ad)) {
+            if ($delivery && $isCta && ($fixed || $ad->objective === 'lead')) {
                 $previous = AdEvent::query()->where('delivery_id', $delivery->delivery_id)->where('event_type', $eventType)->first();
                 if ($previous) return $previous;
             }
-            if ($delivery) $service->applyEvent($delivery, $request, $eventType);
-            return AdEvent::query()->create([
+            $chargedCents = 0;
+            $allocation = null;
+            if ($isCta && $verifiedCta && FixedViewCampaignBudget::billsClicks($ad)) {
+                $current = Ad::query()->lockForUpdate()->findOrFail($ad->id);
+                if (hash_equals($current->approvedCreativeVersion(), $ad->approvedCreativeVersion())) {
+                    $allocation = data_get($current->funding_metadata, 'allocation_id');
+                    $chargedCents = $service->chargeCta($current, $delivery, $request);
+                }
+            }
+            if ($delivery) {
+                $service->applyEvent($delivery, $request, $eventType);
+                if ($user && in_array($eventType, [AdEventType::HIDE->value, AdEventType::REPORT->value], true)) {
+                    DB::table('ad_viewer_suppressions')->insertOrIgnore(['ad_id' => $ad->id, 'user_id' => $user->id]);
+                }
+            }
+            $event = AdEvent::query()->create([
                 'ad_id' => $ad->id, 'campaign_id' => $ad->id, 'user_id' => $user?->id,
                 'event_id' => $eventId,
                 'delivery_id' => $delivery?->delivery_id, 'event_type' => $eventType,
                 'placement' => $delivery?->placement ?: $this->placement($request), 'device' => $this->device($request),
                 'selection_lane' => $delivery?->selection_lane,
                 'model_version' => $delivery?->model_version,
+                'charged_cents' => $chargedCents,
+                'billing_allocation_id' => $chargedCents > 0 ? $allocation : null,
                 'watch_time_seconds' => $request->input('watch_time_seconds'),
                 'completion_rate' => $request->input('completion_rate'),
                 'session_id' => $request->string('session_id')->limit(120)->value() ?: null,
+                'verified_cta' => $isCta && $verifiedCta,
             ]);
+            if ($chargedCents > 0 && $delivery && $fixed) {
+                app(AdChargeReceiptService::class)->record(
+                    $current,
+                    $delivery->delivery_id,
+                    AdEventType::CTA_CLICK->value,
+                    $chargedCents,
+                    $allocation,
+                    $event->id,
+                    $delivery->approved_creative_version,
+                    $delivery,
+                );
+                DB::afterCommit(fn () => AdDeliveryDiagnostics::record($request, $delivery->placement, 'charged', $ad->id, [
+                    'cents' => $chargedCents, 'event' => 'click', 'model' => $delivery->model_version,
+                    'relevance_arm' => $delivery->relevance_arm ?? 'off',
+                    'delivery_client' => $delivery->delivery_client, 'account_cohort' => $delivery->account_cohort,
+                ]));
+            }
+            if ($verifiedCta && $isCta) $this->recordClick($ad, $request);
+
+            return $event;
         }, 3);
     }
 
@@ -290,43 +481,13 @@ class TargetedAdService
         return hash('sha256', 'guest|' . substr($stable, 0, 200));
     }
 
-    private function eligible(Ad $ad, string $placement): bool
+    private function eligibleSlot(Ad $ad, string $placement): bool
     {
         return in_array($placement, AdDeliveryService::placements(), true)
             && (empty($ad->placement_flags) ? $placement === 'sidebar' : in_array($placement, $ad->placement_flags, true))
             && (! $ad->start_at || ! $ad->start_at->isFuture())
             && (! $ad->end_at || ! $ad->end_at->isPast())
-            && CampaignDeliverySchedule::allows($ad)
-            && $ad->isSourceAvailableForPlacement($placement);
-    }
-
-    private function underFrequencyCap(Ad $ad, string $viewerKey, bool $personalized): bool
-    {
-        if (! $this->withinViewCaps($ad, $viewerKey)) return false;
-        $deliveries = AdDelivery::query()->where('ad_id', $ad->id)->where('viewer_key', $viewerKey);
-        if ((clone $deliveries)->whereNotNull('negative_feedback_at')->exists()) return false;
-        if (! $personalized) return true;
-
-        $base = $this->viewerViews($ad, $viewerKey);
-
-        $lastClick = (clone $base)->whereNotNull('cta_clicked_at')->orderByDesc('cta_clicked_at')->first();
-        if($lastClick) {
-            if($lastClick->cta_clicked_at->gt(now()->subHours((int) config('ads.personalization.post_click_cooldown_hours', 24)))) return false;
-            $reminders = (clone $base)->where('viewable_at', '>', $lastClick->cta_clicked_at)->count();
-            if($reminders >= (int) config('ads.personalization.post_click_reminder_cap', 2)) return false;
-        } else {
-            $recent = (clone $base)->where('viewable_at', '>=', now()->subDays(7))->orderByDesc('viewable_at')->limit(3)->get();
-            if($recent->count() >= 3) {
-                $lastPositive = AdDelivery::query()->where('ad_id', $ad->id)->where('viewer_key', $viewerKey)
-                    ->whereNotNull('cta_clicked_at')->max('cta_clicked_at');
-                $deliveryIds = $recent->pluck('delivery_id');
-                $engaged = AdEvent::query()->whereIn('delivery_id', $deliveryIds)
-                    ->whereIn('event_type', ['like', 'comment', 'share', 'save', 'conversion'])->exists();
-                if(! $lastPositive && ! $engaged) return false;
-            }
-        }
-
-        return ! $deliveries->whereNotNull('converted_at')->exists();
+            && CampaignDeliverySchedule::allows($ad);
     }
 
     public function withinViewCaps(Ad $ad, string $viewerKey): bool
@@ -394,7 +555,8 @@ class TargetedAdService
         $pacing = FixedViewCampaignBudget::applies($ad)
             ? app(FixedViewCampaignBudget::class)->pacingScore($ad, $dailySpent, now())
             : min(120, max(0, (float) $ad->total_budget - (float) $ad->spent_budget));
-        $bid = (float) $ad->price_per_view * 1000;
+        // Fixed rates meter different events and are not comparable auction bids.
+        $bid = FixedViewCampaignBudget::applies($ad) ? 0 : (float) $ad->price_per_view * 1000;
         return $control ? $quality + $pacing + $bid : $interest * 2.2 + $contextMatch * 400 + $quality + $pacing + $bid;
     }
 

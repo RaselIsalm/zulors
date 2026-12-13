@@ -3,10 +3,10 @@
 use Illuminate\Support\Facades\Route;
 
 Route::get('/payment/callback/stripe/success', [App\Http\Controllers\Payment\Callback\StripeCallbackController::class, 'handleSuccess'])
-	->name('callback.stripe.success');
+	->middleware('web')->name('callback.stripe.success');
 
 Route::get('/payment/callback/stripe/cancel', [App\Http\Controllers\Payment\Callback\StripeCallbackController::class, 'handleCancel'])
-	->name('callback.stripe.cancel');
+	->middleware('web')->name('callback.stripe.cancel');
 
 Route::get('/payment/callback/paypal/success', [App\Http\Controllers\Payment\Callback\PaypalCallbackController::class, 'handleSuccess'])
 	->name('callback.paypal.success');

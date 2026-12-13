@@ -49,6 +49,12 @@ Route::middleware('sided.layout')->group(function() {
     Route::get('/ads/{adId}/show', [App\Http\Controllers\Business\Ads\AdsController::class, 'show'])
         ->name('business.ads.show')->where('adId', '\d+');
 
+    Route::get('/ads/{adId}/leads', [App\Http\Controllers\Business\Ads\AdsController::class, 'leads'])
+        ->name('business.ads.leads')->where('adId', '\d+');
+
+    Route::post('/ads/{adId}/leads/delete', [App\Http\Controllers\Business\Ads\AdsController::class, 'deleteLeads'])
+        ->name('business.ads.leads.delete')->where('adId', '\d+');
+
     Route::get('/ads/{adId}/edit', [App\Http\Controllers\Business\Ads\AdsController::class, 'edit'])
         ->name('business.ads.edit')->where('adId', '\d+');
 });

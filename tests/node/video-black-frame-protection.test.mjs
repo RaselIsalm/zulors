@@ -51,10 +51,16 @@ for(const platform of ['mobile', 'desktop']) {
         const path = `../../resources/js/spa/apps/${platform}/components/ads/${componentName}`;
         const component = parse((await readFile(new URL(path, import.meta.url))).toString()).descriptor;
 
-        assert.doesNotMatch(component.template.content, /autoplay/);
-        assert.match(component.template.content, /!hasVisualFrame/);
-        assert.match(component.script.content, /new IntersectionObserver/);
-        assert.match(component.script.content, /revealAfterDecodedFrame\(videoRef\.value/);
-        assert.match(component.script.content, /media:pause-all/);
+        const sidebar = parse((await readFile(new URL('../../resources/js/spa/kernel/vue/components/ads/SponsoredSidebarCard.vue', import.meta.url))).toString()).descriptor;
+        const sequence = parse((await readFile(new URL('../../resources/js/spa/kernel/vue/components/ads/AdMediaSequence.vue', import.meta.url))).toString()).descriptor;
+
+        assert.match(component.template.content, /<SponsoredSidebarCard/);
+        assert.match(sidebar.template.content, /<AdMediaSequence/);
+        assert.doesNotMatch(sequence.template.content, /autoplay/);
+        assert.match(sequence.template.content, /item\.thumbnail_url && !hasVisualFrame/);
+        assert.match(sequence.scriptSetup.content, /new IntersectionObserver/);
+        assert.match(sequence.scriptSetup.content, /enabled\.value && !paused\.value/);
+        assert.match(sequence.scriptSetup.content, /revealAfterDecodedFrame\(video\.value/);
+        assert.match(sequence.scriptSetup.content, /media:pause-all/);
     });
 }

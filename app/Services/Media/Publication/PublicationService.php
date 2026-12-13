@@ -259,7 +259,7 @@ class PublicationService
             $item->update(['status' => 'uploaded', 'progress' => 100, 'dispatched_at' => now(), 'queued_at' => now()]);
             $publication->update(['status' => 'processing', 'error' => null]);
             if ($publication->kind === 'ad_creative') {
-                ProcessAdCreative::dispatch($publication->id, $generation, $publication->campaign_media_batch_id !== null)->afterCommit();
+                ProcessAdCreative::dispatch($publication->id, $generation, $publication->campaign_media_batch_id !== null, $item->type)->afterCommit();
 
                 return $publication->load('items');
             }
