@@ -318,10 +318,7 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 					});
 				}
 
-				const selectedTrackForPublish = this.creativeDraft?.file && ! this.creativeDraft.edited
-					? null
-					: this.selectedMusicTrack;
-				const musicPayload = storyMusicPublishPayload(selectedTrackForPublish, {
+				const musicPayload = storyMusicPublishPayload(this.selectedMusicTrack, {
 					bakedIntoMedia: (! this.creativeDraft || this.creativeDraft.edited)
 						&& Boolean(options.musicBaked || this.creativeMusicBaked)
 				});

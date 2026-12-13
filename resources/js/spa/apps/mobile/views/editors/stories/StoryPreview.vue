@@ -27,7 +27,7 @@
 				webkit-playsinline
 				preload="metadata"
 				v-on:play="isPlaying = true"
-				v-on:pause="isPlaying = false"
+				v-on:pause="handlePause"
 			></video>
 			<img
 				v-else
@@ -36,7 +36,16 @@
 				alt="Story preview"
 			/>
 		</div>
-		<div v-if="isVideo" class="absolute right-4 top-20 z-30 flex items-center gap-2">
+		<div v-if="isVideo" class="story-preview__controls absolute right-4 z-30 flex items-center gap-2">
+			<button
+				v-if="! musicIsBaked"
+				type="button"
+				class="inline-flex size-11 items-center justify-center rounded-full bg-black/55 text-white shadow-lg backdrop-blur-md"
+				aria-label="Choose story music"
+				v-on:click="showMusicPicker = true"
+			>
+				<SvgIcon name="music-note-01" type="line" classes="size-5"></SvgIcon>
+			</button>
 			<button
 				type="button"
 				class="inline-flex size-11 items-center justify-center rounded-full bg-black/55 text-white shadow-lg backdrop-blur-md"
@@ -47,8 +56,7 @@
 			</button>
 			<button
 				type="button"
-				class="inline-flex size-11 items-center justify-center rounded-full bg-black/55 text-white shadow-lg backdrop-blur-md disabled:cursor-wait disabled:opacity-60"
-				v-bind:disabled="isMusicLoading"
+				class="inline-flex size-11 items-center justify-center rounded-full bg-black/55 text-white shadow-lg backdrop-blur-md"
 				v-bind:aria-label="isSoundEnabled ? 'Mute story preview' : 'Enable story sound'"
 				v-on:click="toggleSound"
 			>
@@ -57,9 +65,13 @@
 		</div>
 
 		<div class="absolute inset-x-0 bottom-0 z-30 px-4 pt-20 from-black/85 via-black/45 to-transparent bg-gradient-to-t story-preview__actions" style="padding-bottom: calc(var(--mobile-safe-bottom, 0px) + 1rem);">
-			<div v-if="musicError" class="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-white/15 bg-black/60 px-4 py-3 text-par-s text-white/90 backdrop-blur-md" role="status">
-				<span>Music could not be loaded.</span>
-				<button type="button" class="shrink-0 font-semibold underline" v-on:click="loadMusic">Retry</button>
+			<div v-if="selectedMusicTrack" class="mb-2 flex items-center justify-between gap-3 rounded-xl bg-black/65 px-3 py-2 text-par-s">
+				<span class="min-w-0 truncate">{{ selectedMusicTrack.title }}</span>
+				<button v-if="! musicIsBaked" type="button" class="shrink-0 underline" v-on:click="clearMusic">Remove</button>
+			</div>
+			<div v-if="musicError && isSoundEnabled" class="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-white/15 bg-black/60 px-4 py-3 text-par-s text-white/90 backdrop-blur-md" role="status">
+				<span>{{ musicError }}</span>
+				<button type="button" class="shrink-0 font-semibold underline" v-on:click="retryMusic">Retry</button>
 			</div>
 			<div v-if="isPublishing || isUploading" class="mb-3 rounded-2xl border border-white/15 bg-black/45 px-4 py-3 text-center text-par-s text-white/85 backdrop-blur-md">
 				{{ publishLabel }}
@@ -97,6 +109,7 @@
 			</div>
 		</div>
 		</div>
+		<StoryMusicPicker v-bind:open="showMusicPicker" v-bind:selectedTrack="selectedMusicTrack" v-on:close="showMusicPicker = false" v-on:select="selectMusic"></StoryMusicPicker>
 	</div>
 </template>
 
@@ -105,16 +118,19 @@
 	import { useRouter } from 'vue-router';
 	import { useStoriesEditorStore } from '@M/store/stories/editor.store.js';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
+	import StoryMusicPicker from '@/kernel/vue/components/story/StoryMusicPicker.vue';
 
 	const mobileBrowserPattern = /Android|iPhone|iPad|iPod/i;
 
 	export default defineComponent({
+		components: { StoryMusicPicker },
 		setup: function() {
 			const router = useRouter();
 			const storiesEditorStore = useStoriesEditorStore();
 			const showVideoFallback = ref(false);
+			const showMusicPicker = ref(false);
 			const previewVideo = ref(null);
-			const isPlaying = ref(true);
+			const isPlaying = ref(false);
 			const isSoundEnabled = ref(false);
 			const isMusicLoading = ref(false);
 			const musicError = ref('');
@@ -143,6 +159,7 @@
 				const track = selectedMusicTrack.value;
 				const token = ++musicRequestToken;
 				musicError.value = '';
+				isMusicLoading.value = false;
 				stopMusic();
 
 				if(! track?.id || musicIsBaked.value) return;
@@ -156,9 +173,7 @@
 
 					musicAudio.src = playUrl;
 					musicAudio.load();
-					if(isSoundEnabled.value && ! previewVideo.value?.paused) {
-						await playMusic();
-					}
+					playMusic();
 				}
 				catch (error) {
 					if(token === musicRequestToken) musicError.value = 'Music could not be loaded.';
@@ -169,14 +184,17 @@
 			};
 
 			const playMusic = async () => {
-				if(! musicAudio?.src || musicIsBaked.value || ! isSoundEnabled.value) return;
-				musicAudio.muted = false;
+				const video = previewVideo.value;
+				if(! musicAudio?.src || ! video || video.paused || ! isSoundEnabled.value) return;
+				const token = musicRequestToken;
 				try {
 					await musicAudio.play();
-					musicError.value = '';
+					if(token === musicRequestToken) musicError.value = '';
 				}
 				catch (error) {
-					musicError.value = 'Music could not be played. Enable sound or retry.';
+					if(token === musicRequestToken && error?.name !== 'AbortError') {
+						musicError.value = 'Music could not be played.';
+					}
 				}
 			};
 
@@ -185,21 +203,25 @@
 				if(! video) return;
 				if(video.paused) {
 					try {
-						await video.play();
-						if(isSoundEnabled.value) await playMusic();
+						const playback = video.play();
+						playMusic();
+						await playback;
 					}
-					catch (error) { isPlaying.value = false; }
+					catch (error) { handlePause(); }
 				}
 				else {
 					video.pause();
-					musicAudio?.pause?.();
 				}
+			};
+
+			const handlePause = () => {
+				isPlaying.value = false;
+				musicAudio?.pause();
 			};
 
 			const toggleSound = async () => {
 				isSoundEnabled.value = ! isSoundEnabled.value;
 				if(previewVideo.value) previewVideo.value.muted = ! isSoundEnabled.value;
-				if(musicAudio) musicAudio.muted = ! isSoundEnabled.value;
 				if(isSoundEnabled.value) {
 					if(! musicIsBaked.value && selectedMusicTrack.value?.id && ! musicAudio?.src) {
 						if(isMusicLoading.value) return;
@@ -212,13 +234,23 @@
 					musicAudio?.pause?.();
 				}
 			};
+			const retryMusic = () => {
+				if(musicAudio?.src && ! musicAudio.error) return playMusic();
+				return loadMusic();
+			};
+
+			const selectMusic = (track) => {
+				storiesEditorStore.setSelectedMusicTrack(track);
+				showMusicPicker.value = false;
+			};
+			const clearMusic = () => storiesEditorStore.clearSelectedMusicTrack();
 
 			onMounted(() => {
 				musicAudio = new Audio();
 				musicAudio.loop = true;
 				musicAudio.preload = 'auto';
 				musicAudio.addEventListener('error', () => {
-					if(isSoundEnabled.value) musicError.value = 'Music could not be played. Enable sound or retry.';
+					if(musicAudio?.src) musicError.value = 'Music could not be played.';
 				});
 				loadMusic();
 			});
@@ -274,15 +306,20 @@
 				previewVideo,
 				isPlaying,
 				isSoundEnabled,
-				isMusicLoading,
+				selectedMusicTrack,
+				musicIsBaked,
+				showMusicPicker,
 				musicError,
 				isUploading,
 				isPublishing,
 				uploadProgress,
 				publishLabel,
 				showVideoFallback,
-				loadMusic,
+				retryMusic,
+				selectMusic,
+				clearMusic,
 				togglePlayback,
+				handlePause,
 				toggleSound,
 				openEditor,
 				publish,
@@ -299,14 +336,16 @@
 	overflow: hidden;
 	background: #000;
 }
+.story-preview__controls {
+	top: calc(var(--mobile-safe-top, 0px) + 4.5rem);
+}
 
 @media (min-width: 768px) {
 	.story-preview__frame {
 		position: relative;
 		inset: auto;
 		flex: none;
-		width: min(420px, calc((100dvh - 160px) * 9 / 16));
-		height: min(746.66px, calc(100dvh - 160px));
+		width: min(420px, calc((100dvh - 32px) * 0.5625));
 		aspect-ratio: 9 / 16;
 		border: 1px solid rgba(255, 255, 255, 0.16);
 		border-radius: 24px;

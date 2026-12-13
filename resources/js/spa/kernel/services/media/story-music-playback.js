@@ -37,11 +37,14 @@ function createStoryMusicPlayback(playerState) {
 			return;
 		}
 
+		const token = requestToken;
 		const playPromise = audio.play();
 
 		if(playPromise?.catch) {
-			playPromise.then(() => setPlaybackError(false)).catch((error) => {
-				if(error?.name !== 'AbortError') setPlaybackError(true);
+			playPromise.then(() => {
+				if(token === requestToken) setPlaybackError(false);
+			}).catch((error) => {
+				if(token === requestToken && error?.name !== 'AbortError') setPlaybackError(true);
 			});
 		}
 	};
@@ -111,7 +114,7 @@ function createStoryMusicPlayback(playerState) {
 	};
 
 	const retry = () => {
-		if(audio.src && ! playerState.isPaused) {
+		if(audio.src && ! audio.error && ! playerState.isPaused) {
 			setPlaybackError(false);
 			audio.muted = Boolean(playerState.isMuted);
 			play();
