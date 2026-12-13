@@ -793,9 +793,7 @@ try {
             await openStep(2);
             const image = section(2).locator('#ad-file-creative');
             await image.setInputFiles(path.join(scratch, 'public', 'portrait.png'));
-            await openPlacementPreview(builder);
             await expect(builder.locator('zulors-ad-preview [role="tabpanel"] img[src^="blob:"]:not([aria-hidden="true"]):visible')).toBeVisible();
-            await closePlacementPreview(builder);
             await openStep(3);
             const other = await context.newPage();
             await other.goto(origin + '/business/ads?type=draft');
@@ -804,9 +802,7 @@ try {
             await expect(builder.getByRole('status').filter({ hasText: 'Saved ·' })).toBeVisible();
             await page.reload();
             await openStep(3);
-            await openPlacementPreview(builder);
             await expect(builder.locator('zulors-ad-preview img:visible').first()).toBeVisible();
-            await closePlacementPreview(builder);
             const draftRow = other.getByRole('row').filter({ hasText: 'Fresh campaign with image' });
             await other.reload({ waitUntil: 'commit' });
             await expect(draftRow).toBeVisible({ timeout: 30_000 });
