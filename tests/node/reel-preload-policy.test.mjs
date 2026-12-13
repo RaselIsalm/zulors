@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import Hls from 'hls.js';
 
 import { applyReelPreloadPolicy, applyReelStartupQualityPolicy, getPreferredReelLevelIndex, getReelPreloadPolicy, getRequiredStartupBufferSeconds, getSustainableReelLevelIndex } from '../../resources/js/spa/kernel/services/media/reel-preload-policy.js';
 
@@ -181,23 +182,24 @@ test('slow startup selects a sustainable rung instead of forcing an HD timeout',
 	assert.equal(hls.startLevel, 1);
 });
 
-test('activating the warmed reel updates its adaptive estimate and expands the HLS buffer', () => {
-    const hls = {
-        autoLevelCapping: 0,
-        abrEwmaDefaultEstimate: 500_000,
-        config: { maxBufferLength: 4, maxMaxBufferLength: 4 },
-    };
-    const activePolicy = getReelPreloadPolicy({
-        active: true,
-        networkProfile: { profile: 'normal', reelsMaxBufferLength: 16, reelsMaxMaxBufferLength: 24 },
-    });
+test('promoting a reel applies buffer limits and preserves the actual HLS bandwidth estimator', () => {
+    const hls = new Hls({ abrEwmaDefaultEstimate: 2_000_000 });
+    try {
+        hls.bandwidthEstimate = 1_400_000;
+        const activePolicy = getReelPreloadPolicy({
+            active: true,
+            smooth: true,
+            networkProfile: { profile: 'fast', downlinkMbps: 20, reelsMaxBufferLength: 16, reelsMaxMaxBufferLength: 24 },
+        });
+        applyReelPreloadPolicy(hls, activePolicy);
 
-    applyReelPreloadPolicy(hls, activePolicy);
-
-    assert.equal(hls.autoLevelCapping, -1);
-    assert.equal(hls.abrEwmaDefaultEstimate, 5_000_000);
-    assert.equal(hls.config.maxBufferLength, 16);
-    assert.equal(hls.config.maxMaxBufferLength, 24);
+        assert.equal(hls.autoLevelCapping, -1);
+        assert.equal(hls.bandwidthEstimate, 1_400_000);
+        assert.equal(hls.config.maxBufferLength, 16);
+        assert.equal(hls.config.maxMaxBufferLength, 24);
+    } finally {
+        hls.destroy();
+    }
 });
 
 test('smooth playback warms only the direction-selected neighbor at 360p', () => {

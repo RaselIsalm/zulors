@@ -143,9 +143,6 @@ export function applyReelPreloadPolicy(hlsInstance, policy) {
 	}
 
 	hlsInstance.autoLevelCapping = policy.autoLevelCapping;
-	if(Number.isFinite(Number(policy.abrEwmaDefaultEstimate))) {
-		hlsInstance.abrEwmaDefaultEstimate = Number(policy.abrEwmaDefaultEstimate);
-	}
 	if(hlsInstance.config) {
 		hlsInstance.config.maxBufferLength = policy.maxBufferLength;
 		hlsInstance.config.maxMaxBufferLength = policy.maxMaxBufferLength;
