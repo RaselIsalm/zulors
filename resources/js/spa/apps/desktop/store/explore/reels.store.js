@@ -162,6 +162,13 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 				if(this.feedMeta.reelsContinuation && this.posts.length) return;
 				if(!this.posts.length) this.hydrateCachedFirstPage();
 				const viewerKey = this.viewerKey;
+				const warmRequest = warmRequests.get(getExploreReelsCacheKey(nextSeedHashId));
+				if(warmRequest && !this.posts.length) {
+					const generation = this.refreshRequestId;
+					await warmRequest;
+					if(generation !== this.refreshRequestId || viewerKey !== getExploreReelsViewerKey()) return;
+					if(this.feedMeta.reelsContinuation && this.posts.length) return;
+				}
 				const request = this.refreshFirstPage({
 					refreshReason: 'initial',
 					activePostId: this.entryPostHashId || options.activePostId
@@ -441,6 +448,10 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 			const viewerKey = this.viewerKey;
 			const generation = this.refreshRequestId;
 			const normalizedSeedHashId = normalizeSeedHash(seedHashId);
+			if(continuousReelsEnabled() && this.refreshInProgress && this.filter.seed_hash_id === normalizedSeedHashId) {
+				return this.posts;
+			}
+
 			const cacheKey = getExploreReelsCacheKey(normalizedSeedHashId);
 			const cachedPosts = readCache(cacheKey, [], reelsCacheTtl);
 
