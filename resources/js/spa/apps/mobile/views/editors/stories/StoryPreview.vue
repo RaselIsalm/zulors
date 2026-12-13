@@ -77,7 +77,7 @@
 					type="button"
 					class="min-h-12 rounded-2xl border border-white/25 bg-white/10 px-4 text-par-m font-semibold text-white backdrop-blur-md disabled:cursor-wait disabled:opacity-50"
 					v-bind:disabled="! media || isPublishing || isUploading"
-					v-on:click="openEditor"
+					v-on:click="showEditNotice"
 				>
 					Edit
 				</button>
@@ -92,17 +92,19 @@
 			</div>
 		</div>
 
-		<div v-if="showVideoFallback" class="absolute inset-0 z-40 flex items-end bg-black/55 px-4" style="padding-bottom: calc(var(--mobile-safe-bottom, 0px) + 6rem);">
-			<div class="w-full rounded-3xl border border-white/15 bg-[#171717] p-5 shadow-2xl">
-				<p class="text-par-l font-semibold">Video editing is unavailable here</p>
-				<p class="mt-2 text-par-s leading-5 text-white/70">Open this story on a supported desktop browser to edit the video, or publish the original video now.</p>
-				<div class="mt-5 grid grid-cols-2 gap-3">
-					<button type="button" class="min-h-11 rounded-xl border border-white/20 px-3 text-par-s font-semibold" v-on:click="showVideoFallback = false">Cancel</button>
-					<button type="button" class="min-h-11 rounded-xl bg-white px-3 text-par-s font-semibold text-black" v-on:click="showVideoFallback = false">Use original</button>
-				</div>
-			</div>
 		</div>
-		</div>
+		<dialog
+			ref="editNotice"
+			class="story-preview__edit-notice m-auto w-[calc(100%-2rem)] max-w-sm rounded-3xl border border-white/15 bg-[#171717] p-5 text-white shadow-2xl"
+			aria-labelledby="story-edit-notice-title"
+			aria-describedby="story-edit-notice-description"
+		>
+			<h2 id="story-edit-notice-title" class="text-par-l font-semibold">Coming soon</h2>
+			<p id="story-edit-notice-description" class="mt-2 text-par-s leading-5 text-white/75">Story editing will be available soon. You can still publish your story.</p>
+			<form method="dialog" class="mt-5">
+				<button type="submit" autofocus class="min-h-11 w-full rounded-xl bg-white px-4 text-par-s font-semibold text-black">Got it</button>
+			</form>
+		</dialog>
 	</div>
 </template>
 
@@ -112,13 +114,11 @@
 	import { useStoriesEditorStore } from '@M/store/stories/editor.store.js';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 
-	const mobileBrowserPattern = /Android|iPhone|iPad|iPod/i;
-
 	export default defineComponent({
 		setup: function() {
 			const router = useRouter();
 			const storiesEditorStore = useStoriesEditorStore();
-			const showVideoFallback = ref(false);
+			const editNotice = ref(null);
 			const previewVideo = ref(null);
 			const isPlaying = ref(false);
 			const isSoundEnabled = ref(false);
@@ -249,20 +249,7 @@
 				musicAudio = null;
 			});
 
-			const openEditor = () => {
-				if(! storiesEditorStore.creativeEditorEnabled) {
-					toastSuccess('Coming soon — story editing is being set up. You can publish the original photo or video now.');
-					return;
-				}
-				if(isVideo.value && mobileBrowserPattern.test(navigator.userAgent || '')) {
-					showVideoFallback.value = true;
-					return;
-				}
-
-				if(! storiesEditorStore.openCreativeEditor()) {
-					toastError('Story media is no longer available.');
-				}
-			};
+			const showEditNotice = () => editNotice.value?.showModal();
 
 			const publish = async () => {
 				try {
@@ -299,13 +286,13 @@
 				isPublishing,
 				uploadProgress,
 				publishLabel,
-				showVideoFallback,
+				editNotice,
 				retryMusic,
 				clearMusic,
 				togglePlayback,
 				handlePause,
 				toggleSound,
-				openEditor,
+				showEditNotice,
 				publish,
 				leavePreview,
 			};
@@ -322,6 +309,9 @@
 }
 .story-preview__controls {
 	top: calc(var(--mobile-safe-top, 0px) + 4.5rem);
+}
+.story-preview__edit-notice::backdrop {
+	background: rgb(0 0 0 / 55%);
 }
 
 @media (min-width: 768px) {
