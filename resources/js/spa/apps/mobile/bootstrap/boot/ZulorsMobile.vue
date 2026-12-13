@@ -297,6 +297,9 @@
 				}, maxBootScreenMs);
 
                 try {
+                    if (window.location.pathname === '/' && window.__zulorsBoot?.serverAuthUserId) {
+                        timelineStore.warmFirstPage().catch(() => {});
+                    }
                     const isBootstrapped = await appStore.bootstrapApplication();
 
 					markStartupEvent('bootstrap_complete', {
