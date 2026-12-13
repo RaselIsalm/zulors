@@ -56,7 +56,7 @@ const fallbackMessages = {
         message: 'Message',
         send_message: 'Send message',
         follow_button: 'Follow',
-        unfollow_button: 'Unfollow',
+        unfollow_button: 'Following',
         follow_requested_button: 'Requested',
         follow_accepted_button: 'Following',
         follow_accept_button: 'Accept',

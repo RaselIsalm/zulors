@@ -5,20 +5,29 @@
 	>
 		<div class="reel-desktop-grid">
 			<div v-if="!sponsoredAd" class="reel-info-desktop">
-				<RouterLink v-bind:to="{ name: 'profile_index', params: { id: postUser.username } }" class="inline-flex max-w-full items-center gap-2.5">
-					<img v-bind:src="postUser.avatar_url" v-bind:alt="postUser.username" class="size-10 rounded-full border border-white/20 object-cover">
-					<div class="min-w-0 leading-4">
-						<div class="flex min-w-0 items-center gap-1">
-							<span class="truncate text-par-m font-bold text-white">
-								{{ postUser.username }}
-							</span>
-							<VerificationBadge v-if="postUser.verified" size="xs"></VerificationBadge>
+				<div class="flex items-center gap-3">
+					<RouterLink v-bind:to="{ name: 'profile_index', params: { id: postUser.username } }" class="inline-flex min-w-0 max-w-full flex-1 items-center gap-2.5">
+						<img v-bind:src="postUser.avatar_url" v-bind:alt="postUser.username" class="size-10 shrink-0 rounded-full border border-white/20 object-cover">
+						<div class="min-w-0 leading-4">
+							<div class="flex min-w-0 items-center gap-1">
+								<span class="truncate text-par-m font-bold text-white">
+									{{ postUser.username }}
+								</span>
+								<VerificationBadge v-if="postUser.verified" size="xs"></VerificationBadge>
+							</div>
+							<p v-if="postUserCaption" class="mt-0.5 truncate text-cap-l text-white/50">
+								{{ postUserCaption }}
+							</p>
 						</div>
-						<p v-if="postUserCaption" class="mt-0.5 truncate text-cap-l text-white/50">
-							{{ postUserCaption }}
-						</p>
-					</div>
-				</RouterLink>
+					</RouterLink>
+					<FollowPillButton
+						v-if="!postUser.is_auth_user && postUser.meta?.relationship?.follow?.can_follow"
+						class="shrink-0 !border-white/75 !bg-black/45 !text-white shadow-sm"
+						buttonSize="md"
+						v-bind:followableId="postUser.id"
+						v-bind:relationship="postUser.meta.relationship.follow"
+					></FollowPillButton>
+				</div>
 
 				<div v-if="postContent" class="mt-4 max-h-36 overflow-hidden text-par-s leading-5 text-white/90 content-text" v-html="$mdInline(postContent)"></div>
 
@@ -97,13 +106,22 @@
 				<div class="pointer-events-none absolute inset-x-0 bottom-0 z-10 hidden h-1/2 bg-gradient-to-t from-black/85 via-black/35 to-transparent reel-info-gradient"></div>
 
 				<div v-if="!sponsoredAd" class="reel-info-mobile absolute left-5 right-5 bottom-7 z-20">
-					<RouterLink v-bind:to="{ name: 'profile_index', params: { id: postUser.username } }" class="inline-flex max-w-full items-center gap-2 mb-3">
-						<img v-bind:src="postUser.avatar_url" v-bind:alt="postUser.username" class="size-9 rounded-full border border-white/30 object-cover">
-						<span class="min-w-0 truncate text-par-m font-bold text-white">
-							{{ postUser.username }}
-						</span>
-						<VerificationBadge v-if="postUser.verified" size="xs"></VerificationBadge>
-					</RouterLink>
+					<div class="mb-3 flex max-w-full items-center gap-3">
+						<RouterLink v-bind:to="{ name: 'profile_index', params: { id: postUser.username } }" class="inline-flex min-w-0 flex-1 items-center gap-2">
+							<img v-bind:src="postUser.avatar_url" v-bind:alt="postUser.username" class="size-9 shrink-0 rounded-full border border-white/30 object-cover">
+							<span class="min-w-0 truncate text-par-m font-bold text-white">
+								{{ postUser.username }}
+							</span>
+							<VerificationBadge v-if="postUser.verified" size="xs"></VerificationBadge>
+						</RouterLink>
+						<FollowPillButton
+							v-if="!postUser.is_auth_user && postUser.meta?.relationship?.follow?.can_follow"
+							class="shrink-0 !border-white/75 !bg-black/45 !text-white shadow-sm"
+							buttonSize="sm"
+							v-bind:followableId="postUser.id"
+							v-bind:relationship="postUser.meta.relationship.follow"
+						></FollowPillButton>
+					</div>
 
 					<div v-if="postContent" class="text-par-s leading-5 text-white/95 line-clamp-3 content-text" v-html="$mdInline(postContent)"></div>
 
@@ -222,6 +240,7 @@
 	import ReactionBurst from '@/kernel/vue/components/reactions/ReactionBurst.vue';
 	import ReactionsPicker from '@D/components/reactions/ReactionsPicker.vue';
 	import VerificationBadge from '@/kernel/vue/components/general/badges/VerificationBadge.vue';
+	import FollowPillButton from '@D/components/inter-ui/buttons/follows/FollowPillButton.vue';
 	import AdReelOverlay from '@/kernel/vue/components/ads/AdReelOverlay.vue';
 
 	const defaultReactionId = '2764-fe0f';

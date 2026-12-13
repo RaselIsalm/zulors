@@ -22,6 +22,7 @@ use App\Enums\Post\PostStatus;
 use App\Http\Controllers\Controller;
 use App\Services\Timeline\FeedService;
 use App\Services\Timeline\FeedCursor;
+use App\Services\Timeline\TimelineFollowRelationshipEnricher;
 use App\Services\Timeline\CandidateGenerationService;
 use App\Http\Resources\Ad\AdResource;
 use App\Services\Ad\AdRelevanceSignals;
@@ -70,7 +71,10 @@ class FeedController extends Controller
             }
 
             return $this->homeFeedSuccessResponse(
-                $this->withNativeSponsoredAd($this->homeFeedPayloadForRequest($cachedResponse['payload'], $filter), 'feed'),
+                $this->withNativeSponsoredAd(
+                    $this->withTimelineFollowRelationships($this->homeFeedPayloadForRequest($cachedResponse['payload'], $filter)),
+                    'feed'
+                ),
                 $etag,
                 $snapshotHash,
                 $startedAt,
@@ -85,7 +89,10 @@ class FeedController extends Controller
         ];
 
         if(! $canUseHomeSwr) {
-            return $this->responseSuccess($this->withNativeSponsoredAd($payload, $this->nativeAdPlacement($filter)))
+            return $this->responseSuccess($this->withNativeSponsoredAd(
+                $this->withTimelineFollowRelationships($payload),
+                $this->nativeAdPlacement($filter)
+            ))
                 ->withHeaders([
                     'Server-Timing' => 'timeline-feed;dur=' . $this->toMilliseconds($startedAt),
                 ]);
@@ -105,7 +112,7 @@ class FeedController extends Controller
         }
 
         return $this->homeFeedSuccessResponse(
-            $this->withNativeSponsoredAd($payload, 'feed'),
+            $this->withNativeSponsoredAd($this->withTimelineFollowRelationships($payload), 'feed'),
             $etag,
             $snapshotHash,
             $startedAt,
@@ -129,11 +136,15 @@ class FeedController extends Controller
         
         if($postData && ($postData->status === PostStatus::ACTIVE || $postData->user_id === me()->id)) {
             $postComments = $request->boolean('without_comments') ? collect() : $this->fetchPostItemComments($postData);
+            $postResource = TimelineResource::make($postData)
+                ->response($request)
+                ->getData(true)['data'] ?? [];
+            $postResource = data_get($this->withTimelineFollowRelationships(['data' => [$postResource]]), 'data.0', $postResource);
 
             return $this->responseSuccess([
                 'data' => [
                     'author' => UserOverviewResource::make($postData->user),
-                    'post' => TimelineResource::make($postData),
+                    'post' => $postResource,
                     'comments' => CommentCollection::make($postComments),
                     'meta' => [
                         'comments_per_page' => config('post.comments.paginate_per')
@@ -244,6 +255,17 @@ class FeedController extends Controller
         return TimelineCollection::make($posts)
             ->response(request())
             ->getData(true)['data'] ?? [];
+    }
+
+    /**
+     * Add the viewer's follow state to feed creators in a few batched queries.
+     * This runs after cached feed payloads are read so relationship state stays fresh.
+     */
+    private function withTimelineFollowRelationships(array $payload): array
+    {
+        return $this->me
+            ? app(TimelineFollowRelationshipEnricher::class)->enrich($payload, $this->me)
+            : $payload;
     }
 
     private function homeFeedResponseCacheKey(array $filter): string

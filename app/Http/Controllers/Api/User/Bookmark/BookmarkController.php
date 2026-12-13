@@ -7,6 +7,7 @@ use App\Models\Product;
 use App\Models\JobListing;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
+use App\Services\Timeline\TimelineFollowRelationshipEnricher;
 use App\Traits\Http\Api\SupportsApiResponses;
 use App\Http\Resources\User\Job\JobCollection;
 use App\Http\Resources\User\Market\ProductCollection;
@@ -43,9 +44,14 @@ class BookmarkController extends Controller
         $bookmarkedPosts = Post::timelineFormatPosts()->whereHas('bookmarks', function($query) {
             $query->where('user_id', me()->id);
         })->take(300)->get();
+        $timelinePosts = TimelineResource::collection($bookmarkedPosts)
+            ->response(request())
+            ->getData(true)['data'] ?? [];
+        $timelinePosts = app(TimelineFollowRelationshipEnricher::class)
+            ->enrich(['data' => $timelinePosts], me())['data'];
 
         return $this->responseSuccess([
-            'data' => TimelineResource::collection($bookmarkedPosts)
+            'data' => $timelinePosts
         ]);
     }
 

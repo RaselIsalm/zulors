@@ -23,6 +23,7 @@ use App\Http\Resources\User\Profile\ProfileResource;
 use App\Http\Resources\User\Timeline\TimelineCollection;
 use App\Models\User;
 use App\Services\Relations\BlockService;
+use App\Services\Timeline\TimelineFollowRelationshipEnricher;
 use App\Traits\Http\Api\SupportsApiResponses;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -216,10 +217,13 @@ class ProfileController extends Controller
             })->when(($contentType == 'media'), function($query) {
                 $query->whereNot('type', PostType::TEXT);
             })->latest()->take(config('post.paginate_per'))->get();
-
-            return $this->responseSuccess([
+            $timelinePosts = app(TimelineFollowRelationshipEnricher::class)->enrich([
                 'data' => TimelineCollection::make($profilePosts)
-            ]);
+                    ->response($request)
+                    ->getData(true)['data'] ?? [],
+            ], me());
+
+            return $this->responseSuccess(['data' => $timelinePosts['data']]);
         }
         else {
             return $this->responseSuccess([

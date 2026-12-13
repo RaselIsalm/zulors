@@ -7,8 +7,8 @@
             <div class="ml-small-avatar pl-2">
                 <div class="overflow-hidden mb-1">
                     <div class="flex items-center overflow-hidden">
-                        <div class="leading-4 flex-1 overflow-hidden">
-                            <RouterLink v-bind:to="{ name: 'profile_index', params: { id: postData.relations.user.username } }" class="flex cursor-pointer gap-1">
+                        <div class="min-w-0 flex-1 leading-4 overflow-hidden">
+                            <RouterLink v-bind:to="{ name: 'profile_index', params: { id: postData.relations.user.username } }" class="flex min-w-0 cursor-pointer gap-1">
                                 <h3 class="text-par-m text-lab-pr2 truncate">
                                     <span class="flex items-center gap-1">
                                         <span class="shrink-0 font-semibold">
@@ -31,6 +31,13 @@
                                 </span>
                             </RouterLink>
                         </div>
+                        <FollowPillButton
+                            v-if="!sponsoredAdData && !postData.relations.user.is_auth_user && postData.relations.user.meta?.relationship?.follow?.can_follow"
+                            class="ml-2 shrink-0"
+                            buttonSize="md"
+                            v-bind:followableId="postData.relations.user.id"
+                            v-bind:relationship="postData.relations.user.meta.relationship.follow"
+                        ></FollowPillButton>
                     </div>
                 </div>
                 <div class="max-w-full">
@@ -224,6 +231,7 @@
     import { useFeedPostTelemetry } from '@/kernel/vue/composables/feed-telemetry/index.js';
 
     import AvatarSmall from '@D/components/general/avatars/AvatarSmall.vue';
+    import FollowPillButton from '@D/components/inter-ui/buttons/follows/FollowPillButton.vue';
     import DropdownButton from '@D/components/general/dropdowns/parts/DropdownButton.vue';
     import AdDisclosureMenu from '@/kernel/vue/components/ads/AdDisclosureMenu.vue';
     import DropdownMenu from '@D/components/general/dropdowns/parts/DropdownMenu.vue';
@@ -527,6 +535,7 @@
         },
         components: {
             AvatarSmall: AvatarSmall,
+            FollowPillButton: FollowPillButton,
             DropdownButton: DropdownButton,
             AdDisclosureMenu: AdDisclosureMenu,
             DropdownMenu: DropdownMenu,

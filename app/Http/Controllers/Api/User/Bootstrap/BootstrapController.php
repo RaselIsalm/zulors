@@ -20,6 +20,7 @@ use App\Models\Post;
 use Illuminate\Support\Str;
 use App\Http\Controllers\Controller;
 use App\Services\Timeline\FeedService;
+use App\Services\Timeline\TimelineFollowRelationshipEnricher;
 use App\Support\Bootstrap\AuthenticatedUserData;
 use Illuminate\Support\Facades\Cache;
 use App\Traits\Http\Api\SupportsApiResponses;
@@ -110,12 +111,17 @@ class BootstrapController extends Controller
             'session_id' => $sessionId,
             'refresh_reason' => $refreshReason,
         ]);
+        $timelinePosts = TimelineCollection::make($feedResult->posts)
+            ->response(request())
+            ->getData(true)['data'] ?? [];
+        $timelinePosts = app(TimelineFollowRelationshipEnricher::class)
+            ->enrich(['data' => $timelinePosts], me())['data'];
 
         return [
             'type' => FeedService::TYPE_FOR_YOU,
             'session_id' => $sessionId,
             'refresh_reason' => $refreshReason,
-            'posts' => TimelineCollection::make($feedResult->posts)->resolve(request()),
+            'posts' => $timelinePosts,
             'meta' => $feedResult->meta,
         ];
     }

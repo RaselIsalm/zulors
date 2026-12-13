@@ -1,71 +1,47 @@
 <template>
-	<PrimaryPillButton 
-		v-on:click="handleFollow"
-		v-bind="$attrs" 
-		v-bind:loading="isLoading"
+	<PrimaryPillButton
+		v-on:click.stop="handleFollow"
+		v-bind="$attrs"
+		v-bind:isDisabled="isLoading"
 		v-bind:buttonText="$t(buttonText)"
 		v-bind:buttonRole="relationship.following ? 'stroked' : 'default'"
-		v-bind:buttonSize="buttonSize"></PrimaryPillButton>
+		v-bind:buttonSize="buttonSize"
+	></PrimaryPillButton>
 </template>
 
 <script>
-    import { defineComponent, computed, ref } from 'vue';
-	import { colibriFollow } from '@/kernel/services/follows/index.js';
-	
+	import { defineComponent, computed, ref, watch } from 'vue';
+	import { getFollowState, isFollowPending, toggleFollow } from '@/kernel/services/follows/state.js';
+
 	import PrimaryPillButton from '@D/components/inter-ui/buttons/PrimaryPillButton.vue';
 
-    export default defineComponent({
-        props: {
-			followableId: {
-				type: Number,
-				default: 0
-			},
-			followableType: {
-				type: String,
-				default: 'user'
-			},
-			relationship: {
-				type: Object,
-				default: {}
-			},
-			buttonSize: {
-				type: String,
-				default: 'md'
-			}
-        },
-        setup: function(props) {
-			const isLoading = ref(false);
-			const relationship = ref(props.relationship);
-			
-			return {
-				isLoading: isLoading,
-				handleFollow: async () => {
-					isLoading.value = true;
+	export default defineComponent({
+		inheritAttrs: false,
+		props: {
+			followableId: { type: Number, default: 0 },
+			followableType: { type: String, default: 'user' },
+			relationship: { type: Object, default: () => ({}) },
+			buttonSize: { type: String, default: 'md' }
+		},
+		setup(props) {
+			const relationship = ref(getFollowState(props.followableId, props.relationship));
+			const isLoading = computed(() => isFollowPending(props.followableId));
+			watch(() => props.followableId, () => {
+				relationship.value = getFollowState(props.followableId, props.relationship);
+			});
+			watch(() => props.relationship, (initial) => {
+				relationship.value = getFollowState(props.followableId, initial);
+			});
+			const buttonText = computed(() => {
+				if (relationship.value.following) return 'labels.unfollow_button';
+				if (relationship.value.requested) return 'labels.follow_requested_button';
+				return 'labels.follow_button';
+			});
 
-					let relationshipResponse = await colibriFollow().user(props.followableId).follow();
+			const handleFollow = () => toggleFollow(props.followableId, props.relationship);
 
-					if (relationshipResponse) {
-						relationship.value = relationshipResponse.relationship.follow;
-					}
-
-					isLoading.value = false;
-				},
-				relationship: relationship,
-				buttonText: computed(() => {
-					if (relationship.value.following) {
-						return 'labels.unfollow_button';
-					}
-					else if(relationship.value.requested) {
-						return 'labels.follow_requested_button';
-					}
-					else {
-						return 'labels.follow_button';
-					}
-				})
-			}
-        },
-        components: {
-			PrimaryPillButton: PrimaryPillButton
-        }
-    });
+			return { relationship, isLoading, buttonText, handleFollow };
+		},
+		components: { PrimaryPillButton }
+	});
 </script>
