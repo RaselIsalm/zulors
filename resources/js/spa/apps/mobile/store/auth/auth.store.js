@@ -57,19 +57,15 @@ const useAuthStore = defineStore('mobile_auth_store', {
             this.user[key] = value;
         },
         logoutUser: async function() {
-            const userId = this.user?.id ?? null;
-            setPublicationAccount(null);
-
             try {
-                return await colibriAPI().userAuth().sendTo('logout');
-            }
-            finally {
-                if(userId) {
-                    evictViewerFeedSnapshots(`user:${userId}`).catch(() => {});
+                await colibriAPI().userAuth().sendTo('logout');
+            } catch (error) {
+                if (error?.response?.status !== 401) {
+                    throw error;
                 }
-
-                this.setUser(null);
             }
+
+            this.setUser(null);
         }
     }
 });

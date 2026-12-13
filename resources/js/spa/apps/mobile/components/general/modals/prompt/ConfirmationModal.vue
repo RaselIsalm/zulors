@@ -13,7 +13,7 @@
 				</div>
 				<div class="border-t border-bord-pr">
 					<button type="button" class="w-full py-4 text-par-m font-semibold text-red-900 active:bg-fill-qt disabled:opacity-60" v-bind:disabled="state.isSubmitting" v-on:click.stop.prevent="confirm">
-						{{ state.isSubmitting ? 'Please wait...' : modalData.confirm }}
+						{{ state.isSubmitting ? modalData.submitting : modalData.confirm }}
 					</button>
 					<button v-if="modalData.confirmSecondary" type="button" class="w-full py-4 text-par-m font-semibold text-red-900 active:bg-fill-qt border-t border-bord-pr disabled:opacity-60" v-bind:disabled="state.isSubmitting" v-on:click.stop.prevent="confirmSecondary">
 						{{ modalData.confirmSecondaryText }}
@@ -92,6 +92,8 @@
 
 					modalData.value.title = data.title;
 					modalData.value.description = data.description;
+					modalData.value.submitting = data.submittingButtonText ?? 'Please wait...';
+					modalData.value.closeOnSuccess = data.closeOnSuccess !== false;
 
 					if (data.confirmButtonText) {
 						modalData.value.confirm = data.confirmButtonText;
@@ -169,10 +171,13 @@
 					}
 
 					state.isSubmitting = true;
+					state.errorMessage = '';
 
 					try {
 						await Promise.resolve(modalCallbacks.onConfirm?.());
-						closeModal();
+						if (modalData.value.closeOnSuccess) {
+							closeModal();
+						}
 					} catch (error) {
 						state.isSubmitting = false;
 						state.errorMessage = error?.response?.data?.message || 'Unable to complete this action. Please try again.';

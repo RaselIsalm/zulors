@@ -48,6 +48,7 @@ return [
 		'title' => 'Leaving already?',
 		'description' => 'Logging out will end your current session. Do you want to proceed?',
 		'confirm' => 'Yes, logout',
+		'submitting' => 'Logging out…',
 	],
     'unblock_user' => [
         'title' => 'Unblock user?',

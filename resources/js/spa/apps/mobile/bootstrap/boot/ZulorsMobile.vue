@@ -332,9 +332,11 @@
 					title: __t('prompt.logout.title'),
 					description: __t('prompt.logout.description'),
 					confirmButtonText: __t('prompt.logout.confirm'),
-					onConfirm: () => {
-						authStore.logoutUser();
-						window.location.href = embedder('routes.user_auth_index');
+					submittingButtonText: __t('prompt.logout.submitting'),
+					closeOnSuccess: false,
+					onConfirm: async () => {
+						await authStore.logoutUser();
+						window.location.replace(embedder('routes.user_auth_index'));
 					}
 				});
 			}
