@@ -951,7 +951,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 					videoElement.preload = videoPreload.value;
 
-					if(videoElement.networkState === 0 || (props.active && videoElement.readyState < 2)) {
+					if(videoElement.networkState === 0 || (!smoothReels && props.active && videoElement.readyState < 2)) {
 						try {
 							videoElement.load();
 						}
@@ -1454,7 +1454,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					try {
 						applyReelPreloadPolicy(hlsInstance, preloadPolicy.value);
 						if(shouldWarmPlayback.value) {
-							startHlsLoad();
+							// An activation can happen while the neighbor is still buffering.
+							if(!smoothReels || !hlsInstance.loadingEnabled) startHlsLoad();
 						}
 						else {
 							hlsInstance.stopLoad();
