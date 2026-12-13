@@ -574,6 +574,7 @@
 		},
 		components: {
 			ReelVideoPlayer: ReelVideoPlayer,
+			FollowPillButton: FollowPillButton,
 			SvgIcon: SvgIcon,
 			ReactionActionButton: ReactionActionButton,
 			ReactionBurst: ReactionBurst,

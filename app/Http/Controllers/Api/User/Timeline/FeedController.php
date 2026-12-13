@@ -63,20 +63,8 @@ class FeedController extends Controller
         }
 
         if($canUseHomeSwr && is_array($cachedResponse) && is_array(data_get($cachedResponse, 'payload'))) {
-            $etag = data_get($cachedResponse, 'etag');
-            $snapshotHash = data_get($cachedResponse, 'snapshot_hash');
-
-            if($etag && $this->requestEtagMatches($etag)) {
-                return $this->homeFeedNotModifiedResponse($etag, $snapshotHash, $startedAt, 'hit');
-            }
-
-            return $this->homeFeedSuccessResponse(
-                $this->withNativeSponsoredAd(
-                    $this->withTimelineFollowRelationships($this->homeFeedPayloadForRequest($cachedResponse['payload'], $filter)),
-                    'feed'
-                ),
-                $etag,
-                $snapshotHash,
+            return $this->respondWithHomeFeed(
+                $this->homeFeedPayloadForRequest($cachedResponse['payload'], $filter),
                 $startedAt,
                 'hit'
             );
@@ -98,25 +86,34 @@ class FeedController extends Controller
                 ]);
         }
 
+        Cache::put($responseCacheKey, [
+            'payload' => $payload,
+        ], now()->addSeconds(self::HOME_FEED_RESPONSE_CACHE_TTL_SECONDS));
+
+        return $this->respondWithHomeFeed($payload, $startedAt, 'miss');
+    }
+
+    private function respondWithHomeFeed(array $payload, float $startedAt, string $cacheStatus)
+    {
+        $payload = $this->withTimelineFollowRelationships($payload);
         $snapshotHash = $this->homeFeedSnapshotHash($payload);
         $etag = $this->formatHomeFeedEtag($snapshotHash);
 
-        Cache::put($responseCacheKey, [
-            'payload' => $payload,
-            'etag' => $etag,
-            'snapshot_hash' => $snapshotHash,
-        ], now()->addSeconds(self::HOME_FEED_RESPONSE_CACHE_TTL_SECONDS));
-
         if($this->requestEtagMatches($etag)) {
-            return $this->homeFeedNotModifiedResponse($etag, $snapshotHash, $startedAt, 'miss-validated');
+            return $this->homeFeedNotModifiedResponse(
+                $etag,
+                $snapshotHash,
+                $startedAt,
+                $cacheStatus === 'miss' ? 'miss-validated' : $cacheStatus
+            );
         }
 
         return $this->homeFeedSuccessResponse(
-            $this->withNativeSponsoredAd($this->withTimelineFollowRelationships($payload), 'feed'),
+            $this->withNativeSponsoredAd($payload, 'feed'),
             $etag,
             $snapshotHash,
             $startedAt,
-            'miss'
+            $cacheStatus
         );
     }
 
@@ -444,6 +441,7 @@ class FeedController extends Controller
                 'id' => data_get($postData, 'id'),
                 'hash_id' => data_get($postData, 'hash_id'),
                 'updated_at' => data_get($postData, 'date.updated_at') ?? data_get($postData, 'updated_at'),
+                'follow' => data_get($postData, 'relations.user.meta.relationship.follow'),
             ];
         })->values()->all();
 

@@ -221,6 +221,40 @@ class ColdStartTimelineFeedTest extends TestCase
             ;
     }
 
+    public function test_home_feed_cached_response_refreshes_when_follow_status_changes(): void
+    {
+        Cache::flush();
+
+        $viewer = $this->createUser('home-follow-viewer');
+        $author = $this->createUser('home-follow-author');
+        $this->createPost($author, 'Home follow state post', now());
+
+        $url = '/api/timeline/feed?type=for_you&refresh_reason=initial&fast_start=1';
+        $firstResponse = $this->actingAs($viewer)
+            ->withoutMiddleware()
+            ->getJson($url)
+            ->assertOk()
+            ->assertJsonPath('data.0.relations.user.meta.relationship.follow.can_follow', true)
+            ->assertJsonPath('data.0.relations.user.meta.relationship.follow.following', false);
+
+        DB::table(Table::FOLLOWS)->insert([
+            'follower_id' => $viewer->id,
+            'following_id' => $author->id,
+            'status' => FollowStatus::FOLLOWING->value,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $oldEtag = $firstResponse->headers->get('ETag');
+        $response = $this->withHeaders(['If-None-Match' => $oldEtag])
+            ->getJson($url)
+            ->assertOk()
+            ->assertHeader('X-Zulors-Feed-Cache', 'hit')
+            ->assertJsonPath('data.0.relations.user.meta.relationship.follow.following', true);
+
+        $this->assertNotSame($oldEtag, $response->headers->get('ETag'));
+    }
+
     public function test_home_feed_non_matching_etag_returns_fresh_payload(): void
     {
         Cache::flush();
