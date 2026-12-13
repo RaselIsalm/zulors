@@ -7,6 +7,8 @@ const defaultFeedMeta = Object.freeze({
 	sessionId: '',
 	snapshotId: '',
 	nextCursor: null,
+	reelsContinuation: false,
+	hasMore: null,
 });
 
 const normalizeCandidateSources = function(candidateSources = []) {
@@ -29,6 +31,8 @@ const extractFeedMeta = function(payload = {}, fallback = {}) {
 		sessionId: String(feedMeta.session_id || fallback.sessionId || defaultFeedMeta.sessionId || ''),
 		snapshotId: String(feedMeta.snapshot_id || fallback.snapshotId || ''),
 		nextCursor: feedMeta.next_cursor ?? null,
+		reelsContinuation: feedMeta.reels_continuation === true,
+		hasMore: typeof feedMeta.has_more === 'boolean' ? feedMeta.has_more : null,
 	};
 };
 

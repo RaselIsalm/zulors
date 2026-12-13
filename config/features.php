@@ -22,6 +22,9 @@ return [
 	'feed_ranking_v2' => [
 		'enabled' => true,
 	],
+	'reels_smooth_playback' => [
+		'enabled' => env('REELS_SMOOTH_PLAYBACK_ENABLED', false),
+	],
 	'reels_ranking_v2' => [
 		'enabled' => true,
 	],

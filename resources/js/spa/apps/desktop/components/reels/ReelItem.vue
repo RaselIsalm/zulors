@@ -60,6 +60,7 @@
 					v-on:double-tap="handleDoubleTap"
 					v-on:interaction="handlePlaybackInteraction"
 			v-on:handoff-ready="clearPlaybackHandoff"
+			v-on:playback-ready="$emit('playback-ready')"
 					v-on:presentation-metadata="handlePresentationMetadata"
 				></ReelVideoPlayer>
 
@@ -258,7 +259,7 @@
 	};
 
 	export default defineComponent({
-		emits: ['interaction', 'hide-ad'],
+		emits: ['interaction', 'hide-ad', 'playback-ready'],
 		props: {
 			postData: {
 				type: Object,

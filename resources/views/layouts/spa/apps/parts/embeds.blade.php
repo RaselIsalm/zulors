@@ -18,6 +18,9 @@
         'wallet',
     ];
     $startupMessages = array_intersect_key($apiMessages, array_flip($startupTranslationNamespaces));
+    $spaFeatures = config('features');
+    $spaFeatures['reels_smooth_playback']['enabled'] =
+        app(\App\Services\Features\FeatureRolloutService::class)->enabled('reels_smooth_playback');
 @endphp
 
 <script>
@@ -80,7 +83,7 @@
 		theme: '{{ theme_name() }}',
 		theme_preference: '{{ theme_preference_name() }}',
 		config: {
-			features: @json(config('features')),
+			features: @json($spaFeatures),
 			app: {
 				name: '{{ config('app.name') }}',
 				currency: @json(default_currency())

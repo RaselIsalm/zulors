@@ -249,18 +249,21 @@ function prefetchTimelineMedia(posts = [], limit = 8, options = {}) {
 	prefetchHandle = window.setTimeout(runPrefetch, options.immediate ? 0 : 100);
 }
 
-function prefetchReelsPlaybackWindow(posts = [], activeIndex = 0) {
+function prefetchReelsPlaybackWindow(posts = [], activeIndex = 0, options = {}) {
     if(! Array.isArray(posts) || ! posts.length) {
         return;
     }
 
+    const posterOnly = options.posterOnly ?? (typeof config === 'function' && config('features.reels_smooth_playback.enabled', false));
     const networkProfile = getNetworkProfileSnapshot();
 
     const safeActiveIndex = Math.max(0, Math.min(posts.length - 1, Number(activeIndex || 0)));
     const activePost = posts[safeActiveIndex];
     const profile = String(networkProfile.profile || 'normal');
     const upcomingCount = ['slow', 'very_slow'].includes(profile) ? 1 : 2;
-    const upcomingPosts = posts.slice(safeActiveIndex + 1, safeActiveIndex + 1 + upcomingCount);
+    const upcomingPosts = posterOnly
+        ? [posts[safeActiveIndex + (options.direction || 1)]].filter(Boolean)
+        : posts.slice(safeActiveIndex + 1, safeActiveIndex + 1 + upcomingCount);
 
     const collectPostCacheUrls = (postData) => {
         const mediaItems = postData?.relations?.media || [];
@@ -270,6 +273,7 @@ function prefetchReelsPlaybackWindow(posts = [], activeIndex = 0) {
                 prefetchImage(mediaItem.thumbnail_url);
             }
 
+            if(posterOnly) return [];
             const source = buildAdaptiveVideoSource(mediaItem);
 			if(source.transport === 'direct' && !networkProfile.offline && !networkProfile.saveData) {
 				prefetchDirectVideo(source.url);
@@ -282,7 +286,7 @@ function prefetchReelsPlaybackWindow(posts = [], activeIndex = 0) {
     const currentUrls = collectPostCacheUrls(activePost);
     const nextUrls = upcomingPosts.flatMap(collectPostCacheUrls);
 
-    publishPlaybackCacheWindow(currentUrls, nextUrls, networkProfile);
+    if(!options.posterOnly) publishPlaybackCacheWindow(currentUrls, nextUrls, networkProfile);
 }
 
 function warmHomeFeedMedia(posts = [], options = {}) {

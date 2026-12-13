@@ -119,7 +119,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 	import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
 
 	export default defineComponent({
-		emits: ['double-tap', 'interaction', 'presentation-metadata', 'handoff-ready'],
+		emits: ['double-tap', 'interaction', 'presentation-metadata', 'handoff-ready', 'playback-ready'],
 		methods: { reelsCropStyle },
         props: {
             mediaPresentation: { type: Object, default: null },
@@ -271,7 +271,9 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				return props.active || props.isNear;
 			});
 
+			const smoothReels = config('features.reels_smooth_playback.enabled', false);
 			const preloadPolicy = computed(() => getReelPreloadPolicy({
+				smooth: smoothReels,
 				active: props.active,
 				isNext: props.isNext,
 				distanceFromActive: props.distanceFromActive,
@@ -283,7 +285,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			});
 
 			const shouldAttachPlaybackSource = computed(() => {
-				return canRenderVideo.value && ! props.blocked && (shouldWarmPlayback.value || state.hasVisualFrame);
+				return canRenderVideo.value && ! props.blocked && (shouldWarmPlayback.value || state.hasVisualFrame && !smoothReels);
 			});
 
 			const nativeVideoUrl = computed(() => {
@@ -295,7 +297,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					return state.networkProfile.activeVideoPreload;
 				}
 
-					return shouldWarmPlayback.value ? 'metadata' : 'none';
+					return shouldWarmPlayback.value ? (smoothReels ? 'auto' : 'metadata') : 'none';
 				});
 
 				const showBufferIndicator = computed(() => {
@@ -616,6 +618,9 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					cancelVisualFrameReveal = revealAfterDecodedFrame(videoPlayerRef.value, () => {
 						state.hasVisualFrame = true;
 						state.sourceSwitching = false;
+						if(smoothReels && props.active && videoPlayerRef.value && !videoPlayerRef.value.paused) {
+							context.emit('playback-ready');
+						}
 						if(! state.firstFrameMs && state.playbackActivatedAt) {
 							state.firstFrameMs = Math.max(0, Date.now() - state.playbackActivatedAt);
 						}
@@ -937,7 +942,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 					videoElement.preload = videoPreload.value;
 
-					if(videoElement.networkState === 0 || (props.active && videoElement.readyState < 2)) {
+					if(videoElement.networkState === 0 || (!smoothReels && props.active && videoElement.readyState < 2)) {
 						try {
 							videoElement.load();
 						}
@@ -1431,7 +1436,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					try {
 						applyReelPreloadPolicy(hlsInstance, preloadPolicy.value);
 						if(shouldWarmPlayback.value) {
-							startHlsLoad();
+							// An activation can happen while the neighbor is still buffering.
+							if(!smoothReels || !hlsInstance.loadingEnabled) startHlsLoad();
 						}
 						else {
 							hlsInstance.stopLoad();
@@ -1566,7 +1572,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				}
 			});
 
-			watch(() => props.distanceFromActive, () => {
+			watch(() => [props.distanceFromActive, props.isNext], () => {
 				syncPlaybackWindow();
 			});
 

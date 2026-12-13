@@ -21,6 +21,7 @@ use Illuminate\Http\Response;
 use App\Enums\Post\PostStatus;
 use App\Http\Controllers\Controller;
 use App\Services\Timeline\FeedService;
+use App\Services\Features\FeatureRolloutService;
 use App\Services\Timeline\FeedCursor;
 use App\Services\Timeline\TimelineFollowRelationshipEnricher;
 use App\Services\Timeline\CandidateGenerationService;
@@ -205,12 +206,19 @@ class FeedController extends Controller
             }
         }
 
+        $filter['reels_continuation'] = $filter['type'] === FeedService::TYPE_REELS
+            && filter_var(data_get($filter, 'reels_continuation'), FILTER_VALIDATE_BOOLEAN)
+            && app(FeatureRolloutService::class)->enabled('reels_smooth_playback', $this->me->id);
+
         $cursor = trim((string) request()->input('cursor', data_get($filter, 'cursor', '')));
+        abort_if($filter['reels_continuation'] && $cursor === '' && data_get_integer($filter, 'page', 1) > 1,
+            422, 'Reels continuation requires a cursor.');
 
         if($cursor !== '') {
             $type = app(FeedService::class)->normalizeType((string) data_get($filter, 'type'));
             $sessionId = substr(trim((string) data_get($filter, 'session_id', '')), 0, 80);
-            $page = app(FeedCursor::class)->decode($cursor, $this->me->id, $type, $sessionId);
+            $cursorType = $filter['reels_continuation'] ? FeedService::REELS_CONTINUATION_CURSOR : $type;
+            $page = app(FeedCursor::class)->decode($cursor, $this->me->id, $cursorType, $sessionId);
 
             abort_if($page === null, 422, 'Invalid feed cursor.');
             $filter['page'] = $page;
