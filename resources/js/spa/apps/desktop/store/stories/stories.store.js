@@ -202,27 +202,35 @@ const useStoriesStore = defineStore('stories_store', {
             }
 
             const startedAt = monotonicNow();
-            const promise = colibriAPI().stories().params({ limit: 12, include_suggestions: 1 }).getFrom('rail').then((response) => {
-                if(generation !== storyViewerGeneration || scope !== getStoryViewerScope(getStoryViewerId())) {
-                    return this.storyRail;
-                }
+            const currentScope = () => generation === storyViewerGeneration && scope === getStoryViewerScope(getStoryViewerId());
+            let stories = this.storyRail.filter(item => item.type === 'story');
+            let suggestions = this.storyRail.filter(item => item.type === 'suggestion');
 
-                this.storyRail = response.data.data?.items || [];
-                this.storiesFeed = this.storyRail
-                    .filter((item) => item.type === 'story')
-                    .map((item) => item);
-                writeCache(getStoriesFeedCacheKey(viewerId), this.storiesFeed);
+            const applyParts = () => {
+                const owners = new Set(stories.map(item => item.user?.id));
+                this.storyRail = [...stories, ...suggestions.filter(item => !owners.has(item.user?.id))];
+                this.storiesFeed = stories;
+                writeCache(getStoriesFeedCacheKey(viewerId), stories);
                 writeCache(getStoriesRailCacheKey(viewerId), this.storyRail);
+            };
+
+            const storiesRequest = colibriAPI().stories().params({ include_suggestions: 0 }).getFrom('rail').then(response => {
+                if(!currentScope()) return;
+                stories = (response.data.data?.items || []).filter(item => item.type === 'story');
+                applyParts();
                 queueMetric('story_rail_ready', monotonicNow() - startedAt, { category: 'stories' });
+            });
 
-                return this.storyRail;
-            }).catch((error) => {
-                if(generation !== storyViewerGeneration) {
-                    return this.storyRail;
-                }
+            const suggestionsRequest = colibriAPI().stories().params({ limit: 12, part: 'suggestions' }).getFrom('rail').then(response => {
+                if(!currentScope()) return;
+                suggestions = (response.data.data?.items || []).filter(item => item.type === 'suggestion');
+                applyParts();
+            });
 
-                if(error.response) {
-                    throw new Error(error.response.data.message);
+            const promise = Promise.allSettled([storiesRequest, suggestionsRequest]).then(results => {
+                if(currentScope() && results.every(result => result.status === 'rejected')) {
+                    const error = results[0].reason;
+                    throw new Error(error?.response?.data?.message || error?.message || 'Unable to load the story rail.');
                 }
                 return this.storyRail;
             }).finally(() => {

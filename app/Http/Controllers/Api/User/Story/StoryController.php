@@ -84,36 +84,44 @@ class StoryController extends Controller
 
     public function getRail(Request $request)
     {
-        $storiesFeed = $this->visibleStoriesQuery()
-            ->with($this->storyFeedRelations())
-            ->latest('updated_at')
-            ->get();
+        $suggestionsOnly = $request->query('part') === 'suggestions';
+        $storyItems = collect();
 
-        $storyItems = $storiesFeed
-            ->map(function (Story $story) use ($request) {
-                $feed = FeedResource::make($story)->resolve($request);
-                $user = $story->user;
+        if($suggestionsOnly) {
+            $storyOwnerIds = $this->visibleStoriesQuery()->pluck('user_id')->map(fn ($id) => (int) $id)->all();
+        }
+        else {
+            $storiesFeed = $this->visibleStoriesQuery()
+                ->with($this->storyFeedRelations())
+                ->latest('updated_at')
+                ->get();
 
-                return array_merge($feed, [
-                    'type' => 'story',
-                    'user' => [
-                        'id' => $user?->id,
-                        'name' => $user?->name,
-                        'username' => $user?->username,
-                        'avatar_url' => $user?->avatar_url,
-                        'verified' => (bool) $user?->verified,
-                    ],
-                ]);
-            })
-            ->sortByDesc(function (array $storyItem) {
-                return ($storyItem['is_owner'] ? 100000 : 0)
-                    + (! $storyItem['is_seen'] ? 10000 : 0);
-            })
-            ->values();
+            $storyItems = $storiesFeed
+                ->map(function (Story $story) use ($request) {
+                    $feed = FeedResource::make($story)->resolve($request);
+                    $user = $story->user;
 
-        $storyOwnerIds = $storiesFeed->pluck('user_id')->map(fn ($id) => (int) $id)->all();
+                    return array_merge($feed, [
+                        'type' => 'story',
+                        'user' => [
+                            'id' => $user?->id,
+                            'name' => $user?->name,
+                            'username' => $user?->username,
+                            'avatar_url' => $user?->avatar_url,
+                            'verified' => (bool) $user?->verified,
+                        ],
+                    ]);
+                })
+                ->sortByDesc(function (array $storyItem) {
+                    return ($storyItem['is_owner'] ? 100000 : 0)
+                        + (! $storyItem['is_seen'] ? 10000 : 0);
+                })
+                ->values();
 
-        if(! $request->boolean('include_suggestions', true)) {
+            $storyOwnerIds = $storiesFeed->pluck('user_id')->map(fn ($id) => (int) $id)->all();
+        }
+
+        if(! $suggestionsOnly && ! $request->boolean('include_suggestions', true)) {
             return $this->responseSuccess([
                 'data' => [
                     'items' => $storyItems->take(24)->values()->all(),
@@ -156,15 +164,18 @@ class StoryController extends Controller
             })
             ->values();
 
-        $suggestionLimit = $storyItems->contains(fn (array $item) => ! $item['is_owner']) ? 3 : 8;
+        $hasOtherStories = collect($storyOwnerIds)->contains(fn (int $ownerId) => $ownerId !== (int) $viewer->id);
+        $suggestionLimit = $hasOtherStories ? 3 : 8;
         $displayedSuggestions = $suggestions->take($suggestionLimit);
+
+        $items = $suggestionsOnly ? $displayedSuggestions : $storyItems->take(24)->concat($displayedSuggestions);
 
         return $this->responseSuccess([
             'data' => [
-                'items' => $storyItems->take(24)->concat($displayedSuggestions)->values()->all(),
+                'items' => $items->values()->all(),
                 'meta' => [
                     'generated_at' => now()->toIso8601String(),
-                    'story_count' => $storyItems->count(),
+                    'story_count' => count($storyOwnerIds),
                     'suggestion_count' => $displayedSuggestions->count(),
                 ],
             ],

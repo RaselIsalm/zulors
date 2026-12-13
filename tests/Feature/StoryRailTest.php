@@ -89,6 +89,34 @@ class StoryRailTest extends TestCase
         );
     }
 
+    public function test_story_rail_can_load_stories_and_suggestions_independently(): void
+    {
+        $viewer = $this->createUser('rail-split-viewer', 'Dhaka', 'BD');
+        $storyOwner = $this->createUser('rail-split-owner', 'Dhaka', 'BD');
+        $suggestion = $this->createUser('rail-split-suggestion', 'Dhaka', 'BD');
+        $story = $this->createStory($storyOwner);
+        $this->createStoryFrame($story);
+
+        $storyPayload = $this->actingAs($viewer)
+            ->withoutMiddleware()
+            ->getJson('/api/stories/rail?include_suggestions=0')
+            ->assertOk()
+            ->json('data');
+
+        $this->assertSame(1, $storyPayload['meta']['story_count']);
+        $this->assertSame(0, $storyPayload['meta']['suggestion_count']);
+        $this->assertSame(['story'], collect($storyPayload['items'])->pluck('type')->unique()->values()->all());
+
+        $suggestionPayload = $this->getJson('/api/stories/rail?part=suggestions')
+            ->assertOk()
+            ->json('data');
+
+        $this->assertSame(1, $suggestionPayload['meta']['story_count']);
+        $this->assertSame(1, $suggestionPayload['meta']['suggestion_count']);
+        $this->assertSame(['suggestion'], collect($suggestionPayload['items'])->pluck('type')->unique()->values()->all());
+        $this->assertSame($suggestion->id, $suggestionPayload['items'][0]['user']['id']);
+    }
+
     public function test_following_a_suggestion_moves_it_into_the_story_rail(): void
     {
         $viewer = $this->createUser('rail-follow-viewer');

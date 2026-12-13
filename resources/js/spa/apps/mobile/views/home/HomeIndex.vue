@@ -48,8 +48,11 @@
 				<div v-else>
 					<div class="py-32">
 						<p class="text-lab-sc text-par-s text-center">
-							{{ $t('empty_state.home.posts') }}
+							{{ state.feedLoadFailed ? $t('labels.home_feed_load_failed') : $t('empty_state.home.posts') }}
 						</p>
+                            <button v-if="state.feedLoadFailed" type="button" class="mx-auto mt-3 block rounded-full bg-fill-qt px-4 py-2 text-par-s" v-on:click="retryInitialFeed">
+                                {{ $t('labels.retry') }}
+                            </button>
 					</div>
 				</div>
 			</div>
@@ -102,6 +105,7 @@
             const state = reactive({
                 isLoading: true,
                 isLoadingContent: false,
+                feedLoadFailed: false,
                 noMoreContent: false,
                 isUpdating: false,
                 isManualRefreshing: false,
@@ -246,9 +250,23 @@
                 enabled: () => !state.isLoading
             });
 
+            const retryInitialFeed = async () => {
+                state.feedLoadFailed = false;
+                state.isLoadingContent = true;
+                try {
+                    state.feedLoadFailed = ! await withFeedTimeout(timelineStore.initialLoad());
+                } catch {
+                    state.feedLoadFailed = true;
+                } finally {
+                    state.isLoadingContent = false;
+                }
+            };
+
             onMounted(async () => {
                 colibriEventBus.on(homeScrollRefreshEvent, handleHomeScrollRefresh);
 
+                const earlyLoad = timelinePosts.value.length ? null : timelineStore.initialLoad();
+                earlyLoad?.catch(() => {});
                 const hasInstantPosts = await hydrateInstantTimeline();
 
                 state.isLoading = ! hasInstantPosts;
@@ -268,14 +286,14 @@
                         }).catch(() => {});
                     }
                     else {
-                        const completed = await withFeedTimeout(timelineStore.initialLoad());
+                        const completed = await withFeedTimeout(earlyLoad || timelineStore.initialLoad());
 
                         if(! completed) {
-                            console.warn('Home feed timed out; rendering the available state');
+                            state.feedLoadFailed = !timelinePosts.value.length;
                         }
                     }
                 } catch (error) {
-                    console.log(error);
+                    state.feedLoadFailed = !timelinePosts.value.length;
                 } finally {
                     if(routeLoaderTimer) {
                         window.clearTimeout(routeLoaderTimer);
@@ -339,6 +357,7 @@
             });
 
             return {
+                retryInitialFeed,
                 refreshPublishedMedia: () => {
                     refreshLatestFeed();
                     useStoriesStore().fetchStoriesFeed().catch(() => {});

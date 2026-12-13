@@ -59,7 +59,7 @@ const getBootAuthUserId = function() {
         return window.__zulorsBoot.authUserId;
     }
 
-    return window.__zulorsBoot?.authUserId
+    return window.__zulorsBoot?.serverAuthUserId
         ?? window.__zulorsBoot?.cachedBootstrap?.auth?.user?.id
         ?? null;
 };
@@ -89,7 +89,9 @@ const installTimelineScopeEvents = function(store) {
             return;
         }
 
-        activeTimelineViewerScope = event.detail?.viewerId ? `user:${event.detail.viewerId}` : 'guest';
+        const scope = event.detail?.viewerId ? `user:${event.detail.viewerId}` : 'guest';
+        if(scope === activeTimelineViewerScope) return;
+        activeTimelineViewerScope = scope;
         currentStore.abortFeedRequest();
         currentStore.refreshRequestId++;
         currentStore.viewerScopeGeneration++;
@@ -164,22 +166,6 @@ const bootSharedFeed = function() {
     const payload = window.__zulorsBoot?.sharedFeed ?? null;
 
     return Array.isArray(payload?.posts) && payload.posts.length ? payload : null;
-};
-
-const waitForBootBootstrap = async function(timeout = 180) {
-    if(typeof window === 'undefined' || ! window.__zulorsBoot?.bootstrapRequest) {
-        return;
-    }
-
-    try {
-        await Promise.race([
-            window.__zulorsBoot.bootstrapRequest,
-            wait(timeout)
-        ]);
-    }
-    catch (error) {
-        //
-    }
 };
 
 const waitForBootSharedFeed = async function(timeout = 160) {
@@ -340,59 +326,19 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                 return;
             }
 
-            await this.hydrateCachedFirstPage({
-                timeoutMs: 120
-            });
-
-            if(this.posts.length) {
-                return;
-            }
-
-            const immediateBootFeed = isAuthenticatedBoot() ? bootHomeFeed() : bootSharedFeed();
-
-            if(immediateBootFeed?.posts?.length) {
-                this.hydrateBootFeed(immediateBootFeed);
-            }
-
-            if(this.posts.length) {
-                return;
-            }
-
             if(isAuthenticatedBoot()) {
-                await waitForBootBootstrap(220);
-
-                const bootstrapHomeFeed = bootHomeFeed();
-
-                if(bootstrapHomeFeed?.posts?.length) {
-                    this.hydrateBootFeed(bootstrapHomeFeed);
-                    return;
-                }
-            }
-            else {
-                const seedFeed = await waitForBootSharedFeed(120);
-
-                if(seedFeed?.posts?.length) {
-                    this.hydrateBootFeed(seedFeed);
-                    return;
-                }
-            }
-
-            if(! this.posts.length && ! this.warmPromise) {
-                this.warmFirstPage();
-            }
-
-            if(! this.posts.length && this.warmPromise) {
-                await this.warmPromise.catch(() => this.posts);
-            }
-
-            if(this.posts.length) {
+                // Read the viewer's cache and request the first page in parallel.
+                await this.warmFirstPage();
                 return;
             }
 
-            await this.refreshFirstPage({
-                refreshReason: 'initial',
-                attempts: 2
-            });
+            await this.hydrateCachedFirstPage({ timeoutMs: 120 });
+            if(this.posts.length) return;
+
+            const seedFeed = await waitForBootSharedFeed(120);
+            if(this.posts.length || this.hydrateBootFeed(seedFeed)) return;
+
+            await this.warmFirstPage();
         },
         refreshFirstPage: async function(options = {}) {
             this.abortFeedRequest();
@@ -439,18 +385,8 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                 return this.warmPromise;
             }
 
-            const requestId = ++this.refreshRequestId;
-            const warmPromise = this.fetchFirstPageWithRetry(2, {
-                requestId,
-                sessionId: createFeedSessionId(),
-                refreshReason: 'warm'
-            })
-                .then((response) => {
-                    return response?.data?.data ?? this.posts;
-                })
-                .catch(() => {
-                    return this.posts;
-                })
+            const warmPromise = this.refreshFirstPage({ refreshReason: 'warm', attempts: 2 })
+                .then(response => response?.data?.data ?? this.posts)
                 .finally(() => {
                     if(this.warmPromise === warmPromise) {
                         this.warmPromise = null;
@@ -536,7 +472,8 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
 
                 warmHomeFeedMedia(posts);
 
-                if(this.posts.length && ! ['initial', 'warm'].includes(refreshReason)) {
+                if(this.posts.length) {
+                    this.lastFirstPageLoadedAt = Date.now();
                     this.pendingSnapshot = {
                         posts,
                         sessionId,
@@ -565,7 +502,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
 
                 return response;
             }).catch((error) => {
-                if(isAuthCachePurgeError(error)) {
+                if(requestId === this.refreshRequestId && isAuthCachePurgeError(error)) {
                     evictViewerFeedSnapshots(getFeedViewerKey()).catch(() => {});
                 }
 
@@ -621,7 +558,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                     return false;
                 }
 
-                if(snapshot?.posts?.length) {
+                if(!this.posts.length && snapshot?.posts?.length) {
                     return this.applyCachedFeedSnapshot(snapshot);
                 }
 
