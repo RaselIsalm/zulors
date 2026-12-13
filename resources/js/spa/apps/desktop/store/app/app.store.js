@@ -122,7 +122,7 @@ const useAppStore = defineStore('app', {
                     const prefetchedResponse = attemptIndex === 0
                         ? await takeBootBootstrapRequest()
                         : null;
-                    const response = prefetchedResponse ?? await colibriAPI().bootstrap().getFrom('bootstrap');
+                    const response = prefetchedResponse ?? await colibriAPI().bootstrap().params({ include_home_feed: 0 }).getFrom('bootstrap');
                     const bootstrapData = response?.data?.data;
 
                     if(! bootstrapData) {

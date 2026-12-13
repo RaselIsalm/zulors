@@ -9,6 +9,7 @@ import { requestNextReelsPage } from '@/kernel/services/feed-session/reels-pagin
 import { useAuthStore } from '@M/store/auth/auth.store.js';
 
 const reelsCacheLimit = 20;
+const reelsCacheTtl = 1000 * 60 * 60 * 24;
 const reelsPerPage = 30;
 const warmRequests = new Map();
 
@@ -90,7 +91,7 @@ const buildWarmRequestFilter = function(seedHashId = '', refreshReason = 'warm')
 const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 	deleteAware: true,
 	state: function() {
-		const cachedPosts = readCache(getExploreReelsCacheKey(), []);
+		const cachedPosts = readCache(getExploreReelsCacheKey(), [], reelsCacheTtl);
 
 		return {
 			posts: cachedPosts,
@@ -357,7 +358,7 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 		prefetchFirstPage: async function(seedHashId = '', options = {}) {
 			const normalizedSeedHashId = normalizeSeedHash(seedHashId);
 			const cacheKey = getExploreReelsCacheKey(normalizedSeedHashId);
-			const cachedPosts = readCache(cacheKey, []);
+			const cachedPosts = readCache(cacheKey, [], reelsCacheTtl);
 
 			if(cachedPosts.length && ! options.force) {
 				const prioritizedCachedPosts = prioritizeIncomingPosts(cachedPosts, normalizedSeedHashId);
@@ -488,7 +489,7 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 		},
 		hydrateCachedFirstPage: function() {
 			const cachedPosts = prioritizeIncomingPosts(
-				readCache(getExploreReelsCacheKey(this.filter.seed_hash_id), []),
+				readCache(getExploreReelsCacheKey(this.filter.seed_hash_id), [], reelsCacheTtl),
 				this.filter.seed_hash_id
 			);
 

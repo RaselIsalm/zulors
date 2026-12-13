@@ -175,11 +175,57 @@ function writeCache(key, data) {
     writeLocalFirstSnapshot(key, data);
 }
 
+function evictViewerAppCaches(viewerId) {
+    if(! viewerId || ! canUseStorage()) {
+        return 0;
+    }
+
+    const storage = typeof window !== 'undefined' ? window.localStorage : globalThis.localStorage;
+    const userId = String(viewerId);
+    const prefixes = ['mobile', 'desktop'].flatMap((variant) => [
+        `colibri.${variant}.recommend.follow.v1.${userId}`,
+        `colibri.${variant}.stories.feed.v2.${userId}`,
+        `colibri.${variant}.stories.rail.v1.${userId}`,
+        `colibri.${variant}.explore.posts.first_page.v2.${userId}.`,
+        `colibri.${variant}.explore.reels.first_page.v1.${userId}.`,
+    ]);
+    const globalBootstrapKeys = new Set([
+        'colibri.mobile.bootstrap.v1',
+        'colibri.desktop.bootstrap.v1',
+    ]);
+    let removed = 0;
+
+    try {
+        for(let index = storage.length - 1; index >= 0; index--) {
+            const key = storage.key(index);
+
+            if(! key) {
+                continue;
+            }
+
+            const isViewerCache = prefixes.some((prefix) => {
+                return key.startsWith(prefix) && (prefix.endsWith('.') || key.length === prefix.length || key[prefix.length] === '.');
+            });
+
+            if(globalBootstrapKeys.has(key) || isViewerCache) {
+                storage.removeItem(key);
+                removed++;
+            }
+        }
+    }
+    catch (error) {
+        // Local storage can be unavailable; cache cleanup must not block auth.
+    }
+
+    return removed;
+}
+
 export {
     readCache,
     readCacheEntry,
     readLocalFirstSnapshot,
     writeCache,
     writeLocalFirstSnapshot,
+    evictViewerAppCaches,
     mergeLocalFeed,
 };

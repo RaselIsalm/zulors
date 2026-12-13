@@ -15,6 +15,7 @@ const getExplorePostsCacheKey = function(query = '') {
 };
 
 const explorePostsCacheLimit = 30;
+const explorePostsCacheTtl = 1000 * 60 * 60 * 24;
 
 const createFeedSessionId = function() {
 	return `explore-posts-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -23,7 +24,7 @@ const createFeedSessionId = function() {
 const useExplorePostsStore = defineStore('explore_posts_store', {
 	deleteAware: true,
     state: function() {
-		const cachedPosts = readCache(getExplorePostsCacheKey(), []);
+		const cachedPosts = readCache(getExplorePostsCacheKey(), [], explorePostsCacheTtl);
 
 		prefetchTimelineMedia(cachedPosts);
 
@@ -187,7 +188,7 @@ const useExplorePostsStore = defineStore('explore_posts_store', {
 			}
 		},
 		hydrateCachedFirstPage: function(query = this.filter.query) {
-			const cachedPosts = readCache(getExplorePostsCacheKey(query), []);
+			const cachedPosts = readCache(getExplorePostsCacheKey(query), [], explorePostsCacheTtl);
 
 			if(cachedPosts.length) {
 				this.posts = cachedPosts;

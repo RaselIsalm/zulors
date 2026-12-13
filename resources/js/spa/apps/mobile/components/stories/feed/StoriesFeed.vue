@@ -59,6 +59,7 @@
     import { register } from 'swiper/element/bundle';
     import { useStoriesStore } from '@M/store/stories/stories.store.js';
     import { useAuthStore } from '@M/store/auth/auth.store.js';
+    import { useRecommendStore } from '@M/store/recommend/recommend.store.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
     import { nextStoryExpiry, storyHasActiveStory, storyIsExpired } from '@/kernel/helpers/story/rail.js';
     import { canOpenStory } from '@/kernel/helpers/story/can-open-story.js';
@@ -70,28 +71,44 @@
         setup: function() {
             const storiesStore = useStoriesStore();
             const authStore = useAuthStore();
+            const recommendStore = useRecommendStore();
             let processingPollTimer = null;
             let storyExpiryTimer = null;
+            let lastStoryRefreshAt = 0;
 
             const userData = computed(() => authStore.userData);
             const railItems = computed(() => {
-                const items = config('features.story_discovery.enabled', true)
-                    ? (storiesStore.storyRail || [])
-                    : (storiesStore.storiesFeed || []).map((storyData) => ({
+                if(! config('features.story_discovery.enabled', true)) {
+                    return (storiesStore.storiesFeed || []).map((storyData) => ({
                         ...storyData,
                         type: 'story',
                         user: storyData.relations?.user || {}
-                    }));
+                    })).filter((item) => item.type !== 'story' || ! storyIsExpired(item));
+                }
 
-                return items.filter((item) => item.type !== 'story' || ! storyIsExpired(item));
+                const cachedItems = storiesStore.storyRail || [];
+                const stories = cachedItems.filter((item) => item.type !== 'suggestion');
+                const storyOwnerIds = new Set(stories.map((item) => Number(item.user?.id || item.user_id || 0)));
+                const freshSuggestions = (recommendStore.followRecommendations || [])
+                    .filter((userData) => ! storyOwnerIds.has(Number(userData.id)))
+                    .map((userData) => ({
+                        type: 'suggestion',
+                        user: userData,
+                        has_active_story: false,
+                        reason: 'recommended'
+                    }));
+                return [...stories, ...freshSuggestions].filter((item) => item.type !== 'story' || ! storyIsExpired(item));
             });
             const hasOwnActiveStory = computed(() => railItems.value.some((item) => {
                 return item.type === 'story' && item.is_owner && storyHasActiveStory(item);
             }));
 
             const refreshStoriesFeed = async () => {
+                lastStoryRefreshAt = Date.now();
+
                 try {
                     if(config('features.story_discovery.enabled', true)) {
+                        recommendStore.fetchFollowRecommendations().catch(() => {});
                         await storiesStore.fetchStoriesRail();
                     }
                     else {
@@ -104,6 +121,14 @@
                 finally {
                     scheduleStoryExpiry();
                 }
+            };
+
+            const refreshStoriesOnResume = () => {
+                if(document.visibilityState !== 'visible' || Date.now() - lastStoryRefreshAt < 60_000) {
+                    return;
+                }
+
+                refreshStoriesFeed();
             };
 
             const stopStoryExpiryTimer = () => {
@@ -141,12 +166,18 @@
             };
 
             onMounted(async () => {
+                window.addEventListener('online', refreshStoriesOnResume);
+                document.addEventListener('visibilitychange', refreshStoriesOnResume);
                 await refreshStoriesFeed();
                 if(storiesStore.hasProcessingStories) startProcessingPoll();
             });
 
             onUnmounted(stopProcessingPoll);
             onUnmounted(stopStoryExpiryTimer);
+            onUnmounted(() => {
+                window.removeEventListener('online', refreshStoriesOnResume);
+                document.removeEventListener('visibilitychange', refreshStoriesOnResume);
+            });
 
             watch(() => storiesStore.hasProcessingStories, (hasProcessingStories) => {
                 if(hasProcessingStories) startProcessingPoll();

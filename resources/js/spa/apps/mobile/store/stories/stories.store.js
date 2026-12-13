@@ -2,19 +2,71 @@ import { defineStore } from 'pinia';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import { readCache, writeCache } from '@/kernel/services/cache/index.js';
 import { useAuthStore } from '@M/store/auth/auth.store.js';
+import { queueMetric } from '@/kernel/services/performance/index.js';
 
 const DEFAULT_STORY_REACTION_ID = '2764-fe0f';
+const storyCacheTtl = 1000 * 60 * 60;
+let storiesRailRequest = null;
+let storyViewerGeneration = 0;
+let activeStoryViewerScope = null;
+let storyScopeStore = null;
+let storyScopeEventsInstalled = false;
 
-const getStoriesFeedCacheKey = function() {
-    const authStore = useAuthStore();
+const monotonicNow = () => globalThis.performance?.now?.() ?? Date.now();
+const getStoryViewerId = () => useAuthStore().userData?.id ?? null;
+const getStoryViewerScope = (viewerId) => String(viewerId || 'guest');
 
-    return `colibri.mobile.stories.feed.v2.${authStore.userData?.id || 'guest'}`;
+const getStoriesFeedCacheKey = function(viewerId = getStoryViewerId()) {
+    return `colibri.mobile.stories.feed.v2.${viewerId || 'guest'}`;
 };
 
-const getStoriesRailCacheKey = function() {
-    const authStore = useAuthStore();
+const getStoriesRailCacheKey = function(viewerId = getStoryViewerId()) {
+    return `colibri.mobile.stories.rail.v1.${viewerId || 'guest'}`;
+};
 
-    return `colibri.mobile.stories.rail.v1.${authStore.userData?.id || 'guest'}`;
+const restoreStoryViewerCache = (store, viewerId) => {
+    store.storiesFeed = readCache(getStoriesFeedCacheKey(viewerId), [], storyCacheTtl).filter(storyVisibleInFeed);
+    store.storyRail = readCache(getStoriesRailCacheKey(viewerId), [], storyCacheTtl);
+    store.stories = [];
+};
+
+const installStoryScopeEvents = (store) => {
+    storyScopeStore = store;
+
+    if(storyScopeEventsInstalled || typeof window === 'undefined') {
+        return;
+    }
+
+    storyScopeEventsInstalled = true;
+    window.addEventListener('zulors:account-scope-changed', (event) => {
+        const currentStore = storyScopeStore;
+        const viewerId = event.detail?.viewerId ?? null;
+
+        if(! currentStore) {
+            return;
+        }
+
+        activeStoryViewerScope = getStoryViewerScope(viewerId);
+        storyViewerGeneration++;
+        storiesRailRequest = null;
+        restoreStoryViewerCache(currentStore, viewerId);
+    });
+};
+
+const ensureStoryViewerScope = (store) => {
+    installStoryScopeEvents(store);
+
+    const viewerId = getStoryViewerId();
+    const scope = getStoryViewerScope(viewerId);
+
+    if(activeStoryViewerScope !== scope) {
+        activeStoryViewerScope = scope;
+        storyViewerGeneration++;
+        storiesRailRequest = null;
+        restoreStoryViewerCache(store, viewerId);
+    }
+
+    return { viewerId, scope, generation: storyViewerGeneration };
 };
 
 const storyVisibleInFeed = function(storyItem) {
@@ -44,8 +96,8 @@ const visibleStories = function(stories) {
 const useStoriesStore = defineStore('mobile_stories_store', {
     state: function() {
 		return {
-			storiesFeed: readCache(getStoriesFeedCacheKey(), []).filter(storyVisibleInFeed),
-            storyRail: readCache(getStoriesRailCacheKey(), []),
+			storiesFeed: readCache(getStoriesFeedCacheKey(), [], storyCacheTtl).filter(storyVisibleInFeed),
+            storyRail: readCache(getStoriesRailCacheKey(), [], storyCacheTtl),
             stories: []
 		}
 	},
@@ -120,32 +172,67 @@ const useStoriesStore = defineStore('mobile_stories_store', {
             this.fetchStoriesRail().catch(() => {});
         },
         fetchStoriesFeed: async function() {
+            const { viewerId, scope, generation } = ensureStoryViewerScope(this);
+
             await colibriAPI().stories().getFrom('feed').then((response) => {
+                if(generation !== storyViewerGeneration || scope !== getStoryViewerScope(getStoryViewerId())) {
+                    return this.storiesFeed;
+                }
+
                 this.storiesFeed = response.data.data.filter(storyVisibleInFeed);
-                writeCache(getStoriesFeedCacheKey(), this.storiesFeed);
+                writeCache(getStoriesFeedCacheKey(viewerId), this.storiesFeed);
 
                 return this.storiesFeed;
             }).catch((error) => {
+                if(generation !== storyViewerGeneration) {
+                    return this.storiesFeed;
+                }
+
                 if(error.response) {
                     throw new Error(error.response.data.message);
                 }
             });
         },
-        fetchStoriesRail: async function() {
-            await colibriAPI().stories().with({ limit: 10 }).getFrom('rail').then((response) => {
+        fetchStoriesRail: function() {
+            const { viewerId, scope, generation } = ensureStoryViewerScope(this);
+
+            if(storiesRailRequest?.scope === scope && storiesRailRequest?.generation === generation) {
+                return storiesRailRequest.promise;
+            }
+
+            const startedAt = monotonicNow();
+            const promise = colibriAPI().stories().params({ limit: 10, include_suggestions: 0 }).getFrom('rail').then((response) => {
+                if(generation !== storyViewerGeneration || scope !== getStoryViewerScope(getStoryViewerId())) {
+                    return this.storyRail;
+                }
+
                 this.storyRail = response.data.data?.items || [];
                 this.storiesFeed = this.storyRail
                     .filter((item) => item.type === 'story')
                     .map((item) => item);
-                writeCache(getStoriesFeedCacheKey(), this.storiesFeed);
-                writeCache(getStoriesRailCacheKey(), this.storyRail);
+                writeCache(getStoriesFeedCacheKey(viewerId), this.storiesFeed);
+                writeCache(getStoriesRailCacheKey(viewerId), this.storyRail);
+                queueMetric('story_rail_ready', monotonicNow() - startedAt, { category: 'stories' });
 
                 return this.storyRail;
             }).catch((error) => {
+                if(generation !== storyViewerGeneration) {
+                    return this.storyRail;
+                }
+
                 if(error.response) {
                     throw new Error(error.response.data.message);
                 }
+                return this.storyRail;
+            }).finally(() => {
+                if(storiesRailRequest?.promise === promise) {
+                    storiesRailRequest = null;
+                }
             });
+
+            storiesRailRequest = { scope, generation, promise };
+
+            return promise;
         },
         deleteStory: async function(storyUUID, frameId) {
             await colibriAPI().stories().with({

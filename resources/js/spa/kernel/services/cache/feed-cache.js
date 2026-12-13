@@ -10,7 +10,7 @@ const FEED_SNAPSHOT_STORE = 'feed_snapshots';
 const FEED_CACHE_SCHEMA_VERSION = 1;
 
 const feedSnapshotStaleAfterMs = 1000 * 60 * 5;
-const feedSnapshotMaxAgeMs = 1000 * 60 * 60 * 24 * 7;
+const feedSnapshotMaxAgeMs = 1000 * 60 * 60 * 24;
 const feedSnapshotIdbLimit = 90;
 const feedSnapshotHotLimit = 30;
 
@@ -105,7 +105,7 @@ const withSnapshotState = (snapshot, fallbackPosts = []) => {
     const timestamp = Number(snapshot.cached_at || 0);
     const age = now() - timestamp;
     const staleAfterMs = Number(snapshot.stale_after_ms || feedSnapshotStaleAfterMs);
-    const maxAgeMs = Number(snapshot.max_age_ms || feedSnapshotMaxAgeMs);
+    const maxAgeMs = Math.min(Number(snapshot.max_age_ms || feedSnapshotMaxAgeMs), feedSnapshotMaxAgeMs);
 
     return {
         posts: normalizePosts(snapshot.posts),

@@ -33,7 +33,7 @@
 			></video>
 		</template>
 		<template v-else-if="posterUrl">
-			<img v-bind:src="posterUrl" alt="" class="relative z-10 size-full object-contain bg-transparent" :style="reelsCropStyle(mediaPresentation)">
+			<img v-bind:src="posterUrl" alt="" class="relative z-10 size-full object-contain bg-transparent" :style="reelsCropStyle(mediaPresentation)" v-on:load="handlePosterLoaded">
 		</template>
 		<template v-else>
 			<div class="relative z-10 size-full bg-gradient-to-b from-slate-900 via-slate-950 to-slate-900" aria-hidden="true"></div>
@@ -46,6 +46,7 @@
 			v-bind:fetchpriority="active ? 'high' : 'auto'"
 			decoding="async"
 			class="pointer-events-none absolute inset-0 z-20 size-full object-contain bg-transparent" :style="reelsCropStyle(mediaPresentation)"
+			v-on:load="handlePosterLoaded"
 		>
 
 		<div v-if="state.manualPaused && active && ! blocked" class="pointer-events-none absolute inset-0 z-30 inline-flex-center">
@@ -169,6 +170,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 		},
 		setup: function(props, context) {
 			const videoPlayerRef = ref(null);
+			const posterMetricStartedAt = performance.now();
+			let posterMetricReported = false;
 			const state = reactive({
 				isMuted: true,
 				isLoaded: false,
@@ -254,6 +257,15 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			const posterUrl = computed(() => {
 				return props.mediaItem?.thumbnail_url || props.mediaItem?.poster_url || props.mediaItem?.lqip_base64 || '';
 			});
+
+			const handlePosterLoaded = () => {
+				if(posterMetricReported) {
+					return;
+				}
+
+				posterMetricReported = true;
+				queueMetric('reel_poster_ready', performance.now() - posterMetricStartedAt, { category: 'explore' });
+			};
 
 			const canRenderVideo = computed(() => {
 				return props.active || props.isNear;
@@ -1641,6 +1653,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				state: state,
 				sourceUrl: sourceUrl,
 				posterUrl: posterUrl,
+				handlePosterLoaded: handlePosterLoaded,
 					nativeVideoUrl: nativeVideoUrl,
 					videoPreload: videoPreload,
 					showBufferIndicator: showBufferIndicator,

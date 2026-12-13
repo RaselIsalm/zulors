@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { setPublicationAccount } from '@/kernel/services/media/publications/index.js';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
-import { readCacheEntry } from '@/kernel/services/cache/index.js';
+import { evictViewerAppCaches, readCacheEntry } from '@/kernel/services/cache/index.js';
 import { evictViewerFeedSnapshots, feedSnapshotMaxAgeMs } from '@/kernel/services/cache/feed-cache.js';
 
 const bootstrapCacheKey = 'colibri.desktop.bootstrap.v1';
@@ -30,9 +30,24 @@ const useAuthStore = defineStore('auth_store', {
             this.user = userData;
             window.__zulorsBoot = window.__zulorsBoot || {};
             window.__zulorsBoot.authUserId = userData?.id ?? null;
+            window.__zulorsBoot.isAuthenticated = Boolean(userData);
             setPublicationAccount(userData?.id);
 
             if(typeof window !== 'undefined' && String(previousUserId ?? '') !== String(userData?.id ?? '')) {
+                if(window.__zulorsBoot.cachedBootstrap) {
+                    window.__zulorsBoot.cachedBootstrap.auth = {
+                        ...window.__zulorsBoot.cachedBootstrap.auth,
+                        status: Boolean(userData),
+                        user: userData ?? null
+                    };
+                    window.__zulorsBoot.cachedBootstrap.home_feed = null;
+                }
+
+                if(previousUserId) {
+                    evictViewerAppCaches(previousUserId);
+                    evictViewerFeedSnapshots(`user:${previousUserId}`).catch(() => {});
+                }
+
                 window.dispatchEvent(new CustomEvent('zulors:account-scope-changed', {
                     detail: { viewerId: userData?.id ?? null }
                 }));

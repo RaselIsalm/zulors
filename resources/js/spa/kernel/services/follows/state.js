@@ -72,6 +72,17 @@ const toggleFollow = async (id, initial = {}) => {
 		if (confirmed && typeof confirmed === 'object') {
 			state.following = Boolean(confirmed.following);
 			state.requested = Boolean(confirmed.requested);
+
+			if(typeof window !== 'undefined') {
+				window.dispatchEvent(new CustomEvent('zulors:follow-state-changed', {
+					detail: {
+						userId: followableId,
+						following: state.following,
+						requested: state.requested
+					}
+				}));
+			}
+
 			return true;
 		}
 

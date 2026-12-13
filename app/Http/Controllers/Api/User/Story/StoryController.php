@@ -112,6 +112,20 @@ class StoryController extends Controller
             ->values();
 
         $storyOwnerIds = $storiesFeed->pluck('user_id')->map(fn ($id) => (int) $id)->all();
+
+        if(! $request->boolean('include_suggestions', true)) {
+            return $this->responseSuccess([
+                'data' => [
+                    'items' => $storyItems->take(24)->values()->all(),
+                    'meta' => [
+                        'generated_at' => now()->toIso8601String(),
+                        'story_count' => $storyItems->count(),
+                        'suggestion_count' => 0,
+                    ],
+                ],
+            ]);
+        }
+
         $recommendationLimit = min(12, max(4, $request->integer('limit', 8)));
         $recommendations = (new FetchFollowRecommendation())->handle($recommendationLimit);
         $recommendationIds = $recommendations->pluck('id')->map(fn ($id) => (int) $id)->all();
