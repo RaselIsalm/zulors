@@ -1,5 +1,6 @@
 <template>
-	<div class="story-preview fixed inset-0 z-50 bg-black text-white">
+	<div class="story-preview fixed inset-0 z-50 flex items-center justify-center bg-black text-white">
+		<div class="story-preview__frame">
 		<div class="absolute inset-x-0 top-0 z-30 flex items-center justify-between px-3 pb-5 from-black/75 to-transparent bg-gradient-to-b" style="padding-top: calc(var(--mobile-safe-top, 0px) + 0.75rem);">
 			<button
 				type="button"
@@ -17,13 +18,16 @@
 			<video
 				v-if="isVideo"
 				v-bind:src="media.preview_url || media.source_url"
+				ref="previewVideo"
 				class="size-full object-contain"
 				autoplay
 				loop
-				muted
+				v-bind:muted="! isSoundEnabled"
 				playsinline
 				webkit-playsinline
 				preload="metadata"
+				v-on:play="isPlaying = true"
+				v-on:pause="isPlaying = false"
 			></video>
 			<img
 				v-else
@@ -32,8 +36,31 @@
 				alt="Story preview"
 			/>
 		</div>
+		<div v-if="isVideo" class="absolute right-4 top-20 z-30 flex items-center gap-2">
+			<button
+				type="button"
+				class="inline-flex size-11 items-center justify-center rounded-full bg-black/55 text-white shadow-lg backdrop-blur-md"
+				v-bind:aria-label="isPlaying ? 'Pause video' : 'Play video'"
+				v-on:click="togglePlayback"
+			>
+				<SvgIcon v-bind:name="isPlaying ? 'pause' : 'play'" type="solid" classes="size-5"></SvgIcon>
+			</button>
+			<button
+				type="button"
+				class="inline-flex size-11 items-center justify-center rounded-full bg-black/55 text-white shadow-lg backdrop-blur-md disabled:cursor-wait disabled:opacity-60"
+				v-bind:disabled="isMusicLoading"
+				v-bind:aria-label="isSoundEnabled ? 'Mute story preview' : 'Enable story sound'"
+				v-on:click="toggleSound"
+			>
+				<SvgIcon v-bind:name="isSoundEnabled ? 'volume-max' : 'volume-x'" type="line" classes="size-5"></SvgIcon>
+			</button>
+		</div>
 
-		<div class="absolute inset-x-0 bottom-0 z-30 px-4 pt-20 from-black/85 via-black/45 to-transparent bg-gradient-to-t" style="padding-bottom: calc(var(--mobile-safe-bottom, 0px) + 1rem);">
+		<div class="absolute inset-x-0 bottom-0 z-30 px-4 pt-20 from-black/85 via-black/45 to-transparent bg-gradient-to-t story-preview__actions" style="padding-bottom: calc(var(--mobile-safe-bottom, 0px) + 1rem);">
+			<div v-if="musicError" class="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-white/15 bg-black/60 px-4 py-3 text-par-s text-white/90 backdrop-blur-md" role="status">
+				<span>Music could not be loaded.</span>
+				<button type="button" class="shrink-0 font-semibold underline" v-on:click="loadMusic">Retry</button>
+			</div>
 			<div v-if="isPublishing || isUploading" class="mb-3 rounded-2xl border border-white/15 bg-black/45 px-4 py-3 text-center text-par-s text-white/85 backdrop-blur-md">
 				{{ publishLabel }}
 				<span v-if="uploadProgress"> {{ uploadProgress }}%</span>
@@ -69,13 +96,15 @@
 				</div>
 			</div>
 		</div>
+		</div>
 	</div>
 </template>
 
 <script>
-	import { computed, defineComponent, ref } from 'vue';
+	import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 	import { useRouter } from 'vue-router';
 	import { useStoriesEditorStore } from '@M/store/stories/editor.store.js';
+	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 
 	const mobileBrowserPattern = /Android|iPhone|iPad|iPod/i;
 
@@ -84,6 +113,13 @@
 			const router = useRouter();
 			const storiesEditorStore = useStoriesEditorStore();
 			const showVideoFallback = ref(false);
+			const previewVideo = ref(null);
+			const isPlaying = ref(true);
+			const isSoundEnabled = ref(false);
+			const isMusicLoading = ref(false);
+			const musicError = ref('');
+			let musicAudio = null;
+			let musicRequestToken = 0;
 
 			const media = computed(() => storiesEditorStore.previewMedia);
 			const isVideo = computed(() => media.value?.type === 'video');
@@ -91,6 +127,109 @@
 			const isPublishing = computed(() => storiesEditorStore.isPublishing);
 			const uploadProgress = computed(() => storiesEditorStore.uploadProgress);
 			const publishLabel = computed(() => isPublishing.value ? 'Publishing story' : 'Uploading media');
+			const selectedMusicTrack = computed(() => storiesEditorStore.selectedMusicTrack);
+			const musicIsBaked = computed(() => Boolean(storiesEditorStore.creativeMusicBaked && selectedMusicTrack.value?.id));
+
+			const stopMusic = () => {
+				if(musicAudio) {
+					musicAudio.pause();
+					musicAudio.removeAttribute('src');
+					musicAudio.load();
+				}
+			};
+
+			const loadMusic = async () => {
+				if(! musicAudio) return;
+				const track = selectedMusicTrack.value;
+				const token = ++musicRequestToken;
+				musicError.value = '';
+				stopMusic();
+
+				if(! track?.id || musicIsBaked.value) return;
+
+				isMusicLoading.value = true;
+				try {
+					const response = await colibriAPI().storyMusic().getFrom(`tracks/${track.id}/play-url`);
+					const playUrl = response?.data?.data?.play_url;
+					if(token !== musicRequestToken) return;
+					if(! playUrl) throw new Error('Missing music URL');
+
+					musicAudio.src = playUrl;
+					musicAudio.load();
+					if(isSoundEnabled.value && ! previewVideo.value?.paused) {
+						await playMusic();
+					}
+				}
+				catch (error) {
+					if(token === musicRequestToken) musicError.value = 'Music could not be loaded.';
+				}
+				finally {
+					if(token === musicRequestToken) isMusicLoading.value = false;
+				}
+			};
+
+			const playMusic = async () => {
+				if(! musicAudio?.src || musicIsBaked.value || ! isSoundEnabled.value) return;
+				musicAudio.muted = false;
+				try {
+					await musicAudio.play();
+					musicError.value = '';
+				}
+				catch (error) {
+					musicError.value = 'Music could not be played. Enable sound or retry.';
+				}
+			};
+
+			const togglePlayback = async () => {
+				const video = previewVideo.value;
+				if(! video) return;
+				if(video.paused) {
+					try {
+						await video.play();
+						if(isSoundEnabled.value) await playMusic();
+					}
+					catch (error) { isPlaying.value = false; }
+				}
+				else {
+					video.pause();
+					musicAudio?.pause?.();
+				}
+			};
+
+			const toggleSound = async () => {
+				isSoundEnabled.value = ! isSoundEnabled.value;
+				if(previewVideo.value) previewVideo.value.muted = ! isSoundEnabled.value;
+				if(musicAudio) musicAudio.muted = ! isSoundEnabled.value;
+				if(isSoundEnabled.value) {
+					if(! musicIsBaked.value && selectedMusicTrack.value?.id && ! musicAudio?.src) {
+						if(isMusicLoading.value) return;
+						await loadMusic();
+						return;
+					}
+					await playMusic();
+				}
+				else {
+					musicAudio?.pause?.();
+				}
+			};
+
+			onMounted(() => {
+				musicAudio = new Audio();
+				musicAudio.loop = true;
+				musicAudio.preload = 'auto';
+				musicAudio.addEventListener('error', () => {
+					if(isSoundEnabled.value) musicError.value = 'Music could not be played. Enable sound or retry.';
+				});
+				loadMusic();
+			});
+
+			watch(() => [selectedMusicTrack.value?.id, musicIsBaked.value], () => loadMusic());
+
+			onBeforeUnmount(() => {
+				musicRequestToken++;
+				stopMusic();
+				musicAudio = null;
+			});
 
 			const openEditor = () => {
 				if(! storiesEditorStore.creativeEditorEnabled) {
@@ -132,11 +271,19 @@
 			return {
 				media,
 				isVideo,
+				previewVideo,
+				isPlaying,
+				isSoundEnabled,
+				isMusicLoading,
+				musicError,
 				isUploading,
 				isPublishing,
 				uploadProgress,
 				publishLabel,
 				showVideoFallback,
+				loadMusic,
+				togglePlayback,
+				toggleSound,
 				openEditor,
 				publish,
 				leavePreview,
@@ -144,3 +291,30 @@
 		}
 	});
 </script>
+
+<style scoped>
+.story-preview__frame {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	background: #000;
+}
+
+@media (min-width: 768px) {
+	.story-preview__frame {
+		position: relative;
+		inset: auto;
+		flex: none;
+		width: min(420px, calc((100dvh - 160px) * 9 / 16));
+		height: min(746.66px, calc(100dvh - 160px));
+		aspect-ratio: 9 / 16;
+		border: 1px solid rgba(255, 255, 255, 0.16);
+		border-radius: 24px;
+		box-shadow: 0 24px 80px rgba(0, 0, 0, 0.48);
+	}
+
+	.story-preview__frame > .story-preview__actions {
+		padding-bottom: 1rem !important;
+	}
+}
+</style>
