@@ -36,24 +36,18 @@
 				alt="Story preview"
 			/>
 		</div>
-		<div v-if="isVideo" class="story-preview__controls absolute right-4 z-30 flex items-center gap-2">
-			<button
-				v-if="! musicIsBaked"
-				type="button"
-				class="inline-flex size-11 items-center justify-center rounded-full bg-black/55 text-white shadow-lg backdrop-blur-md"
-				aria-label="Choose story music"
-				v-on:click="showMusicPicker = true"
-			>
-				<SvgIcon name="music-note-01" type="line" classes="size-5"></SvgIcon>
-			</button>
-			<button
-				type="button"
-				class="inline-flex size-11 items-center justify-center rounded-full bg-black/55 text-white shadow-lg backdrop-blur-md"
-				v-bind:aria-label="isPlaying ? 'Pause video' : 'Play video'"
-				v-on:click="togglePlayback"
-			>
-				<SvgIcon v-bind:name="isPlaying ? 'pause' : 'play'" type="solid" classes="size-5"></SvgIcon>
-			</button>
+		<button
+			v-if="isVideo"
+			type="button"
+			class="story-preview__playback group absolute inset-0 z-20 grid cursor-pointer place-items-center focus-visible:outline-none"
+			v-bind:aria-label="isPlaying ? 'Pause video' : 'Play video'"
+			v-on:click.stop="togglePlayback"
+		>
+			<span class="inline-flex size-14 items-center justify-center rounded-full bg-black/45 text-white shadow-lg group-hover:bg-black/65 group-focus-visible:ring-2 group-focus-visible:ring-white" aria-hidden="true">
+				<SvgIcon v-bind:name="isPlaying ? 'pause' : 'play'" type="solid" classes="size-6"></SvgIcon>
+			</span>
+		</button>
+		<div v-if="isVideo" class="story-preview__controls absolute right-4 z-30">
 			<button
 				type="button"
 				class="inline-flex size-11 items-center justify-center rounded-full bg-black/55 text-white shadow-lg backdrop-blur-md"
@@ -109,7 +103,6 @@
 			</div>
 		</div>
 		</div>
-		<StoryMusicPicker v-bind:open="showMusicPicker" v-bind:selectedTrack="selectedMusicTrack" v-on:close="showMusicPicker = false" v-on:select="selectMusic"></StoryMusicPicker>
 	</div>
 </template>
 
@@ -118,17 +111,14 @@
 	import { useRouter } from 'vue-router';
 	import { useStoriesEditorStore } from '@M/store/stories/editor.store.js';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
-	import StoryMusicPicker from '@/kernel/vue/components/story/StoryMusicPicker.vue';
 
 	const mobileBrowserPattern = /Android|iPhone|iPad|iPod/i;
 
 	export default defineComponent({
-		components: { StoryMusicPicker },
 		setup: function() {
 			const router = useRouter();
 			const storiesEditorStore = useStoriesEditorStore();
 			const showVideoFallback = ref(false);
-			const showMusicPicker = ref(false);
 			const previewVideo = ref(null);
 			const isPlaying = ref(false);
 			const isSoundEnabled = ref(false);
@@ -239,10 +229,6 @@
 				return loadMusic();
 			};
 
-			const selectMusic = (track) => {
-				storiesEditorStore.setSelectedMusicTrack(track);
-				showMusicPicker.value = false;
-			};
 			const clearMusic = () => storiesEditorStore.clearSelectedMusicTrack();
 
 			onMounted(() => {
@@ -308,7 +294,6 @@
 				isSoundEnabled,
 				selectedMusicTrack,
 				musicIsBaked,
-				showMusicPicker,
 				musicError,
 				isUploading,
 				isPublishing,
@@ -316,7 +301,6 @@
 				publishLabel,
 				showVideoFallback,
 				retryMusic,
-				selectMusic,
 				clearMusic,
 				togglePlayback,
 				handlePause,
