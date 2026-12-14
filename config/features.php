@@ -25,6 +25,9 @@ return [
 	'reels_smooth_playback' => [
 		'enabled' => env('REELS_SMOOTH_PLAYBACK_ENABLED', false),
 	],
+	'reels_home_handoff' => [
+		'enabled' => false,
+	],
 	'reels_ranking_v2' => [
 		'enabled' => true,
 	],

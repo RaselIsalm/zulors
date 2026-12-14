@@ -6,6 +6,7 @@ return [
 	'group' => 'Group',
 	'explore' => 'Explore',
 	'reels' => 'Reels',
+	'play_video' => 'Play video',
 	'reels_end_of_feed' => 'You’re all caught up.',
 	'last_seen_ago' => 'Last seen {time} ago',
 	'videos' => 'Videos',

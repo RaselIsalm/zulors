@@ -351,7 +351,7 @@
                     }
 
                     if(! props.sponsoredAdId) {
-						reelsStore.primeWithPost(postData.value, playbackState);
+						reelsStore.primeWithPost(postData.value, { ...playbackState, fromHome: props.source === 'home' });
 						reelsStore.prefetchFirstPage(postData.value.hash_id, {
 							refreshReason: 'post_entry'
 						}).catch(() => {});

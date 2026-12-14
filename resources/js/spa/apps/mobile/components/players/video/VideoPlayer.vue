@@ -1115,7 +1115,8 @@
 						const playbackState = normalizeReelPlaybackState({
 							mediaId: props.mediaId,
 							currentTime: Number(videoPlayerRef.value?.currentTime || 0),
-							wasPlaying,
+							muted: videoPlayerRef.value?.muted,
+							ended: videoPlayerRef.value?.ended,
 							startedAt: Date.now(),
 						}, props.mediaId);
 

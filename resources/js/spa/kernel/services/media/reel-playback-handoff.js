@@ -9,19 +9,27 @@ let handoffSequence = 0;
  * even when a browser reports an invalid value during source replacement.
  */
 export function normalizeReelPlaybackState(playbackState = {}, fallbackMediaId = null) {
-	const rawCurrentTime = Number(playbackState?.currentTime || 0);
+	const rawCurrentTime = Number(playbackState?.entryPosition ?? playbackState?.currentTime ?? 0);
 	const rawStartedAt = Number(playbackState?.startedAt || 0);
-	const currentTime = Number.isFinite(rawCurrentTime)
-		? normalizeReelResumePosition(rawCurrentTime)
-		: 0;
+	const entryPosition = Number.isFinite(rawCurrentTime) ? Math.max(0, rawCurrentTime) : 0;
 
 	return {
 		mediaId: playbackState?.mediaId || fallbackMediaId || null,
 		handoffToken: String(playbackState?.handoffToken || ''),
-		currentTime,
+		currentTime: normalizeReelResumePosition(entryPosition),
+		entryPosition: playbackState?.ended ? 0 : entryPosition,
 		startedAt: Number.isFinite(rawStartedAt) && rawStartedAt > 0 ? rawStartedAt : Date.now(),
-		wasPlaying: Boolean(playbackState?.wasPlaying),
+		muted: typeof playbackState?.muted === 'boolean' ? playbackState.muted : null,
+		fromHome: playbackState?.fromHome === true,
 	};
+}
+
+export function resolveReelEntryPosition(position, duration) {
+	const time = Number(position);
+	if(! Number.isFinite(time) || time <= 0) return 0;
+	return Number.isFinite(duration) && duration > 0
+		? Math.min(time, Math.max(0, duration - 0.1))
+		: time;
 }
 
 const disposeHandoff = (handoff) => {

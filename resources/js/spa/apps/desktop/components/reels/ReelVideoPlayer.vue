@@ -24,6 +24,7 @@
 				v-on:canplay="handleCanPlay"
 				v-on:canplaythrough="handleCanPlay"
 				v-on:playing="handlePlaying"
+				v-on:seeked="handleEntrySeeked"
 				v-on:waiting="handleWaiting"
 				v-on:stalled="handleWaiting"
 				v-on:error="handleNativeError"
@@ -61,14 +62,15 @@
 			</div>
 		</div>
 
-		<div v-if="state.showRetry && active && ! blocked" class="absolute inset-0 z-40 inline-flex-center">
+		<div v-if="(state.showEntryPlay || state.showRetry) && active && ! blocked" class="absolute inset-0 z-40 inline-flex-center">
 			<button
 				type="button"
-				v-on:click.stop="retryPlayback"
+				v-on:click.stop="state.showEntryPlay ? playEntryManually() : retryPlayback()"
 				class="inline-flex items-center gap-2 rounded-full bg-black/75 px-5 py-3 font-semibold text-white shadow-lg"
 			>
-				<SvgIcon name="refresh-cw-04" type="line" classes="size-5"></SvgIcon>
-				<span>{{ $t('labels.retry_video') }}</span>
+				<SvgIcon v-if="state.showEntryPlay" name="play" type="solid" classes="size-5"></SvgIcon>
+				<SvgIcon v-else name="refresh-cw-04" type="line" classes="size-5"></SvgIcon>
+				<span>{{ $t(state.showEntryPlay ? 'labels.play_video' : 'labels.retry_video') }}</span>
 			</button>
 		</div>
 
@@ -97,7 +99,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 	import { ingestTimelineTelemetryEvents } from '@/kernel/services/events/index.js';
 	import { buildAdaptiveVideoSource, getDirectPlaybackFallback, shouldUseHlsJs } from '@/kernel/services/media/adaptive-video/index.js';
-	import { takeReelPlaybackHandoff } from '@/kernel/services/media/reel-playback-handoff.js';
+	import { resolveReelEntryPosition, takeReelPlaybackHandoff } from '@/kernel/services/media/reel-playback-handoff.js';
 	import {
 		applyReelPreloadPolicy,
 		applyReelStartupQualityPolicy,
@@ -108,6 +110,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 	} from '@/kernel/services/media/reel-preload-policy.js';
 	import { buildReelInteractionSignal } from '@/kernel/services/feed-session/reels-session-signals.js';
 	import { getNetworkProfileSnapshot, isSlowNetworkProfile, subscribeNetworkProfile } from '@/kernel/services/network/index.js';
+	import { createReelEntryPlayback } from '@/kernel/services/media/reel-entry-playback.js';
 	import { createReelPlaybackGestureController } from '@/kernel/services/media/reel-playback-gestures.js';
 	import { getReelResumePosition, normalizeReelResumePosition, rememberReelResumePosition } from '@/kernel/services/media/reel-resume-state.js';
 	import { queueMetric } from '@/kernel/services/performance/index.js';
@@ -182,6 +185,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					startupQualityFallbackApplied: false,
 					showBufferIndicator: false,
 					showRetry: false,
+					showEntryPlay: false,
 					hasVisualFrame: false,
 					sourceSwitching: false,
 					manualPaused: false,
@@ -272,6 +276,14 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			});
 
 			const smoothReels = config('features.reels_smooth_playback.enabled', false);
+			let homeEntry = config('features.reels_home_handoff.enabled', false)
+				&& props.handoff?.fromHome
+				&& props.handoff.mediaId == props.mediaItem?.id
+				&& Date.now() - props.handoff.startedAt < 30000
+				? { ...props.handoff }
+				: null;
+			let homeEntrySource = null;
+			let homeEntryMeasured = false;
 			const preloadPolicy = computed(() => getReelPreloadPolicy({
 				smooth: smoothReels,
 				active: props.active,
@@ -294,7 +306,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 			const videoPreload = computed(() => {
 				if(props.active) {
-					return state.networkProfile.activeVideoPreload;
+					return homeEntry ? 'auto' : state.networkProfile.activeVideoPreload;
 				}
 
 					return shouldWarmPlayback.value ? (smoothReels ? 'auto' : 'metadata') : 'none';
@@ -318,7 +330,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			});
 
 			const setMuted = () => {
-				state.isMuted = state.autoplayMuted || localStorage.getItem('videoPlayerMuted') !== '0';
+				state.isMuted = state.autoplayMuted || (homeEntry?.muted ?? (localStorage.getItem('videoPlayerMuted') !== '0'));
 
 				if(videoPlayerRef.value) {
 					videoPlayerRef.value.muted = state.isMuted;
@@ -340,6 +352,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			const hasPlaybackHandoff = () => Boolean(props.handoff && (props.handoff.mediaId || props.handoff.handoffToken));
 
 			const resumePositionForCurrentMedia = () => {
+				if(homeEntry) return homeEntry.entryPosition;
+
 				if(hasPlaybackHandoff()) {
 					return normalizeReelResumePosition(props.handoff.currentTime);
 				}
@@ -490,7 +504,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 			const beginStartupBufferWait = () => {
-				if(startupBufferTimeout || state.startupQualityFallbackApplied || transferredMediaReady || ! props.active) {
+				if(startupBufferTimeout || state.startupQualityFallbackApplied || (transferredMediaReady && ! homeEntry) || ! props.active) {
 					return;
 				}
 
@@ -526,6 +540,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 			const markPlaybackTerminalError = () => {
+				entryPlayback.cancel();
+				state.showEntryPlay = false;
 				clearBufferRecoveryTimer();
 				clearBufferingGraceTimer();
 				state.isBuffering = false;
@@ -539,6 +555,43 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					rendition: hlsInstance ? 'hls' : 'mp4'
 				});
 			};
+
+			const recordEntryMetric = (metric, value = 1) => {
+				recordPlaybackMetric(metric, value, {
+					rendition: state.forceMp4Fallback || playbackSource.value.transport !== 'hls' ? 'mp4' : 'hls'
+				});
+			};
+
+			const entryPlayback = createReelEntryPlayback({
+				isCurrent: video => homeEntry && props.active && ! props.blocked && ! state.manualPaused
+					&& ! state.lifecycleSuspended && ! state.showEntryPlay && ! state.showRetry
+					&& video === videoPlayerRef.value,
+				onFirstFrame: () => recordEntryMetric('reel_handoff_first_frame', Date.now() - homeEntry.startedAt),
+				onStarted: () => {
+					state.hasStartedPlayback = true;
+					state.hasVisualFrame = true;
+					state.sourceSwitching = false;
+					state.firstFrameMs ||= Date.now() - homeEntry.startedAt;
+					if(! homeEntryMeasured) {
+						homeEntryMeasured = true;
+						recordEntryMetric('reel_handoff_playing', Date.now() - homeEntry.startedAt);
+					}
+					handlePlaying();
+				},
+				onMutedFallback: () => {
+					state.autoplayMuted = true;
+					setMuted();
+				},
+				onBlocked: () => {
+					state.playRequested = false;
+					state.isPlaying = false;
+					state.isBuffering = false;
+					state.showBufferIndicator = false;
+					state.showEntryPlay = true;
+					clearStartupBufferTimeout();
+					recordEntryMetric('reel_handoff_play_blocked');
+				},
+			});
 
 			const updatePlaybackReadiness = () => {
 				const readyState = Number(videoPlayerRef.value?.readyState || 0);
@@ -589,6 +642,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 				state.durationSeconds = videoDurationSeconds();
 				state.playbackTime = currentTime;
+				if(homeEntry && ! state.hasStartedPlayback) entryPlayback.observe(videoElement, currentTime);
 				if(currentTime >= 30 && Date.now() - state.lastResumePersistedAt >= 1000) {
 					persistResumePosition();
 				}
@@ -614,6 +668,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				};
 
 				const markVisualFrameReady = () => {
+					if(homeEntry && ! state.hasStartedPlayback) return;
 					cancelVisualFrameReveal();
 					cancelVisualFrameReveal = revealAfterDecodedFrame(videoPlayerRef.value, () => {
 						state.hasVisualFrame = true;
@@ -633,7 +688,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					state.durationSeconds = videoDurationSeconds();
 					if(state.resumePosition > 0 && videoPlayerRef.value) {
 						try {
-							videoPlayerRef.value.currentTime = Math.min(state.resumePosition, Math.max(0, state.durationSeconds - 0.1));
+							videoPlayerRef.value.currentTime = resolveReelEntryPosition(state.resumePosition, state.durationSeconds);
 						}
 						catch(error) {}
 						state.resumePosition = 0;
@@ -806,6 +861,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 			const resetPlaybackState = (resetSession = false, preserveVisualFrame = false) => {
+				entryPlayback.cancel();
+				state.showEntryPlay = false;
 				const hadVisualFrame = state.hasVisualFrame;
 				cancelVisualFrameReveal();
 				cancelVisualFrameReveal = () => {};
@@ -849,7 +906,9 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					return false;
 				}
 
-				const resumePosition = Number(videoPlayerRef.value?.currentTime || state.playbackTime || 0);
+				const resumePosition = homeEntry && ! state.hasStartedPlayback
+					? Number(homeEntry.entryPosition || 0)
+					: Number(videoPlayerRef.value?.currentTime || state.playbackTime || 0);
 				state.sourceSwitching = Boolean(state.hasVisualFrame || posterUrl.value);
 				destroyHlsInstance();
 				state.nativeVideoUrl = fallbackSource.url;
@@ -859,7 +918,14 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				}
 				resetPlaybackState(false, true);
 				state.resumePosition = resumePosition;
-				state.playbackActivatedAt = Number(props.handoff?.startedAt || Date.now());
+				state.playbackActivatedAt = Number(homeEntry?.startedAt || props.handoff?.startedAt || Date.now());
+				if(homeEntry) {
+					homeEntrySource = {
+						key: `${props.mediaItem?.id}:${fallbackSource.transport}:${fallbackSource.url}`,
+						video: videoPlayerRef.value
+					};
+					return true;
+				}
 
 				nextTick(() => {
 					const videoElement = videoPlayerRef.value;
@@ -942,7 +1008,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 					videoElement.preload = videoPreload.value;
 
-					if(videoElement.networkState === 0 || (!smoothReels && props.active && videoElement.readyState < 2)) {
+					if(! homeEntry && (videoElement.networkState === 0 || (!smoothReels && props.active && videoElement.readyState < 2))) {
 						try {
 							videoElement.load();
 						}
@@ -951,7 +1017,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				};
 
 				const playVideo = () => {
-					if(props.blocked || ! props.active || state.showRetry) {
+					if(props.blocked || ! props.active || state.showRetry || state.showEntryPlay
+						|| (homeEntry && (state.manualPaused || state.lifecycleSuspended))) {
 						return false;
 					}
 
@@ -971,7 +1038,11 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 						return false;
 					}
 
-				setMuted();
+					setMuted();
+					if(homeEntry && ! state.hasStartedPlayback) {
+						entryPlayback.play(requestedVideo, () => colibriEventBus.emit('media:pause-all'));
+						return;
+					}
 					colibriEventBus.emit('media:pause-all');
 
 					requestedVideo.play().then(() => {
@@ -1017,6 +1088,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 			const pauseVideo = (options = {}) => {
 				playbackRequestSequence++;
+				entryPlayback.cancel();
 				clearStartupBufferTimeout();
 				persistResumePosition();
 				if(videoPlayerRef.value) {
@@ -1035,7 +1107,12 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					return false;
 				}
 
-				const currentlyPlaying = state.isPlaying || state.playRequested || (! state.manualPaused && props.active);
+				const currentlyPlaying = state.isPlaying || (! homeEntry && (state.playRequested || (! state.manualPaused && props.active)));
+
+				if(homeEntry && ! currentlyPlaying && ! state.hasStartedPlayback) {
+					playEntryManually();
+					return;
+				}
 
 				if(currentlyPlaying) {
 					state.manualPaused = true;
@@ -1108,9 +1185,21 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				playVideo();
 			};
 
+			const handleEntrySeeked = () => {
+				if(homeEntry && ! state.hasStartedPlayback) handlePlaybackBufferProgress();
+			};
+
+			const playEntryManually = () => {
+				if(state.showEntryPlay) entryPlayback.cancel();
+				state.showEntryPlay = false;
+				state.manualPaused = false;
+				playVideo();
+			};
+
 			const toggleMute = () => {
 				state.isMuted = ! state.isMuted;
 				state.autoplayMuted = false;
+				if(homeEntry) homeEntry.muted = state.isMuted;
 
 				if(videoPlayerRef.value) {
 					videoPlayerRef.value.muted = state.isMuted;
@@ -1120,6 +1209,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 				const handlePlaying = () => {
+				if(homeEntry && ! state.hasStartedPlayback) return;
 					if(! props.active || ! videoPlayerRef.value || videoPlayerRef.value.paused) {
 						videoPlayerRef.value?.pause?.();
 						return;
@@ -1172,6 +1262,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 			const handleWaiting = () => {
+				if(homeEntry && ! state.hasStartedPlayback) return;
 				if(! props.active || props.blocked || state.manualPaused) {
 					return;
 				}
@@ -1190,6 +1281,10 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 			const handleNativeError = () => {
+				if(homeEntry && ! state.hasStartedPlayback) {
+					if(! applyFallbackSource()) markPlaybackTerminalError();
+					return;
+				}
 				if(hlsInstance) {
 					return;
 				}
@@ -1248,28 +1343,30 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 			const configurePlaybackSource = () => {
 				const videoElement = videoPlayerRef.value;
-				const handoffResumePosition = resumePositionForCurrentMedia();
-				const hasTransferredHandoff = Boolean(props.handoff?.handoffToken);
+				if(! shouldAttachPlaybackSource.value || ! videoElement) return;
 
-				state.sourceSwitching = Boolean(state.hasVisualFrame || posterUrl.value);
-				destroyHlsInstance();
-				resetPlaybackState(false, true);
-				// Android WebView can accept the transferred MediaSource while never
-				// decoding its first frame. Use the canonical MP4 for a feed entry so
-				// the first Reel has a reliable native startup path.
-				if(hasTransferredHandoff && directPlaybackSource.value?.url) {
-					state.forceMp4Fallback = true;
-				}
+				const hasTransferredHandoff = Boolean(props.handoff?.handoffToken);
+				const preferDirectHandoff = hasTransferredHandoff && (! homeEntry || /Android.*\bwv\b/i.test(navigator.userAgent));
+				if(preferDirectHandoff && directPlaybackSource.value?.url) state.forceMp4Fallback = true;
+
 				const source = state.forceMp4Fallback
 					? (directPlaybackSource.value || playbackSource.value)
 					: playbackSource.value;
 
-				state.resumePosition = handoffResumePosition;
-				state.playbackActivatedAt = Number(props.handoff?.startedAt || Date.now());
+				if(! source.url) return;
 
-				if(! videoElement || ! source.url || ! shouldAttachPlaybackSource.value) {
-					return;
-				}
+				const sourceKey = `${props.mediaItem?.id}:${source.transport}:${source.url}`;
+				if(homeEntry && homeEntrySource?.key === sourceKey && homeEntrySource.video === videoElement) return;
+
+				const firstHomeSource = homeEntry && ! homeEntrySource;
+				const position = homeEntrySource && homeEntry ? videoElement.currentTime : resumePositionForCurrentMedia();
+				state.sourceSwitching = Boolean(state.hasVisualFrame || posterUrl.value);
+				destroyHlsInstance();
+				resetPlaybackState(false, true);
+				state.resumePosition = position;
+				state.playbackActivatedAt = Number(homeEntry?.startedAt || props.handoff?.startedAt || Date.now());
+				if(homeEntry) homeEntrySource = { key: sourceKey, video: videoElement };
+				if(firstHomeSource) recordEntryMetric('reel_handoff_attempt');
 
 				const transferredHandoff = props.handoff?.handoffToken
 					? takeReelPlaybackHandoff(props.handoff.handoffToken, props.mediaItem.id)
@@ -1279,7 +1376,9 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					const instance = transferredHandoff.hlsInstance;
 					if(source.transport === 'hls' && source.url === transferredHandoff.source?.url && controller && instance) {
 						controller.setCallbacks({
-							onFatalError: () => markPlaybackTerminalError(),
+							onFatalError: () => {
+								if(! homeEntry || state.hasStartedPlayback || ! applyFallbackSource()) markPlaybackTerminalError();
+							},
 							onFallback: () => {
 								const fallback = getDirectPlaybackFallback(props.mediaItem);
 								state.forceMp4Fallback = Boolean(fallback?.url);
@@ -1411,6 +1510,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				}
 
 				state.nativeVideoUrl = source.url;
+				if(homeEntry) return;
 
 				nextTick(() => {
 					const nextVideoElement = videoPlayerRef.value;
@@ -1502,6 +1602,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				pauseVideo();
 				destroyHlsInstance();
 				state.nativeVideoUrl = '';
+				homeEntrySource = null;
 				resetPlaybackState(false);
 			};
 
@@ -1565,6 +1666,9 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					if(wasPreviouslyActive) {
 						persistResumePosition();
 					}
+					homeEntry = null;
+					homeEntrySource = null;
+					state.showEntryPlay = false;
 					pauseVideo({
 						emitInteraction: true
 					});
@@ -1588,6 +1692,9 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			});
 
 			watch(() => props.mediaItem?.id, () => {
+				homeEntry = null;
+				homeEntrySource = null;
+				state.showEntryPlay = false;
 				pauseVideo({
 					emitInteraction: props.active
 				});
@@ -1672,6 +1779,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					handleLoadedData: handleLoadedData,
 					handleCanPlay: handleCanPlay,
 				handlePlaying: handlePlaying,
+					handleEntrySeeked: handleEntrySeeked,
+					playEntryManually: playEntryManually,
 				handleWaiting: handleWaiting,
 				handleNativeError: handleNativeError,
 				syncProgress: syncProgress,

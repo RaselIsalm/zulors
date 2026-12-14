@@ -86,7 +86,7 @@ for(const platform of Object.values(platforms)) {
         const timeline = parse((await readFile(new URL(timelinePath, import.meta.url))).toString()).descriptor;
         const store = (await readFile(new URL(storePath, import.meta.url))).toString();
 
-        assert.match(timeline.script.content, /reelsStore\.primeWithPost\(postData\.value, playbackState\)/);
+        assert.match(timeline.script.content, /reelsStore\.primeWithPost\(postData\.value, \{ \.\.\.playbackState, fromHome: props\.source === 'home' \}\)/);
         assert.match(store, /entryPostHashId === nextSeedHashId/);
         assert.match(store, /playbackHandoff/);
     });
