@@ -21,22 +21,28 @@
                 </button>
             </swiper-slide>
 
-            <swiper-slide v-for="item in railItems" v-bind:key="item.story_uuid" class="w-[96px] shrink-0">
-                <RouterLink v-if="storyCanOpen(item)" v-bind:to="{ name: 'stories_index', params: { story_uuid: item.story_uuid } }" class="block rounded-2xl px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900">
-                    <div class="relative isolate mx-auto size-[80px] rounded-full" v-bind:class="storyBorderClasses(item)">
-                        <StoryRailAvatar class="size-full" v-bind:src="item.user?.avatar_url" v-bind:ring="hasActiveStory(item) ? (item.is_seen ? 'seen' : 'unseen') : undefined"></StoryRailAvatar>
-                        <div v-if="isStoryProcessing(item)" class="absolute inset-[3px] z-[2] inline-flex flex-col items-center justify-center rounded-full bg-black/60">
-                            <span class="text-cap-l font-semibold leading-none text-white">{{ storyProgressText(item) }}</span>
-                            <span class="mt-0.5 max-w-[58px] truncate text-[9px] leading-none text-white/85">{{ storyStageLabel(item) }}</span>
+            <template v-for="item in railItems" v-bind:key="itemKey(item)">
+                <swiper-slide v-if="item.type === 'suggestion'" class="w-[96px] shrink-0">
+                    <StoryRailSuggestion v-bind:item="item" v-on:followed="handleSuggestionFollowed"></StoryRailSuggestion>
+                </swiper-slide>
+
+                <swiper-slide v-else class="w-[96px] shrink-0">
+                    <RouterLink v-if="storyCanOpen(item)" v-bind:to="{ name: 'stories_index', params: { story_uuid: item.story_uuid } }" class="block rounded-2xl px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900">
+                        <div class="relative isolate mx-auto size-[80px] rounded-full" v-bind:class="storyBorderClasses(item)">
+                            <StoryRailAvatar class="size-full" v-bind:src="item.user?.avatar_url" v-bind:ring="hasActiveStory(item) ? (item.is_seen ? 'seen' : 'unseen') : undefined"></StoryRailAvatar>
+                            <div v-if="isStoryProcessing(item)" class="absolute inset-[3px] z-[2] inline-flex flex-col items-center justify-center rounded-full bg-black/60">
+                                <span class="text-cap-l font-semibold leading-none text-white">{{ storyProgressText(item) }}</span>
+                                <span class="mt-0.5 max-w-[58px] truncate text-[9px] leading-none text-white/85">{{ storyStageLabel(item) }}</span>
+                            </div>
                         </div>
-                    </div>
-                    <span class="mt-3 block truncate text-center text-cap-s font-semibold text-lab-pr">{{ storyLabel(item) }}</span>
-                </RouterLink>
-                <RouterLink v-else-if="item.user?.username" v-bind:to="{ name: 'profile_index', params: { id: item.user.username } }" class="block rounded-2xl px-1 py-1 text-center text-cap-s font-semibold text-lab-pr">
-                    <StoryRailAvatar class="mx-auto size-[80px]" v-bind:src="item.user.avatar_url"></StoryRailAvatar>
-                    <span class="mt-3 block truncate">{{ item.user.name || item.user.username }}</span>
-                </RouterLink>
-            </swiper-slide>
+                        <span class="mt-3 block truncate text-center text-cap-s font-semibold text-lab-pr">{{ storyLabel(item) }}</span>
+                    </RouterLink>
+                    <RouterLink v-else-if="item.user?.username" v-bind:to="{ name: 'profile_index', params: { id: item.user.username } }" class="block rounded-2xl px-1 py-1 text-center text-cap-s font-semibold text-lab-pr">
+                        <StoryRailAvatar class="mx-auto size-[80px]" v-bind:src="item.user.avatar_url"></StoryRailAvatar>
+                        <span class="mt-3 block truncate">{{ item.user.name || item.user.username }}</span>
+                    </RouterLink>
+                </swiper-slide>
+            </template>
         </swiper-container>
         <button
             v-if="canSlidePrevious"
@@ -66,6 +72,7 @@
     import { useStoriesStore } from '@D/store/stories/stories.store.js';
     import { useAuthStore } from '@D/store/auth/auth.store.js';
     import StoryRailAvatar from '@/kernel/vue/components/story/StoryRailAvatar.vue';
+    import StoryRailSuggestion from '@/kernel/vue/components/story/StoryRailSuggestion.vue';
     import { nextStoryExpiry, storyHasActiveStory, storyIsExpired } from '@/kernel/helpers/story/rail.js';
     import { canOpenStory } from '@/kernel/helpers/story/can-open-story.js';
 
@@ -116,7 +123,7 @@
                     })).filter((item) => ! storyIsExpired(item));
                 }
 
-                return (storiesStore.storyRail || []).filter((item) => ! storyIsExpired(item));
+                return (storiesStore.storyRail || []).filter((item) => item.type !== 'story' || ! storyIsExpired(item));
             });
             const hasOwnActiveStory = computed(() => railItems.value.some((item) => {
                 return item.type === 'story' && item.is_owner && storyHasActiveStory(item);
@@ -231,6 +238,7 @@
             return {
                 userData: userData,
                 railItems: railItems,
+                itemKey: (item) => item.type === 'suggestion' ? `suggestion:${item.user?.id}` : `story:${item.story_uuid}`,
                 storySwiper: storySwiper,
                 canSlidePrevious: canSlidePrevious,
                 canSlideNext: canSlideNext,
@@ -249,11 +257,13 @@
                 storyLabel: (storyData) => isStoryProcessing(storyData) ? storyStageLabel(storyData) : storyData.user?.name,
                 createStory: () => storiesEditorStore.openEditor(),
                 slideStoriesPrevious: () => storySwiper.value?.swiper?.slidePrev(),
-                slideStoriesNext: () => storySwiper.value?.swiper?.slideNext()
+                slideStoriesNext: () => storySwiper.value?.swiper?.slideNext(),
+                handleSuggestionFollowed: () => refreshStoriesFeed()
             };
         },
         components: {
-            StoryRailAvatar
+            StoryRailAvatar,
+            StoryRailSuggestion
         }
     });
 </script>
