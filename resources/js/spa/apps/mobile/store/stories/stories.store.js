@@ -18,7 +18,7 @@ const wait = (timeout) => new Promise(resolve => setTimeout(resolve, timeout));
 const getStoryViewerId = () => useAuthStore().userData?.id ?? null;
 const getStoryViewerScope = (viewerId) => String(viewerId || 'guest');
 
-const requestStoryRailPart = async (request, isCurrentScope) => {
+const requestStoryRail = async (request, isCurrentScope) => {
     const retryDelays = [0, 350, 900];
 
     for(const [attempt, delay] of retryDelays.entries()) {
@@ -49,7 +49,7 @@ const getStoriesRailCacheKey = function(viewerId = getStoryViewerId()) {
 
 const restoreStoryViewerCache = (store, viewerId) => {
     store.storiesFeed = readCache(getStoriesFeedCacheKey(viewerId), [], storyCacheTtl).filter(storyVisibleInFeed);
-    store.storyRail = readCache(getStoriesRailCacheKey(viewerId), [], storyCacheTtl);
+    store.storyRail = readCache(getStoriesRailCacheKey(viewerId), [], storyCacheTtl).filter(item => item.type === 'story');
     store.stories = [];
 };
 
@@ -126,7 +126,7 @@ const useStoriesStore = defineStore('mobile_stories_store', {
     state: function() {
 		return {
 			storiesFeed: readCache(getStoriesFeedCacheKey(), [], storyCacheTtl).filter(storyVisibleInFeed),
-            storyRail: readCache(getStoriesRailCacheKey(), [], storyCacheTtl),
+            storyRail: readCache(getStoriesRailCacheKey(), [], storyCacheTtl).filter(item => item.type === 'story'),
             stories: []
 		}
 	},
@@ -235,45 +235,25 @@ const useStoriesStore = defineStore('mobile_stories_store', {
 
             const startedAt = monotonicNow();
             const currentScope = () => generation === storyViewerGeneration && scope === getStoryViewerScope(getStoryViewerId());
-            let stories = this.storyRail.filter(item => item.type === 'story');
-            let suggestions = this.storyRail.filter(item => item.type === 'suggestion');
-
-            const applyParts = () => {
-                const owners = new Set(stories.map(item => item.user?.id));
-                this.storyRail = [...stories, ...suggestions.filter(item => !owners.has(item.user?.id))];
-                this.storiesFeed = stories;
-                writeCache(getStoriesFeedCacheKey(viewerId), stories);
-                writeCache(getStoriesRailCacheKey(viewerId), this.storyRail);
-            };
-
-            const storiesRequest = requestStoryRailPart(
+            const promise = requestStoryRail(
                 () => colibriAPI().stories().params({ include_suggestions: 0 }).getFrom('rail'),
                 currentScope
             ).then(response => {
-                if(!currentScope()) return;
-                stories = (response.data.data?.items || []).filter(item => item.type === 'story');
-                applyParts();
+                if(!currentScope()) return this.storyRail;
+
+                const stories = (response.data.data?.items || []).filter(item => item.type === 'story');
+                this.storyRail = stories;
+                this.storiesFeed = stories;
+                storiesRailLoadedAt = Date.now();
+                writeCache(getStoriesFeedCacheKey(viewerId), stories);
+                writeCache(getStoriesRailCacheKey(viewerId), stories);
                 queueMetric('story_rail_ready', monotonicNow() - startedAt, { category: 'stories' });
-            });
 
-            const suggestionsRequest = requestStoryRailPart(
-                () => colibriAPI().stories().params({ limit: 12, part: 'suggestions' }).getFrom('rail'),
-                currentScope
-            ).then(response => {
-                if(!currentScope()) return;
-                suggestions = (response.data.data?.items || []).filter(item => item.type === 'suggestion');
-                applyParts();
-            });
+                return stories;
+            }).catch(error => {
+                if(!currentScope()) return this.storyRail;
 
-            const promise = Promise.allSettled([storiesRequest, suggestionsRequest]).then(results => {
-                if(currentScope() && results.every(result => result.status === 'rejected')) {
-                    const error = results[0].reason;
-                    throw new Error(error?.response?.data?.message || error?.message || 'Unable to load the story rail.');
-                }
-                if(currentScope() && results.every(result => result.status === 'fulfilled')) {
-                    storiesRailLoadedAt = Date.now();
-                }
-                return this.storyRail;
+                throw new Error(error?.response?.data?.message || error?.message || 'Unable to load the story rail.');
             }).finally(() => {
                 if(storiesRailRequest?.promise === promise) {
                     storiesRailRequest = null;
