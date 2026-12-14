@@ -46,8 +46,9 @@
 
     @media (max-width: 1023px) {
         .business-app {
+            --business-mobile-topbar-height: 4rem;
             @apply pt-16 pb-20 overflow-x-hidden;
-            padding-top: calc(var(--business-safe-top) + 4rem) !important;
+            padding-top: calc(var(--business-safe-top) + var(--business-mobile-topbar-height)) !important;
             padding-bottom: calc(var(--business-safe-bottom) + 5rem) !important;
             padding-left: var(--business-safe-left);
             padding-right: var(--business-safe-right);
@@ -104,7 +105,7 @@
             left: var(--business-safe-left);
             right: var(--business-safe-right);
             padding-top: 0;
-            height: calc(4rem + var(--business-safe-top));
+            height: var(--business-mobile-topbar-height);
         }
 
         .business-mobile-icon-btn {
