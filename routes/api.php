@@ -14,6 +14,7 @@
 */
 
 use App\Models\User;
+use App\Http\Middleware\UserOnlineMiddleware;
 use App\Http\Controllers\Api\Auth\GoogleNativeAuthController;
 use App\Http\Controllers\Api\Performance\PerformanceTelemetryController;
 use App\Http\Controllers\Api\Push\PushActionController;
@@ -22,6 +23,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
+use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
 
 $lightApiThrottle = 'throttle:180,1';
 $readApiThrottle = 'throttle:300,1';
@@ -81,7 +83,10 @@ Route::prefix('bootstrap')->middleware(['auth:sanctum', $readApiThrottle])->grou
 
 Route::prefix('settings')->middleware(['auth:sanctum', $interactiveApiThrottle])->group(base_path('routes/api/user/account_settings.php'));
 
-Route::prefix('auth')->middleware(['auth:sanctum', $lightApiThrottle])->group(base_path('routes/api/user/auth.php'));
+// Logout uses the web session even when a WebView omits Origin or Referer.
+Route::prefix('auth')->middleware(['web', 'auth:web', $lightApiThrottle])
+    ->withoutMiddleware([EnsureFrontendRequestsAreStateful::class, UserOnlineMiddleware::class])
+    ->group(base_path('routes/api/user/auth.php'));
 
 Route::prefix('post/editor')->middleware(['auth:sanctum', $uploadApiThrottle])->group(base_path('routes/api/user/post_editor.php'));
 

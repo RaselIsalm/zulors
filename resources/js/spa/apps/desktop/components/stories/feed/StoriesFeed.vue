@@ -24,6 +24,15 @@
                 </button>
             </swiper-slide>
 
+            <swiper-slide v-if="userData" class="w-[96px] shrink-0">
+                <RouterLink v-bind:to="{ name: 'explore_people' }" class="group block rounded-2xl px-1 py-1 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900">
+                    <div class="mx-auto inline-flex size-[80px] items-center justify-center rounded-full border border-dashed border-brand-900/50 bg-brand-900/10 text-brand-900 transition-transform group-hover:scale-105">
+                        <SvgIcon name="users-01" type="line" classes="size-7"></SvgIcon>
+                    </div>
+                    <span class="mt-3 block truncate text-cap-s font-semibold text-lab-pr">{{ $t('labels.find_people') }}</span>
+                </RouterLink>
+            </swiper-slide>
+
             <template v-for="item in railItems" v-bind:key="itemKey(item)">
                 <swiper-slide v-if="item.type === 'suggestion'" class="w-[96px] shrink-0">
                     <StoryRailSuggestion v-bind:item="item" v-on:followed="handleSuggestionFollowed"></StoryRailSuggestion>
@@ -49,15 +58,6 @@
                     </RouterLink>
                 </swiper-slide>
             </template>
-
-            <swiper-slide v-if="! railItems.length" class="w-[96px] shrink-0">
-                <RouterLink v-bind:to="{ name: 'explore_people' }" class="group block rounded-2xl px-1 py-1 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900">
-                    <div class="mx-auto inline-flex size-[80px] items-center justify-center rounded-full border border-dashed border-brand-900/50 bg-brand-900/10 text-brand-900 transition-transform group-hover:scale-105">
-                        <SvgIcon name="users-01" type="line" classes="size-7"></SvgIcon>
-                    </div>
-                    <span class="mt-3 block truncate text-cap-s font-semibold text-lab-pr">{{ $t('labels.find_people') }}</span>
-                </RouterLink>
-            </swiper-slide>
         </swiper-container>
         <button
             v-if="canSlidePrevious"
@@ -143,12 +143,12 @@
                 return item.type === 'story' && item.is_owner && storyHasActiveStory(item);
             }));
 
-            const refreshStoriesFeed = async () => {
+            const refreshStoriesFeed = async (options = {}) => {
                 lastStoryRefreshAt = Date.now();
 
                 try {
                     if(config('features.story_discovery.enabled', true)) {
-                        await storiesStore.fetchStoriesRail();
+                        await storiesStore.fetchStoriesRail(options);
                     }
                     else await storiesStore.fetchStoriesFeed();
                 }
@@ -207,7 +207,7 @@
                 attachStorySwiper();
                 window.addEventListener('online', refreshStoriesOnResume);
                 document.addEventListener('visibilitychange', refreshStoriesOnResume);
-                await refreshStoriesFeed();
+                await refreshStoriesFeed({ maxAgeMs: 10000 });
                 if(storiesStore.hasProcessingStories) startProcessingPoll();
             });
 

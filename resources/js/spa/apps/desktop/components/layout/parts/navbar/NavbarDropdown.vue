@@ -54,11 +54,7 @@
                 adminPanelUrl: computed(() => {
                     return authStore.userData.meta.admin.url;
                 }),
-                logoutUser: async () => {
-                    await authStore.logoutUser();
-
-                    window.location.href = embedder('routes.user_auth_index');
-                },
+                logoutUser: () => authStore.logoutUser(),
                 state: state
             }
         },

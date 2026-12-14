@@ -18,6 +18,24 @@ for(const platform of ['mobile', 'desktop']) {
 		assert.ok(scopeChangeHandler, 'account-scope listener exists');
 		assert.ok(/if\s*\(viewerId\)[\s\S]*?currentStore\.fetchStoriesRail\(\)\.catch\(\(\)\s*=>\s*\{\}\)/.test(scopeChangeHandler), 'newly authenticated viewer reloads story rail');
 		assert.ok(/retryDelays\s*=\s*\[0,\s*350,\s*900\]/.test(source), 'story rail gives the new session bounded time to reach API requests');
-		assert.ok(/serverAuthenticated\)[\s\S]*?\[401,\s*419\]\.includes\(error\?\.response\?\.status\)/.test(source), 'retry is restricted to short-lived auth errors on server-authenticated pages');
+		assert.ok(/serverAuthenticated\)[\s\S]*?\[401,\s*419,\s*500,\s*502,\s*503,\s*504\]\.includes\(error\.response\.status\)/.test(source), 'retry is restricted to transient errors on server-authenticated pages');
 	});
 }
+
+test('logout aborts a stalled request so the screen can offer a retry', async () => {
+	const { requestSessionLogout } = await import('../../resources/js/spa/kernel/services/session/logout.js');
+	let signal;
+	await assert.rejects(requestSessionLogout(requestSignal => {
+		signal = requestSignal;
+		return new Promise(() => {});
+	}, 20), /timed out/);
+	assert.equal(signal.aborted, true);
+});
+
+test('logout requires confirmation or a response that the session is already gone', async () => {
+	const { requestSessionLogout } = await import('../../resources/js/spa/kernel/services/session/logout.js');
+	await requestSessionLogout(async () => ({ data: { status: 'success' } }));
+	await requestSessionLogout(async () => { throw { response: { status: 401 } }; });
+	await assert.rejects(requestSessionLogout(async () => ({ data: 'an HTML response' })), /did not confirm/);
+	await assert.rejects(requestSessionLogout(async () => { throw new Error('Offline'); }), /Offline/);
+});

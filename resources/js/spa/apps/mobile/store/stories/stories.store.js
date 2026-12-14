@@ -7,6 +7,7 @@ import { queueMetric } from '@/kernel/services/performance/index.js';
 const DEFAULT_STORY_REACTION_ID = '2764-fe0f';
 const storyCacheTtl = 1000 * 60 * 60;
 let storiesRailRequest = null;
+let storiesRailLoadedAt = 0;
 let storyViewerGeneration = 0;
 let activeStoryViewerScope = null;
 let storyScopeStore = null;
@@ -22,6 +23,7 @@ const requestStoryRailPart = async (request, isCurrentScope) => {
 
     for(const [attempt, delay] of retryDelays.entries()) {
         if(delay) await wait(delay);
+        if(!isCurrentScope()) return;
 
         try {
             return await request();
@@ -29,7 +31,7 @@ const requestStoryRailPart = async (request, isCurrentScope) => {
         catch(error) {
             const canRetry = isCurrentScope()
                 && Boolean(window.__zulorsBoot?.serverAuthenticated)
-                && [401, 419].includes(error?.response?.status)
+                && (!error?.response || [401, 419, 500, 502, 503, 504].includes(error.response.status))
                 && attempt < retryDelays.length - 1;
 
             if(!canRetry) throw error;
@@ -70,6 +72,7 @@ const installStoryScopeEvents = (store) => {
         activeStoryViewerScope = getStoryViewerScope(viewerId);
         storyViewerGeneration++;
         storiesRailRequest = null;
+        storiesRailLoadedAt = 0;
         restoreStoryViewerCache(currentStore, viewerId);
 
         if(viewerId) {
@@ -88,6 +91,7 @@ const ensureStoryViewerScope = (store) => {
         activeStoryViewerScope = scope;
         storyViewerGeneration++;
         storiesRailRequest = null;
+        storiesRailLoadedAt = 0;
         restoreStoryViewerCache(store, viewerId);
     }
 
@@ -218,11 +222,15 @@ const useStoriesStore = defineStore('mobile_stories_store', {
                 }
             });
         },
-        fetchStoriesRail: function() {
+        fetchStoriesRail: function({ maxAgeMs = 0 } = {}) {
             const { viewerId, scope, generation } = ensureStoryViewerScope(this);
 
             if(storiesRailRequest?.scope === scope && storiesRailRequest?.generation === generation) {
                 return storiesRailRequest.promise;
+            }
+
+            if(!viewerId || (maxAgeMs && Date.now() - storiesRailLoadedAt < maxAgeMs)) {
+                return Promise.resolve(this.storyRail);
             }
 
             const startedAt = monotonicNow();
@@ -261,6 +269,9 @@ const useStoriesStore = defineStore('mobile_stories_store', {
                 if(currentScope() && results.every(result => result.status === 'rejected')) {
                     const error = results[0].reason;
                     throw new Error(error?.response?.data?.message || error?.message || 'Unable to load the story rail.');
+                }
+                if(currentScope() && results.every(result => result.status === 'fulfilled')) {
+                    storiesRailLoadedAt = Date.now();
                 }
                 return this.storyRail;
             }).finally(() => {

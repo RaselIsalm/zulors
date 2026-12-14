@@ -411,6 +411,8 @@ class GoogleSocialLoginFlowTest extends TestCase
 
     public function test_new_native_google_account_can_load_home_and_story_apis_after_handoff(): void
     {
+        $suggestion = $this->createUser('handoff_suggestion', 'handoff-suggestion@example.com');
+
         $this->mockGoogleToken([
             'iss' => 'https://accounts.google.com',
             'aud' => 'test-google-client',
@@ -446,7 +448,17 @@ class GoogleSocialLoginFlowTest extends TestCase
 
         $this->getJson('/api/stories/rail?part=suggestions')
             ->assertOk()
-            ->assertJsonPath('data.meta.story_count', 0);
+            ->assertJsonPath('data.meta.story_count', 0)
+            ->assertJsonPath('data.items.0.user.id', $suggestion->id);
+
+        $this->postJson('/api/auth/logout')
+            ->assertOk()
+            ->assertJsonPath('status', 'success');
+        $this->assertGuest('web');
+
+        // Drop the Sanctum guard's in-memory user between simulated requests.
+        Auth::forgetGuards();
+        $this->getJson('/api/timeline/feed')->assertUnauthorized();
     }
 
     public function test_native_google_sign_in_does_not_create_duplicate_user_when_linking_password_account(): void

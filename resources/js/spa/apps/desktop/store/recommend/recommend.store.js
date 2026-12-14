@@ -70,7 +70,7 @@ const installRecommendationEvents = (store) => {
         recommendationRequestSequence++;
         followRecommendationsRequest = null;
         currentStore.followRecommendations = readCache(getFollowRecommendationsCacheKey(viewerId), [], followRecommendationsCacheTtl);
-        currentStore.fetchFollowRecommendations();
+        if(viewerId) currentStore.fetchFollowRecommendations();
     });
 };
 

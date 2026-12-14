@@ -126,7 +126,7 @@ const installTimelineScopeEvents = function(store) {
             currentStore.applyCachedFeedSnapshot(cachedSnapshot);
         }
 
-        currentStore.warmFirstPage().catch(() => {});
+        if(scope !== 'guest') currentStore.warmFirstPage().catch(() => {});
     });
 };
 
