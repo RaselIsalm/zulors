@@ -43,7 +43,7 @@ class TimelineResource extends JsonResource
             'hash_id' => $this->hash_id,
             'relations' => [
                 'user' => UserPreviewResource::make($this->user),
-                'reactions' => ReactionCollection::make($this->reactions),
+                'reactions' => ReactionCollection::forPost($this->resource),
                 'comments' => $this->getPreviewComments()
             ],
             'views_count' => [

@@ -1,3 +1,5 @@
+import { getReactionCount } from './counts.js';
+
 function reactionImageUrl(unifiedId) {
     if(typeof embedder === 'function') {
         return `${embedder('links.assets.emoji').replace(/\/$/, '')}/${unifiedId}.png`;
@@ -29,7 +31,7 @@ function applyOptimisticReaction(postData, unifiedId) {
 
         return nextItem;
     }).filter((reactionItem) => {
-        return Number(reactionItem.total || 0) > 0;
+        return getReactionCount(reactionItem) > 0;
     });
 
     if(isRemovingSelectedReaction) {

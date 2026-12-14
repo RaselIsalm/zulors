@@ -109,6 +109,9 @@
 					</template>
 				</ReactionActionButton>
 				<span class="text-cap-l font-semibold leading-none">{{ reactionCountLabel }}</span>
+				<span v-if="testReactionCount" class="max-w-16 text-center text-xs leading-tight">
+					{{ $t('labels.test_reaction_count', { formatted: testReactionCount.toLocaleString() }, testReactionCount) }}
+				</span>
 			</div>
 
 			<button type="button" v-on:click.stop="openComments" class="inline-flex flex-col items-center gap-1 text-white">
@@ -178,11 +181,12 @@
 </template>
 
 <script>
-	import { computed, defineAsyncComponent, defineComponent, onUnmounted, reactive, ref } from 'vue';
+	import { computed, defineAsyncComponent, defineComponent, onMounted, onUnmounted, reactive, ref } from 'vue';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
     import { recordSponsoredSocialEvent } from '@/kernel/services/ads/sponsored-social.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { applyOptimisticReaction } from '@/kernel/services/reactions/optimistic.js';
+	import { getReactionCount, getTestReactionCount } from '@/kernel/services/reactions/counts.js';
 	import { MediaStatusUtils } from '@/kernel/enums/post/media.status.js';
 	import { canPlayVideoImmediately } from '@/kernel/services/media/immediate-video-playback.js';
 	import { sendFeedFeedbackEvent } from '@/kernel/services/timeline-feedback/index.js';
@@ -299,11 +303,9 @@
 				return Boolean(postData.value.meta?.is_sensitive) && ! state.sensitiveRevealed;
 			});
 
-			const reactionCount = computed(() => {
-				return (postData.value.relations?.reactions || []).reduce((total, reactionItem) => {
-					return total + Number(reactionItem.total || 0);
-				}, 0);
-			});
+			const reactions = computed(() => postData.value.relations?.reactions || []);
+			const reactionCount = computed(() => reactions.value.reduce((total, item) => total + getReactionCount(item), 0));
+			const testReactionCount = computed(() => getTestReactionCount(reactions.value));
 
 			const hasReacted = computed(() => {
 				return (postData.value.relations?.reactions || []).some((reactionItem) => {
@@ -449,7 +451,15 @@
 				}
 			};
 
+			const syncReactions = (updatedPost) => {
+				if (updatedPost?.hash_id === postData.value.hash_id && Array.isArray(updatedPost.relations?.reactions)) {
+					postData.value.relations.reactions = updatedPost.relations.reactions;
+				}
+			};
+
+			onMounted(() => colibriEventBus.on('timeline:post-updated', syncReactions));
 			onUnmounted(() => {
+				colibriEventBus.off('timeline:post-updated', syncReactions);
 				if(reactionBurstTimeout) {
 					clearTimeout(reactionBurstTimeout);
 				}
@@ -471,6 +481,7 @@
 				hasReacted: hasReacted,
 				hasHeartReaction: hasHeartReaction,
 				selectedReactionImageUrl: selectedReactionImageUrl,
+				testReactionCount,
 				reactionCountLabel: computed(() => {
 					return formatCount(reactionCount.value);
 				}),

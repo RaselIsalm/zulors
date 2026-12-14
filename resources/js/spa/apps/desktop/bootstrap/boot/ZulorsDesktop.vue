@@ -96,7 +96,15 @@
                 try {
                     const response = await colibriAPI().userTimeline().getFrom(`post/${hashId}`);
 
-                    colibriEventBus.emit('timeline:post-updated', response.data.data.post);
+                    const updatedPost = response.data.data.post;
+                    const feedPost = timelineStore.posts.find((post) => post.hash_id === hashId);
+
+                    if(feedPost?.relations && Array.isArray(updatedPost.relations?.reactions)) {
+                        feedPost.relations.reactions = updatedPost.relations.reactions;
+                        timelineStore.persistFirstPage();
+                    }
+
+                    colibriEventBus.emit('timeline:post-updated', updatedPost);
                 } catch (error) {
                     //
                 }

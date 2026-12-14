@@ -6,6 +6,12 @@ return [
 	'about_user' => 'About user',
 	'view_profile' => 'View profile',
 	'wallet_title' => 'User wallet',
+	'auto_test_reactions' => [
+		'label' => 'Auto test reactions per post',
+		'help' => 'Active .test accounts add labeled test reactions to each new post. Enter 0 to turn this off.',
+		'save' => 'Save auto test reactions',
+		'saved' => 'Auto test reactions setting saved.',
+	],
 	'authorship_request_info' => [
 		'title' => 'Authorship request',
 		'authorship_rules' => 'Authorship rules',

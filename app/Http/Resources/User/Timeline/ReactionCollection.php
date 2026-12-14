@@ -15,11 +15,22 @@
 
 namespace App\Http\Resources\User\Timeline;
 
+use App\Models\Post;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\ResourceCollection;
 
 class ReactionCollection extends ResourceCollection
 {
+    private ?array $testUsersByReaction = null;
+
+    public static function forPost(Post $post): self
+    {
+        $resource = new self($post->reactions);
+        $resource->testUsersByReaction = $post->auto_test_reaction_users ?? [];
+
+        return $resource;
+    }
+
     /**
      * Transform the resource collection into an array.
      *
@@ -27,7 +38,7 @@ class ReactionCollection extends ResourceCollection
      */
     public function toArray(Request $request): array
     {
-        return $this->collection->map(function($item) {
+        $reactions = $this->collection->map(function($item) {
             $hasReacted = $this->checkIfReactionMade($item->users);
 
             $reactionData = [
@@ -39,7 +50,42 @@ class ReactionCollection extends ResourceCollection
             ];
 
             return $reactionData;
-        })->toArray();
+        });
+
+        if ($this->testUsersByReaction === null) {
+            return $reactions->all();
+        }
+
+        $testTotals = [];
+        $manualUsers = $this->testUsersByReaction === [] ? []
+            : array_fill_keys($this->collection->pluck('users')->collapse()->all(), true);
+        foreach ($this->testUsersByReaction as $unifiedId => $testUsers) {
+            $testCount = count(array_diff_key(array_fill_keys($testUsers, true), $manualUsers));
+            if ($testCount > 0) {
+                $testTotals[$unifiedId] = $testCount;
+            }
+        }
+
+        $reactions = $reactions->map(function (array $item) use (&$testTotals): array {
+            $unifiedId = $item['unified_id'];
+            $item['test_total'] = $testTotals[$unifiedId] ?? 0;
+            unset($testTotals[$unifiedId]);
+
+            return $item;
+        });
+
+        foreach ($testTotals as $unifiedId => $testCount) {
+            $reactions->push([
+                'unified_id' => $unifiedId,
+                'image_url' => reaction_image_url($unifiedId),
+                'native_symbol' => null,
+                'total' => 0,
+                'has_reacted' => false,
+                'test_total' => $testCount,
+            ]);
+        }
+
+        return $reactions->values()->all();
     }
 
     private function checkIfReactionMade(array $usersList): bool

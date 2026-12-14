@@ -186,6 +186,7 @@ return [
 	'remote' => 'Remote',
 	'fused_reactions' => 'Frequently used',
 	'reactions' => 'Reactions',
+	'test_reaction_count' => '{formatted} test reaction | {formatted} test reactions',
 	'new_story' => 'New story',
 	'follow_button' => 'Follow',
 	'unfollow_button' => 'Following',

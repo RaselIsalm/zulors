@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\Pin\PinType;
+use App\Enums\Post\AutoTestReactionStatus;
 use App\Enums\Post\PostType;
 use App\Enums\Post\PostStatus;
 use App\Database\Configs\Table;
@@ -30,6 +31,8 @@ class Post extends Model
 
     public $guarded = [];
 
+    protected $hidden = ['auto_test_reaction_users', 'auto_test_reactions_target', 'auto_test_reactions_status'];
+
     protected $casts = [
         'type' => PostType::class,
         'status' => PostStatus::class,
@@ -38,6 +41,9 @@ class Post extends Model
         'profile_pinned' => 'boolean',
         'global_pinned' => 'boolean',
         'is_ai_generated' => 'boolean',
+        'auto_test_reaction_users' => 'array',
+        'auto_test_reactions_target' => 'integer',
+        'auto_test_reactions_status' => AutoTestReactionStatus::class,
         'created_at' => ModelTimestampCast::class
     ];
 
@@ -53,6 +59,11 @@ class Post extends Model
     public function scopeActiveById($query, $id)
     {
         return $query->active()->where('id', $id);
+    }
+
+    public function scopePendingAutoTestReactions($query)
+    {
+        return $query->where('auto_test_reactions_status', AutoTestReactionStatus::PENDING);
     }
     
     public function scopeExcludeSelf($query)

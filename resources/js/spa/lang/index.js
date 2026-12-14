@@ -75,6 +75,7 @@ const fallbackMessages = {
         something_went_wrong: 'Something went wrong',
         share_post: 'Share post',
         new_posts: 'New posts',
+        test_reaction_count: '{formatted} test reaction | {formatted} test reactions',
         reply: 'Reply',
         today: 'Today',
         yesterday: 'Yesterday',
