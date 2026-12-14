@@ -1374,7 +1374,12 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				if(transferredHandoff) {
 					const controller = transferredHandoff.controller;
 					const instance = transferredHandoff.hlsInstance;
-					if(source.transport === 'hls' && source.url === transferredHandoff.source?.url && controller && instance) {
+					// A Home entry mounts a different video element. Reusing the old
+					// MediaSource URL can fail before the browser decodes a frame.
+					if(homeEntry && transferredHandoff.oldVideoElement !== videoElement) {
+						controller?.discardHandoff?.(transferredHandoff);
+					}
+					else if(source.transport === 'hls' && source.url === transferredHandoff.source?.url && controller && instance) {
 						controller.setCallbacks({
 							onFatalError: () => {
 								if(! homeEntry || state.hasStartedPlayback || ! applyFallbackSource()) markPlaybackTerminalError();
