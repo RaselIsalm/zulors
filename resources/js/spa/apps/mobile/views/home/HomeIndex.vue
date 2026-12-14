@@ -213,7 +213,8 @@
                 try {
                     await scrollWindowToTop();
                     await timelineStore.refreshFirstPage({
-                        refreshReason: 'home_tap'
+                        refreshReason: 'home_tap',
+                        attempts: 3
                     });
                 } catch (error) {
                     console.log(error);

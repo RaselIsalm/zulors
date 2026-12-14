@@ -84,7 +84,7 @@ class ColdStartTimelineFeedTest extends TestCase
 
         $response = $this->actingAs($viewer)
             ->withoutMiddleware()
-            ->getJson('/api/timeline/feed?type=for_you&refresh_reason=home_tap')
+            ->getJson('/api/timeline/feed?type=for_you&refresh_reason=manual')
             ->assertOk()
             ->assertJsonPath('meta.feed.strategy', 'empty_ranked_feed_latest_fallback')
             ->assertJsonPath('meta.feed.candidate_sources.0', 'latest');
@@ -120,6 +120,49 @@ class ColdStartTimelineFeedTest extends TestCase
 
         $this->assertSame($newerPost->id, $postIds[0]);
         $this->assertContains($olderPost->id, $postIds);
+    }
+
+    public function test_new_user_home_tap_uses_the_fast_chronological_feed(): void
+    {
+        $viewer = $this->createUser('home-tap-cold-start-viewer');
+        $author = $this->createUser('home-tap-cold-start-author');
+        $latestPost = $this->createPost($author, 'Home tap cold-start post', now());
+
+        $response = $this->actingAs($viewer)
+            ->withoutMiddleware()
+            ->getJson('/api/timeline/feed?type=for_you&refresh_reason=home_tap')
+            ->assertOk()
+            ->assertJsonPath('meta.feed.strategy', 'cold_start_chronological')
+            ->assertJsonPath('meta.feed.candidate_sources.0', 'latest');
+
+        $this->assertContains($latestPost->id, array_column($response->json('data'), 'id'));
+    }
+
+    public function test_home_tap_fast_start_bypasses_personalized_ranking(): void
+    {
+        $viewer = $this->createUser('home-tap-fast-start-viewer');
+        $followedAuthor = $this->createUser('home-tap-fast-start-followed-author');
+        $latestAuthor = $this->createUser('home-tap-fast-start-latest-author');
+
+        DB::table(Table::FOLLOWS)->insert([
+            'follower_id' => $viewer->id,
+            'following_id' => $followedAuthor->id,
+            'status' => FollowStatus::FOLLOWING->value,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->createPost($followedAuthor, 'Followed home-tap post', now()->subMinute());
+        $latestPost = $this->createPost($latestAuthor, 'Latest home-tap post', now());
+
+        $response = $this->actingAs($viewer)
+            ->withoutMiddleware()
+            ->getJson('/api/timeline/feed?type=for_you&refresh_reason=home_tap&fast_start=1')
+            ->assertOk()
+            ->assertJsonPath('meta.feed.strategy', 'fast_start_chronological')
+            ->assertJsonPath('meta.feed.candidate_sources.0', 'latest');
+
+        $this->assertContains($latestPost->id, array_column($response->json('data'), 'id'));
     }
 
     public function test_home_feed_response_includes_private_swr_headers_and_etag(): void

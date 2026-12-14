@@ -385,7 +385,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                 return this.warmPromise;
             }
 
-            const warmPromise = this.refreshFirstPage({ refreshReason: 'warm', attempts: 2 })
+            const warmPromise = this.refreshFirstPage({ refreshReason: 'warm', attempts: 4 })
                 .then(response => response?.data?.data ?? this.posts)
                 .finally(() => {
                     if(this.warmPromise === warmPromise) {
@@ -435,7 +435,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                     type: this.feedType,
                     session_id: sessionId,
                     refresh_reason: refreshReason,
-                    fast_start: ['initial', 'warm'].includes(refreshReason)
+                    fast_start: ['initial', 'warm', 'home_tap'].includes(refreshReason)
                 }
             });
             const validatorHeaders = sessionId === this.feedSessionId

@@ -13,8 +13,29 @@ let storyScopeStore = null;
 let storyScopeEventsInstalled = false;
 
 const monotonicNow = () => globalThis.performance?.now?.() ?? Date.now();
+const wait = (timeout) => new Promise(resolve => setTimeout(resolve, timeout));
 const getStoryViewerId = () => useAuthStore().userData?.id ?? null;
 const getStoryViewerScope = (viewerId) => String(viewerId || 'guest');
+
+const requestStoryRailPart = async (request, isCurrentScope) => {
+    const retryDelays = [0, 350, 900];
+
+    for(const [attempt, delay] of retryDelays.entries()) {
+        if(delay) await wait(delay);
+
+        try {
+            return await request();
+        }
+        catch(error) {
+            const canRetry = isCurrentScope()
+                && Boolean(window.__zulorsBoot?.serverAuthenticated)
+                && [401, 419].includes(error?.response?.status)
+                && attempt < retryDelays.length - 1;
+
+            if(!canRetry) throw error;
+        }
+    }
+};
 
 const getStoriesFeedCacheKey = function(viewerId = getStoryViewerId()) {
     return `colibri.desktop.stories.feed.v2.${viewerId || 'guest'}`;
@@ -50,6 +71,10 @@ const installStoryScopeEvents = (store) => {
         storyViewerGeneration++;
         storiesRailRequest = null;
         restoreStoryViewerCache(currentStore, viewerId);
+
+        if(viewerId) {
+            currentStore.fetchStoriesRail().catch(() => {});
+        }
     });
 };
 
@@ -214,14 +239,20 @@ const useStoriesStore = defineStore('stories_store', {
                 writeCache(getStoriesRailCacheKey(viewerId), this.storyRail);
             };
 
-            const storiesRequest = colibriAPI().stories().params({ include_suggestions: 0 }).getFrom('rail').then(response => {
+            const storiesRequest = requestStoryRailPart(
+                () => colibriAPI().stories().params({ include_suggestions: 0 }).getFrom('rail'),
+                currentScope
+            ).then(response => {
                 if(!currentScope()) return;
                 stories = (response.data.data?.items || []).filter(item => item.type === 'story');
                 applyParts();
                 queueMetric('story_rail_ready', monotonicNow() - startedAt, { category: 'stories' });
             });
 
-            const suggestionsRequest = colibriAPI().stories().params({ limit: 12, part: 'suggestions' }).getFrom('rail').then(response => {
+            const suggestionsRequest = requestStoryRailPart(
+                () => colibriAPI().stories().params({ limit: 12, part: 'suggestions' }).getFrom('rail'),
+                currentScope
+            ).then(response => {
                 if(!currentScope()) return;
                 suggestions = (response.data.data?.items || []).filter(item => item.type === 'suggestion');
                 applyParts();

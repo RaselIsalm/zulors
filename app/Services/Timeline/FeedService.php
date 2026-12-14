@@ -343,7 +343,7 @@ class FeedService
 
         $refreshReason = strtolower(substr(trim((string) data_get($filter, 'refresh_reason', '')), 0, 32));
 
-        if(! in_array($refreshReason, ['initial', 'open', 'warm', 'resume'], true)) {
+        if(! in_array($refreshReason, ['initial', 'open', 'warm', 'resume', 'home_tap'], true)) {
             return false;
         }
 

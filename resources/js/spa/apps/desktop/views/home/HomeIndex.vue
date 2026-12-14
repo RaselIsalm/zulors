@@ -243,7 +243,8 @@
                 try {
                     await scrollWindowToTop();
                     await timelineStore.refreshFirstPage({
-                        refreshReason: 'home_tap'
+                        refreshReason: 'home_tap',
+                        attempts: 3
                     });
                     pinsStore.fetchGlobalPins();
                 } catch (error) {
