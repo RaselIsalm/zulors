@@ -106,7 +106,18 @@ class MediaResource extends JsonResource
                     'instant_publish',
                     'original_name',
                     'story_music',
+                    'caption_tracks',
                 ]);
+
+                $metadata['caption_tracks'] = collect(is_array($metadata['caption_tracks'] ?? null) ? $metadata['caption_tracks'] : [])
+                    ->filter(static fn ($track) => is_array($track)
+                        && is_string($track['url'] ?? null)
+                        && preg_match('~^/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.vtt$~D', $track['url'])
+                        && is_string($track['language'] ?? null)
+                        && preg_match('/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/iD', $track['language']))
+                    ->map(static fn (array $track) => Arr::only($track, ['url', 'language']))
+                    ->unique('language')->take(10)->values()->all();
+                if($metadata['caption_tracks'] === []) unset($metadata['caption_tracks']);
 
                 $hlsEnabledForMedia = match ($this->mediaable_type) {
                     StoryFrame::class => (bool) config('media.stories_hls.enabled', false),

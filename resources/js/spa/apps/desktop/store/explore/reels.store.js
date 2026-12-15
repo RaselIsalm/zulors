@@ -13,7 +13,8 @@ const reelsCacheTtl = 1000 * 60 * 60 * 24;
 const reelsPerPage = 30;
 const warmRequests = new Map();
 const observedStores = new WeakSet();
-const continuousReelsEnabled = () => config('features.reels_smooth_playback.enabled', false);
+const compactReelsEnabled = () => config('features.reels_compact_feed.enabled', false);
+const continuousReelsEnabled = () => compactReelsEnabled() || config('features.reels_smooth_playback.enabled', false);
 
 const createAbortError = () => {
 	const error = new Error('Request aborted');
@@ -83,6 +84,7 @@ const buildWarmRequestFilter = function(seedHashId = '', refreshReason = 'warm')
 		page: 1,
 		type: 'reels',
 		reels_continuation: continuousReelsEnabled() ? 1 : 0,
+		reels_compact: compactReelsEnabled() ? 1 : 0,
 		session_id: createFeedSessionId(),
 		refresh_reason: refreshReason,
 		seed_hash_id: normalizeSeedHash(seedHashId)
@@ -114,7 +116,8 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 			isTailReranking: false,
 			pageLoadError: false,
 			directSponsoredEntry: false,
-			warmPromise: null,
+			entryPageRequest: null,
+			entryPagePending: false,
 			requestController: null,
 			entryPostHashId: '',
 			playbackHandoff: null,
@@ -158,53 +161,22 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 				this.reset(nextSeedHashId);
 			}
 
-			if(continuousReelsEnabled()) {
-				if(this.feedMeta.reelsContinuation && this.posts.length) return;
-				if(!this.posts.length) this.hydrateCachedFirstPage();
-				const viewerKey = this.viewerKey;
-				const warmRequest = warmRequests.get(getExploreReelsCacheKey(nextSeedHashId));
-				if(warmRequest && !this.posts.length) {
-					const generation = this.refreshRequestId;
-					await warmRequest;
-					if(generation !== this.refreshRequestId || viewerKey !== getExploreReelsViewerKey()) return;
-					if(this.feedMeta.reelsContinuation && this.posts.length) return;
-				}
-				const request = this.refreshFirstPage({
-					refreshReason: 'initial',
-					activePostId: this.entryPostHashId || options.activePostId
-				});
+			const entryPostId = this.entryPostHashId;
+			if(entryPostId && this.posts.length) {
 				this.entryPostHashId = '';
-				if(this.posts.length) {
-					request.catch(() => {
-						if(viewerKey === getExploreReelsViewerKey()) this.pageLoadError = true;
-					});
-					return;
-				}
-				await request;
+				this.loadEntryPage(entryPostId).catch(() => {});
 				return;
 			}
 
-			if(this.entryPostHashId === nextSeedHashId && this.posts.length) {
-				const entryPost = this.posts.find((postData) => postData?.hash_id === nextSeedHashId) || this.posts[0];
-				this.entryPostHashId = '';
-
-				const warmedPosts = await this.prefetchFirstPage(nextSeedHashId, {
-					refreshReason: 'post_entry',
-					force: true
-				}).catch(() => []);
-
-				if(warmedPosts.length) {
-					const refreshedEntryPost = entryPost;
-					this.posts = [
-						refreshedEntryPost,
-						...warmedPosts.filter((postData) => postData?.id != refreshedEntryPost?.id)
-					].slice(0, reelsCacheLimit);
-					this.persistFirstPage();
-				} else {
-					// Keep the tapped post visible if the background feed request fails.
-					this.filter.page = 0;
+			if(continuousReelsEnabled()) {
+				if(this.feedMeta.reelsContinuation && this.posts.length) return;
+				if(!this.posts.length) this.hydrateCachedFirstPage();
+				const request = this.loadEntryPage(options.activePostId);
+				if(this.posts.length) {
+					request.catch(() => {});
+					return;
 				}
-
+				await request;
 				return;
 			}
 
@@ -271,7 +243,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 				postId: postData.id,
 				...normalizeReelPlaybackState(playbackState, mediaId),
 			};
-			prefetchReelsPlaybackWindow(this.posts, 0);
+			prefetchReelsPlaybackWindow(this.posts, 0, { posterOnly: true });
 
 			return true;
 		},
@@ -311,10 +283,11 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 			}
 
 			return await this.load(filter, { signal: requestController?.signal }).then((response) => {
-				if(requestId !== this.refreshRequestId || viewerKey !== getExploreReelsViewerKey()) return null;
-				const posts = prioritizeIncomingPosts(response.data.data || [], refreshReason === 'manual' ? '' : this.filter.seed_hash_id)
+				if(requestController?.signal?.aborted || requestId !== this.refreshRequestId || viewerKey !== getExploreReelsViewerKey()) return null;
+				if(!Array.isArray(response?.data?.data)) throw new Error('Invalid Reels feed response.');
+				const posts = prioritizeIncomingPosts(response.data.data, refreshReason === 'manual' ? '' : this.filter.seed_hash_id)
 					.map((post) => ({ ...post, feed_session_id: sessionId }));
-				if(! posts.length && this.posts.length && (refreshReason === 'manual' || !response?.data?.meta?.feed?.reels_continuation)) return response;
+				if(! posts.length && this.posts.length && refreshReason === 'manual') return response;
 
 				this.pageLoadError = false;
 				if(refreshReason === 'manual') {
@@ -323,6 +296,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 					this.refreshReason = refreshReason;
 					this.filter.seed_hash_id = '';
 					this.entryPostHashId = '';
+					this.entryPagePending = false;
 					this.pendingSessionId = '';
 					this.pendingProtectedUntilIndex = -1;
 				}
@@ -344,7 +318,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 				}
 				this.filter.page = 1;
 				this.applyFeedMeta(response?.data?.meta, false);
-				prefetchReelsPlaybackWindow(this.posts, Math.max(0, activeIndex));
+				prefetchReelsPlaybackWindow(this.posts, Math.max(0, activeIndex), { posterOnly: true });
 				this.persistFirstPage();
 
 				return response;
@@ -353,8 +327,37 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 				if(requestId === this.refreshRequestId) this.refreshInProgress = false;
 			});
 		},
+		loadEntryPage: function(activePostId) {
+			if(this.entryPageRequest) return this.entryPageRequest;
+
+			const generation = this.refreshRequestId + 1;
+			this.entryPagePending = true;
+			this.pageLoadError = false;
+			const promise = this.refreshFirstPage({ refreshReason: 'initial', activePostId })
+				.then(response => {
+					if(response && generation === this.refreshRequestId) {
+						this.entryPagePending = false;
+						if(this.feedMeta.hasMore === null && !this.feedMeta.nextCursor) {
+							this.feedMeta.hasMore = false;
+						}
+					}
+					return response;
+				})
+				.catch(error => {
+					if(generation === this.refreshRequestId) this.pageLoadError = true;
+					throw error;
+				})
+				.finally(() => {
+					if(this.entryPageRequest === promise) this.entryPageRequest = null;
+				});
+
+			this.entryPageRequest = promise;
+			return promise;
+		},
 		loadNextPage: function() {
 			this.syncViewerScope();
+			if(this.entryPageRequest) return this.entryPageRequest;
+			if(this.entryPagePending) return this.loadEntryPage(this.filter.seed_hash_id);
 			if(this.refreshInProgress) return Promise.resolve(null);
 			if(this.pageRequest) return this.pageRequest;
 			if(this.feedMeta.hasMore === false) return Promise.resolve(null);
@@ -396,7 +399,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 			}
 			catch(error) {
 				if(viewerKey !== getExploreReelsViewerKey() || requestController?.signal?.aborted || error?.name === 'AbortError' || error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return null;
-				if(this.feedMeta.reelsContinuation && [409, 422].includes(error?.response?.status)) {
+				if([409, 422].includes(error?.response?.status)) {
 					try {
 						return await this.recoverContinuation(viewerKey, requestController?.signal);
 					}
@@ -419,6 +422,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 			const response = await this.load({
 				type: 'reels',
 				reels_continuation: continuousReelsEnabled() ? 1 : 0,
+				reels_compact: compactReelsEnabled() ? 1 : 0,
 				session_id: sessionId,
 				page: 1,
 				reels_resume_ids: resumeIds.join(','),
@@ -426,7 +430,9 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 			}, { signal });
 
 			if(signal?.aborted || viewerKey !== getExploreReelsViewerKey()) return null;
+			if(!Array.isArray(response?.data?.data)) throw new Error('Invalid Reels feed response.');
 			this.pendingSessionId = '';
+			this.pendingProtectedUntilIndex = -1;
 			this.feedSessionId = sessionId;
 			this.filter.seed_hash_id = '';
 			this.filter.page = 1;
@@ -445,6 +451,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 		},
 		prefetchFirstPage: async function(seedHashId = '', options = {}) {
 			this.syncViewerScope();
+			if(compactReelsEnabled()) return [];
 			const viewerKey = this.viewerKey;
 			const generation = this.refreshRequestId;
 			const normalizedSeedHashId = normalizeSeedHash(seedHashId);
@@ -458,7 +465,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 			if(cachedPosts.length && ! options.force) {
 				const prioritizedCachedPosts = prioritizeIncomingPosts(cachedPosts, normalizedSeedHashId);
 
-				prefetchReelsPlaybackWindow(prioritizedCachedPosts, 0);
+				prefetchReelsPlaybackWindow(prioritizedCachedPosts, 0, { posterOnly: true });
 
 				if(this.filter.seed_hash_id === normalizedSeedHashId && ! this.posts.length) {
 					this.posts = prioritizedCachedPosts;
@@ -475,13 +482,14 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 				filter: buildWarmRequestFilter(normalizedSeedHashId, options.refreshReason || 'warm')
 			}).getFrom('feed')).then((response) => {
 				if(viewerKey !== getExploreReelsViewerKey() || generation !== this.refreshRequestId) return [];
-				const posts = prioritizeIncomingPosts(response.data.data || [], normalizedSeedHashId);
+				if(!Array.isArray(response?.data?.data)) throw new Error('Invalid Reels feed response.');
+				const posts = prioritizeIncomingPosts(response.data.data, normalizedSeedHashId);
 
 				if(this.filter.seed_hash_id === normalizedSeedHashId) {
 					this.applyFeedMeta(response?.data?.meta);
 				}
 				writeCache(cacheKey, posts.slice(0, reelsCacheLimit));
-				prefetchReelsPlaybackWindow(posts, 0);
+				prefetchReelsPlaybackWindow(posts, 0, { posterOnly: true });
 
 				if(this.filter.seed_hash_id === normalizedSeedHashId && ! this.posts.length) {
 					this.posts = posts;
@@ -508,7 +516,11 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 				return true;
 			});
 
-			this.posts = this.posts.concat(nextPosts);
+			const sessionId = this.pendingSessionId || this.feedSessionId;
+			this.posts = this.posts.concat(nextPosts.map(post => ({
+				...post,
+				feed_session_id: post.feed_session_id || sessionId,
+			})));
 			this.persistFirstPage();
 
 			return nextPosts.length > 0;
@@ -600,7 +612,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 
 			if(cachedPosts.length) {
 				this.posts = cachedPosts;
-				prefetchReelsPlaybackWindow(cachedPosts, 0);
+				prefetchReelsPlaybackWindow(cachedPosts, 0, { posterOnly: true });
 
 				return true;
 			}
@@ -681,7 +693,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 				});
 				this.pendingSessionId = sessionId;
 				this.pendingProtectedUntilIndex = activeIndex + protectedRadius;
-				prefetchReelsPlaybackWindow(this.posts, activeIndex);
+				prefetchReelsPlaybackWindow(this.posts, activeIndex, { posterOnly: true });
 				this.persistFirstPage();
 
 				return this.posts;
@@ -696,6 +708,8 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 		startFeedSession: function(refreshReason = 'refresh') {
 			this.abortFeedRequest();
 			this.pageRequest = null;
+			this.entryPageRequest = null;
+			this.entryPagePending = false;
 			++this.refreshRequestId;
 			this.refreshInProgress = false;
 			this.feedSessionId = createFeedSessionId();
@@ -724,6 +738,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 				page,
 				type: 'reels',
 				reels_continuation: continuousReelsEnabled() ? 1 : 0,
+				reels_compact: compactReelsEnabled() ? 1 : 0,
 				session_id: this.pendingSessionId || this.feedSessionId,
 				refresh_reason: this.refreshReason,
 				seed_hash_id: this.filter.seed_hash_id

@@ -23,6 +23,8 @@
         app(\App\Services\Features\FeatureRolloutService::class)->enabled('reels_smooth_playback');
     $spaFeatures['reels_home_handoff']['enabled'] =
         app(\App\Services\Features\FeatureRolloutService::class)->enabled('reels_home_handoff');
+    $spaFeatures['reels_compact_feed']['enabled'] =
+        app(\App\Services\Features\FeatureRolloutService::class)->enabled('reels_compact_feed');
 @endphp
 
 <script>

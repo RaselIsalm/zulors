@@ -29,7 +29,7 @@
 					></FollowPillButton>
 				</div>
 
-				<div v-if="postContent" class="mt-4 max-h-36 overflow-hidden text-par-s leading-5 text-white/90 content-text" v-html="$mdInline(postContent)"></div>
+				<div v-if="postContent" data-reel-swipe-block tabindex="0" class="mt-4 max-h-36 overflow-y-auto overscroll-contain text-par-s leading-5 text-white/90 content-text" v-html="$mdInline(postContent)"></div>
 
 				<div class="mt-4 flex max-w-full items-center gap-2 text-cap-l text-white/55">
 					<SvgIcon name="music-note-01" type="line" classes="size-4 shrink-0"></SvgIcon>
@@ -399,8 +399,8 @@
 			const stageStyle = computed(() => {
 				const ratio = mediaAspectRatio.value;
 				const viewportWidth = Math.max(320, Number(state.viewportWidth || 1440));
-				const viewportHeight = Math.max(420, Number(state.viewportHeight || 900));
-				const maxHeight = Math.max(280, Math.min(viewportHeight - 40, 900));
+				const viewportHeight = Number(state.viewportHeight || 900);
+				const maxHeight = Math.max(120, Math.min(viewportHeight - 40, 900));
 				const orientation = stageOrientation.value;
 
 				let reserveWidth = props.sponsoredAd ? 240 : 560;

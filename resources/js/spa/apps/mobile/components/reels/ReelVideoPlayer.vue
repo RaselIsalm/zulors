@@ -31,7 +31,10 @@
 				v-on:timeupdate="syncProgress"
 				v-on:progress="handlePlaybackBufferProgress"
 				loop
-			></video>
+			>
+				<track v-for="track in captionTracks" v-bind:key="track.language" kind="captions"
+					v-bind:src="track.url" v-bind:srclang="track.language" v-bind:label="track.language">
+			</video>
 		</template>
 		<template v-else-if="posterUrl">
 			<img v-bind:src="posterUrl" alt="" class="relative z-10 size-full object-contain bg-transparent" :style="reelsCropStyle(mediaPresentation)" v-on:load="handlePosterLoaded">
@@ -78,7 +81,11 @@
 			<span class="block h-full bg-white" v-bind:style="{ width: `${displayProgress}%` }"></span>
 		</div>
 
-		<div class="absolute top-32 right-3 z-30">
+		<div class="absolute right-3 top-[clamp(5.75rem,16cqh,8rem)] z-30">
+			<button v-if="captionTracks.length && active" type="button"
+				class="size-9 rounded-full text-sm font-semibold text-white hover:bg-white/10"
+				v-bind:aria-label="$t('labels.reels_closed_captions')" v-bind:aria-pressed="captionsEnabled"
+				v-on:click.stop="captionsEnabled = !captionsEnabled">CC</button>
 			<PrimaryIconButton
 				v-on:click.stop="toggleMute"
 				v-bind:iconName="state.isMuted ? 'volume-x' : 'volume-max'"
@@ -269,8 +276,20 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				queueMetric('reel_poster_ready', performance.now() - posterMetricStartedAt, { category: 'explore' });
 			};
 
+			const captionTracks = computed(() => props.mediaItem?.metadata?.caption_tracks || []);
+			const captionsEnabled = ref(false);
+			const syncCaptionTracks = () => {
+				const tracks = Array.from(videoPlayerRef.value?.textTracks || []).filter((track) => track.kind === 'captions');
+				const language = document.documentElement.lang.toLowerCase().split('-')[0];
+				const selected = tracks.find((track) => track.language.toLowerCase().split('-')[0] === language) || tracks[0];
+				tracks.forEach((track) => {
+					track.mode = captionsEnabled.value && track === selected ? 'showing' : 'disabled';
+				});
+			};
+			watch([captionsEnabled, captionTracks, videoPlayerRef], syncCaptionTracks, { flush: 'post' });
+
 			const canRenderVideo = computed(() => {
-				return props.active || props.isNear;
+				return props.active || (props.isNext && shouldWarmPlayback.value);
 			});
 
 			const smoothReels = config('features.reels_smooth_playback.enabled', false);
@@ -295,7 +314,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			});
 
 			const shouldAttachPlaybackSource = computed(() => {
-				return canRenderVideo.value && ! props.blocked && (shouldWarmPlayback.value || state.hasVisualFrame && !smoothReels);
+				return canRenderVideo.value && !props.blocked && shouldWarmPlayback.value;
 			});
 
 			const nativeVideoUrl = computed(() => {
@@ -307,7 +326,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					return homeEntry ? 'auto' : state.networkProfile.activeVideoPreload;
 				}
 
-					return shouldWarmPlayback.value ? (smoothReels ? 'auto' : 'metadata') : 'none';
+					return shouldWarmPlayback.value ? 'metadata' : 'none';
 				});
 
 				const showBufferIndicator = computed(() => {
@@ -706,7 +725,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					cancelVisualFrameReveal = revealAfterDecodedFrame(videoPlayerRef.value, () => {
 						state.hasVisualFrame = true;
 						state.sourceSwitching = false;
-						if(smoothReels && props.active && videoPlayerRef.value && !videoPlayerRef.value.paused) {
+						if(props.active && videoPlayerRef.value && !videoPlayerRef.value.paused) {
 							context.emit('playback-ready');
 						}
 						if(! state.firstFrameMs && state.playbackActivatedAt) {
@@ -716,6 +735,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				};
 
 				const handleLoadedMetadata = () => {
+					syncCaptionTracks();
 					state.isLoaded = true;
 					state.durationSeconds = videoDurationSeconds();
 					if(state.resumePosition > 0 && videoPlayerRef.value) {
@@ -1026,8 +1046,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				};
 
 				const playVideo = () => {
-					if(props.blocked || ! props.active || state.showRetry || state.showEntryPlay
-						|| (homeEntry && (state.manualPaused || state.lifecycleSuspended))) {
+					if(props.blocked || !props.active || state.showRetry || state.showEntryPlay || state.manualPaused || state.lifecycleSuspended) {
 						return false;
 					}
 
@@ -1356,7 +1375,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				if(! shouldAttachPlaybackSource.value || ! videoElement) return;
 
 				const hasTransferredHandoff = Boolean(props.handoff?.handoffToken);
-				const preferDirectHandoff = hasTransferredHandoff && (! homeEntry || /Android.*\bwv\b/i.test(navigator.userAgent));
+				const preferDirectHandoff = hasTransferredHandoff && !homeEntry;
 				if(preferDirectHandoff && directPlaybackSource.value?.url) state.forceMp4Fallback = true;
 
 				const source = state.forceMp4Fallback
@@ -1386,7 +1405,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					const instance = transferredHandoff.hlsInstance;
 					// A Home entry mounts a different video element. Reusing the old
 					// MediaSource URL can fail before the browser decodes a frame.
-					if(homeEntry && transferredHandoff.oldVideoElement !== videoElement) {
+					if(transferredHandoff.oldVideoElement !== videoElement && (homeEntry || /Android.*\bwv\b/i.test(navigator.userAgent))) {
 						controller?.discardHandoff?.(transferredHandoff);
 					}
 					else if(source.transport === 'hls' && source.url === transferredHandoff.source?.url && controller && instance) {
@@ -1558,7 +1577,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				if(hlsInstance) {
 					try {
 						applyReelPreloadPolicy(hlsInstance, preloadPolicy.value);
-						if(shouldWarmPlayback.value) {
+						if(shouldWarmPlayback.value && (!preloadPolicy.value.prewarmingNext || bufferedAheadSeconds() < preloadPolicy.value.nextBufferSeconds)) {
 							// An activation can happen while the neighbor is still buffering.
 							if(!smoothReels || !hlsInstance.loadingEnabled) startHlsLoad();
 						}
@@ -1799,6 +1818,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				handlePosterLoaded: handlePosterLoaded,
 					nativeVideoUrl: nativeVideoUrl,
 					videoPreload: videoPreload,
+					captionTracks,
+					captionsEnabled,
 					showBufferIndicator: showBufferIndicator,
 					showPosterCover: showPosterCover,
 					canRenderVideo: canRenderVideo,

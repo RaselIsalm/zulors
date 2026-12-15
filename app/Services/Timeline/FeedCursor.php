@@ -7,17 +7,34 @@ use Illuminate\Support\Facades\Crypt;
 
 class FeedCursor
 {
-    public function encode(int $userId, string $type, string $sessionId, int $page): string
+    public function encode(int $userId, string $type, string $sessionId, int $page, ?int $offset = null): string
     {
         return Crypt::encryptString(json_encode([
             'user_id' => $userId,
             'type' => $type,
             'session_id' => $sessionId,
             'page' => $page,
+            ...($offset === null ? [] : ['offset' => $offset]),
         ]));
     }
 
     public function decode(string $cursor, int $userId, string $type, string $sessionId): ?int
+    {
+        return $this->decodePayload($cursor, $userId, $type, $sessionId)['page'] ?? null;
+    }
+
+    /** @return array{page: int, offset: int}|null */
+    public function decodeOffset(string $cursor, int $userId, string $type, string $sessionId): ?array
+    {
+        $payload = $this->decodePayload($cursor, $userId, $type, $sessionId);
+        $offset = $payload['offset'] ?? null;
+
+        return is_int($offset) && $offset > 0
+            ? ['page' => $payload['page'], 'offset' => $offset]
+            : null;
+    }
+
+    private function decodePayload(string $cursor, int $userId, string $type, string $sessionId): ?array
     {
         try {
             $payload = json_decode(Crypt::decryptString($cursor), true);
@@ -36,6 +53,6 @@ class FeedCursor
             return null;
         }
 
-        return $payload['page'];
+        return $payload;
     }
 }

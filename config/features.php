@@ -28,6 +28,9 @@ return [
 	'reels_home_handoff' => [
 		'enabled' => false,
 	],
+	'reels_compact_feed' => [
+		'enabled' => false,
+	],
 	'reels_ranking_v2' => [
 		'enabled' => true,
 	],

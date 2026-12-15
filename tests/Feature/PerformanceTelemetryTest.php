@@ -98,4 +98,22 @@ class PerformanceTelemetryTest extends TestCase
             ]],
         ])->assertNoContent();
     }
+
+    public function test_reel_navigation_and_feed_outcomes_can_be_logged_together(): void
+    {
+        $events = [
+            ['metric' => 'reel_swipe_first_frame', 'value' => 289.5],
+            ['metric' => 'reel_swipe_playback_ready', 'value' => 1],
+            ['metric' => 'reel_feed_page_ms', 'value' => 342],
+            ['metric' => 'reel_feed_page_error', 'value' => 0],
+        ];
+        $logger = \Mockery::mock();
+        $logger->shouldReceive('info')->once()->with('client_performance_batch', \Mockery::on(
+            fn (array $context) => array_column($context['events'], 'metric') === array_column($events, 'metric')
+                && array_column($context['events'], 'value') === [289.5, 1.0, 342.0, 0.0]
+        ));
+        Log::shouldReceive('channel')->once()->with('performance')->andReturn($logger);
+
+        $this->postJson('/api/performance/events', ['events' => $events])->assertNoContent();
+    }
 }

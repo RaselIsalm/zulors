@@ -15,6 +15,30 @@ $loginRoute = Illuminate\Support\Facades\Route::middleware('web')->get('/__ad-bu
     $user->update(['theme' => request('theme') === 'dark' ? 'dark' : 'light']);
     $user->wallet()->create(['wallet_number' => 'TEST-' . $user->id, 'balance' => 0, 'currency' => 'USD']);
     Illuminate\Support\Facades\Auth::guard('web')->login($user);
+    if (request('entry') === 'reels') {
+        $author = Tests\Support\AdBuilderFixtures::createUser('reels-' . bin2hex(random_bytes(5)));
+        foreach (range(1, 14) as $index) {
+            [$shape, $ratio] = match ($index % 3) {
+                1 => ['vertical', 9 / 16],
+                2 => ['square', 1],
+                0 => ['landscape', 16 / 9],
+            };
+            $post = $author->posts()->create([
+                'title' => "Test Reel $index", 'content' => "Test Reel $index",
+                'type' => 'video', 'status' => 'active', 'created_at' => now()->subMinutes($index),
+            ]);
+            $post->media()->create([
+                'type' => 'video', 'status' => 'processed', 'disk' => 'public', 'extension' => 'mp4',
+                'source_path' => "$shape.mp4", 'thumbnail_path' => "$shape.png", 'thumbnail_disk' => 'public',
+                'mime' => 'video/mp4', 'visibility' => 'visible',
+                'metadata' => [
+                    'duration_seconds' => 4, 'aspect_ratio' => $ratio, 'is_portrait' => $ratio < 1,
+                    'caption_tracks' => [['url' => '/__ad-assets/reel-en.vtt', 'language' => 'en']],
+                ],
+            ]);
+        }
+        return redirect('/');
+    }
     if (request('entry') === 'campaign-relevance') {
         $user->update(['birth_year' => 1990, 'birth_month' => 1, 'birth_day' => 1]);
         $user->adPreference()->create(['personalized_ads' => true, 'consented_at' => now()->subMinute()]);

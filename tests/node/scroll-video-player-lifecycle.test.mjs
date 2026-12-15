@@ -31,11 +31,11 @@ test('desktop feed also keeps its loaded source and frame while a video is off-s
     assert.match(player.script.content, /if\(! playbackAttached\)[\s\S]*playbackController\?\.attach\(playbackSource\.value, directFallbackSource\.value\)/);
 });
 
-test('mobile reels retain a decoded nearby frame and key players by media identity', async () => {
+test('mobile Reels keeps the active player and at most one neighbor keyed by media identity', async () => {
     const player = await readVue('../../resources/js/spa/apps/mobile/components/reels/ReelVideoPlayer.vue');
     const item = await readVue('../../resources/js/spa/apps/mobile/components/reels/ReelItem.vue');
 
-    assert.match(player.script.content, /shouldWarmPlayback\.value\s*\|\|\s*state\.hasVisualFrame/);
+    assert.match(player.script.content, /return props\.active \|\| \(props\.isNext && shouldWarmPlayback\.value\)/);
     assert.match(player.script.content, /watch\(\s*\(\) => \[sourceUrl\.value, playbackSource\.value\.transport, directPlaybackSource\.value\?\.url/);
     assert.match(item.template.content, /<ReelVideoPlayer[\s\S]*?v-bind:key="mediaItem\.id"/);
 });

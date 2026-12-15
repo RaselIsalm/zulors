@@ -80,7 +80,9 @@ class FeedController extends Controller
         if(! $canUseHomeSwr) {
             return $this->responseSuccess($this->withNativeSponsoredAd(
                 $this->withTimelineFollowRelationships($payload),
-                $this->nativeAdPlacement($filter)
+                $this->nativeAdPlacement($filter),
+                (int) data_get($filter, 'sponsored_ad_id', 0),
+                $this->compactReelsAdSlot($filter)
             ))
                 ->withHeaders([
                     'Server-Timing' => 'timeline-feed;dur=' . $this->toMilliseconds($startedAt),
@@ -206,9 +208,15 @@ class FeedController extends Controller
             }
         }
 
-        $filter['reels_continuation'] = $filter['type'] === FeedService::TYPE_REELS
+        $filter['reels_compact'] = $filter['type'] === FeedService::TYPE_REELS
+            && filter_var(data_get($filter, 'reels_compact'), FILTER_VALIDATE_BOOLEAN)
+            && app(FeatureRolloutService::class)->enabled('reels_compact_feed', $this->me->id);
+        $filter['reels_continuation'] = $filter['reels_compact'] || ($filter['type'] === FeedService::TYPE_REELS
             && filter_var(data_get($filter, 'reels_continuation'), FILTER_VALIDATE_BOOLEAN)
-            && app(FeatureRolloutService::class)->enabled('reels_smooth_playback', $this->me->id);
+            && app(FeatureRolloutService::class)->enabled('reels_smooth_playback', $this->me->id));
+
+        // The offset may only come from a cursor authenticated for this viewer.
+        unset($filter['reels_offset']);
 
         $cursor = trim((string) request()->input('cursor', data_get($filter, 'cursor', '')));
         abort_if($filter['reels_continuation'] && $cursor === '' && data_get_integer($filter, 'page', 1) > 1,
@@ -217,11 +225,19 @@ class FeedController extends Controller
         if($cursor !== '') {
             $type = app(FeedService::class)->normalizeType((string) data_get($filter, 'type'));
             $sessionId = substr(trim((string) data_get($filter, 'session_id', '')), 0, 80);
-            $cursorType = $filter['reels_continuation'] ? FeedService::REELS_CONTINUATION_CURSOR : $type;
-            $page = app(FeedCursor::class)->decode($cursor, $this->me->id, $cursorType, $sessionId);
-
-            abort_if($page === null, 422, 'Invalid feed cursor.');
-            $filter['page'] = $page;
+            $cursors = app(FeedCursor::class);
+            if($filter['reels_compact']) {
+                $position = $cursors->decodeOffset($cursor, $this->me->id, FeedService::REELS_COMPACT_CURSOR, $sessionId);
+                abort_if($position === null, 422, 'Invalid Reels cursor.');
+                $filter['page'] = $position['page'];
+                $filter['reels_offset'] = $position['offset'];
+            }
+            else {
+                $cursorType = $filter['reels_continuation'] ? FeedService::REELS_CONTINUATION_CURSOR : $type;
+                $page = $cursors->decode($cursor, $this->me->id, $cursorType, $sessionId);
+                abort_if($page === null, 422, 'Invalid feed cursor.');
+                $filter['page'] = $page;
+            }
             $filter['cursor'] = $cursor;
         }
 
@@ -326,7 +342,19 @@ class FeedController extends Controller
         return $payload;
     }
 
-    private function withNativeSponsoredAd(array $payload, ?string $placement, int $sponsoredAdId = 0): array
+    private function compactReelsAdSlot(array $filter): ?int
+    {
+        if(! ($filter['reels_compact'] ?? false)) return null;
+
+        $offset = (int) ($filter['reels_offset'] ?? 0);
+        $interval = max(6, min(30, (int) config('post.paginate_per')));
+        $slot = (5 - $offset % $interval + $interval) % $interval;
+
+        // Assign the slot to the page ending at its organic offset.
+        return $offset > 0 && $slot === 0 ? $interval : $slot;
+    }
+
+    private function withNativeSponsoredAd(array $payload, ?string $placement, int $sponsoredAdId = 0, ?int $slot = null): array
     {
         if(! $placement) {
             return $payload;
@@ -344,7 +372,7 @@ class FeedController extends Controller
                 return $payload;
             }
             $items = $payload['data'] ?? [];
-            $insertAt = $placement === 'reels' ? 5 : 6;
+            $insertAt = $slot ?? ($placement === 'reels' ? 5 : 6);
             if (! $isSponsoredEntry && count($items) < $insertAt) {
                 \App\Services\Ad\AdDeliveryDiagnostics::record($request, $placement, 'no_slot', data: ['reason' => 'insufficient_feed_items']);
                 return $payload;

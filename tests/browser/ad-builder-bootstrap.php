@@ -20,6 +20,8 @@ config([
     'filesystems.disks.local' => ['driver' => 'local', 'root' => $testDirectory . '/local', 'throw' => true],
     'filesystems.disks.public' => ['driver' => 'local', 'root' => $testDirectory . '/public', 'url' => getenv('APP_URL') . '/__ad-assets', 'visibility' => 'public', 'throw' => true],
     'session.files' => $testDirectory . '/sessions',
+    'cache.stores.file.path' => $testDirectory . '/cache',
+    'cache.stores.file.lock_path' => $testDirectory . '/cache',
     'session.domain' => null,
     'session.secure' => false,
     'session.cookie' => 'zulors_ad_builder_test',
@@ -32,6 +34,9 @@ config([
     'ffmpeg.ffmpeg_path' => getenv('AD_TEST_FFMPEG') ?: null,
     'ffmpeg.ffprobe_path' => getenv('AD_TEST_FFPROBE') ?: null,
 ]);
+if (getenv('REELS_BROWSER_FIXTURE') === '1') {
+    config(['features.reels_compact_feed.enabled' => true, 'features.reels_home_handoff.enabled' => true]);
+}
 if (($_SERVER['HTTP_X_CAMPAIGN_BROWSER_FIXTURE'] ?? '') === 'creative-batch') {
     config(['media.publications.enabled' => true, 'media.queue_connection' => 'sync', 'media.cloudflare.r2.final_disk' => 'public']);
     $app->instance(App\Services\Media\Cloudflare\R2DirectUploadService::class,
