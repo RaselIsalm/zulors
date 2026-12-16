@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       redis:
-        image: redis:7-alpine
+        image: public.ecr.aws/docker/library/redis:7-alpine
         ports:
           - 6379:6379
     env:
@@ -117,7 +117,8 @@ jobs:
           echo "::add-mask::$DB_PASSWORD"
           campaign_db="$(docker run --detach --rm --publish 127.0.0.1::3306 \
             --env MYSQL_RANDOM_ROOT_PASSWORD=yes --env MYSQL_DATABASE="$DB_DATABASE" \
-            --env MYSQL_USER="$DB_USERNAME" --env MYSQL_PASSWORD="$DB_PASSWORD" mysql:8.4)"
+            --env MYSQL_USER="$DB_USERNAME" --env MYSQL_PASSWORD="$DB_PASSWORD" \
+            public.ecr.aws/docker/library/mysql:8.4)"
           trap 'docker stop "$campaign_db" >/dev/null' EXIT
           export DB_PORT="$(docker port "$campaign_db" 3306/tcp | cut -d: -f2)"
           for attempt in $(seq 1 60); do
