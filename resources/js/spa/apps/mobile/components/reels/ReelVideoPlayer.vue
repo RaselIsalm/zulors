@@ -235,6 +235,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			let sponsoredVideoStarted = false;
 			let handoffReported = false;
 			let startupBufferTimeout = null;
+			let retriedStartupLoad = false;
 			let playbackRequestSequence = 0;
 			let transferredMediaReady = false;
 			let sponsoredThreeSecondView = false;
@@ -559,8 +560,23 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					return;
 				}
 
+				const waitingForNativeMetadata = homePlaybackPending && ! hlsInstance && Boolean(state.nativeVideoUrl) && ! state.isLoaded;
 				startupBufferTimeout = setTimeout(() => {
 					startupBufferTimeout = null;
+					if(waitingForNativeMetadata && ! state.isLoaded) {
+						const video = videoPlayerRef.value;
+						if(! video || video.readyState >= 1 || state.hasStartedPlayback || state.manualPaused || state.lifecycleSuspended || props.blocked) return;
+						if(retriedStartupLoad) {
+							markPlaybackTerminalError();
+							return;
+						}
+
+						retriedStartupLoad = true;
+						video.load();
+						beginStartupBufferWait();
+						return;
+					}
+
 					if(bufferedAheadSeconds() >= requiredStartupBufferSeconds()) {
 						handlePlaybackBufferProgress();
 						return;
@@ -580,7 +596,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 						state.isReadyForPlayback = true;
 						playVideo();
 					}
-				}, preloadPolicy.value.startupHdWaitMs);
+				}, waitingForNativeMetadata ? Math.max(4000, state.networkProfile.stallRecoveryDelayMs * 2) : preloadPolicy.value.startupHdWaitMs);
 			};
 
 			const recordPlaybackMetric = (metric, value = 1, details = {}) => {
@@ -898,6 +914,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 			const resetPlaybackState = (resetSession = false, preserveVisualFrame = false) => {
 				entryPlayback.cancel();
+				retriedStartupLoad = false;
 				state.showEntryPlay = false;
 				const hadVisualFrame = state.hasVisualFrame;
 				cancelVisualFrameReveal();
@@ -955,6 +972,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				resetPlaybackState(false, true);
 				state.resumePosition = resumePosition;
 				state.playbackActivatedAt = Number(homeEntry?.startedAt || props.handoff?.startedAt || Date.now());
+				if(homePlaybackPending) beginStartupBufferWait();
 				if(homeEntry) {
 					homeEntrySource = {
 						key: `${props.mediaItem?.id}:${fallbackSource.transport}:${fallbackSource.url}`,
@@ -1200,6 +1218,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			const retryPlayback = () => {
 				state.showRetry = false;
 				state.retryCount = 0;
+				state.startupQualityFallbackApplied = false;
+				retriedStartupLoad = false;
 				state.manualPaused = false;
 				state.playRequested = true;
 				state.isBuffering = true;

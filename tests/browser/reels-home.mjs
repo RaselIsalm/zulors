@@ -168,6 +168,32 @@ try {
     await expect.poll(() => scroller.locator('.reel-mobile-slide').count()).toBeGreaterThan(1);
     await swipe(page, 585, 125);
     await expect.poll(currentSlide).toBe(1);
+
+    await page.goBack();
+    await page.waitForURL(origin + '/');
+    await scroller.waitFor({ state: 'detached' });
+    await expect(homeVideo).toBeVisible();
+    let stalledMedia;
+    const mediaRoute = '**/__ad-assets/*.mp4';
+    const stallInitialMedia = async route => {
+        if(! stalledMedia && new URL(page.url()).pathname.startsWith('/explore/reels/')) {
+            stalledMedia = route;
+            return;
+        }
+        await route.continue();
+    };
+    await page.route(mediaRoute, stallInitialMedia);
+    try {
+        await homeVideo.click();
+        await page.waitForURL('**/explore/reels/**');
+        await expect.poll(() => Boolean(stalledMedia)).toBe(true);
+        await expect.poll(() => scroller.locator('video').first().evaluate(video => !video.paused && video.currentTime > 0.1), { timeout: 12000 }).toBe(true);
+    } finally {
+        await stalledMedia?.abort().catch(() => {});
+        await page.unroute(mediaRoute, stallInitialMedia);
+    }
+    await swipe(page, 585, 125);
+    await expect.poll(currentSlide).toBe(1);
     await page.setViewportSize({ width: 320, height: 410 });
     await expect.poll(() => scroller.locator('.reel-mobile-actions').nth(1).evaluate(node => getComputedStyle(node).flexDirection)).toBe('row');
     assert.equal(await currentSlide(), 1, 'Resize keeps the selected Reel');
