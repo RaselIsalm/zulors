@@ -14,9 +14,9 @@ class Profile extends OnboardingBase
     public array $stepData;
 
     public array $userData;
-    public string | null $birthDay;
-    public string | null $birthMonth;
-    public string | null $birthYear;
+    public ?string $birthDay = null;
+    public ?string $birthMonth = null;
+    public ?string $birthYear = null;
 
     public function mount()
     {
@@ -179,8 +179,9 @@ class Profile extends OnboardingBase
 
     private function assignMonthDays()
     {
-        if($this->birthMonth) {
-            $this->birthDaysList = month_days($this->birthMonth, $this->birthYear ?? null);
+        $month = $this->birthMonth ?? null;
+        if($month) {
+            $this->birthDaysList = month_days($month, $this->birthYear ?? null);
         }
     }
 

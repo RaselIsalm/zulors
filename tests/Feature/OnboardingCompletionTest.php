@@ -6,6 +6,7 @@ use App\Models\EmailConfirmation;
 use App\Enums\User\UserStatus;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -45,6 +46,22 @@ class OnboardingCompletionTest extends TestCase
         $usernamePageSessionCookie = $usernamePage->getCookie($sessionCookieName);
         $this->assertNotNull($usernamePageSessionCookie);
 
+        // The Android app registers for push while the onboarding page is open.
+        // A first-party API call records the current password hash in the session.
+        config(['sanctum.stateful' => [Request::create(url('/'))->getHttpHost()]]);
+        auth()->forgetGuards();
+        $pushResponse = $this->withCredentials()
+            ->withCookie($sessionCookieName, $usernamePageSessionCookie->getValue())
+            ->postJson('/api/settings/devices/push-token', [
+                'token' => str_repeat('a', 150),
+                'platform' => 'android',
+            ], ['Referer' => route('user.onboarding.index', 'username')])
+            ->assertOk();
+        $pushSessionCookie = $pushResponse->getCookie($sessionCookieName);
+        $this->assertNotNull($pushSessionCookie);
+        $this->assertTrue(session()->has('password_hash_web'));
+        auth()->forgetGuards();
+
         preg_match('/wire:snapshot="([^"]+)"/', $usernamePage->getContent(), $snapshotMatch);
         $this->assertArrayHasKey(1, $snapshotMatch, 'The onboarding page should render its Livewire snapshot.');
 
@@ -52,7 +69,7 @@ class OnboardingCompletionTest extends TestCase
         $this->assertIsArray(json_decode($snapshot, true));
 
         $livewireResponse = $this->withCredentials()
-            ->withCookie($sessionCookieName, $usernamePageSessionCookie->getValue())
+            ->withCookie($sessionCookieName, $pushSessionCookie->getValue())
             ->postJson(app('livewire')->getUpdateUri(), [
                 'components' => [[
                     'snapshot' => $snapshot,
@@ -93,5 +110,21 @@ class OnboardingCompletionTest extends TestCase
         $this->assertDatabaseMissing('onboards', [
             'user_id' => $user->id,
         ]);
+
+        foreach ([
+            '/api/bootstrap/bootstrap?include_home_feed=0',
+            '/api/timeline/feed?type=for_you&page=1',
+            '/api/stories/rail',
+        ] as $path) {
+            auth()->forgetGuards();
+            $apiResponse = $this->withCredentials()
+                ->withCookie($sessionCookieName, $updatedSessionCookie->getValue())
+                ->getJson($path, ['Referer' => route('user.desktop.index')])
+                ->assertOk();
+
+            if (str_starts_with($path, '/api/bootstrap/')) {
+                $apiResponse->assertJsonPath('data.auth.user.id', $userId);
+            }
+        }
     }
 }

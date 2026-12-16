@@ -8,6 +8,7 @@ use App\Livewire\User\Onboarding\Base\OnboardingBase;
 use App\Models\Onboard;
 use App\Models\User;
 use App\Services\Relations\FollowService;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -72,11 +73,12 @@ class Username extends OnboardingBase
             Onboard::query()->where('user_id', $user->id)->delete();
         });
 
-        $this->makeFollowList();
+        // WebView can register its push token before signup completes. Sanctum
+        // records the old password hash then, so update this session after
+        // setting the password without changing the browser's session ID.
+        session()->put('password_hash_web', Auth::guard('web')->hashPasswordForCookie($user->getAuthPassword()));
 
-        // Signup confirmation already authenticated the account and rotated
-        // its session. Logging in again here would rotate the session ID during
-        // this Livewire request, racing the browser's redirect to the home page.
+        $this->makeFollowList();
 
         event(new UserSignupCompletedEvent($user));
 
