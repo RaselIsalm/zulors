@@ -39,6 +39,17 @@ $loginRoute = Illuminate\Support\Facades\Route::middleware('web')->get('/__ad-bu
         }
         return redirect('/');
     }
+    if (request('entry') === 'home-feed-startup') {
+        foreach (range(1, 3) as $index) {
+            $user->posts()->create([
+                'title' => "Home feed startup fixture $index",
+                'content' => "Home feed startup fixture $index",
+                'type' => 'text', 'status' => 'active', 'created_at' => now()->subMinutes($index),
+            ]);
+        }
+
+        return redirect('/');
+    }
     if (request('entry') === 'campaign-relevance') {
         $user->update(['birth_year' => 1990, 'birth_month' => 1, 'birth_day' => 1]);
         $user->adPreference()->create(['personalized_ads' => true, 'consented_at' => now()->subMinute()]);

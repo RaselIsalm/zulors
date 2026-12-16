@@ -108,8 +108,17 @@
 			};
 
 			const startupReadyDetail = () => {
+				let launchContext = 'browser';
+				try {
+					launchContext = window.ZulorsStartup?.launchContext?.() || launchContext;
+				}
+				catch(error) {
+					// Startup telemetry may proceed without the native lifecycle bridge.
+				}
+
 				return {
 					variant: 'mobile',
+					launchContext,
 					route: route.name ?? null,
 					cachedBootstrap: hasCachedBootstrap,
 					authenticated: authStore.authCheck,

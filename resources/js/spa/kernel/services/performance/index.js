@@ -9,8 +9,14 @@ const ALLOWED_METRICS = new Set([
     'startup_shell',
     'startup_visual',
     'home_feed_ready',
+    'home_feed_first_post',
+    'home_feed_initial_failure',
+    'home_feed_initial_abort',
     'story_rail_ready',
+    'story_suggestions_ready',
+    'story_suggestions_failure',
     'recommendations_ready',
+    'recommendations_failure',
     'reel_poster_ready',
     'reel_handoff_attempt',
     'reel_handoff_first_frame',
@@ -90,7 +96,10 @@ function readRuntimeContext() {
         device_memory: ['1', '2', '4', '8p'].includes(deviceMemoryBucket) ? deviceMemoryBucket : 'unknown',
         network: ['offline', 'slow-2g', '2g', '3g', '4g'].includes(effectiveType) ? effectiveType : 'unknown',
         android_api: Number(nativeContext.android_api || 0),
-        low_ram: typeof nativeContext.low_ram === 'boolean' ? nativeContext.low_ram : null
+        low_ram: typeof nativeContext.low_ram === 'boolean' ? nativeContext.low_ram : null,
+        launch_context: ['cold_home', 'task_restore', 'notification', 'oauth', 'renderer_restore', 'browser'].includes(nativeContext.launch_context)
+            ? nativeContext.launch_context
+            : 'browser'
     };
 
     return runtimeContext;
@@ -156,6 +165,11 @@ function queueMetric(metric, value, details = {}) {
 
     if (context.low_ram !== null) {
         event.low_ram = context.low_ram;
+    }
+
+    const launchContext = details.launch_context || context.launch_context;
+    if (['cold_home', 'task_restore', 'notification', 'oauth', 'renderer_restore', 'browser'].includes(launchContext)) {
+        event.launch_context = launchContext;
     }
 
     if (details.route && /^[a-z0-9_]{1,60}$/.test(details.route)) {
@@ -490,7 +504,10 @@ function installPerformanceMonitoring() {
         const markedAt = Number(detail.at);
 
         if (Number.isFinite(startedAt) && Number.isFinite(markedAt) && markedAt >= startedAt) {
-            queueMetric(startupMetric, markedAt - startedAt, { route: detail.route });
+            queueMetric(startupMetric, markedAt - startedAt, {
+                route: detail.route,
+                launch_context: detail.launchContext
+            });
         }
     });
     document.addEventListener('visibilitychange', () => {

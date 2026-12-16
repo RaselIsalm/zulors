@@ -45,6 +45,8 @@ public final class StartupMacrobenchmark {
             },
             scope -> {
                 scope.startActivityAndWait();
+                // The native cover is removed only after the SPA reports its first
+                // painted screen, so a load error cannot pass as a usable launch.
                 boolean usableScreenVisible = scope.getDevice().wait(
                     Until.gone(By.desc("Loading Zulors")),
                     USABLE_SCREEN_TIMEOUT_MS

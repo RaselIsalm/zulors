@@ -67,6 +67,9 @@
                             <button v-if="state.feedLoadFailed" type="button" class="mx-auto mt-3 block rounded-full bg-fill-qt px-4 py-2 text-par-s" v-on:click="retryInitialFeed">
                                 {{ $t('labels.retry') }}
                             </button>
+							<RouterLink v-else v-bind:to="{ name: 'explore_people' }" class="mx-auto mt-3 block w-fit rounded-full bg-fill-qt px-4 py-2 text-par-s">
+								{{ $t('labels.more_suggestions') }}
+							</RouterLink>
                         </div>
                     </div>
                 </div>
@@ -86,7 +89,7 @@
 </template>
 
 <script>
-    import { defineComponent, reactive, onMounted, computed, onUnmounted, ref, nextTick } from 'vue';
+    import { defineComponent, reactive, onMounted, computed, onUnmounted, ref, nextTick, watch } from 'vue';
     import { useTimelineStore } from '@D/store/timeline/timeline.store.js';
     import { usePinsStore } from '@D/store/timeline/pins.store.js';
     import { useDeletePost } from '@/kernel/vue/composables/delete-post/index.js';
@@ -96,6 +99,7 @@
     import { homeScrollRefreshEvent, scrollWindowToTop } from '@/kernel/vue/composables/home-scroll-refresh/index.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
     import BRD from '@/kernel/websockets/brd/index.js';
+    import { queueMetric } from '@/kernel/services/performance/index.js';
 
     import StoriesFeed from '@D/components/stories/feed/StoriesFeed.vue';
     import { useStoriesStore } from '@D/store/stories/stories.store.js';
@@ -116,6 +120,11 @@
     const maxRouteLoaderMs = 120;
     const feedLoadTimeoutMs = 10000;
 
+    const isFeedCancellationError = (error) => error?.name === 'AbortError'
+        || error?.name === 'CanceledError'
+        || error?.code === 'ERR_CANCELED'
+        || error?.__CANCEL__ === true;
+
     const withFeedTimeout = (promise) => {
         let timeoutId = null;
         const timeout = new Promise((resolve) => {
@@ -131,6 +140,8 @@
 
     export default defineComponent({
         setup: function() {
+            const homeFeedStartedAt = performance.now();
+            let firstPostMetricQueued = false;
             const state = reactive({
                 isLoading: true,
                 isLoadingContent: false,
@@ -154,6 +165,13 @@
             const timelinePosts = computed(() => {
                 return timelineStore.posts;
             });
+
+            watch(() => timelinePosts.value.length, async (count) => {
+                if(! count || firstPostMetricQueued) return;
+                firstPostMetricQueued = true;
+                await nextTick();
+                queueMetric('home_feed_first_post', performance.now() - homeFeedStartedAt, { category: 'timeline' });
+            }, { immediate: true, flush: 'post' });
 
             const getTimelinePostKey = (postData, index) => postData?.type === 'ad'
                 ? `ad:${postData.id}`
@@ -283,14 +301,41 @@
                 enabled: () => !state.isLoading
             });
 
-            const retryInitialFeed = async () => {
+            const loadInitialFeed = async (firstRequest = timelineStore.initialLoad()) => {
                 state.feedLoadFailed = false;
                 state.isLoadingContent = true;
+                let request = firstRequest;
+
+                for(let attempt = 0; attempt < 2; attempt++) {
+                    try {
+                        const completed = await withFeedTimeout(request);
+                        if(completed || timelinePosts.value.length) return true;
+
+                        if(attempt === 0) {
+                            request = timelineStore.retryInitialLoad();
+                            continue;
+                        }
+                    }
+                    catch(error) {
+                        if(isFeedCancellationError(error) && attempt === 0) {
+                            request = timelineStore.firstPagePromise || timelineStore.retryInitialLoad();
+                            continue;
+                        }
+
+						break;
+                    }
+                }
+
+                if(!timelinePosts.value.length) timelineStore.abortFeedRequest();
+                state.feedLoadFailed = ! timelinePosts.value.length;
+                return ! state.feedLoadFailed;
+            };
+
+            const retryInitialFeed = async () => {
                 try {
-                    state.feedLoadFailed = ! await withFeedTimeout(timelineStore.initialLoad());
-                } catch {
-                    state.feedLoadFailed = true;
-                } finally {
+                    await loadInitialFeed(timelineStore.retryInitialLoad());
+                }
+                finally {
                     state.isLoadingContent = false;
                 }
             };
@@ -321,14 +366,10 @@
                         }).catch(() => {});
                     }
                     else {
-                        const completed = await withFeedTimeout(earlyLoad || timelineStore.initialLoad());
-
-                        if(! completed) {
-                            state.feedLoadFailed = !timelinePosts.value.length;
-                        }
+                        await loadInitialFeed(earlyLoad || timelineStore.initialLoad());
                     }
                 } catch (error) {
-                    state.feedLoadFailed = !timelinePosts.value.length;
+                    state.feedLoadFailed = !timelinePosts.value.length && !isFeedCancellationError(error);
                 } finally {
                     if(routeLoaderTimer) {
                         window.clearTimeout(routeLoaderTimer);

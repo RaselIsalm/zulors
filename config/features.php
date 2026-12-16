@@ -22,6 +22,9 @@ return [
 	'feed_ranking_v2' => [
 		'enabled' => true,
 	],
+	'home_feed_startup_v1' => [
+		'enabled' => env('HOME_FEED_STARTUP_V1_ENABLED', false),
+	],
 	'reels_smooth_playback' => [
 		'enabled' => env('REELS_SMOOTH_PLAYBACK_ENABLED', false),
 	],

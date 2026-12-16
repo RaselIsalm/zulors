@@ -51,6 +51,8 @@ const restoreStoryViewerCache = (store, viewerId) => {
     store.storiesFeed = readCache(getStoriesFeedCacheKey(viewerId), [], storyCacheTtl).filter(storyVisibleInFeed);
     store.storyRail = readCache(getStoriesRailCacheKey(viewerId), [], storyCacheTtl);
     store.stories = [];
+    store.isLoadingSuggestions = false;
+    store.storySuggestionsFailed = false;
 };
 
 const installStoryScopeEvents = (store) => {
@@ -127,7 +129,9 @@ const useStoriesStore = defineStore('mobile_stories_store', {
 		return {
 			storiesFeed: readCache(getStoriesFeedCacheKey(), [], storyCacheTtl).filter(storyVisibleInFeed),
             storyRail: readCache(getStoriesRailCacheKey(), [], storyCacheTtl),
-            stories: []
+            stories: [],
+            isLoadingSuggestions: false,
+            storySuggestionsFailed: false
 		}
 	},
     getters: {
@@ -238,6 +242,11 @@ const useStoriesStore = defineStore('mobile_stories_store', {
             let stories = this.storyRail.filter(item => item.type === 'story');
             let suggestions = this.storyRail.filter(item => item.type === 'suggestion');
 
+            if(!suggestions.length) {
+                this.isLoadingSuggestions = true;
+                this.storySuggestionsFailed = false;
+            }
+
             const applyParts = () => {
                 const owners = new Set(stories.map(item => item.user?.id));
                 this.storyRail = [...stories, ...suggestions.filter(item => !owners.has(item.user?.id))];
@@ -263,6 +272,16 @@ const useStoriesStore = defineStore('mobile_stories_store', {
                 if(!currentScope()) return;
                 suggestions = (response.data.data?.items || []).filter(item => item.type === 'suggestion');
                 applyParts();
+                this.isLoadingSuggestions = false;
+                this.storySuggestionsFailed = false;
+                queueMetric('story_suggestions_ready', monotonicNow() - startedAt, { category: 'stories' });
+            }).catch(error => {
+                if(currentScope()) {
+                    this.isLoadingSuggestions = false;
+                    this.storySuggestionsFailed = true;
+                    queueMetric('story_suggestions_failure', monotonicNow() - startedAt, { category: 'stories' });
+                }
+                throw error;
             });
 
             const promise = Promise.allSettled([storiesRequest, suggestionsRequest]).then(results => {

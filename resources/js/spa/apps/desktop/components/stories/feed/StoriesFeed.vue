@@ -43,7 +43,17 @@
                     </RouterLink>
                 </swiper-slide>
             </template>
+
+			<swiper-slide v-for="slot in (showSuggestionSkeleton ? 4 : 0)" v-bind:key="`suggestion-skeleton-${slot}`" class="w-[96px] shrink-0" aria-hidden="true">
+				<div class="animate-pulse px-1 py-1 text-center" data-testid="story-suggestion-skeleton">
+					<div class="mx-auto size-[80px] rounded-full bg-fill-qt"></div>
+					<div class="mx-auto mt-3 h-3 w-16 rounded bg-fill-qt"></div>
+				</div>
+			</swiper-slide>
         </swiper-container>
+		<div v-if="storiesStore.storySuggestionsFailed && ! hasSuggestions" class="px-2 pt-2" role="status">
+			<button type="button" class="text-cap-s text-lab-sc underline" v-on:click="retrySuggestions">{{ $t('labels.retry') }}</button>
+		</div>
         <button
             v-if="canSlidePrevious"
             type="button"
@@ -92,6 +102,9 @@
             let lastStoryRefreshAt = 0;
 
             const userData = computed(() => authStore.userData);
+            const hasSuggestions = computed(() => (storiesStore.storyRail || []).some(item => item.type === 'suggestion'));
+            const showSuggestionSkeleton = computed(() => config('features.story_discovery.enabled', true)
+                && storiesStore.isLoadingSuggestions && !hasSuggestions.value);
             const syncStorySwiper = () => {
                 const swiper = storySwiper.value?.swiper;
                 if(! swiper) return;
@@ -153,6 +166,8 @@
 
                 refreshStoriesFeed();
             };
+
+            const retrySuggestions = () => refreshStoriesFeed();
 
             const stopStoryExpiryTimer = () => {
                 if(storyExpiryTimer) {
@@ -238,6 +253,10 @@
             return {
                 userData: userData,
                 railItems: railItems,
+                hasSuggestions: hasSuggestions,
+                showSuggestionSkeleton: showSuggestionSkeleton,
+                storiesStore: storiesStore,
+                retrySuggestions: retrySuggestions,
                 itemKey: (item) => item.type === 'suggestion' ? `suggestion:${item.user?.id}` : `story:${item.story_uuid}`,
                 storySwiper: storySwiper,
                 canSlidePrevious: canSlidePrevious,

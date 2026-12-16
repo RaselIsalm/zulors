@@ -24,6 +24,7 @@ const revalidateRecommendations = (store, userId = 0) => {
 
     recommendationRequestSequence++;
     followRecommendationsRequest = null;
+    store.followRecommendationsFailed = false;
     store.fetchFollowRecommendations();
 };
 
@@ -70,6 +71,7 @@ const installRecommendationEvents = (store) => {
         recommendationRequestSequence++;
         followRecommendationsRequest = null;
         currentStore.followRecommendations = readCache(getFollowRecommendationsCacheKey(viewerId), [], followRecommendationsCacheTtl);
+        currentStore.followRecommendationsFailed = false;
         if(viewerId) currentStore.fetchFollowRecommendations();
     });
 };
@@ -78,6 +80,7 @@ const useRecommendStore = defineStore('mobile_recommend_store', {
     state: function() {
 		return {
             followRecommendations: readCache(getFollowRecommendationsCacheKey(), [], followRecommendationsCacheTtl),
+			followRecommendationsFailed: false,
 		}
 	},
     actions: {
@@ -92,13 +95,17 @@ const useRecommendStore = defineStore('mobile_recommend_store', {
                 recommendationRequestSequence++;
                 followRecommendationsRequest = null;
                 this.followRecommendations = readCache(getFollowRecommendationsCacheKey(viewerId), [], followRecommendationsCacheTtl);
+                this.followRecommendationsFailed = false;
             }
+
+            if(!viewerId) return Promise.resolve(this.followRecommendations);
 
             if(followRecommendationsRequest) {
                 return followRecommendationsRequest;
             }
 
             const startedAt = performance.now();
+            this.followRecommendationsFailed = false;
             const requestSequence = ++recommendationRequestSequence;
             const cacheKey = getFollowRecommendationsCacheKey(viewerId);
             followRecommendationsRequest = colibriAPI().recommendations().getFrom('follow').then((response) => {
@@ -107,11 +114,16 @@ const useRecommendStore = defineStore('mobile_recommend_store', {
                 }
 
                 this.followRecommendations = response.data.data;
+                this.followRecommendationsFailed = false;
                 writeCache(cacheKey, this.followRecommendations);
                 queueMetric('recommendations_ready', performance.now() - startedAt, { category: 'profile' });
 
 				return this.followRecommendations;
 			}).catch(() => {
+				if(requestSequence === recommendationRequestSequence && activeViewerScope === viewerScope) {
+					this.followRecommendationsFailed = true;
+					queueMetric('recommendations_failure', performance.now() - startedAt, { category: 'profile' });
+				}
 				return this.followRecommendations;
 			}).finally(() => {
                 if(requestSequence === recommendationRequestSequence) {

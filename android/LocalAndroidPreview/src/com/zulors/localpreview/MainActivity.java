@@ -136,8 +136,11 @@ public class MainActivity extends Activity {
     private static final String PREF_LAST_FLEXIBLE_UPDATE_VERSION = "last_flexible_update_version";
     private static final String STARTUP_PREFS = "zulors_startup_state";
     private static final String PREF_LAST_SAFE_ROUTE = "last_safe_route";
+    private static final String STATE_SAFE_ROUTE = "zulors.saved_safe_route";
+    private static final String STATE_SCROLL_X = "zulors.saved_scroll_x";
+    private static final String STATE_SCROLL_Y = "zulors.saved_scroll_y";
     private static final long STARTUP_SPLASH_MAX_HOLD_MS = 4500L;
-    private static final long STARTUP_LAUNCH_COVER_MAX_HOLD_MS = 4500L;
+    private static final long STARTUP_LAUNCH_COVER_STATUS_DELAY_MS = 4500L;
     private static final long DEFERRED_STARTUP_TASK_DELAY_MS = 180L;
     private static final long FLEXIBLE_UPDATE_CHECK_DELAY_MS = 1800L;
     private static final long FLEXIBLE_UPDATE_INSTALL_DELAY_MS = 1200L;
@@ -160,6 +163,12 @@ public class MainActivity extends Activity {
     private String pendingRecoveryUrl;
     private String lastMainFrameUrl;
     private String pendingLaunchUrlOverride;
+    private String pendingExplicitLaunchUrl;
+    private String savedTaskRestoreRoute;
+    private volatile String currentSafeRoute;
+    private volatile int currentScrollX;
+    private volatile int currentScrollY;
+    private volatile String startupLaunchContext = "cold_home";
     private int networkRecoveryAttempts = 0;
     private boolean mainFrameLoadFailed = false;
     private boolean mainFrameAutoRetryEnabled = false;
@@ -175,6 +184,7 @@ public class MainActivity extends Activity {
     private WebChromeClient.CustomViewCallback customViewCallback;
     private FrameLayout rootLayout;
     private FrameLayout startupLaunchCover;
+    private TextView startupLaunchStatus;
     private boolean backNavigationPending = false;
     private boolean nativeGoogleSignInInProgress = false;
     private boolean flushCookiesAfterAuthHandoff = false;
@@ -268,6 +278,12 @@ public class MainActivity extends Activity {
         startupStartedAtMs = SystemClock.elapsedRealtime();
         SplashScreen splashScreen = SplashScreen.Companion.installSplashScreen(this);
         super.onCreate(savedInstanceState);
+        clearLegacyPersistedSafeRoute();
+        savedTaskRestoreRoute = savedInstanceState == null
+            ? null
+            : normalizeSafeRouteUrl(savedInstanceState.getString(STATE_SAFE_ROUTE));
+        currentScrollX = savedTaskRestoreRoute == null ? 0 : savedInstanceState.getInt(STATE_SCROLL_X, 0);
+        currentScrollY = savedTaskRestoreRoute == null ? 0 : savedInstanceState.getInt(STATE_SCROLL_Y, 0);
         Trace.beginSection("ZulorsInitialScreen");
         startupTraceOpen = true;
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
@@ -398,18 +414,31 @@ public class MainActivity extends Activity {
         configureBackNavigation();
         recordStartupEvent("webview_view_created");
 
-        String requestedLaunchUrl = pendingLaunchUrlOverride != null
-            ? pendingLaunchUrlOverride
-            : (hasLaunchUrl(getIntent()) ? resolveLaunchUrl(getIntent()) : getCachedSafeRoute());
+        String restoredRoute = savedTaskRestoreRoute;
+        String explicitIntentRoute = pendingExplicitLaunchUrl;
+        pendingExplicitLaunchUrl = null;
+        boolean taskRestore = restoredRoute != null && explicitIntentRoute == null;
+        boolean rendererRestore = pendingLaunchUrlOverride != null && explicitIntentRoute == null;
+        String requestedLaunchUrl = explicitIntentRoute != null
+            ? explicitIntentRoute
+            : (rendererRestore
+                ? normalizeSafeRouteUrl(pendingLaunchUrlOverride)
+                : (taskRestore
+                    ? restoredRoute
+                    : (hasLaunchUrl(getIntent()) ? resolveLaunchUrl(getIntent()) : null)));
         pendingLaunchUrlOverride = null;
         boolean googleCallbackLaunch = requestedLaunchUrl != null
             && isGoogleCallbackUrl(Uri.parse(requestedLaunchUrl));
         StartupNavigationPolicy.LaunchPlan launchPlan = StartupNavigationPolicy.forColdStart(
             BuildConfig.APP_URL,
             requestedLaunchUrl,
-            googleCallbackLaunch
+            googleCallbackLaunch,
+            taskRestore,
+            rendererRestore
         );
         String launchUrl = launchPlan.initialUrl;
+        startupLaunchContext = launchPlan.launchContext;
+        currentSafeRoute = normalizeSafeRouteUrl(launchUrl);
         startupNotificationHomeFallback = launchPlan.homeFallbackAvailable;
 
         if (requestedLaunchUrl != null) {
@@ -435,12 +464,6 @@ public class MainActivity extends Activity {
         }
 
         releaseStartupSplash("webview_startup_failed");
-
-        if (startupLaunchCover != null) {
-            rootLayout.removeView(startupLaunchCover);
-            startupLaunchCover = null;
-            startupLaunchCoverRemoved = true;
-        }
 
         LinearLayout failurePanel = new LinearLayout(this);
         failurePanel.setOrientation(LinearLayout.VERTICAL);
@@ -527,6 +550,21 @@ public class MainActivity extends Activity {
             )
         );
 
+        startupLaunchStatus = new TextView(this);
+        startupLaunchStatus.setText("Still connecting…");
+        startupLaunchStatus.setTextColor(Color.DKGRAY);
+        startupLaunchStatus.setTextSize(14f);
+        startupLaunchStatus.setGravity(android.view.Gravity.CENTER);
+        startupLaunchStatus.setVisibility(View.GONE);
+        startupLaunchStatus.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL
+        );
+        statusParams.setMargins(24, 0, 24, Math.round(72f * getResources().getDisplayMetrics().density));
+        startupLaunchCover.addView(startupLaunchStatus, statusParams);
+
         rootLayout.addView(
             startupLaunchCover,
             new FrameLayout.LayoutParams(
@@ -546,11 +584,16 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 startupLaunchCoverFallbackRunnable = null;
-                removeStartupLaunchCover("fallback_timeout");
+                if (startupLaunchCover != null && !startupLaunchCoverRemoved) {
+                    // The page can still be loading or retrying. Do not expose the
+                    // WebView beneath the cover until it has rendered real content.
+                    if (startupLaunchStatus != null) startupLaunchStatus.setVisibility(View.VISIBLE);
+                    recordStartupEvent("launch_cover_still_waiting");
+                }
             }
         };
 
-        mainHandler.postDelayed(startupLaunchCoverFallbackRunnable, STARTUP_LAUNCH_COVER_MAX_HOLD_MS);
+        mainHandler.postDelayed(startupLaunchCoverFallbackRunnable, STARTUP_LAUNCH_COVER_STATUS_DELAY_MS);
     }
 
     private void removeStartupLaunchCover(String reason) {
@@ -575,6 +618,7 @@ public class MainActivity extends Activity {
             }
 
             startupLaunchCover = null;
+            startupLaunchStatus = null;
         }
 
         recordStartupEvent("launch_cover_removed", reason);
@@ -739,7 +783,6 @@ public class MainActivity extends Activity {
         mainFrameLoadFailed = true;
         mainFrameAutoRetryEnabled = retryAutomatically;
         removeMainFrameLoadTimeout();
-        removeStartupLaunchCover("main_frame_load_failed");
         showNetworkRecoveryOverlay(retryAutomatically);
         recordStartupEvent("main_frame_load_failed", reason);
 
@@ -1449,31 +1492,26 @@ public class MainActivity extends Activity {
         return BuildConfig.APP_URL;
     }
 
-    private String getCachedSafeRoute() {
-        String route = getSharedPreferences(STARTUP_PREFS, MODE_PRIVATE)
-            .getString(PREF_LAST_SAFE_ROUTE, null);
-
-        if (route == null || !isSafeRouteUrl(route)) {
-            return null;
-        }
-
-        return route;
-    }
-
-    private void rememberSafeRoute(String url) {
-        if (!isSafeRouteUrl(url)) {
-            return;
-        }
-
+    private void clearLegacyPersistedSafeRoute() {
         getSharedPreferences(STARTUP_PREFS, MODE_PRIVATE)
             .edit()
-            .putString(PREF_LAST_SAFE_ROUTE, url)
+            .remove(PREF_LAST_SAFE_ROUTE)
             .apply();
     }
 
-    private boolean isSafeRouteUrl(String value) {
+    private void rememberSafeRoute(String url) {
+        currentSafeRoute = normalizeSafeRouteUrl(url);
+    }
+
+    private void rememberLifecycleState(String url, int scrollX, int scrollY) {
+        rememberSafeRoute(url);
+        currentScrollX = Math.max(-1000000, Math.min(1000000, scrollX));
+        currentScrollY = Math.max(0, Math.min(10000000, scrollY));
+    }
+
+    private String normalizeSafeRouteUrl(String value) {
         if (value == null || value.trim().isEmpty()) {
-            return false;
+            return null;
         }
 
         try {
@@ -1482,7 +1520,7 @@ public class MainActivity extends Activity {
             if (route.getScheme() == null && route.getHost() == null) {
                 String path = route.getEncodedPath();
                 if (path == null || !path.startsWith("/") || path.startsWith("//") || path.contains("\\")) {
-                    return false;
+                    return null;
                 }
                 Uri base = Uri.parse(BuildConfig.APP_URL);
                 resolved = base.buildUpon()
@@ -1496,17 +1534,20 @@ public class MainActivity extends Activity {
             }
 
             if (!isTrustedWebUrl(resolved)) {
-                return false;
+                return null;
             }
 
             String path = resolved.getPath() == null ? "" : resolved.getPath().toLowerCase(java.util.Locale.ROOT);
-            return !path.startsWith("/auth/")
-                && !path.startsWith("/oauth/")
-                && !path.equals("/login")
-                && !path.equals("/register");
+            boolean authenticationRoute = path.equals("/auth")
+                || path.startsWith("/auth/")
+                || path.equals("/oauth")
+                || path.startsWith("/oauth/")
+                || path.equals("/login")
+                || path.equals("/register");
+            return authenticationRoute ? null : resolved.toString();
         }
         catch (Exception exception) {
-            return false;
+            return null;
         }
     }
 
@@ -2890,6 +2931,30 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void rememberLifecycleState(String route, int scrollX, int scrollY) {
+            MainActivity.this.rememberLifecycleState(route, scrollX, scrollY);
+        }
+
+        @JavascriptInterface
+        public String savedLifecycleState() {
+            JSONObject state = new JSONObject();
+            try {
+                state.put("route", savedTaskRestoreRoute);
+                state.put("scrollX", currentScrollX);
+                state.put("scrollY", currentScrollY);
+            }
+            catch (Throwable ignored) {
+                // The restore hint is optional; SPA local storage remains a fallback.
+            }
+            return state.toString();
+        }
+
+        @JavascriptInterface
+        public String launchContext() {
+            return startupLaunchContext;
+        }
+
+        @JavascriptInterface
         public String performanceContext() {
             JSONObject context = new JSONObject();
             ActivityManager activityManager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
@@ -2897,6 +2962,7 @@ public class MainActivity extends Activity {
             try {
                 context.put("android_api", Build.VERSION.SDK_INT);
                 context.put("low_ram", activityManager != null && activityManager.isLowRamDevice());
+                context.put("launch_context", startupLaunchContext);
             }
             catch (Throwable ignored) {
                 // This context contains only coarse, non-identifying device properties.
@@ -3404,17 +3470,26 @@ public class MainActivity extends Activity {
         setIntent(intent);
         recordStartupEvent("new_intent_received");
 
-        if (webView != null && hasLaunchUrl(intent)) {
+        if (hasLaunchUrl(intent)) {
             String launchUrl = resolveLaunchUrl(intent);
             Uri launchUri = Uri.parse(launchUrl);
 
-            if (isGoogleCallbackUrl(launchUri) && shouldLoadGoogleCallback(launchUrl)) {
-                webView.loadUrl(launchUrl, noCacheHeaders());
+            if (isGoogleCallbackUrl(launchUri)) {
+                if (webView == null) {
+                    pendingExplicitLaunchUrl = launchUrl;
+                    startupLaunchContext = "oauth";
+                }
+                else if (shouldLoadGoogleCallback(launchUrl)) {
+                    startupLaunchContext = "oauth";
+                    webView.loadUrl(launchUrl, noCacheHeaders());
+                }
             }
             else if (shouldHandleNotificationLaunch(launchUrl)) {
+                startupLaunchContext = "notification";
                 startupNotificationHomeFallback = StartupNavigationPolicy
                     .hasHomeFallback(BuildConfig.APP_URL, launchUrl);
-                navigateToNotificationTarget(launchUrl);
+                if (webView == null) pendingExplicitLaunchUrl = launchUrl;
+                else navigateToNotificationTarget(launchUrl);
             }
         }
 
@@ -3730,6 +3805,19 @@ public class MainActivity extends Activity {
         }
 
         super.onPause();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+
+        String route = webView == null ? null : normalizeSafeRouteUrl(webView.getUrl());
+        if (route == null) route = currentSafeRoute;
+        if (route != null) {
+            outState.putString(STATE_SAFE_ROUTE, route);
+            outState.putInt(STATE_SCROLL_X, currentScrollX);
+            outState.putInt(STATE_SCROLL_Y, currentScrollY);
+        }
     }
 
     static void synchronizeUploadBridgeVisibility(ZulorsUploadBridge bridge, boolean foreground) {
