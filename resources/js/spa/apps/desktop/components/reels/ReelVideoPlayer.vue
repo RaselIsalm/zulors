@@ -295,12 +295,11 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			});
 
 			const smoothReels = config('features.reels_smooth_playback.enabled', false);
-			let homeEntry = config('features.reels_home_handoff.enabled', false)
-				&& props.handoff?.fromHome
+			let homePlaybackPending = props.handoff?.fromHome
 				&& props.handoff.mediaId == props.mediaItem?.id
-				&& Date.now() - props.handoff.startedAt < 30000
-				? { ...props.handoff }
-				: null;
+				&& Date.now() - props.handoff.startedAt < 30000;
+			let homeEntry = homePlaybackPending && config('features.reels_home_handoff.enabled', false)
+				? { ...props.handoff } : null;
 			let homeEntrySource = null;
 			let homeEntryMeasured = false;
 			const preloadPolicy = computed(() => getReelPreloadPolicy({
@@ -523,7 +522,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 			const beginStartupBufferWait = () => {
-				if(startupBufferTimeout || state.startupQualityFallbackApplied || (transferredMediaReady && ! homeEntry) || ! props.active) {
+				if(startupBufferTimeout || state.startupQualityFallbackApplied || (transferredMediaReady && ! homePlaybackPending) || ! props.active) {
 					return;
 				}
 
@@ -582,16 +581,19 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 			const entryPlayback = createReelEntryPlayback({
-				isCurrent: video => homeEntry && props.active && ! props.blocked && ! state.manualPaused
+				isCurrent: video => homePlaybackPending && props.active && ! props.blocked && ! state.manualPaused
 					&& ! state.lifecycleSuspended && ! state.showEntryPlay && ! state.showRetry
 					&& video === videoPlayerRef.value,
-				onFirstFrame: () => recordEntryMetric('reel_handoff_first_frame', Date.now() - homeEntry.startedAt),
+				onFirstFrame: () => {
+					if(homeEntry) recordEntryMetric('reel_handoff_first_frame', Date.now() - homeEntry.startedAt);
+				},
 				onStarted: () => {
 					state.hasStartedPlayback = true;
 					state.hasVisualFrame = true;
 					state.sourceSwitching = false;
-					state.firstFrameMs ||= Date.now() - homeEntry.startedAt;
-					if(! homeEntryMeasured) {
+					state.firstFrameMs ||= Math.max(0, Date.now() - state.playbackActivatedAt);
+					clearStartupBufferTimeout();
+					if(homeEntry && ! homeEntryMeasured) {
 						homeEntryMeasured = true;
 						recordEntryMetric('reel_handoff_playing', Date.now() - homeEntry.startedAt);
 					}
@@ -601,14 +603,19 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					state.autoplayMuted = true;
 					setMuted();
 				},
-				onBlocked: () => {
+				onBlocked: (reason) => {
+					if(homeEntry) recordEntryMetric('reel_handoff_play_blocked');
+					if(reason === 'no_progress') {
+						if(! hlsInstance || ! applyFallbackSource()) markPlaybackTerminalError();
+						return;
+					}
+
 					state.playRequested = false;
 					state.isPlaying = false;
 					state.isBuffering = false;
 					state.showBufferIndicator = false;
 					state.showEntryPlay = true;
 					clearStartupBufferTimeout();
-					recordEntryMetric('reel_handoff_play_blocked');
 				},
 			});
 
@@ -661,7 +668,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 				state.durationSeconds = videoDurationSeconds();
 				state.playbackTime = currentTime;
-				if(homeEntry && ! state.hasStartedPlayback) entryPlayback.observe(videoElement, currentTime);
+				if(homePlaybackPending && ! state.hasStartedPlayback) entryPlayback.observe(videoElement, currentTime);
 				if(currentTime >= 30 && Date.now() - state.lastResumePersistedAt >= 1000) {
 					persistResumePosition();
 				}
@@ -687,7 +694,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				};
 
 				const markVisualFrameReady = () => {
-					if(homeEntry && ! state.hasStartedPlayback) return;
+					if(homePlaybackPending && ! state.hasStartedPlayback) return;
 					cancelVisualFrameReveal();
 					cancelVisualFrameReveal = revealAfterDecodedFrame(videoPlayerRef.value, () => {
 						state.hasVisualFrame = true;
@@ -1028,7 +1035,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 					videoElement.preload = videoPreload.value;
 
-					if(! homeEntry && (videoElement.networkState === 0 || (!smoothReels && props.active && videoElement.readyState < 2))) {
+				if(! homeEntry && (videoElement.networkState === 0 || (!homePlaybackPending && !smoothReels && props.active && videoElement.readyState < 2))) {
 						try {
 							videoElement.load();
 						}
@@ -1046,6 +1053,12 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 					state.playRequested = true;
 
+					if(homePlaybackPending && ! state.hasStartedPlayback && state.isLoaded && requestedVideo) {
+						setMuted();
+						entryPlayback.play(requestedVideo, () => colibriEventBus.emit('media:pause-all'));
+						return;
+					}
+
 					if(! state.isLoaded || ! state.isReadyForPlayback || ! requestedVideo) {
 						if(props.active && ! state.manualPaused) {
 							state.isBuffering = true;
@@ -1058,10 +1071,6 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					}
 
 					setMuted();
-					if(homeEntry && ! state.hasStartedPlayback) {
-						entryPlayback.play(requestedVideo, () => colibriEventBus.emit('media:pause-all'));
-						return;
-					}
 					colibriEventBus.emit('media:pause-all');
 
 					requestedVideo.play().then(() => {
@@ -1126,9 +1135,9 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					return false;
 				}
 
-				const currentlyPlaying = state.isPlaying || (! homeEntry && (state.playRequested || (! state.manualPaused && props.active)));
+				const currentlyPlaying = state.isPlaying || (! homePlaybackPending && (state.playRequested || (! state.manualPaused && props.active)));
 
-				if(homeEntry && ! currentlyPlaying && ! state.hasStartedPlayback) {
+				if(homePlaybackPending && ! currentlyPlaying && ! state.hasStartedPlayback) {
 					playEntryManually();
 					return;
 				}
@@ -1205,7 +1214,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 			const handleEntrySeeked = () => {
-				if(homeEntry && ! state.hasStartedPlayback) handlePlaybackBufferProgress();
+				if(homePlaybackPending && ! state.hasStartedPlayback) handlePlaybackBufferProgress();
 			};
 
 			const playEntryManually = () => {
@@ -1228,7 +1237,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 				const handlePlaying = () => {
-				if(homeEntry && ! state.hasStartedPlayback) return;
+				if(homePlaybackPending && ! state.hasStartedPlayback) return;
 					if(! props.active || ! videoPlayerRef.value || videoPlayerRef.value.paused) {
 						videoPlayerRef.value?.pause?.();
 						return;
@@ -1281,7 +1290,10 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 			const handleWaiting = () => {
-				if(homeEntry && ! state.hasStartedPlayback) return;
+				if(homePlaybackPending && ! state.hasStartedPlayback) {
+					playVideo();
+					return;
+				}
 				if(! props.active || props.blocked || state.manualPaused) {
 					return;
 				}
@@ -1300,7 +1312,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 			const handleNativeError = () => {
-				if(homeEntry && ! state.hasStartedPlayback) {
+				if(homePlaybackPending && ! state.hasStartedPlayback) {
 					if(! applyFallbackSource()) markPlaybackTerminalError();
 					return;
 				}
@@ -1690,6 +1702,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					if(wasPreviouslyActive) {
 						persistResumePosition();
 					}
+					homePlaybackPending = false;
 					homeEntry = null;
 					homeEntrySource = null;
 					state.showEntryPlay = false;
@@ -1716,6 +1729,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			});
 
 			watch(() => props.mediaItem?.id, () => {
+				homePlaybackPending = false;
 				homeEntry = null;
 				homeEntrySource = null;
 				state.showEntryPlay = false;

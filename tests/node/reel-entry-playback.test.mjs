@@ -100,3 +100,27 @@ test('retries a playable frozen frame once before surfacing Play', async () => {
 	assert.equal(qa.attempts, 2);
 	assert.deepEqual(qa.events, ['no_progress']);
 });
+
+test('retries startup when the buffer drops below the first decodable frame', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] });
+	const qa = fixture([], 10);
+	qa.play();
+	qa.video.readyState = 1;
+	t.mock.timers.tick(10);
+	assert.equal(qa.attempts, 2);
+	qa.video.readyState = 3;
+	await Promise.resolve();
+	qa.observe(3.04);
+	assert.deepEqual(qa.events, ['frame', 'playing']);
+});
+
+test('reports a persistent startup stall after one retry, even with an empty buffer', (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] });
+	const qa = fixture([], 5);
+	qa.video.readyState = 1;
+	qa.play();
+	t.mock.timers.tick(5);
+	t.mock.timers.tick(5);
+	assert.equal(qa.attempts, 2);
+	assert.deepEqual(qa.events, ['no_progress']);
+});

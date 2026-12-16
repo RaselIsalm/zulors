@@ -133,6 +133,27 @@ try {
     await page.goBack();
     await page.waitForURL(origin + '/');
 
+    await page.evaluate(() => {
+        window.BackendEmbeds.config.features.reels_home_handoff.enabled = false;
+        const nativePlay = HTMLVideoElement.prototype.play;
+        let stalledVideo;
+        let reentered = false;
+        HTMLVideoElement.prototype.play = function() {
+            if(! reentered && this.closest('.reel-mobile-slide')) {
+                if(! stalledVideo) {
+                    stalledVideo = this;
+                    Object.defineProperty(this, 'readyState', { configurable: true, value: 1 });
+                    return new Promise(() => {});
+                }
+                if(this === stalledVideo) {
+                    reentered = true;
+                    delete this.readyState;
+                    HTMLVideoElement.prototype.play = nativePlay;
+                }
+            }
+            return nativePlay.call(this);
+        };
+    });
     rejectFirstPage = true;
     const failedAttemptStart = entryRequests;
     await expect(homeVideo).toBeVisible();
@@ -141,7 +162,7 @@ try {
     const retry = page.locator('.reel-tail-status').getByRole('button', { name: 'Retry' });
     await expect(retry).toBeVisible();
     await expect.poll(() => entryRequests).toBe(failedAttemptStart + 3);
-    await expect.poll(() => scroller.locator('video').first().evaluate(video => video.readyState >= 2 && !video.paused)).toBe(true);
+    await expect.poll(() => scroller.locator('video').first().evaluate(video => !video.paused && video.currentTime > 0.1)).toBe(true);
     rejectFirstPage = false;
     await retry.click();
     await expect.poll(() => scroller.locator('.reel-mobile-slide').count()).toBeGreaterThan(1);
