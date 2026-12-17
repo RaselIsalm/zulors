@@ -27,7 +27,7 @@
         <div class="shared-media-card__meta">
             <div class="flex min-w-0 items-center gap-2">
                 <img v-if="creator.avatar_url" class="size-7 shrink-0 rounded-full object-cover" v-bind:src="creator.avatar_url" alt="">
-                <span class="truncate font-semibold">{{ creator.name || creator.username || 'Shared media' }}</span>
+                <span class="truncate text-par-m font-medium">{{ creator.name || creator.username || 'Shared media' }}</span>
             </div>
             <p v-if="title" class="mt-1 line-clamp-2 text-par-s text-lab-sc">{{ title }}</p>
         </div>
@@ -71,7 +71,7 @@
         width: min(100%, 20rem);
         overflow: hidden;
         border: 1px solid var(--color-bord-pr, rgba(127, 127, 127, 0.18));
-        border-radius: 1rem;
+        border-radius: 0.75rem;
         background: var(--color-bg-pr, #fff);
         color: var(--color-lab-pr, #111827);
     }

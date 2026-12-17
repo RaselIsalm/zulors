@@ -16,7 +16,7 @@
                 <div class="relative leading-none">
                     <div class="absolute left-3 top-3">
                         <div class="relative">
-                            <IconButton v-on:click.stop="toggleQuickEmoji" v-bind:disabled="state.isSubmitting" iconName="face-smile" iconType="line"></IconButton>
+                            <IconButton class="chat-composer-icon" v-on:click.stop="toggleQuickEmoji" v-bind:disabled="state.isSubmitting" iconName="face-smile" iconType="line"></IconButton>
                             <ChatQuickEmojiPicker
                                 :open="state.quickEmoji.open"
                                 placement="left"
@@ -26,7 +26,7 @@
                         </div>
                     </div>
 
-                    <textarea ref="messageInputField" class="resize-none pl-11 pr-48 pt-2.5 pb-2 leading-normal text-lab-pr font-normal text-par-l border border-bord-card w-full h-12 min-h-12 max-h-40 overflow-x-hidden overflow-y-auto rounded-3xl outline-hidden placeholder:text-par-l placeholder:text-lab-sc placeholder:font-normal"
+                    <textarea ref="messageInputField" class="resize-none pl-11 pr-48 pt-2.5 pb-2 leading-normal text-lab-pr font-normal text-par-m border border-bord-pr bg-fill-qt w-full h-12 min-h-12 max-h-40 overflow-x-hidden overflow-y-auto rounded-3xl outline-hidden focus:border-brand-900 placeholder:text-par-m placeholder:text-lab-sc placeholder:font-normal"
                         v-on:input.trim="messageInputHandler"
                         v-on:keydown.enter="submitForm"
                         v-model.trim="inputMessageText"
@@ -34,12 +34,12 @@
 
                     <div class="absolute right-4 top-3">
                         <div class="flex gap-4">
-                            <IconButton v-if="hasTyped" :disabled="state.isSubmitting" v-on:click="submitForm" iconName="send-03" iconType="solid"></IconButton>
+                            <IconButton v-if="hasTyped" class="chat-composer-icon" :disabled="state.isSubmitting" v-on:click="submitForm" iconName="send-03" iconType="solid"></IconButton>
                             <template v-else>
-                                <IconButton v-on:click.stop="openCamera" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line"></IconButton>
-                                <IconButton v-on:click.stop="triggerFileInput(messageImageFileInput)" v-bind:disabled="state.isSubmitting" iconName="image-01" iconType="line"></IconButton>
+                                <IconButton class="chat-composer-icon" v-on:click.stop="openCamera" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line"></IconButton>
+                                <IconButton class="chat-composer-icon" v-on:click.stop="triggerFileInput(messageImageFileInput)" v-bind:disabled="state.isSubmitting" iconName="image-01" iconType="line"></IconButton>
                                 <div class="relative">
-                                    <IconButton v-on:click.stop="toggleAttachments" iconName="plus-circle" iconType="line"></IconButton>
+                                    <IconButton class="chat-composer-icon" v-on:click.stop="toggleAttachments" iconName="plus-circle" iconType="line"></IconButton>
                                     <div v-if="state.attachments.open" v-outside-click="closeAttachments" class="popup-background-tr absolute bottom-8 right-0 z-50 w-56 overflow-hidden rounded-2xl border border-bord-pr py-1 shadow-2xl backdrop-blur-xl">
                                         <button type="button" v-on:click="triggerFileInput(messageVideoFileInput)" class="flex w-full items-center gap-3 px-4 py-3 text-left text-par-s font-medium text-lab-pr2 hover:bg-fill-qt">
                                             <SvgIcon type="line" name="video-recorder" classes="size-icon-small"></SvgIcon>
@@ -55,7 +55,7 @@
                                         </button>
                                     </div>
                                 </div>
-                                <IconButton v-on:click.stop="state.audioRecorder.open = true" iconName="microphone-01" iconType="line"></IconButton>
+                                <IconButton class="chat-composer-icon" v-on:click.stop="state.audioRecorder.open = true" iconName="microphone-01" iconType="line"></IconButton>
                             </template>
                         </div>
                     </div>
@@ -74,6 +74,13 @@
         <input v-on:change="sendDocument" type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.zip,.rar,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/plain,application/zip,application/x-zip-compressed,application/x-rar-compressed,application/vnd.rar" ref="messageDocumentFileInput">
     </div>
 </template>
+
+<style scoped>
+	.chat-composer-icon :deep(svg) {
+		width: var(--spacing-icon-normal, 22px);
+		height: var(--spacing-icon-normal, 22px);
+	}
+</style>
 
 <script>
 	import { defineComponent, ref, computed, reactive, defineAsyncComponent, onMounted, onUnmounted, nextTick } from 'vue';

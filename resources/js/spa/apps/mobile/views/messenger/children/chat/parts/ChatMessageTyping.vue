@@ -1,7 +1,7 @@
 <template>
-	<div v-if="isTyping" class="flex px-4 gap-2">
-		<Avatar2ExtraSmall v-bind:avatarSrc="typingUser.user.avatar_url"></Avatar2ExtraSmall>
-		<div class="w-12 flex items-center justify-center">
+	<div v-if="isTyping" class="flex items-center px-4 gap-2 py-1.5">
+		<Avatar2ExtraSmall class="chat-message-avatar" v-bind:avatarSrc="typingUser.user.avatar_url"></Avatar2ExtraSmall>
+		<div class="flex min-h-9 min-w-12 items-center justify-center rounded-xl border border-bord-pr bg-fill-fv px-3">
 			<div class="colibri-primary-animation"></div>
 		</div>
 	</div>
@@ -33,3 +33,11 @@
 		}
 	});
 </script>
+
+<style scoped>
+	.chat-message-avatar :deep(img) {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+</style>

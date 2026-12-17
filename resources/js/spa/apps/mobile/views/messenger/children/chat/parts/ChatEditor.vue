@@ -17,7 +17,7 @@
         <div class="chat-composer-shell">
             <div class="chat-composer-pill">
                 <div class="relative shrink-0">
-                    <PrimaryIconButton v-on:click.stop="openCamera" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line"></PrimaryIconButton>
+                    <PrimaryIconButton v-on:click.stop="openCamera" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line" iconSize="icon-normal"></PrimaryIconButton>
                 </div>
 
                 <div class="min-w-0 flex-1">
@@ -31,10 +31,10 @@
                     <div class="inline-flex items-center gap-0.5">
                         <PrimaryIconButton v-if="hasTyped" :disabled="state.isSubmitting" v-on:click="submitForm" iconName="send-03" iconSize="icon-normal" buttonColor="text-brand-900"></PrimaryIconButton>
                         <template v-else>
-                            <PrimaryIconButton iconName="microphone-01" iconType="line" v-bind:disabled="state.isSubmitting" v-on:click.stop="state.audioRecorder.open = true"></PrimaryIconButton>
-                            <PrimaryIconButton iconName="image-01" iconType="line" v-bind:disabled="state.isSubmitting" v-on:click.stop="triggerFileInput(messageImageFileInput)"></PrimaryIconButton>
+                            <PrimaryIconButton iconName="microphone-01" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="state.audioRecorder.open = true"></PrimaryIconButton>
+                            <PrimaryIconButton iconName="image-01" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="triggerFileInput(messageImageFileInput)"></PrimaryIconButton>
                             <div class="relative shrink-0">
-                                <PrimaryIconButton iconName="face-smile" iconType="line" v-bind:disabled="state.isSubmitting" v-on:click.stop="toggleQuickEmoji"></PrimaryIconButton>
+                                <PrimaryIconButton iconName="face-smile" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="toggleQuickEmoji"></PrimaryIconButton>
                                 <ChatQuickEmojiPicker
                                     :open="state.quickEmoji.open"
                                     placement="right"
@@ -43,7 +43,7 @@
                                 ></ChatQuickEmojiPicker>
                             </div>
                             <div class="relative shrink-0">
-                                <PrimaryIconButton iconName="plus-circle" iconType="line" v-bind:disabled="state.isSubmitting" v-on:click.stop="toggleAttachments"></PrimaryIconButton>
+                                <PrimaryIconButton iconName="plus-circle" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="toggleAttachments"></PrimaryIconButton>
                                 <div v-if="state.attachments.open" v-outside-click="closeAttachments" class="popup-background-tr absolute bottom-full right-0 z-[70] mb-2 w-56 overflow-hidden rounded-2xl border border-bord-pr py-1 shadow-2xl backdrop-blur-xl">
                                     <button type="button" v-on:click="triggerFileInput(messageVideoFileInput)" class="flex w-full items-center gap-3 px-4 py-3 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
                                         <span class="size-icon-small shrink-0"><SvgIcon type="line" name="video-recorder" classes="size-full"></SvgIcon></span>
@@ -111,7 +111,7 @@
         border-radius: 0;
         background: transparent;
         color: var(--color-lab-pr, #111827);
-        font-size: var(--font-par-l, 1rem);
+        font-size: var(--text-par-m, 0.9375rem);
         line-height: 1.4;
         padding: 0.65rem 0.5rem;
         overflow-x: hidden;
@@ -130,7 +130,7 @@
     .chat-composer-field::placeholder {
         color: var(--color-lab-sc, #6b7280);
         white-space: nowrap;
-        font-size: var(--font-par-l, 1rem);
+        font-size: var(--text-par-m, 0.9375rem);
     }
 </style>
 
