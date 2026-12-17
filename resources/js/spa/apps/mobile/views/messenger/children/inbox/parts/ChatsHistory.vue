@@ -162,6 +162,7 @@
 			const loadMoreSentinel = ref(null);
 			let loadMoreObserver = null;
 			let searchDebounceTimer = null;
+			let historyLoadToken = 0;
 
 			const state = reactive({
 				isLoading: ! hasInitialHistory,
@@ -193,6 +194,19 @@
 			};
 
 			const pagination = computed(() => inboxStore.getListPagination(isDirectHistory.value ? 'direct' : 'group'));
+			const loadHistory = async () => {
+				const requestToken = ++historyLoadToken;
+				const listType = isDirectHistory.value ? 'direct' : 'group';
+				const hasCachedHistory = chatsHistory.value.length > 0 || inboxStore.hydrateChatsHistoryCache(listType);
+				state.isLoading = ! hasCachedHistory;
+
+				await refreshHistory();
+
+				if(requestToken !== historyLoadToken) return;
+
+				state.isLoading = false;
+				observeLoadMore();
+			};
 			const loadMore = () => inboxStore.fetchChatsHistory({
 				type: isDirectHistory.value ? 'direct' : 'group',
 				append: true,
@@ -335,16 +349,17 @@
 				cancelSearchToList();
 			});
 
+			watch(() => props.historyType, async () => {
+				searchQuery.value = '';
+				localSearchResults.value = [];
+				state.isSearchOpen = false;
+				state.isSearching = false;
+				state.searchError = '';
+				await loadHistory();
+			});
+
 				onMounted(() => {
-					const listType = isDirectHistory.value ? 'direct' : 'group';
-					let hasCachedHistory = chatsHistory.value.length > 0 || inboxStore.hydrateChatsHistoryCache(listType);
-
-					state.isLoading = ! hasCachedHistory;
-
-					refreshHistory().finally(() => {
-						state.isLoading = false;
-						observeLoadMore();
-					});
+					loadHistory();
 
 					observeLoadMore();
 
