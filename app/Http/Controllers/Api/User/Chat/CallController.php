@@ -257,7 +257,9 @@ class CallController extends Controller
             ]);
         }
 
-        $callSession = DB::transaction(function () use ($callSession) {
+        $didAnswerCall = false;
+
+        $callSession = DB::transaction(function () use ($callSession, &$didAnswerCall) {
             $lockedCallSession = CallSession::query()
                 ->whereKey($callSession->id)
                 ->lockForUpdate()
@@ -275,12 +277,22 @@ class CallController extends Controller
                         'status' => CallStatus::ACCEPTED,
                         'joined_at' => now(),
                     ]);
+
+                $didAnswerCall = true;
             }
 
             return $lockedCallSession->fresh(['chat', 'initiator', 'receiver']);
         });
-        $callPushNotifications->cancelIncomingNotification($callSession);
-        event(new CallSessionEvent('call.answered', $callSession));
+        if($callSession->status->isFinal()) {
+            return $this->responseError([
+                'message' => 'This call is no longer active.',
+            ], Response::HTTP_GONE);
+        }
+
+        if($didAnswerCall) {
+            $callPushNotifications->cancelIncomingNotification($callSession);
+            event(new CallSessionEvent('call.answered', $callSession));
+        }
 
         return $this->responseSuccess([
             'data' => [
