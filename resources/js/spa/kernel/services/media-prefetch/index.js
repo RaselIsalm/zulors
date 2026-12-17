@@ -261,9 +261,8 @@ function prefetchReelsPlaybackWindow(posts = [], activeIndex = 0, options = {}) 
     const activePost = posts[safeActiveIndex];
     const profile = String(networkProfile.profile || 'normal');
     const upcomingCount = ['slow', 'very_slow'].includes(profile) ? 1 : 2;
-    const upcomingPosts = posterOnly
-        ? [posts[safeActiveIndex + (options.direction || 1)]].filter(Boolean)
-        : posts.slice(safeActiveIndex + 1, safeActiveIndex + 1 + upcomingCount);
+    const direction = options.direction === -1 ? -1 : 1;
+    const upcomingPosts = Array.from({ length: upcomingCount }, (_, index) => posts[safeActiveIndex + direction * (index + 1)]).filter(Boolean);
 
     const collectPostCacheUrls = (postData) => {
         const mediaItems = postData?.relations?.media || [];
@@ -283,10 +282,13 @@ function prefetchReelsPlaybackWindow(posts = [], activeIndex = 0, options = {}) 
         });
     };
 
-    const currentUrls = collectPostCacheUrls(activePost);
-    const nextUrls = upcomingPosts.flatMap(collectPostCacheUrls);
+    const currentUrls = options.upcomingOnly ? collectHlsPlaybackUrls([activePost], 1) : collectPostCacheUrls(activePost);
+    const nextUrls = upcomingPosts.slice(0, 1).flatMap(collectPostCacheUrls);
+    upcomingPosts.slice(1).forEach(post => (post.relations?.media || []).forEach(media => prefetchImage(media.thumbnail_url)));
 
-    if(!options.posterOnly) publishPlaybackCacheWindow(currentUrls, nextUrls, networkProfile);
+    if(!posterOnly && !networkProfile.saveData && !networkProfile.offline && document.visibilityState !== 'hidden') {
+        publishPlaybackCacheWindow(currentUrls, nextUrls, networkProfile);
+    }
 }
 
 function warmHomeFeedMedia(posts = [], options = {}) {

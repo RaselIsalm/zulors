@@ -32,7 +32,7 @@
 			v-on:touchmove="handlePullMove"
 			v-on:touchend.passive="handlePullEnd"
 			v-on:touchcancel.passive="cancelPull"
-			class="h-full overflow-y-auto snap-y snap-mandatory overscroll-contain overflow-anchor-none reels-scrollbar">
+			class="h-full [touch-action:pan-x_pinch-zoom] overflow-y-auto snap-y snap-mandatory overscroll-contain overflow-anchor-none reels-scrollbar">
 			<div class="snap-none" v-bind:style="{ height: `${virtualTopSpacerPx}px` }"></div>
 			<template v-for="(postData, index) in visiblePosts" v-bind:key="postData.id">
 				<SponsoredReel
@@ -55,6 +55,12 @@
 				></ReelItem>
 			</template>
 			<div class="snap-none" v-bind:style="{ height: `${virtualBottomSpacerPx}px` }"></div>
+			<div v-if="hasTailSlot" v-bind:key="`tail-${posts.length}`" class="reel-tail-status h-full snap-start snap-always shrink-0 inline-flex-center bg-black text-white" v-bind:role="activeIndex === posts.length ? 'status' : undefined" data-reel-tail-slot>
+				<span v-if="isOffline && !feedExhausted">{{ $t('labels.offline') }}</span>
+				<button v-else-if="showRetryLoadMore" type="button" class="rounded-full bg-white/15 px-5 py-2 text-par-s" v-on:click="retryFeed">{{ $t('labels.retry') }}</button>
+				<span v-else-if="state.noMoreContent || feedExhausted">{{ $t('labels.reels_end_of_feed') }}</span>
+				<div v-else class="colibri-primary-animation" v-bind:aria-label="$t('labels.reels_loading_next')"></div>
+			</div>
 		</div>
 
 		<div v-else class="size-full inline-flex-center px-8 text-center">
@@ -66,19 +72,6 @@
 					{{ $t('labels.retry') }}
 				</button>
 			</div>
-		</div>
-		<div v-if="posts.length && activeIndex >= posts.length - 1 && (showRetryLoadMore || state.noMoreContent || feedExhausted || state.isLoadingContent || reelsStore.entryPagePending || isOffline)"
-			class="reel-tail-status pointer-events-none absolute inset-x-0 z-50 flex justify-center px-4">
-			<span v-if="isOffline && !feedExhausted" role="status" class="rounded-full bg-black/75 px-4 py-2 text-cap-l text-white">
-				{{ $t('labels.offline') }}
-			</span>
-			<button v-else-if="showRetryLoadMore" type="button" class="pointer-events-auto rounded-full bg-black/75 px-5 py-2 text-par-s text-white" v-on:click="retryFeed">
-				{{ $t('labels.retry') }}
-			</button>
-			<span v-else-if="state.noMoreContent || feedExhausted" role="status" class="rounded-full bg-black/75 px-4 py-2 text-cap-l text-white">
-				{{ $t('labels.reels_end_of_feed') }}
-			</span>
-			<span v-else role="status" class="rounded-full bg-black/75 px-4 py-2 text-cap-l text-white">{{ $t('labels.reels_loading_next') }}</span>
 		</div>
 	</div>
 </template>
@@ -132,13 +125,14 @@
 			});
 
 			let scrollFrame = null;
-			let tailGesture = null;
+			let reelGesture = null;
 			let unsubscribeNetworkProfile = null;
 			let resumeRefreshTimer = null;
 			let noNewReelsTimer = null;
 			let skipNextRouteLoad = false;
 			let feedGeneration = 0;
-			let pendingAdvance = null;
+			let tailWaitStartedAt = 0;
+			let entryStartedAt = 0;
 			const seenReelIds = [];
 			const playbackDirection = ref(1);
 			const activePlaybackId = ref(null);
@@ -155,8 +149,13 @@
 			const isOffline = computed(() => Boolean(state.networkProfile.offline));
 			const feedExhausted = computed(() => reelsStore.feedMeta.hasMore === false);
 			const markActivePlaybackReady = (id) => {
-				if(id !== posts.value[activeIndex.value]?.id) return;
+				if(id !== posts.value[activeIndex.value]?.id || activePlaybackId.value === id) return;
 				activePlaybackId.value = id;
+				if(entryStartedAt) {
+					queueMetric('reel_entry_first_frame_ms', Math.max(0, Date.now() - entryStartedAt), { category: 'explore' });
+					entryStartedAt = 0;
+				}
+				prefetchReelsPlaybackWindow(posts.value, activeIndex.value, { posterOnly: false, direction: playbackDirection.value, upcomingOnly: true });
 				if(swipePlayback?.id === id) {
 					queueMetric('reel_swipe_first_frame', performance.now() - swipePlayback.startedAt, { category: 'explore' });
 					finishSwipePlayback(true);
@@ -188,6 +187,8 @@
 			const showRetryLoadMore = computed(() => {
 				return state.loadMoreFailed || reelsStore.pageLoadError;
 			});
+
+			const hasTailSlot = computed(() => posts.value.length > 0);
 
 			const nearRadius = computed(() => {
 				return state.networkProfile.reelsNearRadius;
@@ -268,7 +269,19 @@
 				playbackDirection.value = nextIndex > activeIndex.value ? 1 : -1;
 				activePlaybackId.value = null;
 				finishSwipePlayback();
+				entryStartedAt = 0;
 				const target = posts.value[nextIndex];
+				if(!target) {
+					activeIndex.value = nextIndex;
+					tailWaitStartedAt = now;
+					queueMetric('reel_tail_wait', 1, { category: 'explore' });
+					maybeLoadMore();
+					return;
+				}
+				if(tailWaitStartedAt) {
+					queueMetric('reel_next_slot_wait_ms', now - tailWaitStartedAt, { category: 'explore' });
+					tailWaitStartedAt = 0;
+				}
 				if(target && target.type !== 'ad') {
 					swipePlayback = {
 						id: target.id,
@@ -296,7 +309,7 @@
 				}
 
 				syncViewportHeight();
-				const nextIndex = Math.max(0, Math.min(posts.value.length - 1, Math.round(scroller.scrollTop / scroller.clientHeight)));
+				const nextIndex = Math.max(0, Math.min(posts.value.length - 1 + Number(hasTailSlot.value), Math.round(scroller.scrollTop / scroller.clientHeight)));
 
 				if(activeIndex.value === nextIndex) {
 					return;
@@ -334,11 +347,11 @@
 					return;
 				}
 
-				const remaining = scroller.scrollHeight - (scroller.scrollTop + scroller.clientHeight);
+				const remaining = posts.value.length - activeIndex.value - 1;
 				const slowNetwork = ['slow', 'very_slow'].includes(state.networkProfile.profile);
-				const lookaheadScreens = slowNetwork || performance.now() < fastScrollUntil ? 4 : 2;
+				const lookaheadScreens = slowNetwork || performance.now() < fastScrollUntil ? 4 : 3;
 
-				if(! force && remaining > scroller.clientHeight * lookaheadScreens) {
+				if(! force && remaining > lookaheadScreens) {
 					return;
 				}
 
@@ -379,46 +392,17 @@
 							queueMetric('reel_feed_page_error', Number(state.loadMoreFailed), { category: 'explore' });
 						}
 						state.isLoadingContent = false;
-						finishPendingAdvance();
 					}
 				}
 			};
 
 			const scrollToIndex = (index) => {
 				const scroller = scrollerRef.value;
-				if(!scroller?.clientHeight || !posts.value[index]) return;
+				if(!scroller?.clientHeight || index < 0 || index >= posts.value.length + Number(hasTailSlot.value)) return;
 				scroller.scrollTop = index * scroller.clientHeight;
 				activateIndex(index);
 			};
 
-			const goNext = async () => {
-				const current = posts.value[activeIndex.value];
-				if(!current || pendingAdvance) return;
-				const targetIndex = activeIndex.value + 1;
-				if(posts.value[targetIndex]) {
-					scrollToIndex(targetIndex);
-					return;
-				}
-				if(feedExhausted.value || state.noMoreContent || isOffline.value) return;
-				const intent = { id: current.id, generation: feedGeneration, viewerKey: reelsStore.viewerKey };
-				pendingAdvance = intent;
-				await maybeLoadMore(true);
-				finishPendingAdvance();
-			};
-
-			const finishPendingAdvance = async () => {
-				const intent = pendingAdvance;
-				if(!intent || state.isLoadingContent || reelsStore.entryPageRequest) return;
-				pendingAdvance = null;
-				await nextTick();
-				if(intent.generation !== feedGeneration || intent.viewerKey !== reelsStore.viewerKey || posts.value[activeIndex.value]?.id !== intent.id) return;
-				const targetIndex = activeIndex.value + 1;
-				if(posts.value[targetIndex]) {
-					scrollToIndex(targetIndex);
-				} else if(state.loadMoreFailed || isOffline.value) {
-					queueMetric('reel_swipe_playback_ready', 0, { category: 'explore' });
-				}
-			};
 
 			const retryOnReconnect = () => {
 				nextTick(() => {
@@ -441,7 +425,7 @@
 				if(noNewReelsTimer) window.clearTimeout(noNewReelsTimer);
 				state.noNewReels = false;
 				state.isRefreshing = true;
-				pendingAdvance = null;
+				tailWaitStartedAt = 0;
 				try {
 					const activePost = posts.value[activeIndex.value];
 					const activePostId = activePost?.type === 'ad' ? 0 : Number(activePost?.id || 0);
@@ -530,29 +514,38 @@
 
 			const handlePullStart = (event) => {
 				handleIndicatorTouchStart(event);
-				tailGesture = null;
-				if(event.touches.length !== 1 || isGestureBlocked(event.target) || activeIndex.value !== posts.value.length - 1) return;
-
+				reelGesture = null;
+				if(event.touches.length !== 1 || isGestureBlocked(event.target)) return;
 				const touch = event.touches[0];
-				tailGesture = { x: touch.clientX, y: touch.clientY, anchor: posts.value[activeIndex.value]?.id, scrollTop: scrollerRef.value?.scrollTop || 0 };
+				reelGesture = { x: touch.clientX, y: touch.clientY, index: activeIndex.value, axis: null };
 			};
 
-			const handlePullMove = handleIndicatorTouchMove;
+			const handlePullMove = (event) => {
+				handleIndicatorTouchMove(event);
+				const gesture = reelGesture;
+				if(!gesture || event.touches.length !== 1) return;
+				const touch = event.touches[0];
+				const dx = touch.clientX - gesture.x;
+				const dy = touch.clientY - gesture.y;
+				if(!gesture.axis && Math.max(Math.abs(dx), Math.abs(dy)) >= 6) {
+					gesture.axis = Math.abs(dy) > Math.abs(dx) ? 'vertical' : 'horizontal';
+				}
+				if(gesture.axis === 'vertical' && event.cancelable) event.preventDefault();
+			};
 
 			const handlePullEnd = (event) => {
-				handleIndicatorTouchEnd(event);
-				const gesture = tailGesture;
-				tailGesture = null;
-				if(!gesture || event.changedTouches.length !== 1 || gesture.anchor !== posts.value[activeIndex.value]?.id) return;
-				if(posts.value[activeIndex.value + 1] && scrollerRef.value?.scrollTop > gesture.scrollTop + 2) return;
+				const refreshed = handleIndicatorTouchEnd(event);
+				const gesture = reelGesture;
+				reelGesture = null;
+				if(refreshed || !gesture || gesture.axis !== 'vertical' || event.changedTouches.length !== 1) return;
 				const touch = event.changedTouches[0];
-				if(resolveReelTouchAction({ deltaX: touch.clientX - gesture.x, deltaY: touch.clientY - gesture.y }) === 'next') {
-					goNext();
-				}
+				const action = resolveReelTouchAction({ startIndex: gesture.index, deltaX: touch.clientX - gesture.x, deltaY: touch.clientY - gesture.y });
+				if(action === 'next') scrollToIndex(gesture.index + 1);
+				else if(action === 'previous') scrollToIndex(gesture.index - 1);
 			};
 
 			const cancelPull = () => {
-				tailGesture = null;
+				reelGesture = null;
 				cancelIndicatorPull();
 			};
 
@@ -570,8 +563,10 @@
 
 			const loadReels = async () => {
 				const generation = ++feedGeneration;
+				entryStartedAt = reelsStore.playbackHandoff?.startedAt || Date.now();
+				const routeEntryStartedAt = entryStartedAt;
 				finishSwipePlayback();
-				pendingAdvance = null;
+				tailWaitStartedAt = 0;
 				state.isLoadingContent = false;
 				state.isLoading = true;
 				state.noMoreContent = false;
@@ -608,6 +603,7 @@
 						rememberSeenReel(posts.value[activeIndex.value]);
 						saveReelsPosition();
 						warmPlaybackWindow();
+						queueMetric('reel_entry_ui_ms', Math.max(0, Date.now() - routeEntryStartedAt), { category: 'explore' });
 						maybeLoadMore();
 					});
 				}
@@ -647,7 +643,8 @@
 			onUnmounted(() => {
 				++feedGeneration;
 				finishSwipePlayback();
-				pendingAdvance = null;
+				tailWaitStartedAt = 0;
+				reelsStore.detachEntryPage();
 				reelsStore.abortFeedRequest();
 				document.removeEventListener('visibilitychange', refreshOnResume);
 				window.removeEventListener('pageshow', refreshOnResume);
@@ -672,17 +669,33 @@
 					await loadReels();
 				});
 
-				watch(() => posts.value.length, () => {
-					activeIndex.value = Math.max(0, Math.min(activeIndex.value, Math.max(0, posts.value.length - 1)));
-					warmPlaybackWindow();
-
-					nextTick(() => {
-						updateActiveIndex();
-						maybeLoadMore();
-					});
+				watch(() => posts.value.length, (length, previousLength) => {
+				const selectedIndex = activeIndex.value;
+				if(tailWaitStartedAt && activeIndex.value === previousLength && length > previousLength) {
+					const waitStartedAt = tailWaitStartedAt;
+					tailWaitStartedAt = 0;
+					queueMetric('reel_next_slot_wait_ms', performance.now() - waitStartedAt, { category: 'explore' });
+					const target = posts.value[activeIndex.value];
+					if(target && target.type !== 'ad') {
+						swipePlayback = { id: target.id, startedAt: waitStartedAt, timeout: window.setTimeout(finishSwipePlayback, 10_000) };
+					}
+					rememberSeenReel(target);
+				} else {
+					activeIndex.value = Math.max(0, Math.min(activeIndex.value, Math.max(0, length - 1 + Number(hasTailSlot.value))));
+				}
+				warmPlaybackWindow();
+				nextTick(() => {
+					const scroller = scrollerRef.value;
+					if(scroller && selectedIndex === activeIndex.value && length > previousLength) {
+						scroller.scrollTop = selectedIndex * scroller.clientHeight;
+					}
+					updateActiveIndex();
+					maybeLoadMore();
 				});
+			});
 
 			return {
+				hasTailSlot,
 				isOffline,
 				reelsStore,
 				feedExhausted,
@@ -739,10 +752,6 @@
 </script>
 
 <style scoped>
-	.reel-tail-status {
-		inset-block-start: max(6.25rem, 16%);
-	}
-
 	.reels-scrollbar {
 		scrollbar-width: none;
 	}

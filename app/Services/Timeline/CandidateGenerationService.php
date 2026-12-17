@@ -101,6 +101,16 @@ class CandidateGenerationService
         return $selected->unique('id')->take(36)->values();
     }
 
+    public function compactReelContinuation(User $user, array $excluded, ?int $beforeId): Collection
+    {
+        $query = $this->baseTimelineQuery($user, 0, FeedService::TYPE_REELS);
+        $this->excludeSelected($query, $this->mergeExcludedIds($excluded, $this->feedbackSuppressedReelIds($user)));
+
+        return $this->tagCandidateSource($query
+            ->when($beforeId !== null, fn (Builder $posts) => $posts->where('id', '<', $beforeId))
+            ->orderByDesc('id')->limit(36)->get(), 'recent_continuation');
+    }
+
     /** Shared discovery pools contain only IDs. Viewer filters are applied on every read. */
     public function reelDiscoveryPool(string $country, string $language): array
     {

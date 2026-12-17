@@ -122,7 +122,7 @@
 	import VideoDurationTime from '@/kernel/vue/components/media/video/VideoDurationTime.vue';
 
 	export default defineComponent({
-		emits: ['surface-click', 'video-dimensions'],
+		emits: ['surface-click', 'video-dimensions', 'playback-visible'],
 		props: {
 			videoUrl: {
 				type: String,
@@ -644,6 +644,10 @@
 					}
 				}
 			};
+
+			watch([isIntersecting, () => state.isPlaying], ([visible, playing]) => {
+				if(visible && playing) context.emit('playback-visible');
+			});
 
 			const handleVideoPlaying = () => {
 				revealVideoAfterDecodedFrame();

@@ -465,6 +465,7 @@ const useChatStore = defineStore('chats_chat', {
 			if(!userId) return false;
 
 			const response = await colibriAPI().relations().with({ blocked_id: userId }).sendTo('block/user');
+			window.dispatchEvent(new CustomEvent('zulors:recommendations-invalidated', { detail: { userId: Number(userId) } }));
 			const relationship = response.data.data?.relationship || {};
 			const chatInfo = this.chatData.chat_info;
 			chatInfo.meta = { ...(chatInfo.meta || {}), relationship: { ...(chatInfo.meta?.relationship || {}), ...relationship } };

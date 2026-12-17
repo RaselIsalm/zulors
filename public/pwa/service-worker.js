@@ -12,6 +12,7 @@ const mediaCacheMaxSingleBytes = 25 * 1024 * 1024;
 let trustedMediaOrigins = new Set([self.location.origin]);
 let reelCachePriorityUrls = new Map();
 let hlsDescendantPriorityUrls = new Map();
+let reelPrefetchGeneration = 0;
 
 const appShellManifestEntries = [
     'resources/js/spa/apps/desktop/bootstrap/application.js',
@@ -418,10 +419,10 @@ const cacheMediaResource = async (url, priority) => {
     return prefetchPromise;
 };
 
-const prefetchHlsPlayback = async (url, priority, preferredShortEdge = 0, targetBufferSeconds = 2) => {
+const prefetchHlsPlayback = async (url, priority, preferredShortEdge = 0, targetBufferSeconds = 2, generation = reelPrefetchGeneration) => {
     const masterResponse = await cacheMediaResource(url, priority);
 
-    if(! masterResponse?.ok) {
+    if(! masterResponse?.ok || generation !== reelPrefetchGeneration) {
         return;
     }
 
@@ -466,7 +467,7 @@ const prefetchHlsPlayback = async (url, priority, preferredShortEdge = 0, target
             playlistResponse = await cacheMediaResource(variantUrl, priority);
         }
 
-        if(! playlistResponse?.ok) {
+        if(! playlistResponse?.ok || generation !== reelPrefetchGeneration) {
             return;
         }
 
@@ -495,6 +496,7 @@ const prefetchHlsPlayback = async (url, priority, preferredShortEdge = 0, target
 
         let bufferedSeconds = 0;
         for(const segment of segments) {
+            if(generation !== reelPrefetchGeneration) break;
             hlsDescendantPriorityUrls.set(segment.url, Math.max(priority, Number(hlsDescendantPriorityUrls.get(segment.url) || 0)));
             const segmentResponse = await cacheMediaResource(segment.url, priority);
             if(!segmentResponse?.ok) {
@@ -517,6 +519,7 @@ const prefetchHlsWindow = async (
     preferredShortEdge = 720,
     currentBufferSeconds = 5,
     nextBufferSeconds = 2,
+    generation = reelPrefetchGeneration,
 ) => {
     const orderedUrls = [
         ...current.filter((url) => /\.m3u8(?:$|\?)/i.test(url)).slice(0, 1).map((url) => [url, 3, currentBufferSeconds]),
@@ -524,7 +527,8 @@ const prefetchHlsWindow = async (
     ];
 
     for(const [url, priority, targetBufferSeconds] of orderedUrls) {
-        await prefetchHlsPlayback(url, priority, Number(preferredShortEdge), Number(targetBufferSeconds));
+        if(generation !== reelPrefetchGeneration) break;
+        await prefetchHlsPlayback(url, priority, Number(preferredShortEdge), Number(targetBufferSeconds), generation);
     }
 };
 
@@ -591,6 +595,7 @@ self.addEventListener('message', (event) => {
     }
 
     if(messageType === 'ZULORS_REELS_CACHE_WINDOW') {
+        const generation = ++reelPrefetchGeneration;
         const configuredOrigins = Array.isArray(event.data?.trustedMediaOrigins)
             ? event.data.trustedMediaOrigins
             : [];
@@ -636,6 +641,7 @@ self.addEventListener('message', (event) => {
                 event.data?.preferredShortEdge,
                 event.data?.prefetchCurrentBufferSeconds || event.data?.currentBufferSeconds,
                 event.data?.nextBufferSeconds,
+                generation,
             );
 
         event.waitUntil?.(Promise.all([updatePriorities, prefetchPlayback]));

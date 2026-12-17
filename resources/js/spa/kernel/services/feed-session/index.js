@@ -8,6 +8,7 @@ const defaultFeedMeta = Object.freeze({
 	snapshotId: '',
 	nextCursor: null,
 	reelsContinuation: false,
+	reelsCompact: false,
 	hasMore: null,
 });
 
@@ -32,6 +33,7 @@ const extractFeedMeta = function(payload = {}, fallback = {}) {
 		snapshotId: String(feedMeta.snapshot_id || fallback.snapshotId || ''),
 		nextCursor: feedMeta.next_cursor ?? null,
 		reelsContinuation: feedMeta.reels_continuation === true,
+		reelsCompact: feedMeta.reels_compact === true,
 		hasMore: typeof feedMeta.has_more === 'boolean' ? feedMeta.has_more : null,
 	};
 };

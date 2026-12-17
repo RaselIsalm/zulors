@@ -65,7 +65,7 @@
 			v-on:touchmove="handlePullMove"
 			v-on:touchend.passive="handlePullEnd"
 			v-on:touchcancel.passive="cancelPull"
-			v-bind:class="{ 'overflow-anchor-none': smoothReels }" class="relative z-10 h-[100dvh] snap-y snap-mandatory overflow-y-auto overscroll-contain bg-transparent hidden-scroll"
+			class="overflow-anchor-none relative z-10 h-[100dvh] snap-y snap-mandatory overflow-y-auto overscroll-contain bg-transparent hidden-scroll"
 		>
 			<div v-if="showInitialLoader" class="h-[100dvh] inline-flex-center text-white">
 				<div class="colibri-primary-animation"></div>
@@ -94,6 +94,12 @@
 					></ReelItem>
 				</template>
 				<div class="snap-none" v-bind:style="{ height: `${virtualBottomSpacerPx}px` }"></div>
+			<div v-if="hasTailSlot" v-bind:key="`tail-${posts.length}`" class="reel-tail-status h-full snap-start snap-always shrink-0 inline-flex-center bg-black text-white" v-bind:role="state.activeIndex === posts.length ? 'status' : undefined" data-reel-tail-slot>
+				<span v-if="isOffline && !feedExhausted">{{ $t('labels.offline') }}</span>
+				<button v-else-if="showRetryLoadMore" type="button" class="rounded-full bg-white/15 px-5 py-2 text-par-s" v-on:click="retryFeed">{{ $t('labels.retry') }}</button>
+				<span v-else-if="state.noMoreContent || feedExhausted">{{ $t('labels.reels_end_of_feed') }}</span>
+				<div v-else class="colibri-primary-animation" v-bind:aria-label="$t('labels.reels_loading_next')"></div>
+			</div>
 
 
 			</template>
@@ -107,19 +113,6 @@
 					</button>
 				</div>
 			</div>
-		</div>
-		<div v-if="posts.length && state.activeIndex >= posts.length - 1 && (showRetryLoadMore || state.noMoreContent || feedExhausted || state.isLoadingMore || reelsStore.entryPagePending || isOffline)"
-			class="absolute inset-x-0 top-[18%] z-50 flex justify-center px-4">
-			<span v-if="isOffline && !feedExhausted" role="status" class="rounded-full bg-black/75 px-4 py-2 text-cap-l text-white">
-				{{ $t('labels.offline') }}
-			</span>
-			<button v-else-if="showRetryLoadMore" type="button" class="rounded-full bg-black/75 px-5 py-2 text-par-s text-white" v-on:click="retryFeed">
-				{{ $t('labels.retry') }}
-			</button>
-			<span v-else-if="state.noMoreContent || feedExhausted" role="status" class="rounded-full bg-black/75 px-4 py-2 text-cap-l text-white">
-				{{ $t('labels.reels_end_of_feed') }}
-			</span>
-			<span v-else role="status" class="rounded-full bg-black/75 px-4 py-2 text-cap-l text-white">{{ $t('labels.reels_loading_next') }}</span>
 		</div>
 	</div>
 </template>
@@ -172,7 +165,8 @@
 			let wheelGestureLocked = false;
 			let skipNextRouteLoad = false;
 			let feedGeneration = 0;
-			let pendingAdvance = null;
+			let tailWaitStartedAt = 0;
+			let entryStartedAt = 0;
 			const seenReelIds = [];
 			const smoothReels = config('features.reels_smooth_playback.enabled', false);
 			const playbackDirection = ref(1);
@@ -190,8 +184,13 @@
 			const isOffline = computed(() => Boolean(state.networkProfile.offline));
 			const feedExhausted = computed(() => reelsStore.feedMeta.hasMore === false);
 			const markActivePlaybackReady = (id) => {
-				if(id !== posts.value[state.activeIndex]?.id) return;
+				if(id !== posts.value[state.activeIndex]?.id || activePlaybackId.value === id) return;
 				activePlaybackId.value = id;
+				if(entryStartedAt) {
+					queueMetric('reel_entry_first_frame_ms', Math.max(0, Date.now() - entryStartedAt), { category: 'explore' });
+					entryStartedAt = 0;
+				}
+				prefetchReelsPlaybackWindow(posts.value, state.activeIndex, { posterOnly: false, direction: playbackDirection.value, upcomingOnly: true });
 				if(swipePlayback?.id === id) {
 					queueMetric('reel_swipe_first_frame', performance.now() - swipePlayback.startedAt, { category: 'explore' });
 					finishSwipePlayback(true);
@@ -225,8 +224,10 @@
 			});
 
 			const canGoNext = computed(() => {
-				return posts.value.length > state.activeIndex + 1 || (!isOffline.value && !feedExhausted.value && !state.noMoreContent);
+				return state.activeIndex < posts.value.length - 1 + Number(hasTailSlot.value);
 			});
+
+			const hasTailSlot = computed(() => posts.value.length > 0);
 
 			const nearRadius = computed(() => {
 				return state.networkProfile.reelsNearRadius;
@@ -277,7 +278,19 @@
 				playbackDirection.value = nextIndex > state.activeIndex ? 1 : -1;
 				activePlaybackId.value = null;
 				finishSwipePlayback();
+				entryStartedAt = 0;
 				const target = posts.value[nextIndex];
+				if(!target) {
+					state.activeIndex = nextIndex;
+					tailWaitStartedAt = now;
+					queueMetric('reel_tail_wait', 1, { category: 'explore' });
+					maybeLoadMore();
+					return;
+				}
+				if(tailWaitStartedAt) {
+					queueMetric('reel_next_slot_wait_ms', now - tailWaitStartedAt, { category: 'explore' });
+					tailWaitStartedAt = 0;
+				}
 				if(target && target.type !== 'ad') {
 					swipePlayback = {
 						id: target.id,
@@ -303,7 +316,7 @@
 				}
 
 				syncViewportHeight();
-				const nextIndex = Math.max(0, Math.min(posts.value.length - 1, Math.round(scroller.scrollTop / scroller.clientHeight)));
+				const nextIndex = Math.max(0, Math.min(posts.value.length - 1 + Number(hasTailSlot.value), Math.round(scroller.scrollTop / scroller.clientHeight)));
 
 				if(state.activeIndex === nextIndex) {
 					return;
@@ -341,9 +354,9 @@
 					return false;
 				}
 
-				const safeIndex = Math.max(0, Math.min(posts.value.length - 1, index));
+				const safeIndex = Math.max(0, Math.min(posts.value.length - 1 + Number(hasTailSlot.value), index));
 
-				if(smoothReels && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+				if(safeIndex < posts.value.length && state.activeIndex < posts.value.length && smoothReels && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
 					scroller.scrollTo({ top: safeIndex * scroller.clientHeight, behavior: 'smooth' });
 				} else {
 					scroller.scrollTop = safeIndex * scroller.clientHeight;
@@ -358,12 +371,12 @@
 					return;
 				}
 
-				const distanceToBottom = scroller.scrollHeight - (scroller.scrollTop + scroller.clientHeight);
+				const remaining = posts.value.length - state.activeIndex - 1;
 
 				const slowNetwork = ['slow', 'very_slow'].includes(state.networkProfile.profile);
-				const lookaheadScreens = slowNetwork || performance.now() < fastScrollUntil ? 4 : 2;
+				const lookaheadScreens = slowNetwork || performance.now() < fastScrollUntil ? 4 : 3;
 
-				if(! force && distanceToBottom > (scroller.clientHeight * lookaheadScreens)) {
+				if(! force && remaining > lookaheadScreens) {
 					return;
 				}
 
@@ -404,38 +417,13 @@
 							queueMetric('reel_feed_page_error', Number(state.loadMoreFailed), { category: 'explore' });
 						}
 						state.isLoadingMore = false;
-						finishPendingAdvance();
 					}
 				}
 			};
 
-			const goNext = async () => {
-				const current = posts.value[state.activeIndex];
-				if(!current || pendingAdvance) return;
+			const goNext = () => {
 				const targetIndex = state.activeIndex + 1;
-				if(posts.value[targetIndex]) {
-					scrollToIndex(targetIndex);
-					return;
-				}
-				if(feedExhausted.value || state.noMoreContent || isOffline.value) return;
-				const intent = { id: current.id, generation: feedGeneration, viewerKey: reelsStore.viewerKey };
-				pendingAdvance = intent;
-				await maybeLoadMore(true);
-				finishPendingAdvance();
-			};
-
-			const finishPendingAdvance = async () => {
-				const intent = pendingAdvance;
-				if(!intent || state.isLoadingMore || reelsStore.entryPageRequest) return;
-				pendingAdvance = null;
-				await nextTick();
-				if(intent.generation !== feedGeneration || intent.viewerKey !== reelsStore.viewerKey || posts.value[state.activeIndex]?.id !== intent.id) return;
-				const targetIndex = state.activeIndex + 1;
-				if(posts.value[targetIndex]) {
-					scrollToIndex(targetIndex);
-				} else if(state.loadMoreFailed || isOffline.value) {
-					queueMetric('reel_swipe_playback_ready', 0, { category: 'explore' });
-				}
+				if(targetIndex < posts.value.length + Number(hasTailSlot.value)) scrollToIndex(targetIndex);
 			};
 
 			const retryOnReconnect = () => {
@@ -457,7 +445,7 @@
 			const refreshReels = async () => {
 				if(state.isRefreshing || reelsStore.refreshInProgress || ! posts.value.length) return false;
 				state.isRefreshing = true;
-				pendingAdvance = null;
+				tailWaitStartedAt = 0;
 				try {
 					const activePost = posts.value[state.activeIndex];
 					const activePostId = activePost?.type === 'ad' ? 0 : Number(activePost?.id || 0);
@@ -598,8 +586,10 @@
 
 			const loadInitial = async () => {
 				const generation = ++feedGeneration;
+				entryStartedAt = reelsStore.playbackHandoff?.startedAt || Date.now();
+				const routeEntryStartedAt = entryStartedAt;
 				finishSwipePlayback();
-				pendingAdvance = null;
+				tailWaitStartedAt = 0;
 				state.isLoadingMore = false;
 				const savedPostId = props.hash_id || reelsStore.lastActivePostId;
 				state.isLoading = true;
@@ -628,6 +618,7 @@
 						updateActiveIndex();
 						warmPlaybackWindow();
 						rememberSeenReel(posts.value[state.activeIndex]);
+						queueMetric('reel_entry_ui_ms', Math.max(0, Date.now() - routeEntryStartedAt), { category: 'explore' });
 						maybeLoadMore();
 					});
 				}
@@ -652,7 +643,8 @@
 			onUnmounted(() => {
 				++feedGeneration;
 				finishSwipePlayback();
-				pendingAdvance = null;
+				tailWaitStartedAt = 0;
+				reelsStore.detachEntryPage();
 				reelsStore.abortFeedRequest();
 				document.removeEventListener('visibilitychange', refreshOnResume);
 				window.removeEventListener('pageshow', refreshOnResume);
@@ -673,17 +665,33 @@
 					loadInitial();
 				});
 
-			watch(() => posts.value.length, () => {
-				state.activeIndex = Math.max(0, Math.min(state.activeIndex, Math.max(0, posts.value.length - 1)));
+			watch(() => posts.value.length, (length, previousLength) => {
+				const selectedIndex = state.activeIndex;
+				if(tailWaitStartedAt && state.activeIndex === previousLength && length > previousLength) {
+					const waitStartedAt = tailWaitStartedAt;
+					tailWaitStartedAt = 0;
+					queueMetric('reel_next_slot_wait_ms', performance.now() - waitStartedAt, { category: 'explore' });
+					const target = posts.value[state.activeIndex];
+					if(target && target.type !== 'ad') {
+						swipePlayback = { id: target.id, startedAt: waitStartedAt, timeout: window.setTimeout(finishSwipePlayback, 10_000) };
+					}
+					rememberSeenReel(target);
+				} else {
+					state.activeIndex = Math.max(0, Math.min(state.activeIndex, Math.max(0, length - 1 + Number(hasTailSlot.value))));
+				}
 				warmPlaybackWindow();
-
 				nextTick(() => {
+					const scroller = scrollerRef.value;
+					if(scroller && selectedIndex === state.activeIndex && length > previousLength) {
+						scroller.scrollTop = selectedIndex * scroller.clientHeight;
+					}
 					updateActiveIndex();
 					maybeLoadMore();
 				});
 			});
 
 			return {
+				hasTailSlot,
 				smoothReels,
 				isOffline,
 				reelsStore,

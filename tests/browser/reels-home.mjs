@@ -75,9 +75,15 @@ try {
     let entryRequests = 0;
     let entrySeed = '';
     let requestedCompactMode;
+    let continuationRequests = 0;
     const entryGate = new Promise(resolve => { releasePage = resolve; });
     await page.route('**/api/timeline/feed?**', async (requestRoute) => {
         const params = new URL(requestRoute.request().url()).searchParams;
+        if(params.get('filter[type]') === 'reels' && params.get('filter[cursor]')) continuationRequests++;
+        if(params.get('filter[type]') === 'reels' && !params.get('filter[seed_hash_id]') && params.get('filter[refresh_reason]') === 'warm') {
+            await requestRoute.fulfill({ status: 200, json: { data: [], meta: { feed: { has_more: false } } } });
+            return;
+        }
         if(params.get('filter[type]') === 'reels' && params.get('filter[seed_hash_id]') && !params.get('filter[cursor]')) {
             entryRequests++;
             entrySeed = params.get('filter[seed_hash_id]');
@@ -120,8 +126,14 @@ try {
     const currentSlide = () => scroller.evaluate(node => Math.round(node.scrollTop / node.clientHeight));
     assert.equal(await currentSlide(), 0);
     await swipe(page, 585, 125);
-    assert.equal(await currentSlide(), 0, 'Keep the first Reel while the next page is pending');
+    await expect.poll(currentSlide).toBe(1);
+    await expect(scroller.locator('[data-reel-tail-slot]')).toBeInViewport();
+    await swipe(page, 125, 585);
+    await expect.poll(currentSlide).toBe(0);
+    await swipe(page, 585, 125);
+    await expect.poll(currentSlide).toBe(1);
     releasePage();
+    await expect.poll(() => scroller.locator('.reel-mobile-slide').count()).toBeGreaterThan(2);
     await expect.poll(currentSlide).toBe(1);
     await swipe(page, 585, 125);
     await expect.poll(currentSlide).toBe(2);
@@ -130,11 +142,22 @@ try {
     await swipe(page, 125, 585);
     await expect.poll(currentSlide).toBe(1);
     assert.equal(entryRequests, 1, 'Tapping Home starts a single seeded feed request');
+    await expect.poll(() => continuationRequests).toBeGreaterThan(0);
+    await page.goBack();
+    await page.waitForURL(origin + '/');
+
+    await expect(homeVideo).toBeVisible();
+    const preparedRequestCount = entryRequests;
+    await homeVideo.click();
+    await page.waitForURL('**/explore/reels/**');
+    await expect.poll(() => scroller.locator('.reel-mobile-slide').count()).toBeGreaterThan(1);
+    assert.equal(entryRequests, preparedRequestCount, 'Reopening a prepared session reuses the existing cursor and cards');
     await page.goBack();
     await page.waitForURL(origin + '/');
 
     await page.evaluate(() => {
         window.BackendEmbeds.config.features.reels_home_handoff.enabled = false;
+        window.dispatchEvent(new CustomEvent('zulors:recommendations-invalidated'));
         const nativePlay = HTMLVideoElement.prototype.play;
         let stalledVideo;
         let reentered = false;
@@ -159,14 +182,22 @@ try {
     await expect(homeVideo).toBeVisible();
     await homeVideo.click();
     await page.waitForURL('**/explore/reels/**');
+    await expect(scroller).toBeVisible();
+    await expect.poll(() => scroller.locator('video').first().evaluate(video => !video.paused && video.currentTime > 0.1)).toBe(true);
+    await swipe(page, 585, 125);
+    await expect.poll(currentSlide).toBe(1);
     const retry = page.locator('.reel-tail-status').getByRole('button', { name: 'Retry' });
     await expect(retry).toBeVisible();
     await expect.poll(() => entryRequests).toBe(failedAttemptStart + 3);
+    await swipe(page, 125, 585);
+    await expect.poll(currentSlide).toBe(0);
     await expect.poll(() => scroller.locator('video').first().evaluate(video => !video.paused && video.currentTime > 0.1)).toBe(true);
+    await swipe(page, 585, 125);
+    await expect.poll(currentSlide).toBe(1);
+    await expect(retry).toBeInViewport();
     rejectFirstPage = false;
     await retry.click();
     await expect.poll(() => scroller.locator('.reel-mobile-slide').count()).toBeGreaterThan(1);
-    await swipe(page, 585, 125);
     await expect.poll(currentSlide).toBe(1);
 
     await page.goBack();
@@ -200,15 +231,31 @@ try {
 
     const desktop = await browser.newPage({ viewport: { width: 1440, height: 855 } });
     desktop.on('pageerror', (error) => errors.push(error.message));
+    let desktopSeedRequests = 0;
+    const desktopPrepared = desktop.waitForResponse(response => {
+        const params = new URL(response.url()).searchParams;
+        return params.get('filter[type]') === 'reels' && params.get('filter[seed_hash_id]') && params.get('filter[refresh_reason]') === 'warm' && response.ok();
+    });
+    desktop.on('request', request => {
+        const params = new URL(request.url()).searchParams;
+        if(params.get('filter[type]') === 'reels' && params.get('filter[seed_hash_id]') && !params.get('filter[cursor]')) desktopSeedRequests++;
+    });
+    await desktop.bringToFront();
     await desktop.goto(`${origin}/__ad-builder/start?entry=reels`);
     const desktopVideo = desktop.locator('#zulors-desktop-app video').first();
     await expect(desktopVideo).toBeVisible({ timeout: 25000 });
+    // Explicitly play like a user who watches the Home card before opening Reels.
+    await desktopVideo.scrollIntoViewIfNeeded();
+    await desktopVideo.evaluate(video => { video.muted = true; video.pause(); return video.play(); });
+    await (await desktopPrepared).finished();
+    const preparedRequests = desktopSeedRequests;
     await desktopVideo.click();
     await desktop.waitForURL('**/explore/reels/**');
     const desktopScroller = desktop.locator('.snap-y').filter({ has: desktop.locator('.reel-desktop-slide') });
     const desktopSlide = () => desktopScroller.evaluate(node => Math.round(node.scrollTop / node.clientHeight));
     await expect.poll(() => desktopScroller.locator('.reel-desktop-slide').count()).toBeGreaterThan(1);
     await expect.poll(() => desktopScroller.locator('video').first().evaluate(video => video.readyState >= 2 && !video.paused)).toBe(true);
+    assert.equal(desktopSeedRequests, preparedRequests, 'A fully prepared Home page needs no replacement request');
     await desktop.keyboard.press('ArrowDown');
     await expect.poll(desktopSlide).toBe(1);
     await desktop.keyboard.press('ArrowUp');
@@ -231,7 +278,7 @@ try {
     await expect.poll(desktopSlide).toBe(1);
 
     if(process.env.REELS_TEST_WEBKIT === '1') {
-        safari = await webkit.launch();
+        safari = await webkit.launch({ executablePath: process.env.REELS_TEST_WEBKIT_EXECUTABLE || undefined, timeout: 15000 });
         const ios = await safari.newPage({ ...devices['iPhone 13'] });
         ios.on('pageerror', (error) => errors.push(error.message));
         await ios.goto(`${origin}/__ad-builder/start?entry=reels`);

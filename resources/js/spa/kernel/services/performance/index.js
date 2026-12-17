@@ -26,6 +26,11 @@ const ALLOWED_METRICS = new Set([
     'reel_swipe_playback_ready',
     'reel_feed_page_ms',
     'reel_feed_page_error',
+    'reel_entry_ui_ms',
+    'reel_entry_first_frame_ms',
+    'reel_tail_wait',
+    'reel_next_slot_wait_ms',
+    'reel_prefetch_hit',
     'first_input',
     'long_task',
     'media_first_frame',
@@ -149,6 +154,11 @@ function queueMetric(metric, value, details = {}) {
             ? 'mobile'
             : (document.documentElement.clientWidth < 768 ? 'mobile' : 'desktop')
     };
+    if(metric.startsWith('reel_')) {
+        const features = window.BackendEmbeds?.config?.features || {};
+        event.reels_compact = Boolean(features.reels_compact_feed?.enabled);
+        event.reels_handoff = Boolean(features.reels_home_handoff?.enabled);
+    }
     const context = readRuntimeContext();
 
     if (context.device_memory !== 'unknown') {

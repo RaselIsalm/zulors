@@ -593,7 +593,7 @@ class FeedRankingAndInterestGraphTest extends TestCase
         $viewer = $this->createUser('compact-reels-viewer');
         $author = $this->createUser('compact-reels-author');
         $blockedAuthor = $this->createUser('compact-reels-blocked');
-        $posts = collect(range(1, 31))->map(fn ($i) => $this->createVideoPost($author, "Compact reel {$i}"));
+        $posts = collect(range(1, 213))->map(fn ($i) => $this->createVideoPost($author, "Compact reel {$i}"));
         $blocked = $this->createVideoPost($blockedAuthor, 'Blocked reel');
         DB::table(Table::BLOCKS)->insert(['blocker_id' => $viewer->id, 'blocked_id' => $blockedAuthor->id]);
         $seed = $posts->first();
@@ -614,6 +614,20 @@ class FeedRankingAndInterestGraphTest extends TestCase
         $this->assertSame($nextIds, array_column($fetch(['cursor' => $cursor])->assertOk()->json('data'), 'id'));
         $this->assertSame([], array_intersect($firstIds, $nextIds));
         $this->assertNotContains($blocked->id, array_merge($firstIds, $nextIds));
+        $allIds = array_merge($firstIds, $nextIds);
+        $nextCursor = $next->json('meta.feed.next_cursor');
+        $pageCount = 2;
+        while($nextCursor) {
+            $response = $fetch(['cursor' => $nextCursor])->assertOk();
+            $ids = array_column($response->json('data'), 'id');
+            $this->assertSame([], array_intersect($allIds, $ids));
+            $this->assertNotContains($blocked->id, $ids);
+            $allIds = array_merge($allIds, $ids);
+            $nextCursor = $response->json('meta.feed.next_cursor');
+            if($nextCursor) $this->assertCount(12, $ids);
+            $this->assertLessThan(25, ++$pageCount);
+        }
+        $this->assertCount(213, $allIds);
         $fetch(['cursor' => $cursor.'tampered'])->assertUnprocessable();
         $fetch(['cursor' => $cursor, 'session_id' => 'wrong-session'])->assertUnprocessable();
         $this->actingAs($this->createUser('compact-reels-other'));

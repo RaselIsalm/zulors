@@ -225,6 +225,7 @@ class FeedService
                         'ranking' => [],
                         'exhausted' => false,
                         'seed' => $seed,
+                        'before_id' => null,
                         'resume_ids' => ($filter['refresh_reason'] ?? null) === 'manual'
                             ? array_values(array_filter(array_map('intval', array_merge(
                                 (array) data_get($filter, 'refresh_seen_ids', []),
@@ -234,20 +235,32 @@ class FeedService
                     ];
                     abort_if($snapshot['seed'] !== $seed || $start > count($snapshot['ranking']), 409, 'Reels session changed.');
                     $excluded = array_merge(array_keys($snapshot['ranking']), $snapshot['resume_ids']);
-                    $candidates = $compact && $fresh
-                        ? $this->candidateGenerationService->compactReelCandidates($user, $excluded)
-                        : $this->candidateGenerationService->getCandidates($user, $type, [], $excluded);
-                    $ranked = $compact && $fresh
-                        ? $this->rankCompactStart($user, $candidates, $filter, $startedAt)
-                        : $this->feedRankingService->rank($user, $candidates, $type, $filter);
-                    if($fresh && $seed !== '') {
-                        $ranked = $this->prependSeedReel($user, $ranked, $seed);
+                    if($compact) {
+                        $candidates = $fresh
+                            ? $this->candidateGenerationService->compactReelCandidates($user, $excluded)
+                            : $this->candidateGenerationService->compactReelContinuation($user, $excluded, $snapshot['before_id'] ?? null);
+                        $ranked = $this->rankCompactStart($user, $candidates, $filter, $startedAt);
+                        if($fresh && $seed !== '') $ranked = $this->prependSeedReel($user, $ranked, $seed);
+                        $snapshot['ranking'] += $this->cacheableRanking($ranked);
+                        // Discovery can be small or empty. Fill from an indexed, viewer-filtered
+                        // scan before declaring the feed exhausted.
+                        if($fresh && count($snapshot['ranking']) < 7) {
+                            $candidates = $this->candidateGenerationService->compactReelContinuation($user,
+                                array_merge(array_keys($snapshot['ranking']), $snapshot['resume_ids']), null);
+                            $snapshot['ranking'] += $this->cacheableRanking($this->rankCompactStart($user, $candidates, $filter, $startedAt));
+                            $fresh = false;
+                        }
+                        if(!$fresh) {
+                            $snapshot['before_id'] = $candidates->min('id') ?? ($snapshot['before_id'] ?? null);
+                            $snapshot['exhausted'] = $candidates->count() < 36;
+                        }
+                    } else {
+                        $candidates = $this->candidateGenerationService->getCandidates($user, $type, [], $excluded);
+                        $ranked = $this->feedRankingService->rank($user, $candidates, $type, $filter);
+                        if($fresh && $seed !== '') $ranked = $this->prependSeedReel($user, $ranked, $seed);
+                        $snapshot['ranking'] += $this->cacheableRanking($ranked);
+                        $snapshot['exhausted'] = $candidates->count() < CandidateGenerationService::DEFAULT_CANDIDATE_LIMIT;
                     }
-
-                    // Keep the order of issued pages unchanged when another batch is ranked.
-                    $snapshot['ranking'] += $this->cacheableRanking($ranked);
-                    $snapshot['exhausted'] = !($compact && $fresh)
-                        && $candidates->count() < CandidateGenerationService::DEFAULT_CANDIDATE_LIMIT;
                     Cache::put($key, $snapshot, now()->addMinutes(30));
                     return $snapshot;
                 });
@@ -262,6 +275,18 @@ class FeedService
         $hasMore = $page < 1000 && (!$compact || $nextOffset > $start)
             && ($end < count($ranking) || !$snapshot['exhausted']);
         $posts = $this->postsFromCachedRanking($user, $type, array_slice($ranking, $start, $perPage, true));
+        if($compact) {
+            // Cached IDs may become invisible after a block or deletion. Fill
+            // from the remaining snapshot and advance by consumed IDs.
+            while($posts->count() < $perPage && $nextOffset < count($ranking)) {
+                $remaining = $perPage - $posts->count();
+                $slice = array_slice($ranking, $nextOffset, $remaining, true);
+                $posts = $posts->concat($this->postsFromCachedRanking($user, $type, $slice));
+                $nextOffset += count($slice);
+            }
+            $hasMore = $page < 1000 && $nextOffset > $start
+                && ($nextOffset < count($ranking) || !$snapshot['exhausted']);
+        }
 
         return new FeedResult($posts, $this->meta($type, [
             'feed_family' => $this->feedRankingService->feedFamily($type),

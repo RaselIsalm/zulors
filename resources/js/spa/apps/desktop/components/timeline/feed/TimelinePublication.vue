@@ -76,7 +76,8 @@
                                 v-bind:sponsoredFeed="Boolean(sponsoredAdData)"
                                 v-bind:isPriority="position === 1"
                             v-bind:openReelsOnTap="true"
-                                v-on:open-reels="openReelsViewer"
+                                v-on:playback-visible="prepareReelsEntry"
+                            v-on:open-reels="openReelsViewer"
                             v-bind:key="postData.id"></PublicationVideo>
                         </template>
                         <template v-else-if="PostTypeUtils.isDocument(postData.type)">
@@ -345,7 +346,12 @@
                 postData: postData,
                 publicationRootRef: publicationRootRef,
                 state: state,
-				openReelsViewer: (playbackState = {}) => {
+				prepareReelsEntry: () => {
+                    if(props.source === 'home' && !props.sponsoredAdId && !props.sponsoredAdData && postData.value?.hash_id) {
+                        reelsStore.prepareHomeEntry(postData.value.hash_id);
+                    }
+                },
+                openReelsViewer: (playbackState = {}) => {
                     if(! postData.value?.hash_id) {
                         return;
                     }

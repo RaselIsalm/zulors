@@ -44,7 +44,8 @@
                             v-bind:sponsoredFeed="Boolean(sponsoredAdData)"
                             v-bind:isPriority="position === 1"
                             v-bind:openReelsOnTap="true"
-                        v-on:open-reels="openReelsViewer"></PublicationVideo>
+                        v-on:playback-visible="prepareReelsEntry"
+                            v-on:open-reels="openReelsViewer"></PublicationVideo>
                     </template>
                     <template v-else-if="PostTypeUtils.isAudio(postData.type)">
                         <PublicationAudio v-bind:postMedia="postMedia" v-bind:key="postData.id"></PublicationAudio>
@@ -463,7 +464,12 @@
                         state.commentsMenu.open();
                     }
                 },
-				openReelsViewer: (playbackState = {}) => {
+				prepareReelsEntry: () => {
+                    if(props.source === 'home' && !props.sponsoredAdId && !props.sponsoredAdData && postData.value?.hash_id) {
+                        reelsStore.prepareHomeEntry(postData.value.hash_id);
+                    }
+                },
+                openReelsViewer: (playbackState = {}) => {
                     if(isOptimisticPost.value || ! postData.value.hash_id) {
                         return false;
                     }
