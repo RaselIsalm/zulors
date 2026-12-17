@@ -401,16 +401,26 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
 
             return coalesceFirstPageRequest(this, () => {
                 const requestId = ++this.refreshRequestId;
-                const sessionId = createFeedSessionId();
                 const refreshReason = requestOptions.refreshReason || 'refresh';
                 const requestController = typeof AbortController !== 'undefined' ? new AbortController() : null;
                 this.requestController = requestController;
+                let initialPrefetch = window.__zulorsBoot?.initialHomeFeed;
+                if (refreshReason !== 'warm' || this.posts.length || this.feedType !== 'for_you'
+                    || initialPrefetch?.viewerId !== String(getBootAuthUserId())) {
+                    initialPrefetch = null;
+                }
+                if (initialPrefetch) {
+                    window.__zulorsBoot.initialHomeFeed = null;
+                    requestController?.signal.addEventListener('abort', () => initialPrefetch.controller.abort(), { once: true });
+                }
+                const sessionId = initialPrefetch?.sessionId ?? (requestOptions.revalidate ? this.feedSessionId : createFeedSessionId());
 
                 return this.fetchFirstPageWithRetry(requestOptions.attempts || 1, {
                     ...requestOptions,
                     requestId,
                     sessionId,
                     refreshReason,
+                    initialPrefetch,
                     signal: requestController?.signal
                 });
             }, {
@@ -426,7 +436,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
 
                 const cachedAt = this.lastFirstPageLoadedAt || this.feedCacheHydratedAt;
                 if(! this.warmPromise && cachedAt && Date.now() - cachedAt > feedSnapshotStaleAfterMs) {
-                    const warmPromise = this.refreshFirstPage({ refreshReason: 'warm', attempts: 1, supersede: false })
+                    const warmPromise = this.refreshFirstPage({ refreshReason: 'warm', attempts: 1, supersede: false, revalidate: Boolean(this.feedEtag) })
                         .catch(() => this.posts)
                         .finally(() => {
                             if(this.warmPromise === warmPromise) {
@@ -471,7 +481,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
 
             for(let attempt = 1; attempt <= requestAttempts; attempt++) {
                 try {
-                    return await this.fetchFirstPage(options);
+                    return await this.fetchFirstPage(attempt === 1 ? options : { ...options, initialPrefetch: null });
                 } catch (error) {
                     lastError = error;
 
@@ -531,7 +541,19 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
 
             if(options.signal) request.withSignal(options.signal);
 
-            return await request.getFrom('feed').then((response) => {
+            const fetchFeed = async () => {
+                if (options.initialPrefetch) {
+                    const prefetched = await options.initialPrefetch.response;
+                    if (options.signal?.aborted) throw new DOMException('Feed request canceled', 'AbortError');
+                    if (prefetched && Array.isArray(prefetched.data?.data)) return prefetched;
+                    if (![401, 419].includes(prefetched?.status)) {
+                        throw Object.assign(new Error('Could not preload the Home feed'), { response: prefetched });
+                    }
+                }
+                if (options.signal?.aborted) throw new DOMException('Feed request canceled', 'AbortError');
+                return request.getFrom('feed');
+            };
+            return await fetchFeed().then((response) => {
                 if(requestId !== this.refreshRequestId) {
                     return response;
                 }

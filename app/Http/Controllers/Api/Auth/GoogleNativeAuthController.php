@@ -132,7 +132,11 @@ class GoogleNativeAuthController extends Controller
         Auth::guard('web')->login($nativeAuthSession->user, true);
         $request->session()->regenerate();
 
-        return redirect()->to($this->resolvePostAuthRedirectUrl($nativeAuthSession->user));
+        $destination = $this->resolvePostAuthRedirectUrl($nativeAuthSession->user);
+
+        return $nativeAuthSession->user->requiresOnboarding()
+            ? redirect()->to($destination)
+            : redirect()->intended($destination);
     }
 
     private function makeSocialiteUser(array $googlePayload): SocialiteUser

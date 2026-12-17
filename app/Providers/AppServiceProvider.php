@@ -50,7 +50,7 @@ class AppServiceProvider extends ServiceProvider
             $view->with('localeName', (new Languages())->getLocaleName());
         });
 
-        View::composer(['adminLayout::index', 'authLayout::index', 'layouts.spa.apps.parts.pwa'], function ($view) {
+        View::composer(['adminLayout::index', 'authLayout::index', 'layouts.spa.apps.parts.pwa', 'layouts.spa.apps.parts.boot-shell-hints'], function ($view) {
             $view->with('buildNumber', cache()->rememberForever('frontend_build_number', function() {
                 $buildNumberPath = storage_path('frontend/build.num');
 

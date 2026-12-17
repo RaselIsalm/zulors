@@ -6,7 +6,7 @@
 		<div class="grid grid-cols-5 h-14">
 			<div class="flex items-center justify-center">
 				<RouterLink v-bind:to="{ name: 'home_index' }" v-on:click="handleHomeNavigation" class="block rounded-full transform-gpu transition-transform duration-150 ease-out active:scale-[0.94]">
-					<PrimaryIconButton buttonColor="text-lab-pr" iconName="home-smile" iconType="line"></PrimaryIconButton>
+					<PrimaryIconButton v-bind:aria-label="$t('labels.home')" buttonColor="text-lab-pr" iconName="home-smile" iconType="line"></PrimaryIconButton>
 				</RouterLink>
 			</div>
 			<div class="flex items-center justify-center">
@@ -62,7 +62,6 @@
 	import { defineComponent, computed, reactive, onMounted, onUnmounted, nextTick } from 'vue';
 	import { useRoute, useRouter } from 'vue-router';
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
-	import { useTimelineStore } from '@M/store/timeline/timeline.store.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { useMenu } from '@/kernel/vue/composables/menu/index.js';
 	import { useInboxStore } from '@M/store/chats/inbox.store.js';
@@ -87,15 +86,12 @@
 			const router = useRouter();
 			const authStore = useAuthStore();
 			const inboxStore = useInboxStore();
-			const timelineStore = useTimelineStore();
 			const toastStore = useToastNotificationStore();
 			const state = reactive({
 				mainMenu: useMenu()
 			});
 			let isListening = false;
 			let unreadRefreshTimer = null;
-			let navigationWarmHandle = null;
-			let navigationWarmHandleIsIdle = false;
 			let messengerRouteWarmPromise = null;
 
 			const inboxCount = computed(() => {
@@ -189,100 +185,31 @@
 						return;
 					}
 
-					inboxStore.syncUnreadState();
+					inboxStore.fetchUnreadCount();
 				}, delay);
 			};
 
-			const handleFocus = () => {
-				refreshUnreadState(150);
-
-				if(route.name === 'home_index') {
-					timelineStore.refreshOnAppVisible({
-						refreshReason: 'open'
-					});
-				}
-			};
-
-			const handleVisibilityChange = () => {
-				if(document.visibilityState === 'visible') {
-					refreshUnreadState(150);
-
-					if(route.name === 'home_index') {
-						timelineStore.refreshOnAppVisible({
-							refreshReason: 'open'
-						});
-					}
-				}
-				else if(route.name === 'home_index') {
-					timelineStore.prefetchOpenFeed({
-						refreshReason: 'open'
-					});
-				}
-			};
-
-			const handlePageHide = () => {
-				if(route.name === 'home_index') {
-					timelineStore.prefetchOpenFeed({
-						refreshReason: 'open'
-					});
-				}
-			};
-
-			const warmPrimaryNavigation = () => {
-				const warm = () => {
-					navigationWarmHandle = null;
-					navigationWarmHandleIsIdle = false;
-
-					if(document.visibilityState === 'hidden') {
-						return;
-					}
-
-					import('@M/views/home/HomeIndex.vue');
-					import('@M/views/explore/children/posts/ExplorePosts.vue');
-					import('@M/views/explore/children/reels/ExploreReels.vue');
-					import('@M/views/explore/children/people/ExplorePeople.vue');
-				};
-
-				if('requestIdleCallback' in window) {
-					navigationWarmHandleIsIdle = true;
-					navigationWarmHandle = window.requestIdleCallback(warm, { timeout: 1800 });
-				}
-				else {
-					navigationWarmHandle = window.setTimeout(warm, 800);
-				}
-			};
+			const refreshOnResume = () => refreshUnreadState(150);
 
 			onMounted(() => {
 				if(! authStore.userData) {
 					return;
 				}
 
-				inboxStore.fetchUnreadCount();
+				refreshUnreadState(150);
 				window.addEventListener('colibri:ws-status', handleWSStatus);
-				window.addEventListener('focus', handleFocus);
-				window.addEventListener('pagehide', handlePageHide);
-				document.addEventListener('visibilitychange', handleVisibilityChange);
+				window.addEventListener('focus', refreshOnResume);
+				document.addEventListener('visibilitychange', refreshOnResume);
 				attachRealtimeListener();
-				warmPrimaryNavigation();
 			});
 
 			onUnmounted(() => {
 				window.removeEventListener('colibri:ws-status', handleWSStatus);
-				window.removeEventListener('focus', handleFocus);
-				window.removeEventListener('pagehide', handlePageHide);
-				document.removeEventListener('visibilitychange', handleVisibilityChange);
+				window.removeEventListener('focus', refreshOnResume);
+				document.removeEventListener('visibilitychange', refreshOnResume);
 
 				if(unreadRefreshTimer) {
 					window.clearTimeout(unreadRefreshTimer);
-				}
-
-				if(navigationWarmHandle) {
-					if(navigationWarmHandleIsIdle && 'cancelIdleCallback' in window) {
-						window.cancelIdleCallback(navigationWarmHandle);
-					}
-					else {
-						window.clearTimeout(navigationWarmHandle);
-					}
 				}
 
 				detachRealtimeListener();

@@ -2,7 +2,9 @@
 	<div class="sticky top-0 popup-background-sc z-10">
 		<div class="block">
 			<ToastNotification></ToastNotification>
-			<Toolbar v-on:close="leaveMessenger" v-bind:title="$t('labels.messages')"></Toolbar>
+			<Toolbar v-on:close="leaveMessenger" v-bind:title="$t('labels.messages')">
+				<PrimaryIconButton iconName="plus" iconType="solid" v-bind:aria-label="$t('chat.new_chat')" v-on:click="state.createMenuOpen = true"></PrimaryIconButton>
+			</Toolbar>
 		</div>
 	</div>
 	<div v-if="! state.searchMode" class="border-b border-b-bord-pr">
@@ -34,6 +36,7 @@
 	<template v-else-if="state.activeTab === 'requests'">
 		<ChatRequests></ChatRequests>
 	</template>
+	<MessengerCreateMenu v-bind:isOpen="state.createMenuOpen" v-on:close="state.createMenuOpen = false"></MessengerCreateMenu>
 </template>
 
 <script>
@@ -49,6 +52,8 @@
 	import ChatsHistory from '@M/views/messenger/children/inbox/parts/ChatsHistory.vue';
 	import ChatsArchive from '@M/views/messenger/children/inbox/parts/ChatsArchive.vue';
 	import ChatRequests from '@M/views/messenger/children/inbox/parts/ChatRequests.vue';
+	import MessengerCreateMenu from '@M/views/messenger/children/inbox/parts/MessengerCreateMenu.vue';
+	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
 
 	export default defineComponent({
 		setup: function() {
@@ -57,7 +62,8 @@
 			const state = reactive({
 				activeTab: 'chats',
 				searchMode: false,
-				searchCancelTick: 0
+				searchCancelTick: 0,
+				createMenuOpen: false
 			});
 			const refreshRequestCount = () => {
 				return inboxStore.fetchChatRequestsCount({
@@ -102,6 +108,8 @@
 			ContentTabs: ContentTabs,
 			TabsButton: TabsButton,
 			ToastNotification: ToastNotification,
+			MessengerCreateMenu: MessengerCreateMenu,
+			PrimaryIconButton: PrimaryIconButton,
 			ChatsHistory: ChatsHistory,
 			ChatsArchive: ChatsArchive,
 			ChatRequests: ChatRequests

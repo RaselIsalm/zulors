@@ -12,7 +12,7 @@ class PostAutoTestReactionObserver
 {
     public function saving(Post $post): void
     {
-        if ($post->status !== PostStatus::ACTIVE || $post->auto_test_reactions_status !== null) {
+        if (app()->environment('staging') || $post->status !== PostStatus::ACTIVE || $post->auto_test_reactions_status !== null) {
             return;
         }
 
@@ -43,7 +43,7 @@ class PostAutoTestReactionObserver
 
     private function dispatchWhenPending(Post $post): void
     {
-        if ($post->auto_test_reactions_status === AutoTestReactionStatus::PENDING) {
+        if (! app()->environment('staging') && $post->auto_test_reactions_status === AutoTestReactionStatus::PENDING) {
             $postId = $post->id;
             $post->getConnection()->afterCommit(static function () use ($postId): void {
                 try {

@@ -13,11 +13,14 @@
 |--------------------------------------------------------------------------
 */
 
+use App\Http\Controllers\Admin\Post\PostTestReactionController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', [App\Http\Controllers\Admin\Post\PostController::class, 'index'])->name('admin.posts.index');
 
 Route::middleware('sided.layout')->get('/show/{postId}', [App\Http\Controllers\Admin\Post\PostController::class, 'show'])->name('admin.posts.show');
+Route::get('/{postId}/test-reactions', [PostTestReactionController::class, 'show'])->name('admin.posts.test-reactions.show');
+Route::post('/{postId}/test-reactions', [PostTestReactionController::class, 'store'])->name('admin.posts.test-reactions.store');
 Route::middleware('sided.layout')->post('/pin/{postId}', [App\Http\Controllers\Admin\Post\PostController::class, 'pin'])->name('admin.posts.pin');
 Route::middleware('sided.layout')->post('/unpin/{postId}', [App\Http\Controllers\Admin\Post\PostController::class, 'unpin'])->name('admin.posts.unpin');
 

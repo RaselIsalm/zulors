@@ -13,6 +13,7 @@ import androidx.test.uiautomator.Until;
 
 import org.junit.Rule;
 import org.junit.Test;
+import androidx.test.platform.app.InstrumentationRegistry;
 import org.junit.runner.RunWith;
 
 import java.util.Arrays;
@@ -30,6 +31,16 @@ public final class StartupMacrobenchmark {
 
     @Test
     public void coldLaunchMeasuresInitialDisplayAndFirstUsableScreen() {
+        measureHomeStartup(StartupMode.COLD);
+    }
+
+    @Test
+    public void warmLaunchMeasuresReturnToHome() {
+        measureHomeStartup(StartupMode.HOT);
+    }
+
+    private void measureHomeStartup(StartupMode mode) {
+        String homeLabel = InstrumentationRegistry.getArguments().getString("homeLabel", "Home");
         benchmarkRule.measureRepeated(
             TARGET_PACKAGE,
             Arrays.asList(
@@ -37,21 +48,21 @@ public final class StartupMacrobenchmark {
                 new TraceSectionMetric("ZulorsInitialScreen", TraceSectionMetric.Mode.First.INSTANCE)
             ),
             new CompilationMode.None(),
-            StartupMode.COLD,
-            5,
+            mode,
+            15,
             scope -> {
                 scope.pressHome();
                 return Unit.INSTANCE;
             },
             scope -> {
                 scope.startActivityAndWait();
-                // The native cover is removed only after the SPA reports its first
-                // painted screen, so a load error cannot pass as a usable launch.
-                boolean usableScreenVisible = scope.getDevice().wait(
-                    Until.gone(By.desc("Loading Zulors")),
+                boolean homeControlVisible = scope.getDevice().wait(
+                    Until.hasObject(By.desc(homeLabel).clickable(true)),
                     USABLE_SCREEN_TIMEOUT_MS
                 );
-                assertTrue("Zulors did not reveal its first usable screen within 30 seconds", usableScreenVisible);
+                assertTrue("The signed-in Home control did not become usable", homeControlVisible);
+                assertTrue("The Android launch screen is still covering Home",
+                    scope.getDevice().wait(Until.gone(By.desc("Loading Zulors")), USABLE_SCREEN_TIMEOUT_MS));
                 return Unit.INSTANCE;
             }
         );

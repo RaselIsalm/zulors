@@ -360,10 +360,9 @@
 
                 try {
                     if(hasInstantPosts) {
-                        timelineStore.refreshOnAppVisible({
-                            refreshReason: 'open',
-                            minIntervalMs: 0
-                        }).catch(() => {});
+                        if (!earlyLoad && Date.now() - timelineStore.lastFirstPageLoadedAt >= 4000) {
+                            timelineStore.refreshOnAppVisible({ refreshReason: 'open' }).catch(() => {});
+                        }
                     }
                     else {
                         await loadInitialFeed(earlyLoad || timelineStore.initialLoad());

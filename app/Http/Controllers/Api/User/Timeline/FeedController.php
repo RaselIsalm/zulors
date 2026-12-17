@@ -316,19 +316,20 @@ class FeedController extends Controller
         }
 
         $visibleIds = app(CandidateGenerationService::class)
-            ->visibleRankedPosts($this->me, FeedService::TYPE_FOR_YOU, $ids)
-            ->pluck('id')
-            ->map(fn($id) => (int) $id)
-            ->all();
-        $processingIds = Post::query()
-            ->whereIn('id', $ids)
+            ->visibleHomePostIds($this->me, $ids);
+        $missingIds = array_diff($ids, $visibleIds);
+
+        if(empty($missingIds)) {
+            return true;
+        }
+
+        $processingCount = Post::query()
+            ->whereIn('id', $missingIds)
             ->where('user_id', $this->me->id)
             ->where('status', PostStatus::PROCESSING_VIDEO)
-            ->pluck('id')
-            ->map(fn($id) => (int) $id)
-            ->all();
+            ->count();
 
-        return empty(array_diff($ids, array_merge($visibleIds, $processingIds)));
+        return $processingCount === count($missingIds);
     }
 
     private function homeFeedPayloadForRequest(array $payload, array $filter): array

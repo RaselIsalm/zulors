@@ -33,6 +33,7 @@ const useExplorePostsStore = defineStore('mobile_explore_posts_store', {
 			posts: cachedPosts,
 			update: [],
 			warmPromise: null,
+			searchRequest: null,
 			refreshRequestId: 0,
 			pendingSnapshot: null,
 			nextCursor: null,
@@ -117,18 +118,39 @@ const useExplorePostsStore = defineStore('mobile_explore_posts_store', {
 
 			return true;
 		},
-		makeLoadRequest: async function (filter = this.filter, sessionId = this.feedSessionId, refreshReason = this.refreshReason) {
+		makeLoadRequest: async function (filter = this.filter, sessionId = this.feedSessionId, refreshReason = this.refreshReason, signal) {
 			return await colibriAPI().explore().with({
 				filter: this.requestFilter(filter, sessionId, refreshReason)
-			}).sendTo('posts');
+			}).withSignal(signal).sendTo('posts');
+		},
+		cancelSearchRequest: function() {
+			this.searchRequest?.abort();
+			this.searchRequest = null;
 		},
 		fetchPosts: async function() {
-			await this.makeLoadRequest().then((response) => {
+			this.cancelSearchRequest();
+			const request = new AbortController();
+			this.searchRequest = request;
+			const filter = { ...this.filter };
+			const sessionId = this.feedSessionId;
+			const cacheKey = getExplorePostsCacheKey(filter.query);
+
+			try {
+				const response = await this.makeLoadRequest(filter, sessionId, this.refreshReason, request.signal);
+				if (request.signal.aborted || sessionId !== this.feedSessionId
+					|| cacheKey !== getExplorePostsCacheKey(this.filter.query)) return;
+
 				this.posts = response.data.data;
 				this.nextCursor = response?.data?.meta?.feed?.next_cursor ?? null;
 				prefetchTimelineMedia(this.posts);
 				this.persistFirstPage();
-			});
+			}
+			catch (error) {
+				if (!request.signal.aborted) throw error;
+			}
+			finally {
+				if (this.searchRequest === request) this.searchRequest = null;
+			}
 		},
 		refreshFirstPage: async function(options = {}) {
 			const requestId = ++this.refreshRequestId;
@@ -239,6 +261,7 @@ const useExplorePostsStore = defineStore('mobile_explore_posts_store', {
 			writeCache(getExplorePostsCacheKey(this.filter.query), this.posts.slice(0, explorePostsCacheLimit));
 		},
 		startFeedSession: function(refreshReason = 'refresh') {
+			this.cancelSearchRequest();
 			++this.refreshRequestId;
 			this.feedSessionId = createFeedSessionId();
 			this.refreshReason = refreshReason;

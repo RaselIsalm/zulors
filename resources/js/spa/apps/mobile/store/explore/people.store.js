@@ -25,6 +25,7 @@ const useExplorePeopleStore = defineStore('mobile_explore_people_store', {
 
 		return {
 			people: cachedPeople,
+			peopleRequest: null,
 			warmPromise: null,
 			filter: {
 				query: '',
@@ -33,39 +34,56 @@ const useExplorePeopleStore = defineStore('mobile_explore_people_store', {
 		}
 	},
     actions: {
-		makeLoadRequest: async function (filter = this.filter) {
+		makeLoadRequest: async function (filter = this.filter, signal) {
 			return await colibriAPI().explore().with({
 				filter: filter
-			}).sendTo('people');
+			}).withSignal(signal).sendTo('people');
+		},
+		cancelPeopleRequest: function() {
+			this.peopleRequest?.abort();
+			this.peopleRequest = null;
 		},
 		fetchPeople: async function(filter = this.filter) {
 			const requestFilter = { ...filter };
+			const cacheKey = getExplorePeopleCacheKey(requestFilter.query);
+			this.cancelPeopleRequest();
+			const request = new AbortController();
+			this.peopleRequest = request;
 
-			return await this.makeLoadRequest(requestFilter).then((response) => {
-				if(! isSamePeopleFilter(this.filter, requestFilter)) {
-					return response.data.data;
-				}
+			try {
+				const response = await this.makeLoadRequest(requestFilter, request.signal);
+				if (request.signal.aborted || cacheKey !== getExplorePeopleCacheKey(requestFilter.query)
+					|| !isSamePeopleFilter(this.filter, requestFilter)) return this.people;
 
 				this.people = response.data.data;
 				this.persistFirstPage(requestFilter.query);
 
 				return this.people;
-			});
+			}
+			catch (error) {
+				if (request.signal.aborted) return this.people;
+				throw error;
+			}
+			finally {
+				if (this.peopleRequest === request) this.peopleRequest = null;
+			}
 		},
 		warmFirstPage: async function() {
 			if(this.warmPromise) {
 				return this.warmPromise;
 			}
 
+			const cacheKey = getExplorePeopleCacheKey();
 			this.warmPromise = this.makeLoadRequest({
 				page: 1,
 				query: ''
 			}).then((response) => {
 				const people = response.data.data;
+				if (cacheKey !== getExplorePeopleCacheKey()) return [];
 
-				writeCache(getExplorePeopleCacheKey(), people.slice(0, explorePeopleCacheLimit));
+				writeCache(cacheKey, people.slice(0, explorePeopleCacheLimit));
 
-				if(! this.filter.query && this.filter.page === 1) {
+				if(! this.peopleRequest && ! this.filter.query && this.filter.page === 1) {
 					this.people = people;
 				}
 
@@ -100,6 +118,7 @@ const useExplorePeopleStore = defineStore('mobile_explore_people_store', {
 			return this.people.at(-1).id;
 		},
 		resetFilter: function() {
+			this.cancelPeopleRequest();
 			this.filter = {
 				query: '',
 				page: 1

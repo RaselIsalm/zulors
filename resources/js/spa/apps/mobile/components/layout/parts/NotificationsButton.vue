@@ -12,6 +12,7 @@
 	import { useNotificationsStore } from '@M/store/notifications/notifications.store.js';
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
 	import { colibriSounds } from '@/kernel/services/sounds/index.js';
+	import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
 	import BRD from '@/kernel/websockets/brd/index.js';
 
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
@@ -41,9 +42,11 @@
 				}
 			};
 
-			onMounted(() => {
-				notificationsStore.fetchUnreadCount();
+			useInstantRevalidation(() => {
+				if (!document.hidden) return notificationsStore.fetchUnreadCount();
+			}, { immediate: true });
 
+			onMounted(() => {
 				if(window.ColibriBRD && authStore.userData) {
                     ColibriBRD.private(getAuthChannel()).notification(syncNativeNotifications);
 					isListening = true;

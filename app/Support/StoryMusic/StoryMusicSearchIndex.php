@@ -9,7 +9,7 @@ class StoryMusicSearchIndex
         $text = collect($parts)
             ->flatten()
             ->filter(fn ($value) => filled($value))
-            ->map(fn ($value) => self::normalize((string) $value))
+            ->flatMap(fn ($value) => [self::normalize((string) $value), self::latinAlias((string) $value)])
             ->filter()
             ->unique()
             ->implode(' ');
@@ -22,12 +22,41 @@ class StoryMusicSearchIndex
 
     public static function normalize(string $value): string
     {
+        if(class_exists(\Normalizer::class)) {
+            $value = \Normalizer::normalize($value) ?: $value;
+        }
+
         return str($value)
             ->lower()
             ->replace(['_', '-', '#', '@'], ' ')
-            ->replaceMatches('/[^\pL\pN\s]+/u', ' ')
+            ->replaceMatches('/[^\pL\pM\pN\s]+/u', ' ')
             ->squish()
             ->toString();
+    }
+
+    private static function latinAlias(string $value): string
+    {
+        if(! function_exists('transliterator_transliterate') || ! preg_match('/[\p{Bengali}\p{Devanagari}]/u', $value)) {
+            return '';
+        }
+
+        $alias = preg_replace_callback('/[\p{Bengali}\p{Devanagari}]+/u', static function (array $match): string {
+            $word = $match[0];
+            $latin = transliterator_transliterate('Any-Latin; Latin-ASCII', str_replace('ং', 'ng', $word));
+
+            if($latin === false) {
+                return $word;
+            }
+
+            // In common Roman spellings, the inherent vowel after a final consonant is often dropped.
+            if(str_ends_with($latin, 'a') && preg_match('/[क-हक़-य़ক-হড়-য়]$/u', $word)) {
+                return substr($latin, 0, -1);
+            }
+
+            return $latin;
+        }, $value);
+
+        return self::normalize($alias ?? $value);
     }
 
     public static function keywords(mixed $value): array

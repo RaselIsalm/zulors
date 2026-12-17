@@ -8,6 +8,7 @@ const MESSENGER_PAGE_SIZE = 40;
 const CACHE_NAMESPACE = 'colibri:mobile:messenger-inbox:v2:';
 const LEGACY_CACHE_NAMESPACE = 'colibri:mobile:messenger-inbox:';
 let unreadStateSyncTimer = null;
+let unreadCountRequest = null;
 
 function createListPagination() {
     return {
@@ -470,21 +471,21 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
         },
         fetchUnreadCount: function() {
             this.ensureViewerScope();
-            return colibriAPI().messenger().getFrom('unread/count').then((response) => {
-                this.unreadCount = response.data.data || {
-                    formatted: 0,
-                    raw: 0
-                };
+            const viewer = currentViewerId();
+            if (!viewer) return Promise.resolve(this.unreadCount);
+            if (unreadCountRequest?.viewer === viewer) return unreadCountRequest.promise;
 
+            const countAtStart = this.unreadCount;
+            const promise = colibriAPI().messenger().getFrom('unread/count').then((response) => {
+                if (viewer === currentViewerId() && this.unreadCount === countAtStart && response.data.data) {
+                    this.unreadCount = response.data.data;
+                }
                 return this.unreadCount;
-            }).catch(() => {
-                this.unreadCount = {
-                    formatted: 0,
-                    raw: 0
-                };
-
-                return this.unreadCount;
+            }).catch(() => this.unreadCount).finally(() => {
+                if (unreadCountRequest?.promise === promise) unreadCountRequest = null;
             });
+            unreadCountRequest = { viewer, promise };
+            return promise;
         },
         syncUnreadState: async function() {
             await Promise.all([

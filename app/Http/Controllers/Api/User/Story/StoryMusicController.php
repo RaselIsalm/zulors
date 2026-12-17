@@ -74,7 +74,7 @@ class StoryMusicController extends Controller
 
         $this->applySort($tracksQuery, (string) $request->input('sort', 'default'));
 
-        $tracks = $tracksQuery->paginate($request->integer('per_page', 20));
+        $tracks = $tracksQuery->orderBy('id')->paginate($request->integer('per_page', 20));
 
         return $this->responseSuccess([
             'data' => $tracks->through(fn (StoryMusicTrack $track) => $this->trackPayload($track)),

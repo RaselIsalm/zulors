@@ -250,12 +250,13 @@ function prefetchTimelineMedia(posts = [], limit = 8, options = {}) {
 }
 
 function prefetchReelsPlaybackWindow(posts = [], activeIndex = 0, options = {}) {
-    if(! Array.isArray(posts) || ! posts.length) {
+    if(!canPrefetch() || !Array.isArray(posts) || !posts.length) {
         return;
     }
 
     const posterOnly = options.posterOnly ?? (typeof config === 'function' && config('features.reels_smooth_playback.enabled', false));
     const networkProfile = getNetworkProfileSnapshot();
+    if (networkProfile.offline || networkProfile.saveData || document.visibilityState === 'hidden') return;
 
     const safeActiveIndex = Math.max(0, Math.min(posts.length - 1, Number(activeIndex || 0)));
     const activePost = posts[safeActiveIndex];
@@ -283,10 +284,9 @@ function prefetchReelsPlaybackWindow(posts = [], activeIndex = 0, options = {}) 
     };
 
     const currentUrls = options.upcomingOnly ? collectHlsPlaybackUrls([activePost], 1) : collectPostCacheUrls(activePost);
-    const nextUrls = upcomingPosts.slice(0, 1).flatMap(collectPostCacheUrls);
-    upcomingPosts.slice(1).forEach(post => (post.relations?.media || []).forEach(media => prefetchImage(media.thumbnail_url)));
+    const nextUrls = upcomingPosts.flatMap(collectPostCacheUrls);
 
-    if(!posterOnly && !networkProfile.saveData && !networkProfile.offline && document.visibilityState !== 'hidden') {
+    if(!posterOnly) {
         publishPlaybackCacheWindow(currentUrls, nextUrls, networkProfile);
     }
 }

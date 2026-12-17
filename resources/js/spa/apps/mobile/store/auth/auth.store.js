@@ -10,11 +10,14 @@ const bootstrapCacheTtl = feedSnapshotMaxAgeMs;
 
 const useAuthStore = defineStore('mobile_auth_store', {
     state: function() {
+        const boot = window.__zulorsBoot;
         const cachedUser = readCacheEntry(bootstrapCacheKey, bootstrapCacheTtl)?.data?.auth?.user ?? null;
+        const canReuseCachedUser = boot?.serverAuthenticated !== false
+            && (!boot?.serverAuthUserId || String(boot.serverAuthUserId) === String(cachedUser?.id));
         queueMicrotask(() => setPublicationAccount(useAuthStore().user?.id));
 
 		return {
-            user: window.__zulorsBoot?.serverAuthUser ?? cachedUser,
+            user: boot?.serverAuthUser ?? (canReuseCachedUser ? cachedUser : null),
             logoutStatus: null,
 		}
 	},
@@ -36,6 +39,11 @@ const useAuthStore = defineStore('mobile_auth_store', {
             setPublicationAccount(userData?.id);
 
             if(typeof window !== 'undefined' && String(previousUserId ?? '') !== String(userData?.id ?? '')) {
+                const initialFeed = window.__zulorsBoot.initialHomeFeed;
+                if (initialFeed && initialFeed.viewerId !== String(userData?.id)) {
+                    initialFeed.controller.abort();
+                    window.__zulorsBoot.initialHomeFeed = null;
+                }
                 if(window.__zulorsBoot.cachedBootstrap) {
                     window.__zulorsBoot.cachedBootstrap.auth = {
                         ...window.__zulorsBoot.cachedBootstrap.auth,

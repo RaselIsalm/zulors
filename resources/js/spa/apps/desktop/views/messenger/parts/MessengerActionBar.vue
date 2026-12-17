@@ -10,17 +10,9 @@
 			<div class="relative">
 				<ActionBarButton v-on:click.stop="state.mainMenu.open" v-bind:hasBg="state.mainMenu.status" iconName="plus" iconType="solid"></ActionBarButton>
 				<div class="absolute w-96 top-10 left-10 z-50">
-					<RichMenu v-outside-click="state.mainMenu.close" v-on:click="state.mainMenu.close" v-if="state.mainMenu.status">
-						<RouterLink v-bind:to="{ name: 'messenger_inbox', query: { new_chat: '1' } }">
-						<RichMenuItem iconName="message-chat-circle" v-bind:title="$t('chat.new_chat')" v-bind:description="$t('chat.start_chat')"></RichMenuItem>
-						</RouterLink>
-						<RouterLink v-bind:to="{ name: 'messenger_group_create' }">
-							<RichMenuItem
-								iconName="users-01"
-								v-bind:title="$t('chat.main_menu.group.title')"
-								trailingIconName="arrow-up-right"
-							v-bind:description="$t('chat.main_menu.group.description')"></RichMenuItem>
-						</RouterLink>
+					<RichMenu v-outside-click="state.mainMenu.close" v-on:click="state.mainMenu.close" v-if="state.mainMenu.status" class="space-y-2 p-3">
+						<MessengerActionCard v-bind:to="{ name: 'messenger_inbox', query: { new_chat: '1' } }" iconName="message-chat-circle" v-bind:title="$t('chat.new_chat')" v-bind:description="$t('chat.start_chat')"></MessengerActionCard>
+						<MessengerActionCard v-bind:to="{ name: 'messenger_group_create' }" iconName="users-01" v-bind:title="$t('chat.main_menu.group.title')" v-bind:description="$t('chat.main_menu.group.description')"></MessengerActionCard>
 					</RichMenu>
 				</div>
 			</div>
@@ -59,7 +51,7 @@
 	import ActionBarButton from '@D/components/layout/parts/navbar/ActionBarButton.vue';
 
 	import RichMenu from '@D/components/general/rich-menu/RichMenu.vue';
-	import RichMenuItem from '@D/components/general/rich-menu/RichMenuItem.vue';
+	import MessengerActionCard from '@/kernel/vue/components/chat/MessengerActionCard.vue';
 
 	export default defineComponent({
 		setup: function () {
@@ -82,7 +74,7 @@
 		components: {
 			ActionBarButton: ActionBarButton,
 			RichMenu: RichMenu,
-			RichMenuItem: RichMenuItem
+			MessengerActionCard: MessengerActionCard
 		}
 	});
 </script>

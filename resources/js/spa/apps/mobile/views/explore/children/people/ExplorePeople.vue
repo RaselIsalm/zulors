@@ -76,6 +76,7 @@
 				scrollTarget: () => swipeSurfaceRef.value || document
 			});
 			let searchTimeoutId = null;
+			let searchGeneration = 0;
 			
 			const state = reactive({
 				noMoreContent: false,
@@ -101,12 +102,12 @@
 				state.isLoading = ! people.value.length;
 
 				if(people.value.length) {
-					explorePeopleStore.fetchPeople().finally(() => {
+					explorePeopleStore.fetchPeople().catch(() => {}).finally(() => {
 						state.isLoading = false;
 					});
 				}
 				else {
-					await explorePeopleStore.fetchPeople();
+					await explorePeopleStore.fetchPeople().catch(() => {});
 					state.isLoading = false;
 				}
 
@@ -118,26 +119,29 @@
 			});
 
 			watch(peopleSearchQuery, () => {
+				const generation = ++searchGeneration;
+				explorePeopleStore.cancelPeopleRequest();
                 explorePeopleStore.filter.query = peopleSearchQuery.value;
 
                 clearTimeout(searchTimeoutId);
                 searchTimeoutId = setTimeout(() => {
-                    void applyFilters();
+                    void applyFilters(generation);
                 }, 250);
             });
 
 			onUnmounted(() => {
+				++searchGeneration;
 				clearTimeout(searchTimeoutId);
+				explorePeopleStore.cancelPeopleRequest();
 			});
 
-			const applyFilters = async () => {
+			const applyFilters = async (generation) => {
 				explorePeopleStore.filter.page = 1;
 				state.noMoreContent = false;
 				state.isSearchLoading = ! explorePeopleStore.hydrateCachedFirstPage(peopleSearchQuery.value);
 
-				explorePeopleStore.fetchPeople().finally(() => {
-					state.isSearchLoading = false;
-				});
+				await explorePeopleStore.fetchPeople().catch(() => {});
+				if (generation === searchGeneration) state.isSearchLoading = false;
 			}
 
 			useInfiniteScroll({

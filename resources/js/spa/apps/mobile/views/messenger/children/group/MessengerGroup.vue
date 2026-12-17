@@ -35,6 +35,8 @@
 
 			<ActionSheetGroup>
 				<ActionSheetItem v-on:click="state.groupParticipantsMenu.open" v-bind:textLabel="$t('chat.group_participants', { count: groupData.participants_count.formatted })" iconName="users-01"></ActionSheetItem>
+				<ActionSheetItem v-if="groupData.meta.permissions?.can_add_participant" v-on:click="state.inviteParticipantsMenu.open" v-bind:textLabel="$t('chat.invite_participants')" iconName="user-plus-01"></ActionSheetItem>
+				<ActionSheetItem v-if="groupData.is_owner" v-on:click="$router.push({ name: 'messenger_group_edit', params: { chat_id } })" v-bind:textLabel="$t('chat.edit_group')" iconName="pencil-02"></ActionSheetItem>
 				<template v-if="groupData.meta.is_participant || groupData.is_owner">
 					<ActionSheetItem v-on:click="unarchiveChat" v-if="groupData.meta.is_archived" v-bind:disabled="state.isSubmitting" v-bind:textLabel="$t('chat.unarchive_chat')" iconName="inbox-01"></ActionSheetItem>
 					<ActionSheetItem v-on:click="archiveChat" v-else v-bind:disabled="state.isSubmitting" v-bind:textLabel="$t('chat.archive_chat')" iconName="archive"></ActionSheetItem>
@@ -47,6 +49,17 @@
 					</template>
 				</template>
 			</ActionSheetGroup>
+			<div v-if="pendingInvitations.length" class="mt-4 rounded-xl border border-bord-pr bg-bg-pr p-4">
+				<h3 class="mb-3 text-par-m font-semibold text-lab-pr">{{ $t('chat.pending_invitations') }}</h3>
+				<div v-for="invite in pendingInvitations" v-bind:key="invite.id" class="flex items-center gap-3 py-2">
+					<AvatarNormal v-bind:avatarSrc="invite.relations.user.avatar_url"></AvatarNormal>
+					<div class="min-w-0 flex-1">
+						<p class="truncate text-par-m text-lab-pr">{{ invite.relations.user.name }}</p>
+						<p class="text-par-s text-lab-sc">{{ $t('chat.pending_invitations') }}</p>
+					</div>
+				</div>
+			</div>
+			<GroupRecentJoins v-if="groupData.meta.is_participant || groupData.is_owner"></GroupRecentJoins>
 
 			<template v-if="groupData.meta.is_invited">
 				<div class="mt-4">
@@ -66,10 +79,11 @@
 	</template>
 
 	<GroupParticipants v-if="state.groupParticipantsMenu.status" v-bind:groupData="groupData" v-on:close="state.groupParticipantsMenu.close"></GroupParticipants>
+	<InviteParticipantsSheet v-if="state.inviteParticipantsMenu.status" v-on:close="handleInviteSheetClose"></InviteParticipantsSheet>
 </template>
 
 <script>
-	import { defineComponent, onMounted, computed, reactive } from 'vue';
+	import { defineComponent, onMounted, computed, reactive, ref } from 'vue';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 	import { useRouter } from 'vue-router';
 	import { useGroupStore } from '@M/store/chats/group.store.js';
@@ -84,6 +98,9 @@
 	import ActionSheetItem from '@M/components/general/sheets/ActionSheetItem.vue';
 	import ActionSheetGroup from '@M/components/general/sheets/ActionSheetGroup.vue';
 	import GroupParticipants from '@M/views/messenger/children/group/parts/GroupParticipants.vue';
+	import InviteParticipantsSheet from '@M/views/messenger/children/group/parts/InviteParticipantsSheet.vue';
+	import AvatarNormal from '@M/components/general/avatars/AvatarNormal.vue';
+	import GroupRecentJoins from '@M/views/messenger/children/group/parts/GroupRecentJoins.vue';
 
 	export default defineComponent({
 		props: {
@@ -101,8 +118,10 @@
 			const state = reactive({
 				isLoading: true,
 				isSubmitting: false,
-				groupParticipantsMenu: useMenu()
+				groupParticipantsMenu: useMenu(),
+				inviteParticipantsMenu: useMenu()
 			});
+			const pendingInvitations = ref([]);
 			
 			const groupData = computed(() => {
 				return groupStore.groupData;
@@ -115,13 +134,26 @@
 					router.push({ name: 'error_404' });
 				}
 				else {
+					if(groupData.value.meta.permissions?.can_add_participant) fetchPendingInvitations();
 					state.isLoading = false;
 				}
 			});
 
+			async function fetchPendingInvitations() {
+				try {
+					const response = await colibriAPI().messenger().getFrom(`groups/${props.chat_id}/invite/pending`);
+					pendingInvitations.value = response.data.data || [];
+				} catch { pendingInvitations.value = []; }
+			}
+
 			return {
 				state: state,
 				groupData: groupData,
+				pendingInvitations: pendingInvitations,
+				handleInviteSheetClose: () => {
+					state.inviteParticipantsMenu.close();
+					if(groupData.value?.meta.permissions?.can_add_participant) fetchPendingInvitations();
+				},
 				hasDescription: computed(() => {
 					return groupData.value.description.length > 0;
 				}),
@@ -156,7 +188,7 @@
 
 					await colibriAPI().messenger().with({
 						chat_id: props.chat_id
-					}).sendTo('groups/invite/accept').then((response) => {
+					}).sendTo('groups/invite/accept').then(async (response) => {
 						router.push({
 							name: 'messenger_chat',
 							params: {
@@ -164,7 +196,7 @@
 							}
 						});
 
-						inboxStore.fetchChatsHistory();
+						await inboxStore.fetchChatsHistory({ force: true, preferCache: false, type: 'group' });
 
 						toastSuccess(__t('toast.chat.joined_group', { name: groupData.value.name }));
 					}).catch((error) => {
@@ -264,6 +296,9 @@
 			ActionSheetGroup: ActionSheetGroup,
 			ActionSheetItem: ActionSheetItem,
 			GroupParticipants: GroupParticipants
+			,InviteParticipantsSheet: InviteParticipantsSheet,
+			AvatarNormal: AvatarNormal
+			,GroupRecentJoins: GroupRecentJoins
 		}
 	});
 </script>

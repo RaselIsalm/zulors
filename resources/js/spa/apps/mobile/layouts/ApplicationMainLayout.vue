@@ -13,7 +13,7 @@
 		</div>
 	</div>
 
-	<LightboxPlayer></LightboxPlayer>
+	<LightboxPlayer v-if="lightboxStore.albumData"></LightboxPlayer>
 
 	<ConfirmationModal></ConfirmationModal>
 
@@ -25,7 +25,7 @@
 </template>
 
 <script>
-	import { defineComponent, computed, onMounted, onUnmounted } from 'vue';
+	import { defineComponent, defineAsyncComponent, computed, onMounted, onUnmounted } from 'vue';
 	import { useRouter, useRoute } from 'vue-router';
 	import { useNotificationsStore } from '@M/store/notifications/notifications.store.js';
 	import BRD from '@/kernel/websockets/brd/index.js';
@@ -40,10 +40,9 @@
 
 	import ApplicationHeader from '@M/components/layout/ApplicationHeader.vue';
 	import ApplicationNavbar from '@M/components/layout/ApplicationNavbar.vue';
-	import LightboxPlayer from '@M/components/lightbox/LightboxPlayer.vue';
+	import { useLightboxStore } from '@M/store/lightbox/lightbox.store.js';
 	import ConfirmationModal from '@M/components/general/modals/prompt/ConfirmationModal.vue';
 	import ReportModal from '@M/components/reports/ReportModal.vue';
-	import NotificationsModal from '@M/components/notifications/native/NotificationsModal.vue';
 
 
 	export default defineComponent({
@@ -125,6 +124,7 @@
             });
 
 			return {
+				lightboxStore: useLightboxStore(),
 				isNotificationsOpen: computed(() => {
 					return notificationsStore.isOpen;
 				}),
@@ -140,10 +140,10 @@
 		components: {
 			ApplicationHeader: ApplicationHeader,
 			ApplicationNavbar: ApplicationNavbar,
-			LightboxPlayer: LightboxPlayer,
+			LightboxPlayer: defineAsyncComponent(() => import('@M/components/lightbox/LightboxPlayer.vue')),
 			ConfirmationModal: ConfirmationModal,
 			ReportModal: ReportModal,
-			NotificationsModal: NotificationsModal
+			NotificationsModal: defineAsyncComponent(() => import('@M/components/notifications/native/NotificationsModal.vue'))
 		}
 	});
 </script>

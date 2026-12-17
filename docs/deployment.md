@@ -54,6 +54,10 @@ Build frontend assets from a checkout whose sources are visible to Tailwind. A s
 
 The staging Apache document root relies on its server-managed root `.htaccess` to route requests into `public/` and proxy `/app` to Reverb. The deploy script copies this file from the current release and protects it from `rsync --delete`; keep it in place on the server. If promotion health checks fail, rollback restores the previous prepared release and clears its maintenance marker without rerunning release setup.
 
+### Test reactions on individual posts
+
+On staging, verify that access is restricted to testers and that the app uses its own database and queue. After the migrations and frontend build are in place, set `STAGING_POST_TEST_REACTIONS_ENABLED=true` in the staging environment, reload the app configuration, and restart the workers. The staging `default` queue and Laravel scheduler handle submissions and recovery. An active root account can open **Admin → Publications → Publication Overview** and submit a test reaction target. Setting the flag to `false` pauses the feature and restores the test reaction label.
+
 ### Campaign release checks
 
 Use a test advertiser and viewer for upload, approval, delivery, and analytics checks. Verify the previous release manifest and record the deployed commit before changing the staging app. Apply the campaign migrations without removing legacy columns. Run `npm run test:campaign`, the frontend build verifier, and logged-in browser checks against the release candidate.

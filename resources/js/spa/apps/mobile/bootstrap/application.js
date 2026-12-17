@@ -1,6 +1,6 @@
 import '@M/bootstrap/initialization/index.js';
 
-import { createApp, defineAsyncComponent } from 'vue';
+import { createApp, defineAsyncComponent, nextTick } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { createPinia } from 'pinia';
 
@@ -13,13 +13,14 @@ import ZulorsMobile from '@M/bootstrap/boot/ZulorsMobile.vue';
 import Router from '@M/router/index.js';
 import { installNativeBackBridge } from '@M/core/services/native-back/index.js';
 import { deferStartupTask, markStartupEvent } from '@/kernel/services/startup/index.js';
-import { installPerformanceMonitoring, installRouterPerformance } from '@/kernel/services/performance/index.js';
+import { installPerformanceMonitoring, installRouterPerformance, queueMetric } from '@/kernel/services/performance/index.js';
 
 import globalProperties from '@/kernel/vue/plugins/global.properties.js';
 import globalHelpers from '@M/core/global/global.helpers.js';
 import LanguageMessages from '@/lang/index.js';
 import { installViewportKeyboardGuard } from '@/kernel/vue/composables/input/index.js';
 import { installAppLifecycleState } from '@/kernel/services/app-lifecycle-state.js';
+import { installNotificationNavigation } from '@/kernel/services/notification-navigation.js';
 
 if(/\bZulors(Android|Local)App\b/.test(navigator.userAgent)) {
     document.documentElement.classList.add('zulors-android-app');
@@ -111,26 +112,9 @@ Application.config.globalProperties.$t = translate;
 installNativeBackBridge(Router);
 installAppLifecycleState(Router, 'mobile');
 
-window.__zulorsNavigateToNotificationTarget = (rawUrl) => {
-	try {
-		const target = new URL(String(rawUrl || ''), window.location.origin);
-		if(target.origin !== window.location.origin || !target.pathname.startsWith('/')) return false;
-		Router.push(`${target.pathname}${target.search}${target.hash}`);
-		return true;
-	}
-	catch(error) {
-		return false;
-	}
-};
-
-if('serviceWorker' in navigator) {
-	navigator.serviceWorker.addEventListener('message', (event) => {
-		if(event.data?.type !== 'zulors:navigate-notification-target') return;
-
-		const handled = Boolean(window.__zulorsNavigateToNotificationTarget?.(event.data.url));
-		event.ports?.[0]?.postMessage({ handled });
-	});
-}
+installNotificationNavigation(Router, nextTick, duration => {
+    queueMetric('notification_target_ready', duration, { category: 'notifications', launch_context: 'notification' });
+});
 
 Application.component('Border', defineAsyncComponent(() => {
     return import("@/kernel/vue/components/general/Border.vue");

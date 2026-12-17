@@ -601,7 +601,6 @@
 				if(event.detail.connected) {
 					detachRealtimeListeners();
 					bindRealtimeChannel(chatData.value?.chat_id || chatStore.chatId || route.params.chat_id);
-					refreshActiveChat();
 				}
 			}
 
@@ -685,10 +684,11 @@
 			const refreshActiveChat = async () => {
 				const chatId = route.params.chat_id;
 
-				if(! chatId || chatStore.chatId !== chatId) {
+				if(!chatId || chatStore.chatId !== chatId || state.isLoading || document.hidden) {
 					return false;
 				}
 
+				const loadToken = activeLoadToken;
 				const wasNearBottom = isNearBottom();
 				const snapshot = wasNearBottom || isPreservingScroll ? null : getScrollSnapshot();
 
@@ -696,6 +696,8 @@
 					chatStore.fetchChatData(chatId),
 					chatStore.fetchChatMessages({ force: true })
 				]);
+
+				if(loadToken !== activeLoadToken || route.params.chat_id !== chatId) return false;
 
 				if(chatMessages.value.length > 0) {
 					chatStore.markMessagesAsRead();
@@ -718,12 +720,6 @@
 				minDelay: 1500
 			});
 
-			const handleVisibilityRefresh = () => {
-				if(document.visibilityState === 'visible') {
-					refreshActiveChat();
-				}
-			}
-
 			const scrollToViewerReply = (chatId) => {
 			    if (String(chatId) === String(chatStore.chatId)) scrollHistoryDownSettled(true);
 			};
@@ -732,8 +728,6 @@
 			    colibriEventBus.on('messenger-message:scroll-to-reply', scrollToViewerReply);
 				window.addEventListener('colibri:ws-status', handleWSStatus);
 				window.addEventListener('online', handleNetworkOnline);
-				document.addEventListener('visibilitychange', handleVisibilityRefresh);
-				window.addEventListener('focus', refreshActiveChat);
 				await loadChat(route.params.chat_id);
 			});
 
@@ -741,8 +735,7 @@
 			    colibriEventBus.off('messenger-message:scroll-to-reply', scrollToViewerReply);
 				window.removeEventListener('colibri:ws-status', handleWSStatus);
 				window.removeEventListener('online', handleNetworkOnline);
-				document.removeEventListener('visibilitychange', handleVisibilityRefresh);
-				window.removeEventListener('focus', refreshActiveChat);
+				++activeLoadToken;
 				outgoingTyping.stop(null, { silent: true });
 				remoteTyping.stop();
                 detachRealtimeListeners();

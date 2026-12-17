@@ -1,6 +1,6 @@
 import '@D/bootstrap/initialization/index.js';
 
-import { createApp, defineAsyncComponent } from 'vue';
+import { createApp, defineAsyncComponent, nextTick } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { createPinia } from 'pinia';
 import { postDeleteListener } from '@/kernel/vue/plugins/pinia/post/delete-listener.js';
@@ -11,18 +11,22 @@ import longPressDirective from '@/kernel/vue/directives/long.press.js';
 import Router from '@D/router/index.js';
 import LanguageMessages from '@/lang/index.js';
 import { deferStartupTask, markStartupEvent } from '@/kernel/services/startup/index.js';
-import { installPerformanceMonitoring, installRouterPerformance } from '@/kernel/services/performance/index.js';
+import { installPerformanceMonitoring, installRouterPerformance, queueMetric } from '@/kernel/services/performance/index.js';
 
 import ZulorsDesktop from '@D/bootstrap/boot/ZulorsDesktop.vue';
 import PrimeVue from 'primevue/config';
 import globalProperties from '@/kernel/vue/plugins/global.properties.js';
 import { installAppLifecycleState } from '@/kernel/services/app-lifecycle-state.js';
+import { installNotificationNavigation } from '@/kernel/services/notification-navigation.js';
 
 const Application = createApp(ZulorsDesktop);
 
 installPerformanceMonitoring();
 installRouterPerformance(Router);
 installAppLifecycleState(Router, 'desktop');
+installNotificationNavigation(Router, nextTick, duration => {
+    queueMetric('notification_target_ready', duration, { category: 'notifications', launch_context: 'notification' });
+});
 
 function humanizeI18nKey(key) {
     return String(key)

@@ -105,6 +105,17 @@ const Router = createRouter({
                     props: true,
                 },
                 {
+                    path: 'group/create',
+                    component: () => import('@M/views/messenger/children/group/MessengerGroupCreate.vue'),
+                    name: 'messenger_group_create'
+                },
+                {
+                    path: 'group/:chat_id/edit',
+                    component: () => import('@M/views/messenger/children/group/MessengerGroupEdit.vue'),
+                    name: 'messenger_group_edit',
+                    props: true
+                },
+                {
                     path: 'groups',
                     component: function() {
                         return import('@M/views/messenger/children/chat/MessengerChat.vue');

@@ -4,7 +4,6 @@ import android.annotation.SuppressLint;
 import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
-import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Context;
@@ -16,6 +15,7 @@ import android.graphics.Bitmap;
 import android.graphics.Insets;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
@@ -139,8 +139,7 @@ public class MainActivity extends Activity {
     private static final String STATE_SAFE_ROUTE = "zulors.saved_safe_route";
     private static final String STATE_SCROLL_X = "zulors.saved_scroll_x";
     private static final String STATE_SCROLL_Y = "zulors.saved_scroll_y";
-    private static final long STARTUP_SPLASH_MAX_HOLD_MS = 4500L;
-    private static final long STARTUP_LAUNCH_COVER_STATUS_DELAY_MS = 4500L;
+    private static final long STARTUP_LAUNCH_COVER_STATUS_DELAY_MS = 1500L;
     private static final long DEFERRED_STARTUP_TASK_DELAY_MS = 180L;
     private static final long FLEXIBLE_UPDATE_CHECK_DELAY_MS = 1800L;
     private static final long FLEXIBLE_UPDATE_INSTALL_DELAY_MS = 1200L;
@@ -185,6 +184,9 @@ public class MainActivity extends Activity {
     private FrameLayout rootLayout;
     private FrameLayout startupLaunchCover;
     private TextView startupLaunchStatus;
+    private Button startupRetryButton;
+    private long notificationNavigationGeneration;
+    private String pendingNotificationNavigationUrl;
     private boolean backNavigationPending = false;
     private boolean nativeGoogleSignInInProgress = false;
     private boolean flushCookiesAfterAuthHandoff = false;
@@ -327,7 +329,7 @@ public class MainActivity extends Activity {
         setContentView(rootLayout);
         rootLayout.requestApplyInsets();
         applySystemChrome(false);
-        scheduleStartupSplashTimeout();
+        releaseStartupSplash("native_launch_screen");
         scheduleStartupLaunchCoverFallback();
         startWebViewStartup();
     }
@@ -416,6 +418,9 @@ public class MainActivity extends Activity {
 
         String restoredRoute = savedTaskRestoreRoute;
         String explicitIntentRoute = pendingExplicitLaunchUrl;
+        if (explicitIntentRoute == null && hasLaunchUrl(getIntent())) {
+            explicitIntentRoute = resolveLaunchUrl(getIntent());
+        }
         pendingExplicitLaunchUrl = null;
         boolean taskRestore = restoredRoute != null && explicitIntentRoute == null;
         boolean rendererRestore = pendingLaunchUrlOverride != null && explicitIntentRoute == null;
@@ -423,9 +428,7 @@ public class MainActivity extends Activity {
             ? explicitIntentRoute
             : (rendererRestore
                 ? normalizeSafeRouteUrl(pendingLaunchUrlOverride)
-                : (taskRestore
-                    ? restoredRoute
-                    : (hasLaunchUrl(getIntent()) ? resolveLaunchUrl(getIntent()) : null)));
+                : (taskRestore ? restoredRoute : null));
         pendingLaunchUrlOverride = null;
         boolean googleCallbackLaunch = requestedLaunchUrl != null
             && isGoogleCallbackUrl(Uri.parse(requestedLaunchUrl));
@@ -450,8 +453,8 @@ public class MainActivity extends Activity {
         }
 
         webView.loadUrl(launchUrl, noCacheHeaders());
+        clearLaunchTarget(getIntent());
         recordStartupEvent("webview_load_requested");
-        scheduleDeferredStartupTasks(DEFERRED_STARTUP_TASK_DELAY_MS);
 
         if (webViewStartupExecutor != null) {
             webViewStartupExecutor.shutdown();
@@ -501,19 +504,6 @@ public class MainActivity extends Activity {
         ));
     }
 
-    private void scheduleStartupSplashTimeout() {
-        if (mainHandler == null) {
-            return;
-        }
-
-        mainHandler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                releaseStartupSplash("timeout");
-            }
-        }, STARTUP_SPLASH_MAX_HOLD_MS);
-    }
-
     private void releaseStartupSplash(String reason) {
         if (startupSplashReleased) {
             return;
@@ -536,19 +526,25 @@ public class MainActivity extends Activity {
         startupLaunchCover.setFocusable(false);
         startupLaunchCover.setContentDescription("Loading Zulors");
 
-        ImageView launchLogo = new ImageView(this);
-        launchLogo.setImageResource(R.mipmap.ic_splash_foreground);
-        launchLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        launchLogo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        int launchLogoSize = Math.round(144f * getResources().getDisplayMetrics().density);
-        startupLaunchCover.addView(
-            launchLogo,
-            new FrameLayout.LayoutParams(
-                launchLogoSize,
-                launchLogoSize,
-                android.view.Gravity.CENTER
-            )
-        );
+        float density = getResources().getDisplayMetrics().density;
+        LinearLayout preview = new LinearLayout(this);
+        preview.setOrientation(LinearLayout.VERTICAL);
+        preview.setPadding(Math.round(20 * density), Math.round(52 * density), Math.round(20 * density), 0);
+        preview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        for (int height : new int[]{24, 48, 112, 24, 92}) {
+            View placeholder = new View(this);
+            GradientDrawable background = new GradientDrawable();
+            background.setColor(0xfff2f3f5);
+            background.setCornerRadius(12 * density);
+            placeholder.setBackground(background);
+            LinearLayout.LayoutParams block = new LinearLayout.LayoutParams(
+                height == 24 ? Math.round(132 * density) : ViewGroup.LayoutParams.MATCH_PARENT,
+                Math.round(height * density)
+            );
+            block.bottomMargin = Math.round(16 * density);
+            preview.addView(placeholder, block);
+        }
+        startupLaunchCover.addView(preview);
 
         startupLaunchStatus = new TextView(this);
         startupLaunchStatus.setText("Still connecting…");
@@ -562,8 +558,29 @@ public class MainActivity extends Activity {
             ViewGroup.LayoutParams.WRAP_CONTENT,
             android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL
         );
-        statusParams.setMargins(24, 0, 24, Math.round(72f * getResources().getDisplayMetrics().density));
+        statusParams.setMargins(24, 0, 24, Math.round(116f * density));
         startupLaunchCover.addView(startupLaunchStatus, statusParams);
+
+        startupRetryButton = new Button(this);
+        startupRetryButton.setText("Retry");
+        startupRetryButton.setVisibility(View.GONE);
+        startupRetryButton.setOnClickListener(view -> {
+            if (mainFrameLoadFailed) {
+                retryPendingPageNow();
+            }
+            else if (webView != null) {
+                webView.reload();
+            }
+            else {
+                startWebViewStartup();
+            }
+        });
+        FrameLayout.LayoutParams retryParams = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL
+        );
+        retryParams.bottomMargin = Math.round(56f * density);
+        startupLaunchCover.addView(startupRetryButton, retryParams);
 
         rootLayout.addView(
             startupLaunchCover,
@@ -585,9 +602,8 @@ public class MainActivity extends Activity {
             public void run() {
                 startupLaunchCoverFallbackRunnable = null;
                 if (startupLaunchCover != null && !startupLaunchCoverRemoved) {
-                    // The page can still be loading or retrying. Do not expose the
-                    // WebView beneath the cover until it has rendered real content.
                     if (startupLaunchStatus != null) startupLaunchStatus.setVisibility(View.VISIBLE);
+                    if (startupRetryButton != null) startupRetryButton.setVisibility(View.VISIBLE);
                     recordStartupEvent("launch_cover_still_waiting");
                 }
             }
@@ -619,6 +635,7 @@ public class MainActivity extends Activity {
 
             startupLaunchCover = null;
             startupLaunchStatus = null;
+            startupRetryButton = null;
         }
 
         recordStartupEvent("launch_cover_removed", reason);
@@ -658,7 +675,6 @@ public class MainActivity extends Activity {
         requestNotificationPermission();
         ZulorsTelecomCallManager.registerPhoneAccount(this);
         configureFlexibleAppUpdates();
-        clearZulorsNotifications();
         PushTokenBridge.start(this, webView);
         PushTokenBridge.syncLatestToken(this, webView);
     }
@@ -1323,6 +1339,22 @@ public class MainActivity extends Activity {
                 if (deferredStartupTasksStarted) {
                     PushTokenBridge.syncLatestToken(MainActivity.this, view);
                 }
+                if (!startupLaunchCoverRemoved && !mainFrameLoadFailed && isTrustedWebUrl(Uri.parse(url))) {
+                    view.evaluateJavascript(
+                        "Boolean(document.body && !document.getElementById('zulors-mobile-app'))",
+                        result -> {
+                            if (!"true".equals(result) || !url.equals(view.getUrl())) return;
+                            view.postVisualStateCallback(0L, new WebView.VisualStateCallback() {
+                                @Override
+                                public void onComplete(long requestId) {
+                                    if (!mainFrameLoadFailed && url.equals(view.getUrl())) {
+                                        removeStartupLaunchCover("document_visible");
+                                    }
+                                }
+                            });
+                        }
+                    );
+                }
             }
         });
 
@@ -1553,6 +1585,13 @@ public class MainActivity extends Activity {
 
     private boolean hasLaunchUrl(Intent intent) {
         return intent != null && (intent.hasExtra(EXTRA_PUSH_URL) || intent.hasExtra("url") || intent.getData() != null);
+    }
+
+    private void clearLaunchTarget(Intent intent) {
+        if (intent == null) return;
+        intent.removeExtra(EXTRA_PUSH_URL);
+        intent.removeExtra("url");
+        intent.setData(null);
     }
 
     private boolean isTrustedWebUrl(Uri uri) {
@@ -2983,11 +3022,17 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void notificationNavigationResult(final String requestId, final boolean opened) {
+            runOnUiThread(() -> finishNotificationNavigation(requestId, opened));
+        }
+
+        @JavascriptInterface
         public void firstVisualReady(final String detailJson) {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
                     startupFirstVisualReady = true;
+                    removeStartupLaunchCover("first_visual_ready");
                     if (startupTraceOpen) {
                         Trace.endSection();
                         startupTraceOpen = false;
@@ -2998,7 +3043,6 @@ public class MainActivity extends Activity {
                         recordStartupEvent("fully_drawn_reported", "first_visual_ready");
                     }
                     recordStartupEvent("first_visual_ready", detailJson);
-                    removeStartupLaunchCover("first_visual_ready");
                 }
             });
         }
@@ -3484,17 +3528,19 @@ public class MainActivity extends Activity {
                     webView.loadUrl(launchUrl, noCacheHeaders());
                 }
             }
-            else if (shouldHandleNotificationLaunch(launchUrl)) {
+            else if (shouldHandleNotificationLaunch(intent, launchUrl)) {
                 startupLaunchContext = "notification";
                 startupNotificationHomeFallback = StartupNavigationPolicy
                     .hasHomeFallback(BuildConfig.APP_URL, launchUrl);
                 if (webView == null) pendingExplicitLaunchUrl = launchUrl;
                 else navigateToNotificationTarget(launchUrl);
             }
+            clearLaunchTarget(intent);
         }
 
-        clearZulorsNotifications();
-        PushTokenBridge.syncLatestToken(this, webView);
+        if (deferredStartupTasksStarted) {
+            PushTokenBridge.syncLatestToken(this, webView);
+        }
     }
 
     private void navigateToNotificationTarget(final String launchUrl) {
@@ -3502,31 +3548,45 @@ public class MainActivity extends Activity {
             return;
         }
 
+        String requestId = Long.toString(++notificationNavigationGeneration);
+        pendingNotificationNavigationUrl = launchUrl;
         webView.evaluateJavascript(
-            "(function(){var navigate=window.__zulorsNavigateToNotificationTarget;return typeof navigate==='function'&&navigate(" + JSONObject.quote(launchUrl) + ");})()",
-            new ValueCallback<String>() {
-                @Override
-                public void onReceiveValue(String result) {
-                    if (!"true".equals(result) && webView != null) {
-                        webView.loadUrl(launchUrl, noCacheHeaders());
-                    }
-                }
-            }
-        );
+            "(function(){var navigate=window.__zulorsNavigateToNotificationTarget;"
+                + "return typeof navigate==='function'&&navigate("
+                + JSONObject.quote(launchUrl) + "," + JSONObject.quote(requestId) + ");})()",
+            result -> {
+                if (!"true".equals(result)) finishNotificationNavigation(requestId, false);
+            });
     }
 
-    private boolean shouldHandleNotificationLaunch(String url) {
+    private void finishNotificationNavigation(String requestId, boolean opened) {
+        if (pendingNotificationNavigationUrl == null
+            || !Long.toString(notificationNavigationGeneration).equals(requestId)) return;
+
+        String targetUrl = pendingNotificationNavigationUrl;
+        pendingNotificationNavigationUrl = null;
+        if (opened) {
+            recordStartupEvent("notification_target_ready");
+        }
+        else if (webView != null) {
+            webView.loadUrl(targetUrl, noCacheHeaders());
+        }
+    }
+
+    private boolean shouldHandleNotificationLaunch(Intent intent, String url) {
         if (url == null || url.trim().isEmpty()) {
             return false;
         }
 
         long now = SystemClock.elapsedRealtime();
 
-        if (url.equals(lastNotificationLaunchUrl) && (now - lastNotificationLaunchAtMs) < DUPLICATE_NOTIFICATION_LAUNCH_WINDOW_MS) {
+        int notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0);
+        String notificationKey = notificationId + ":" + url;
+        if (notificationKey.equals(lastNotificationLaunchUrl) && (now - lastNotificationLaunchAtMs) < DUPLICATE_NOTIFICATION_LAUNCH_WINDOW_MS) {
             return false;
         }
 
-        rememberNotificationLaunchUrl(url);
+        rememberNotificationLaunchUrl(notificationKey);
 
         return true;
     }
@@ -3570,7 +3630,6 @@ public class MainActivity extends Activity {
                     : "No internet connection. Restore your connection, then tap Retry now.");
             }
         }
-        clearZulorsNotifications();
         webView.post(new Runnable() {
             @Override
             public void run() {
@@ -3585,16 +3644,6 @@ public class MainActivity extends Activity {
                 PushTokenBridge.syncLatestToken(MainActivity.this, webView);
             }
         });
-    }
-
-    private void clearZulorsNotifications() {
-        NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-
-        if (manager != null) {
-            for (android.service.notification.StatusBarNotification notification : manager.getActiveNotifications()) {
-                if (!UploadNotifications.isUpload(notification)) manager.cancel(notification.getTag(), notification.getId());
-            }
-        }
     }
 
     private SafeAreaCssInsets getSafeAreaCssInsets() {

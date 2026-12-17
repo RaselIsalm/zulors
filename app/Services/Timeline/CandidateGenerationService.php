@@ -63,6 +63,17 @@ class CandidateGenerationService
             ->get();
     }
 
+    public function visibleHomePostIds(User $user, array $ids): array
+    {
+        return $this->baseTimelineQuery($user, 0, FeedService::TYPE_FOR_YOU)
+            ->whereIn('id', $ids)
+            ->select('id')
+            ->toBase()
+            ->pluck('id')
+            ->map(fn($id) => (int) $id)
+            ->all();
+    }
+
     public function compactReelCandidates(User $user, array $excluded): Collection
     {
         $type = FeedService::TYPE_REELS;

@@ -34,7 +34,7 @@ function createWorkerHarness() {
     };
     const caches = {
         async open() { return cache; },
-        async keys() { return ['zulors-media-v1']; },
+        async keys() { return ['zulors-media-v2']; },
         async delete() { return true; },
     };
     const self = {
@@ -50,7 +50,9 @@ function createWorkerHarness() {
         }
         const url = request instanceof Request ? request.url : new URL(request, origin).href;
         const responseFactory = responses.get(url);
-        return responseFactory ? responseFactory() : new Response('x', { headers: { 'content-length': '1' } });
+        const response = responseFactory ? responseFactory() : new Response('x', { headers: { 'content-length': '1' } });
+        if (!response.headers.has('cache-control')) response.headers.set('cache-control', 'public, max-age=60');
+        return response;
     };
 
     vm.runInNewContext(workerSource, { self, caches, fetch, Request: WorkerRequest, Response, URL, setTimeout, clearTimeout });
@@ -88,6 +90,33 @@ function createWorkerHarness() {
 
     return { origin, cache, requests, responses, updateWindow, dispatchFetch, mediaMeta, Request: WorkerRequest };
 }
+
+test('offline navigation uses the neutral shell and never stores personalized HTML', async () => {
+    const worker = createWorkerHarness();
+    const url = `${worker.origin}/messenger/inbox`;
+    const request = new worker.Request(url);
+    Object.defineProperty(request, 'mode', { value: 'navigate' });
+    worker.responses.set(url, () => new Response('Personalized inbox', { headers: { 'Cache-Control': 'private, no-store' } }));
+    await worker.cache.put('/pwa/offline.html', new Response('Offline shell'));
+    assert.equal(await (await worker.dispatchFetch(request)).text(), 'Personalized inbox');
+    assert.equal(await worker.cache.match(request), undefined);
+
+    worker.responses.set(url, () => { throw new TypeError('offline'); });
+    assert.equal(await (await worker.dispatchFetch(request)).text(), 'Offline shell');
+
+    const auth = new worker.Request('/auth/login');
+    Object.defineProperty(auth, 'mode', { value: 'navigate' });
+    assert.equal(await worker.dispatchFetch(auth), undefined);
+});
+
+test('authenticated media marked private is not written to the shared worker cache', async () => {
+    const worker = createWorkerHarness();
+    const request = new worker.Request('/media/private.jpg');
+    worker.responses.set(request.url, () => new Response('private', { headers: { 'Cache-Control': 'private, no-store' } }));
+
+    assert.equal(await (await worker.dispatchFetch(request)).text(), 'private');
+    assert.equal(await worker.cache.match(request), undefined);
+});
 
 test('the current reel keeps its poster ahead of older low-priority media at the LRU entry limit', async () => {
     const worker = createWorkerHarness();

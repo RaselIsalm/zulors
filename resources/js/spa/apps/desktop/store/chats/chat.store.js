@@ -895,6 +895,7 @@ const useChatStore = defineStore('chats_chat', {
 		archiveChat: async function(chatId) {
 			await colibriAPI().messenger().delete(`chat/${chatId}/archive`).then((response) => {
 				this.inboxStore.removeChatFromHistory(chatId);
+				return this.inboxStore.fetchChatsArchive({ force: true, preferCache: false });
 			}).catch(function(error) {
 				if(error.response) {
 					throw new Error(error.response.data.message);
@@ -903,7 +904,10 @@ const useChatStore = defineStore('chats_chat', {
 		},
 		unarchiveChat: async function(chatId) {
 			await colibriAPI().messenger().delete(`chat/${chatId}/unarchive`).then((response) => {
-				this.inboxStore.fetchChatsHistory();
+				return Promise.all([
+					this.inboxStore.fetchChatsHistory({ force: true, preferCache: false }),
+					this.inboxStore.fetchChatsArchive({ force: true, preferCache: false }),
+				]);
 			}).catch(function(error) {
 				if(error.response) {
 					throw new Error(error.response.data.message);

@@ -22,10 +22,11 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
-import MediaImageGallery from '@/kernel/vue/components/media/image/MediaImageGallery.vue';
+import { computed, defineAsyncComponent, ref } from 'vue';
 import PostContentImageLayout from '@/kernel/vue/components/media/image/PostContentImageLayout.vue';
 import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
+
+const MediaImageGallery = defineAsyncComponent(() => import('@/kernel/vue/components/media/image/MediaImageGallery.vue'));
 
 const props = defineProps({
     items: { type: Array, required: true },

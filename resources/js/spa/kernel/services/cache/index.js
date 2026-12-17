@@ -182,7 +182,7 @@ function evictViewerAppCaches(viewerId) {
 
     const storage = typeof window !== 'undefined' ? window.localStorage : globalThis.localStorage;
     const userId = String(viewerId);
-    const prefixes = ['mobile', 'desktop'].flatMap((variant) => [
+    const variantPrefixes = ['mobile', 'desktop'].flatMap((variant) => [
         `colibri.${variant}.recommend.follow.v1.${userId}`,
         `colibri.${variant}.stories.feed.v2.${userId}`,
         `colibri.${variant}.stories.rail.v1.${userId}`,
@@ -191,6 +191,12 @@ function evictViewerAppCaches(viewerId) {
         `colibri.${variant}.explore.posts.first_page.v2.${userId}.`,
         `colibri.${variant}.explore.reels.first_page.v1.${userId}.`,
     ]);
+    const viewerPrefixes = [
+        `zulors.profile.header.v1.viewer-${userId}.`,
+        `colibri:messenger:v2:viewer-${userId}:`,
+        `colibri:mobile:messenger-inbox:v2:viewer-${userId}:`,
+        `colibri:desktop:messenger-inbox:v2:viewer-${userId}:`,
+    ];
     const globalBootstrapKeys = new Set([
         'colibri.mobile.bootstrap.v1',
         'colibri.desktop.bootstrap.v1',
@@ -205,7 +211,7 @@ function evictViewerAppCaches(viewerId) {
                 continue;
             }
 
-            const isViewerCache = prefixes.some((prefix) => {
+            const isViewerCache = viewerPrefixes.some(prefix => key.startsWith(prefix)) || variantPrefixes.some((prefix) => {
                 return key.startsWith(prefix) && (prefix.endsWith('.') || key.length === prefix.length || key[prefix.length] === '.');
             });
 

@@ -36,6 +36,10 @@ class PublishAutoTestReactions implements ShouldQueue, ShouldBeUnique
 
     public function handle(BulkTestAccountEngagementPublisher $publisher): void
     {
+        if (app()->environment('staging')) {
+            return;
+        }
+
         $post = DB::transaction(function () use ($publisher): ?Post {
             $authorId = Post::query()->whereKey($this->postId)->value('user_id');
             if ($authorId === null) {
@@ -94,6 +98,10 @@ class PublishAutoTestReactions implements ShouldQueue, ShouldBeUnique
 
     public function failed(): void
     {
+        if (app()->environment('staging')) {
+            return;
+        }
+
         Post::query()->pendingAutoTestReactions()->whereKey($this->postId)
             ->update(['auto_test_reactions_status' => AutoTestReactionStatus::FAILED]);
     }

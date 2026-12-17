@@ -45,7 +45,7 @@
 					<div v-else-if="loadError" class="flex min-h-52 flex-col items-center justify-center px-6 text-center text-white/70">
 						<SvgIcon name="alert-circle" type="line" classes="mb-3 size-9"></SvgIcon>
 						<p class="text-par-s">Unable to load music right now.</p>
-						<button v-on:click="fetchTracks" type="button" class="mt-3 rounded-lg bg-white px-4 py-2 text-par-s font-semibold text-black">Try again</button>
+						<button v-on:click="fetchTracks()" type="button" class="mt-3 rounded-lg bg-white px-4 py-2 text-par-s font-semibold text-black">Try again</button>
 					</div>
 					<div v-else-if="tracks.length" class="space-y-1">
 						<div
@@ -74,6 +74,9 @@
 								<SvgIcon v-bind:name="savedTrackIds.includes(trackItem.id) ? 'bookmark-minus' : 'bookmark'" type="line" classes="size-6"></SvgIcon>
 							</button>
 						</div>
+						<button v-if="hasMore" v-on:click="fetchTracks(true)" v-bind:disabled="isLoadingMore" type="button" class="w-full rounded-lg py-3 text-par-s font-semibold text-white/75 hover:bg-white/10 disabled:opacity-50">
+							{{ isLoadingMore ? 'Loading…' : 'Load more' }}
+						</button>
 					</div>
 					<div v-else class="flex min-h-52 flex-col items-center justify-center text-center text-white/70">
 						<SvgIcon name="music-note-01" type="line" classes="mb-3 size-9"></SvgIcon>
@@ -106,9 +109,12 @@
 			const searchQuery = ref('');
 			const tracks = ref([]);
 			const isLoading = ref(false);
+			const isLoadingMore = ref(false);
+			const hasMore = ref(false);
 			const loadError = ref(false);
 			const savedTrackIds = ref([]);
 			const requestIndex = ref(0);
+			let page = 1;
 			let searchTimer = null;
 
 			const tabs = [
@@ -118,17 +124,23 @@
 				{ value: 'original_audio', label: 'Original audio' }
 			];
 
-			const fetchTracks = async () => {
+			const fetchTracks = async (append = false) => {
+				clearTimeout(searchTimer);
 				const currentRequest = requestIndex.value + 1;
 				requestIndex.value = currentRequest;
-				isLoading.value = true;
+				isLoading.value = !append;
+				isLoadingMore.value = append;
 				loadError.value = false;
+				const search = searchQuery.value.trim();
+				const tab = search ? '' : activeTab.value;
+				const requestedPage = append ? page + 1 : 1;
 
 				try {
 					const response = await colibriAPI().storyMusic().params({
-						tab: activeTab.value,
-						search: searchQuery.value,
-						sort: activeTab.value === 'trending' ? 'trending' : (activeTab.value === 'original_audio' ? 'newest' : 'default'),
+						tab,
+						search,
+						sort: tab === 'trending' ? 'trending' : (tab === 'original_audio' ? 'newest' : 'default'),
+						page: requestedPage,
 						per_page: 30
 					}).getFrom('tracks');
 
@@ -137,25 +149,33 @@
 					}
 
 					const payload = response.data.data;
-					tracks.value = Array.isArray(payload?.data) ? payload.data : (Array.isArray(payload) ? payload : []);
+					const results = Array.isArray(payload?.data) ? payload.data : (Array.isArray(payload) ? payload : []);
+					tracks.value = append ? [...tracks.value, ...results] : results;
+					page = requestedPage;
+					hasMore.value = Boolean(payload?.next_page_url);
 				}
 				catch (error) {
 					if(currentRequest === requestIndex.value) {
-						tracks.value = [];
-						loadError.value = true;
+						if(!append) {
+							tracks.value = [];
+							loadError.value = true;
+						}
 						toastError(error.response?.data?.message || error.message || 'Unable to load music.');
 					}
 				}
 				finally {
 					if(currentRequest === requestIndex.value) {
 						isLoading.value = false;
+						isLoadingMore.value = false;
 					}
 				}
 			};
 
 			const scheduleFetch = () => {
 				clearTimeout(searchTimer);
-				searchTimer = setTimeout(fetchTracks, 250);
+				hasMore.value = false;
+				requestIndex.value++;
+				searchTimer = setTimeout(() => fetchTracks(), 250);
 			};
 
 			watch(() => props.open, (isOpen) => {
@@ -164,7 +184,7 @@
 				}
 			}, { immediate: true });
 
-			watch(activeTab, fetchTracks);
+			watch(activeTab, () => fetchTracks());
 			watch(searchQuery, scheduleFetch);
 
 			onBeforeUnmount(() => {
@@ -176,6 +196,8 @@
 				searchQuery: searchQuery,
 				tracks: tracks,
 				isLoading: isLoading,
+				isLoadingMore: isLoadingMore,
+				hasMore: hasMore,
 				loadError: loadError,
 				savedTrackIds: savedTrackIds,
 				tabs: tabs,

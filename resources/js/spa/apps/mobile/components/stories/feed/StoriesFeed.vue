@@ -1,7 +1,7 @@
 <template>
     <div class="max-w-full overflow-hidden py-1">
-        <swiper-container slides-per-view="auto" space-between="10" speed="220" mousewheel="true" grab-cursor="true" class="w-full">
-            <swiper-slide v-if="userData" class="w-[96px] shrink-0">
+        <div class="flex w-full snap-x gap-2.5 overflow-x-auto overscroll-x-contain">
+            <div v-if="userData" class="w-[96px] shrink-0 snap-start">
                 <button v-on:click="createStory" class="block w-full cursor-pointer rounded-2xl px-1 py-1 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900" type="button" v-bind:aria-label="$t('labels.new_story')">
                     <div class="relative mx-auto mb-3 size-[80px]">
                         <StoryRailAvatar class="size-full" v-bind:src="userData.avatar_url" v-bind:ring="hasOwnActiveStory ? 'unseen' : undefined" priority></StoryRailAvatar>
@@ -11,14 +11,14 @@
                     </div>
                     <span class="block truncate text-cap-s font-semibold text-lab-pr">{{ $t('labels.new_story') }}</span>
                 </button>
-            </swiper-slide>
+            </div>
 
             <template v-for="item in railItems" v-bind:key="itemKey(item)">
-                <swiper-slide v-if="item.type === 'suggestion'" class="w-[96px] shrink-0">
+                <div v-if="item.type === 'suggestion'" class="w-[96px] shrink-0 snap-start">
                     <StoryRailSuggestion v-bind:item="item" v-on:followed="handleSuggestionFollowed"></StoryRailSuggestion>
-                </swiper-slide>
+                </div>
 
-                <swiper-slide v-else class="w-[96px] shrink-0">
+                <div v-else class="w-[96px] shrink-0 snap-start">
                     <RouterLink v-if="storyCanOpen(item)" v-bind:to="{ name: 'stories_index', params: { story_uuid: item.story_uuid } }" class="block rounded-2xl px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900">
                         <div class="relative isolate mx-auto size-[80px] rounded-full" v-bind:class="storyBorderClasses(item)">
                             <StoryRailAvatar class="size-full" v-bind:src="item.user?.avatar_url" v-bind:ring="hasActiveStory(item) ? (item.is_seen ? 'seen' : 'unseen') : undefined"></StoryRailAvatar>
@@ -33,16 +33,16 @@
                         <StoryRailAvatar class="mx-auto size-[80px]" v-bind:src="item.user.avatar_url"></StoryRailAvatar>
                         <span class="mt-3 block truncate">{{ item.user.name || item.user.username }}</span>
                     </RouterLink>
-                </swiper-slide>
+                </div>
             </template>
 
-			<swiper-slide v-for="slot in (showSuggestionSkeleton ? 4 : 0)" v-bind:key="`suggestion-skeleton-${slot}`" class="w-[96px] shrink-0" aria-hidden="true">
+			<div v-for="slot in (showSuggestionSkeleton ? 4 : 0)" v-bind:key="`suggestion-skeleton-${slot}`" class="w-[96px] shrink-0 snap-start" aria-hidden="true">
 				<div class="animate-pulse px-1 py-1 text-center" data-testid="story-suggestion-skeleton">
 					<div class="mx-auto size-[80px] rounded-full bg-fill-qt"></div>
 					<div class="mx-auto mt-3 h-3 w-16 rounded bg-fill-qt"></div>
 				</div>
-			</swiper-slide>
-        </swiper-container>
+			</div>
+        </div>
 		<div v-if="storiesStore.storySuggestionsFailed && ! hasSuggestions" class="px-2 pt-2" role="status">
 			<button type="button" class="text-cap-s text-lab-sc underline" v-on:click="retrySuggestions">{{ $t('labels.retry') }}</button>
 		</div>
@@ -51,7 +51,6 @@
 
 <script>
     import { computed, defineComponent, onMounted, onUnmounted, watch } from 'vue';
-    import { register } from 'swiper/element/bundle';
     import { useStoriesStore } from '@M/store/stories/stories.store.js';
     import { useAuthStore } from '@M/store/auth/auth.store.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -59,8 +58,6 @@
     import { canOpenStory } from '@/kernel/helpers/story/can-open-story.js';
     import StoryRailAvatar from '@/kernel/vue/components/story/StoryRailAvatar.vue';
     import StoryRailSuggestion from '@/kernel/vue/components/story/StoryRailSuggestion.vue';
-
-    register();
 
     export default defineComponent({
         setup: function() {

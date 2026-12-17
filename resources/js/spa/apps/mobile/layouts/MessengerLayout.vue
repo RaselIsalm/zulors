@@ -11,7 +11,7 @@
 
 		<ReportModal></ReportModal>
 
-		<LightboxPlayer></LightboxPlayer>
+		<LightboxPlayer v-if="lightboxStore.albumData"></LightboxPlayer>
 
 		<ChatMediaViewer :register-back="registerNativeBackHandler"></ChatMediaViewer>
 
@@ -19,7 +19,7 @@
 </template>
 
 <script>
-	import { defineComponent, onErrorCaptured, onMounted, onUnmounted, ref, watch } from 'vue';
+	import { defineComponent, defineAsyncComponent, onErrorCaptured, onMounted, onUnmounted, ref, watch } from 'vue';
 	import { useRoute, useRouter } from 'vue-router';
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
 	import { useInboxStore } from '@M/store/chats/inbox.store.js';
@@ -32,7 +32,7 @@
 	import ConfirmationModal from '@M/components/general/modals/prompt/ConfirmationModal.vue';
 
 	import ReportModal from '@M/components/reports/ReportModal.vue';
-	import LightboxPlayer from '@M/components/lightbox/LightboxPlayer.vue';
+	import { useLightboxStore } from '@M/store/lightbox/lightbox.store.js';
 	import ChatMediaViewer from '@/kernel/vue/components/chat/ChatMediaViewer.vue';
 	import { registerNativeBackHandler } from '@M/core/services/native-back/index.js';
 	import MessengerRenderError from '@/kernel/vue/components/chat/MessengerRenderError.vue';
@@ -140,6 +140,7 @@
 			});
 
 			return {
+				lightboxStore: useLightboxStore(),
 				registerNativeBackHandler,
 				renderFailed: renderFailed,
 				renderGeneration: renderGeneration,
@@ -150,7 +151,7 @@
 		components: {
 			ConfirmationModal: ConfirmationModal,
 			ReportModal: ReportModal,
-			LightboxPlayer: LightboxPlayer,
+			LightboxPlayer: defineAsyncComponent(() => import('@M/components/lightbox/LightboxPlayer.vue')),
 			ChatMediaViewer: ChatMediaViewer,
 			MessengerRenderError: MessengerRenderError
 		}

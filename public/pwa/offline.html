@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Zulors · Offline</title>
+    <style>
+        body { margin: 0; font: 16px system-ui, sans-serif; }
+        main { max-width: 32rem; margin: 12vh auto; padding: 1.5rem; }
+        h1 { font-size: 1.5rem; }
+        button, a { min-height: 44px; display: inline-flex; align-items: center; font: inherit; }
+        button { padding: 0 .9rem; }
+        a { margin-inline-start: .75rem; }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>You're offline</h1>
+        <p>Connect to the internet to open this screen.</p>
+        <form method="get" action="">
+            <button type="button" id="retry">Retry</button>
+            <a href="/">Home</a>
+        </form>
+    </main>
+    <script src="/pwa/offline.js" defer></script>
+</body>
+</html>

@@ -106,7 +106,8 @@ return [
         'driver' => 'php-embed'
     ],
     'reactions' => [
-        'allow_multiple_reactions' => false
+        'allow_multiple_reactions' => false,
+        'staging_test_reactions_enabled' => env('STAGING_POST_TEST_REACTIONS_ENABLED', false),
     ],
     'comments' => [
         'paginate_per' => 20,

@@ -10,20 +10,38 @@ class PerformanceServerTimingMiddleware
 {
     public function handle(Request $request, Closure $next): Response
     {
-        $startedAt = hrtime(true);
-        $response = $next($request);
-
-        if (! $request->is('api/performance/events')) {
-            $durationMs = round((hrtime(true) - $startedAt) / 1_000_000, 3);
-            $existing = trim((string) $response->headers->get('Server-Timing', ''));
-            $timing = 'app;dur='.$durationMs;
-
-            $response->headers->set(
-                'Server-Timing',
-                $existing === '' ? $timing : $existing.', '.$timing
-            );
+        if ($request->is('api/performance/events')) {
+            return $next($request);
         }
 
+        $startedAt = hrtime(true);
+        $databaseStartedAt = $this->databaseDuration();
+        $response = $next($request);
+        $durationMs = round((hrtime(true) - $startedAt) / 1_000_000, 3);
+        $existing = trim((string) $response->headers->get('Server-Timing', ''));
+        $timing = 'app;dur='.$durationMs;
+        $databaseMs = round($this->databaseDuration() - $databaseStartedAt, 3);
+        if ($databaseMs > 0) {
+            $timing .= ', db;dur='.$databaseMs;
+        }
+
+        $response->headers->set('Server-Timing', $existing === '' ? $timing : $existing.', '.$timing);
+        $body = $response->getContent();
+        if (is_string($body)) {
+            $response->headers->set('X-Zulors-Response-Bytes', (string) strlen($body));
+        }
         return $response;
+    }
+
+    private function databaseDuration(): float
+    {
+        $duration = 0.0;
+        if (app()->bound('db')) {
+            foreach (app('db')->getConnections() as $connection) {
+                $duration += $connection->totalQueryDuration();
+            }
+        }
+
+        return $duration;
     }
 }

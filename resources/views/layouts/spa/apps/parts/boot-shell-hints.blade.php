@@ -17,6 +17,7 @@
     $sharedFeedCacheMaxAge = 1000 * 60 * 60 * 24;
     $bootBootstrapUrl = url('/api/bootstrap/bootstrap?include_home_feed=0');
     $sharedFeedUrl = url('/api/bootstrap/home-feed-seed');
+    $initialHomeFeedUrl = url('/api/timeline/feed');
     $runtimeReverb = config('realtime.reverb', []);
     $runtimeReverbScheme = $runtimeReverb['scheme'] ?: (request()->isSecure() ? 'https' : 'http');
     $runtimeReverbPort = $runtimeReverb['port'] ?: ($runtimeReverbScheme === 'https' ? 443 : 80);
@@ -73,6 +74,7 @@
         };
 
         bootState.variant = variant;
+        bootState.buildVersion = @json((string) ($buildNumber ?? ''));
         bootState.isAuthenticated = Boolean(isAuthenticated);
         bootState.authUserId = authUserId;
         // Keep the authentication state from the protected HTML request separate
@@ -228,6 +230,42 @@
 
         if (!window.fetch || bootState.bootstrapRequest) {
             return;
+        }
+
+        if (variant === 'mobile' && isAuthenticated && authUserId && window.AbortController
+            && ['/', '/home'].includes(window.location.pathname)) {
+            var cachedFeed = null;
+            try {
+                cachedFeed = JSON.parse(window.localStorage.getItem(
+                    'colibri.mobile.timeline.public_feed.first_page.v2.' + authUserId
+                ));
+            } catch (error) {}
+
+            var hasLocalPosts = Number(cachedFeed?.timestamp || 0) > Date.now() - cacheMaxAge
+                && Array.isArray(cachedFeed?.data) && cachedFeed.data.length > 0;
+            if (!hasLocalPosts) {
+                var initialFeedUrl = new URL(@json($initialHomeFeedUrl), window.location.origin);
+                var feedSessionId = 'feed-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+                var feedController = new AbortController();
+                initialFeedUrl.searchParams.set('filter[page]', '1');
+                initialFeedUrl.searchParams.set('filter[type]', 'for_you');
+                initialFeedUrl.searchParams.set('filter[session_id]', feedSessionId);
+                initialFeedUrl.searchParams.set('filter[refresh_reason]', 'warm');
+                initialFeedUrl.searchParams.set('filter[fast_start]', '1');
+                bootState.initialHomeFeed = {
+                    viewerId: String(authUserId),
+                    sessionId: feedSessionId,
+                    controller: feedController,
+                    response: window.fetch(initialFeedUrl, {
+                        credentials: 'same-origin',
+                        headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                        signal: feedController.signal
+                    }).then(async function(response) {
+                        return { data: response.ok ? await response.json() : null, headers: response.headers, status: response.status };
+                    }).catch(function() { return null; })
+                };
+                window.setTimeout(function() { feedController.abort(); }, 8000);
+            }
         }
 
         bootState.bootstrapRequest = window.fetch(bootstrapUrl, {
