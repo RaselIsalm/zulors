@@ -178,7 +178,7 @@
 
                 appShellReady = true;
                 hydrateInstantHomeFeed();
-                primeHomeFeed();
+                primeHomeStories();
 
                 appLoading.value = false;
 
@@ -202,19 +202,14 @@
                 });
             };
 
-            const primeHomeFeed = () => {
-                if(authStore.authCheck) {
-                    hydrateInstantHomeFeed();
-                    timelineStore.warmFirstPage().catch(() => {});
-                    if(window.location.pathname === '/' && config('features.story_discovery.enabled', true)) {
+            let primedHomeViewer = null;
+            const primeHomeStories = () => {
+                const viewer = authStore.userData?.id;
+                if(viewer && window.location.pathname === '/' && primedHomeViewer !== viewer) {
+                    primedHomeViewer = viewer;
+                    if(config('features.story_discovery.enabled', true)) {
                         useStoriesStore().fetchStoriesRail({ maxAgeMs: 10000 }).catch(() => {});
                     }
-                }
-            };
-
-            const refreshHomeFeedOnResume = () => {
-                if(authStore.authCheck && document.visibilityState === 'visible') {
-                    timelineStore.warmFirstPage().catch(() => {});
                 }
             };
 
@@ -275,8 +270,6 @@
             };
 
             onMounted(async () => {
-                window.addEventListener('online', refreshHomeFeedOnResume);
-                document.addEventListener('visibilitychange', refreshHomeFeedOnResume);
 
                 if(hasCachedBootstrap || authStore.authCheck) {
                     markStartupEvent('bootstrap_cache_reused', {
@@ -291,11 +284,11 @@
                 }, maxBootScreenMs);
 
                 try {
-                    if(window.location.pathname === '/') primeHomeFeed();
+                    if(window.location.pathname === '/') primeHomeStories();
                     const isBootstrapped = await appStore.bootstrapApplication();
 
                     if(authStore.logoutStatus) return;
-                    if(route.name === 'home_index') primeHomeFeed();
+                    if(route.name === 'home_index') primeHomeStories();
 
                     markStartupEvent('bootstrap_complete', {
                         variant: 'desktop',
@@ -333,8 +326,6 @@
                 removeInteractionListeners();
                 clearReelsWarmup();
                 cancelDeferredStartupTask(postVisualStartupHandle);
-                window.removeEventListener('online', refreshHomeFeedOnResume);
-                document.removeEventListener('visibilitychange', refreshHomeFeedOnResume);
 
                 if(realtimeChannel) {
                     realtimeChannel.stopListening(BRD.getEvent('TIMELINE_POST_UPDATED'));

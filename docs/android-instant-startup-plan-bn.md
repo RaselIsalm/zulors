@@ -25,3 +25,22 @@
 4. **ফোনে মেপে রিলিজ করুন।** বিদ্যমান Android Macrobenchmark-এ সঠিক route, প্রথম কাজ করে এমন control, প্রথম পোস্ট ও notification target-এর সময় ধরুন। Release-mode build-এ কম ক্ষমতার ও মাঝারি Android ফোনে fresh install, cache-সহ cold launch, resume, Recents swipe, notification, account switch এবং ধীর/বিচ্ছিন্ন নেট পরীক্ষা করুন। ছোট cohort দিয়ে শুরু করে p75/p95 ও ভুল গন্তব্যে যাওয়ার হার দেখুন। [বর্তমান benchmark](../android/LocalAndroidPreview/benchmark/src/main/java/com/zulors/benchmark/StartupMacrobenchmark.java#L31) · [Android startup metrics](https://developer.android.com/topic/performance/issues/launch-time)
 
 **প্রস্তাবিত প্রাথমিক লক্ষ্য** — cache-সহ cold launch-এ প্রথম ব্যবহারযোগ্য Home frame **p75 ≤ ৫০০ ms**, running task resume বা notification গন্তব্যের প্রথম ব্যবহারযোগ্য frame **p95 ≤ ৫০০ ms**, আর সাধারণ ট্যাপে দৃশ্যমান প্রতিক্রিয়া **p95 ≤ ১০০ ms**। প্রথম পোস্ট ও fresh server data-এর সময়ও মাপুন। এগুলো বাস্তব ডিভাইসের baseline মেপে যাচাই করার লক্ষ্য।
+
+## বাস্তবায়নের ফল ও রিলিজ যাচাই
+
+- Android-এ সেভ করা সাধারণ পোস্টের text ও Home/Explore/Messenger navigation-সহ native Home preview যোগ হয়েছে। WebView প্রস্তুত হলে নির্বাচিত গন্তব্য খুলবে। সর্বশেষ অনুমোদিত account-এর snapshot ২৪ ঘণ্টা পর্যন্ত ব্যবহার করা যাবে। Login, logout বা account পরিবর্তনে পুরোনো preview সরবে।
+- Mobile ও desktop Home-এর প্রথম request আগে শুরু হয় এবং একই request পুনর্ব্যবহার করে। Fast-start session শুধু বর্তমান পেজের পূর্ণ post relations আনে। তিনটি ব্যর্থ attempt-এর পর Retry দেখানো হয়।
+- PWA root service worker versioned assets ও account-neutral offline page রাখে। Home-এর স্থানীয় account-scoped cache থাকলে offline page-এ সেভ করা পোস্টের text দেখা যায়।
+- Messenger ও notification refresh, search cancellation, media prefetch, call media-path latency এবং upload verification পর্যবেক্ষণ উন্নত হয়েছে।
+- প্রথম স্ক্রিনের CSS/JS dependency আগের লোকাল build-এর ৬৭৭ KB gzip থেকে প্রায় ৪৪৮ KB হয়েছে। এই মাপ transfer bundle-এর আকার এবং বাস্তব ফোনের startup latency পৃথকভাবে মাপতে হবে।
+
+রিলিজের সময় নিচের command এবং বিদ্যমান Android Macrobenchmark ব্যবহার করুন। Performance report-এর sample সংখ্যা ও p75/p95 build, platform, network ও launch context অনুযায়ী দেখা যাবে।
+
+```sh
+npm run test:ws
+php artisan performance:summary --days=7 --metric=home_feed_first_post
+php artisan performance:summary --days=7 --metric=notification_target_ready
+php artisan performance:summary --days=7 --metric=api_duration
+```
+
+Physical Android-এ warm resume, cold launch, notification tap এবং slow/offline network-এর usable-screen timing মাপার পর staging cohort থেকে ধাপে ধাপে rollout করুন। দুই ফোনে audio call, দীর্ঘ upload resume, কম RAM-এ Reels এবং WebKit/PWA যাচাই release acceptance-এর অংশ।

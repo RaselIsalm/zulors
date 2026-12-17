@@ -212,7 +212,8 @@
             });
 
             const refreshLatestFeed = async () => {
-                if(state.isUpdating) {
+                if(state.isUpdating || document.hidden || (!timelinePosts.value.length
+                    && (state.isLoading || state.isLoadingContent || state.feedLoadFailed))) {
                     return;
                 }
 

@@ -23,8 +23,8 @@ const materializeBlobFiles = async files => {
 };
 
 export class PublicationManager {
-    constructor({ request, db = new PublicationDatabase(), bridge = new NativePublicationBridge(), transfer = transferItem, host = globalThis.window, locks = globalThis.navigator?.locks } = {}) {
-        Object.assign(this, { request, db, bridge, transfer, host, locks });
+    constructor({ request, db = new PublicationDatabase(), bridge = new NativePublicationBridge(), transfer = transferItem, host = globalThis.window, locks = globalThis.navigator?.locks, onMetric = () => {} } = {}) {
+        Object.assign(this, { request, db, bridge, transfer, host, locks, onMetric });
         this.owner = crypto.randomUUID();
         this.account = null;
         this.rows = [];
@@ -403,7 +403,9 @@ export class PublicationManager {
                 if (row.cancel_requested) break;
                 if (['processed', 'ready', 'completed', 'processing', 'published'].includes(item.status)) continue;
                 const itemPath = `${path}/items/${encodeURIComponent(item.id)}`;
+                const resumeStartedAt = Date.now();
                 const resume = await request('POST', `${itemPath}/resume`, {});
+                this.onMetric('upload_resume_api', Date.now() - resumeStartedAt);
                 if (!resume.upload) {
                     if (resume.status === 'uploaded') {
                         row = await this.savePublication(row, await request('POST', `${itemPath}/complete`, { generation: resume.generation, parts: [] }));
@@ -452,7 +454,14 @@ export class PublicationManager {
                     },
                 });
                 check();
+                const view = this.rows.find(view => view.key === row.key);
+                if (view) {
+                    view.upload_stage = 'verifying';
+                    this.notify();
+                }
+                const verificationStartedAt = Date.now();
                 row = await this.savePublication(row, await request('POST', `${itemPath}/complete`, { generation: resume.generation, parts }));
+                this.onMetric('upload_verification', Date.now() - verificationStartedAt);
                 row = await this.db.update(row.key, current => {
                     if (!current) return current;
                     const completed = { ...(current.completed_parts || {}) };

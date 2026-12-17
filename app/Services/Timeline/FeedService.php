@@ -51,35 +51,41 @@ class FeedService
             $useStableSession = $type === self::TYPE_FOR_YOU && $sessionId && empty(data_get($filter, 'onset'));
             $fastStartRankingKey = $useStableSession ? $this->fastStartRankingKey($user, $sessionId) : null;
             $cachedFastStartRanking = $fastStartRankingKey ? Cache::get($fastStartRankingKey) : null;
-            $allPosts = is_array($cachedFastStartRanking)
-                ? $this->postsFromCachedRanking($user, $type, $cachedFastStartRanking)
-                : null;
-
-            if($allPosts === null) {
-                $allPosts = $this->latestFeedPosts($user, $type, $filter,
-                    $useStableSession ? CandidateGenerationService::DEFAULT_CANDIDATE_LIMIT : $perPage,
-                    $useStableSession ? 1 : $page);
-
-                if($useStableSession) {
-                    $allPosts->each(fn(Post $post) => $post->setAttribute('candidate_source', 'latest'));
-                    Cache::put($fastStartRankingKey, $this->cacheableRanking($allPosts), now()->addMinutes(30));
-                    Cache::put($fastStartSessionKey, true, now()->addMinutes(30));
-                }
-            }
-
             abort_if($page > 1 && ! empty(data_get($filter, 'cursor')) && $useStableSession && ! is_array($cachedFastStartRanking),
                 409, 'Feed session expired.');
-            $timelinePosts = $useStableSession
-                ? $allPosts->slice(($page - 1) * $perPage, $perPage)->values()
-                : $allPosts;
+
+            $nextCursor = null;
+            $snapshotId = null;
+            if($useStableSession) {
+                // Keep the ordered session IDs cheap to revalidate and load the full
+                // post relations only for the page being returned.
+                if(is_array($cachedFastStartRanking)) {
+                    $ids = array_map('intval', array_keys($cachedFastStartRanking));
+                    $visibleIds = $this->candidateGenerationService->visibleHomePostIds($user, $ids);
+                    $ids = array_values(array_intersect($ids, $visibleIds));
+                    $pageIds = array_slice($ids, ($page - 1) * $perPage, $perPage);
+                    $timelinePosts = $this->postsFromCachedRanking($user, $type,
+                        array_intersect_key($cachedFastStartRanking, array_flip($pageIds)));
+                }
+                else {
+                    $ids = $this->latestFastStartIds($user, $filter, CandidateGenerationService::DEFAULT_CANDIDATE_LIMIT);
+                    Cache::put($fastStartRankingKey, array_fill_keys($ids, ['score' => 0.0, 'signals' => [], 'candidate_source' => 'latest']), now()->addMinutes(30));
+                    Cache::put($fastStartSessionKey, true, now()->addMinutes(30));
+                    $pageIds = array_slice($ids, ($page - 1) * $perPage, $perPage);
+                    $timelinePosts = $this->postsFromFastStartIds($user, $pageIds);
+                    $timelinePosts->each(fn(Post $post) => $post->setAttribute('candidate_source', 'latest'));
+                }
+
+                $nextCursor = $page * $perPage < count($ids)
+                    ? app(FeedCursor::class)->encode($user->id, $type, $sessionId, $page + 1)
+                    : null;
+                $snapshotId = sha1(implode('|', [$user->id, $type, $sessionId, implode(',', $ids)]));
+            }
+            else {
+                $timelinePosts = $this->latestFeedPosts($user, $type, $filter, $perPage, $page);
+            }
 
             $posts = $this->withProcessingPosts($user, $page, $timelinePosts, $type);
-            $nextCursor = $useStableSession && $page * $perPage < $allPosts->count()
-                ? app(FeedCursor::class)->encode($user->id, $type, $sessionId, $page + 1)
-                : null;
-            $snapshotId = $useStableSession ? sha1(implode('|', [
-                $user->id, $type, $sessionId, $allPosts->pluck('id')->implode(','),
-            ])) : null;
 
             return new FeedResult($posts, $this->meta($type, [
                 'strategy' => $type === self::TYPE_LATEST ? 'chronological' : $this->fastStartStrategy($user, $filter),
@@ -446,7 +452,8 @@ class FeedService
             $postIds = $this->publicFastStartPostIds($perPage);
 
             if(! empty($postIds)) {
-                $posts = $this->postsFromFastStartIds($user, $postIds)->take($perPage)->values();
+                $visibleIds = $this->candidateGenerationService->visibleHomePostIds($user, $postIds);
+                $posts = $this->postsFromFastStartIds($user, array_slice(array_values(array_intersect($postIds, $visibleIds)), 0, $perPage));
 
                 if($posts->isNotEmpty()) {
                     return $posts;
@@ -458,6 +465,19 @@ class FeedService
             ->latestQuery($user, $filter)
             ->simplePaginateManual($perPage, $page)
             ->items());
+    }
+
+    private function latestFastStartIds(User $user, array $filter, int $limit): array
+    {
+        if($this->canUsePublicFastStartIds(self::TYPE_FOR_YOU, $filter, 1)) {
+            $publicIds = $this->publicFastStartPostIds($limit);
+            $visibleIds = $this->candidateGenerationService->visibleHomePostIds($user, $publicIds);
+            $ids = array_slice(array_values(array_intersect($publicIds, $visibleIds)), 0, $limit);
+            if(!empty($ids)) return $ids;
+        }
+
+        return $this->candidateGenerationService->latestQuery($user, $filter)
+            ->select('id')->limit($limit)->toBase()->pluck('id')->map(fn($id) => (int) $id)->all();
     }
 
     private function canUsePublicFastStartIds(string $type, array $filter, int $page): bool
@@ -484,6 +504,7 @@ class FeedService
                     ->orderBy('created_at', 'desc')
                     ->orderBy('id', 'desc')
                     ->limit($limit)
+                    ->toBase()
                     ->pluck('id')
                     ->map(fn($postId) => (int) $postId)
                     ->all();

@@ -166,7 +166,7 @@ class PushActionController extends Controller
         ]);
     }
 
-    public function answerCall(Request $request, NotificationActionTokenService $tokens, CallPushNotificationService $callPushNotifications)
+    public function answerCall(Request $request, NotificationActionTokenService $tokens, CallLifecycleService $calls, CallPushNotificationService $callPushNotifications)
     {
         $validator = Validator::make($request->all(), [
             'token' => ['required', 'string'],
@@ -185,23 +185,15 @@ class PushActionController extends Controller
             ], Response::HTTP_FORBIDDEN);
         }
 
-        if($callSession->status === CallStatus::RINGING) {
-            $callSession->forceFill([
-                'status' => CallStatus::ACCEPTED,
-                'answered_at' => now(),
-            ])->save();
+        $result = $calls->answerIncoming($callSession, (int) $user->id);
+        $callSession = $result['call'];
 
-            $callSession->participants()
-                ->where('user_id', $user->id)
-                ->update([
-                    'status' => CallStatus::ACCEPTED,
-                    'joined_at' => now(),
-                ]);
-
+        if($result['changed']) {
             try {
-                $callSession = $callSession->fresh(['chat', 'initiator', 'receiver']);
                 $callPushNotifications->cancelIncomingNotification($callSession);
-                event(new CallSessionEvent('call.answered', $callSession));
+                event(new CallSessionEvent($result['expired'] ? 'call.ended' : 'call.answered', $callSession, $result['expired'] ? [
+                    'reason' => 'no_answer',
+                ] : []));
             }
             catch(Throwable $exception) {
                 // Notification actions should not fail because realtime delivery is temporarily unavailable.
@@ -234,14 +226,14 @@ class PushActionController extends Controller
             ], Response::HTTP_FORBIDDEN);
         }
 
-        if($callSession->status->isActive()) {
-            $calls->finalize($callSession, CallStatus::DECLINED, 'declined', $user->id);
+        $result = $calls->declineIncoming($callSession, (int) $user->id);
+        $callSession = $result['call'];
 
+        if($result['changed']) {
             try {
-                $callSession = $callSession->fresh(['chat', 'initiator', 'receiver']);
                 $callPushNotifications->cancelIncomingNotification($callSession);
-                event(new CallSessionEvent('call.declined', $callSession, [
-                    'reason' => 'declined',
+                event(new CallSessionEvent($result['expired'] ? 'call.ended' : 'call.declined', $callSession, [
+                    'reason' => $result['expired'] ? 'no_answer' : 'declined',
                 ]));
             }
             catch(Throwable $exception) {

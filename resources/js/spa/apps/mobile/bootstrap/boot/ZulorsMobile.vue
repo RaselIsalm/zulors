@@ -161,7 +161,7 @@
 
 				appShellReady = true;
 				hydrateInstantHomeFeed();
-				primeHomeFeed();
+				primeHomeStories();
 
 				appLoading.value = false;
 
@@ -185,10 +185,11 @@
 				});
 			};
 
-			const primeHomeFeed = () => {
-				if(authStore.authCheck && route.name === 'home_index') {
-					hydrateInstantHomeFeed();
-					timelineStore.warmFirstPage().catch(() => {});
+			let primedHomeViewer = null;
+			const primeHomeStories = () => {
+				const viewer = authStore.userData?.id;
+				if(viewer && route.name === 'home_index' && primedHomeViewer !== viewer) {
+					primedHomeViewer = viewer;
 					if(window.location.pathname === '/' && config('features.story_discovery.enabled', true)) {
 						useStoriesStore().fetchStoriesRail({ maxAgeMs: 10000 }).catch(() => {});
 					}
@@ -272,11 +273,11 @@
 				}, maxBootScreenMs);
 
                 try {
-                    if(window.location.pathname === '/') primeHomeFeed();
+                    if(window.location.pathname === '/') primeHomeStories();
                     const isBootstrapped = await appStore.bootstrapApplication();
 
 					if(authStore.logoutStatus) return;
-					if(route.name === 'home_index') primeHomeFeed();
+					if(route.name === 'home_index') primeHomeStories();
 
 					markStartupEvent('bootstrap_complete', {
 						variant: 'mobile',

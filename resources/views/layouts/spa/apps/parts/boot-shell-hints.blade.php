@@ -232,12 +232,12 @@
             return;
         }
 
-        if (variant === 'mobile' && isAuthenticated && authUserId && window.AbortController
+        if (isAuthenticated && authUserId && window.AbortController
             && ['/', '/home'].includes(window.location.pathname)) {
             var cachedFeed = null;
             try {
                 cachedFeed = JSON.parse(window.localStorage.getItem(
-                    'colibri.mobile.timeline.public_feed.first_page.v2.' + authUserId
+                    'colibri.' + variant + '.timeline.public_feed.first_page.v2.' + authUserId
                 ));
             } catch (error) {}
 

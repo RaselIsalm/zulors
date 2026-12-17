@@ -7,11 +7,115 @@ use App\Enums\Chat\MessageType;
 use App\Events\User\Chat\MessageReceivedEvent;
 use App\Models\CallSession;
 use App\Models\Message;
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Closure;
 use Throwable;
 
 class CallLifecycleService
 {
+    /**
+     * Serialize call admission on the participant rows. Every call start and
+     * answer path uses this lock before checking/claiming an active session.
+     */
+    public function lockUsersForCall(array $userIds): void
+    {
+        User::query()
+            ->whereIn('id', array_values(array_unique(array_map('intval', $userIds))))
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get(['id']);
+    }
+
+    /** @return array{call: CallSession, changed: bool, expired: bool} */
+    public function answerIncoming(CallSession $callSession, int $userId): array
+    {
+        return DB::transaction(function () use ($callSession, $userId) {
+            $this->lockUsersForCall([$userId]);
+            $locked = CallSession::query()->whereKey($callSession->id)->lockForUpdate()->firstOrFail();
+
+            if($locked->receiver_id !== $userId) {
+                abort(403, 'Only the receiver can answer this call.');
+            }
+
+            if($locked->status !== CallStatus::RINGING) {
+                return ['call' => $locked->fresh(['chat', 'initiator', 'receiver']), 'changed' => false, 'expired' => false];
+            }
+
+            if($this->incomingCallExpired($locked)) {
+                $this->finalizeLocked($locked, CallStatus::MISSED, 'no_answer', $locked->initiator_id);
+
+                return ['call' => $locked->fresh(['chat', 'initiator', 'receiver']), 'changed' => true, 'expired' => true];
+            }
+
+            $locked->forceFill([
+                'status' => CallStatus::ACCEPTED,
+                'answered_at' => now(),
+            ])->save();
+
+            $locked->participants()->where('user_id', $userId)->update([
+                'status' => CallStatus::ACCEPTED,
+                'joined_at' => now(),
+            ]);
+
+            return ['call' => $locked->fresh(['chat', 'initiator', 'receiver']), 'changed' => true, 'expired' => false];
+        });
+    }
+
+    /** @return array{call: CallSession, changed: bool, expired: bool} */
+    public function declineIncoming(CallSession $callSession, int $userId): array
+    {
+        return DB::transaction(function () use ($callSession, $userId) {
+            $this->lockUsersForCall([$userId]);
+            $locked = CallSession::query()->whereKey($callSession->id)->lockForUpdate()->firstOrFail();
+
+            if($locked->receiver_id !== $userId) {
+                abort(403, 'Only the receiver can decline this call.');
+            }
+
+            if($locked->status !== CallStatus::RINGING) {
+                return ['call' => $locked->fresh(['chat', 'initiator', 'receiver']), 'changed' => false, 'expired' => false];
+            }
+
+            $expired = $this->incomingCallExpired($locked);
+            $this->finalizeLocked(
+                $locked,
+                $expired ? CallStatus::MISSED : CallStatus::DECLINED,
+                $expired ? 'no_answer' : 'declined',
+                $expired ? $locked->initiator_id : $userId
+            );
+
+            return ['call' => $locked->fresh(['chat', 'initiator', 'receiver']), 'changed' => true, 'expired' => (bool) $expired];
+        });
+    }
+
+    /** Re-evaluate the transition against the row while holding its lock. */
+    public function finalizeWhen(CallSession $callSession, Closure $resolve): ?CallSession
+    {
+        return DB::transaction(function () use ($callSession, $resolve) {
+            $locked = CallSession::query()->whereKey($callSession->id)->lockForUpdate()->first();
+
+            if(empty($locked) || $locked->status->isFinal()) {
+                return null;
+            }
+
+            $resolution = $resolve($locked);
+
+            if(empty($resolution)) {
+                return null;
+            }
+
+            $this->finalizeLocked(
+                $locked,
+                $resolution['status'],
+                $resolution['reason'] ?? null,
+                $resolution['actor_user_id'] ?? null
+            );
+
+            return $locked->fresh(['chat', 'initiator', 'receiver']);
+        });
+    }
+
     public function finalize(CallSession $callSession, CallStatus $status, ?string $reason = null, ?int $actorUserId = null): ?Message
     {
         return DB::transaction(function () use ($callSession, $status, $reason, $actorUserId) {
@@ -24,21 +128,36 @@ class CallLifecycleService
                 return null;
             }
 
-            $endedAt = now();
-
-            $lockedCallSession->forceFill([
-                'status' => $status,
-                'end_reason' => $reason,
-                'ended_at' => $endedAt,
-            ])->save();
-
-            $lockedCallSession->participants()->update([
-                'status' => $status,
-                'left_at' => $endedAt,
-            ]);
-
-            return $this->createCallMessage($lockedCallSession->fresh(['chat.participants', 'initiator', 'receiver']), $actorUserId);
+            return $this->finalizeLocked($lockedCallSession, $status, $reason, $actorUserId);
         });
+    }
+
+    private function finalizeLocked(CallSession $callSession, CallStatus $status, ?string $reason, ?int $actorUserId): ?Message
+    {
+        $endedAt = now();
+
+        $callSession->forceFill([
+            'status' => $status,
+            'end_reason' => $reason,
+            'ended_at' => $endedAt,
+        ])->save();
+
+        $callSession->participants()->update([
+            'status' => $status,
+            'left_at' => $endedAt,
+        ]);
+
+        return $this->createCallMessage($callSession->fresh(['chat.participants', 'initiator', 'receiver']), $actorUserId);
+    }
+
+    private function incomingCallExpired(CallSession $callSession): bool
+    {
+        if($callSession->expires_at) {
+            return $callSession->expires_at->lte(now());
+        }
+
+        return empty($callSession->started_at)
+            || $callSession->started_at->lte(now()->subSeconds(StaleCallCleanupService::RING_TIMEOUT_SECONDS));
     }
 
     public function createCallMessage(CallSession $callSession, ?int $actorUserId = null): ?Message

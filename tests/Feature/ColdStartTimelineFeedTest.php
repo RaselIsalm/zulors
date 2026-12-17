@@ -28,6 +28,41 @@ class ColdStartTimelineFeedTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_fast_start_only_hydrates_the_requested_page_and_keeps_its_session_order(): void
+    {
+        Cache::flush();
+        config(['post.paginate_per' => 2]);
+        $viewer = $this->createUser('fast-page-viewer');
+        $author = $this->createUser('fast-page-author');
+        $ids = [];
+        foreach (range(1, 5) as $index) {
+            $ids[] = $this->createPost($author, "Fast page $index", now()->subMinutes($index))->id;
+        }
+        $hydratedIds = [];
+        Post::retrieved(function (Post $post) use (&$hydratedIds) {
+            $hydratedIds[] = $post->id;
+        });
+
+        $this->actingAs($viewer)->withoutMiddleware();
+        $first = $this->getJson('/api/timeline/feed?type=for_you&page=1&session_id=fast-page&refresh_reason=warm&fast_start=1')
+            ->assertOk();
+        $this->assertSame(array_slice($ids, 0, 2), array_column($first->json('data'), 'id'));
+        $this->assertEmpty(array_diff($hydratedIds, array_slice($ids, 0, 2)));
+        $cursor = $first->json('meta.feed.next_cursor');
+        $this->assertNotEmpty($cursor);
+
+        $hydratedIds = [];
+        $second = $this->getJson('/api/timeline/feed?'.http_build_query([
+            'type' => 'for_you',
+            'session_id' => 'fast-page',
+            'cursor' => $cursor,
+            'refresh_reason' => 'warm',
+        ]))->assertOk();
+        $this->assertSame(array_slice($ids, 2, 2), array_column($second->json('data'), 'id'));
+        $this->assertEmpty(array_diff($hydratedIds, array_slice($ids, 2, 2)));
+        $this->assertSame($first->json('meta.feed.snapshot_id'), $second->json('meta.feed.snapshot_id'));
+    }
+
     public function test_new_user_initial_for_you_feed_returns_latest_posts_without_waiting_for_personalization(): void
     {
         $viewer = $this->createUser('cold-start-viewer');

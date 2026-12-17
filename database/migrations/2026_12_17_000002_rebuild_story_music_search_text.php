@@ -22,9 +22,12 @@ return new class extends Migration
                     ]);
 
                     if($track->search_text !== $searchText) {
-                        StoryMusicTrack::query()->toBase()->where('id', $track->id)
-                            ->where('search_text', $track->search_text)
-                            ->update(['search_text' => $searchText]);
+                        $update = StoryMusicTrack::query()->toBase()->where('id', $track->id);
+                        $track->search_text === null
+                            ? $update->whereNull('search_text')
+                            : $update->where('search_text', $track->search_text);
+
+                        $update->update(['search_text' => $searchText]);
                     }
                 }
             });

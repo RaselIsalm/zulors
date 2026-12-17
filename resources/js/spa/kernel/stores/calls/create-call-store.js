@@ -6,6 +6,7 @@ import { createAgoraAudioCallPeer, isAgoraAudioCallSupported, warmAgoraAudioCall
 import { createNativeAgoraAudioCallPeer, isNativeAgoraAudioCallSupported, warmNativeAgoraAudioCallEngine } from '@/kernel/services/calls/native-agora-audio-call.js';
 import { createAudioCallPeer, isAudioCallSupported } from '@/kernel/services/calls/webrtc-audio-call.js';
 import { shouldForceReconnectHangup, shouldWatchDegradedCallRecovery } from './network-recovery.js';
+import { queueMetric } from '@/kernel/services/performance/index.js';
 
 const finalStatuses = ['ended', 'missed', 'declined', 'busy', 'failed'];
 const connectingStatuses = ['ringing', 'accepted', 'connecting'];
@@ -197,6 +198,8 @@ const createCallStore = ({ storeId, useAuthStore }) => defineStore(storeId, {
             nextCallMediaEventId: 1,
             mediaReadyAtMs: 0,
             firstRemoteAudioAtMs: 0,
+            answerStartedAtMs: 0,
+            reconnectStartedAtMs: 0,
             appVisibility: 'visible',
             lastEngineActivityAtMs: 0,
             heartbeatVisibilityHandler: null,
@@ -514,6 +517,7 @@ const createCallStore = ({ storeId, useAuthStore }) => defineStore(storeId, {
 
             const callUuid = this.call.call_uuid;
             let answerAccepted = false;
+            this.answerStartedAtMs = Date.now();
 
             this.isAnswering = true;
             this.status = 'connecting';
@@ -1216,6 +1220,7 @@ const createCallStore = ({ storeId, useAuthStore }) => defineStore(storeId, {
                         if(firstArrival) {
                             this.firstRemoteAudioAtMs = arrivedAtMs;
                         }
+                        this.measureAnswerMediaReady();
 
                         if(this.mediaReadyAtMs) {
                             this.queueCallMediaEvent(firstArrival ? 'remote_audio_arrived' : 'remote_audio_recovered', arrivedAtMs);
@@ -1250,6 +1255,7 @@ const createCallStore = ({ storeId, useAuthStore }) => defineStore(storeId, {
                         if(firstArrival) {
                             this.firstRemoteAudioAtMs = arrivedAtMs;
                         }
+                        this.measureAnswerMediaReady();
 
                         if(this.mediaReadyAtMs) {
                             this.queueCallMediaEvent(firstArrival ? 'remote_audio_arrived' : 'remote_audio_recovered', arrivedAtMs);
@@ -1357,6 +1363,7 @@ const createCallStore = ({ storeId, useAuthStore }) => defineStore(storeId, {
                 const mediaReadyDetails = await this.peer.ensurePeerConnection(this.call?.media_type || 'audio');
                 assertCurrentSetup();
                 this.mediaReadyAtMs = Date.now();
+                this.measureAnswerMediaReady();
 
                 if(this.firstRemoteAudioAtMs) {
                     this.queueCallMediaEvent('remote_audio_arrived', this.firstRemoteAudioAtMs);
@@ -1472,6 +1479,13 @@ const createCallStore = ({ storeId, useAuthStore }) => defineStore(storeId, {
             this.startConnectionTimeoutTimer();
             this.startConnectingSyncTimer();
         },
+        measureAnswerMediaReady: function() {
+            if (!this.answerStartedAtMs || !this.mediaReadyAtMs || !this.firstRemoteAudioAtMs) return;
+            queueMetric('call_answer_media_path_ready',
+                Math.max(0, Math.max(this.mediaReadyAtMs, this.firstRemoteAudioAtMs) - this.answerStartedAtMs),
+                { category: 'calls' });
+            this.answerStartedAtMs = 0;
+        },
         markConnected: function(shouldNotify = true) {
             if(! this.call?.call_uuid || this.isFinal || this.finalizingCallUuid === this.call.call_uuid) {
                 return;
@@ -1555,6 +1569,10 @@ const createCallStore = ({ storeId, useAuthStore }) => defineStore(storeId, {
             this.noteCallEngineActivity();
 
             if(state === 'stable') {
+                if(this.reconnectStartedAtMs) {
+                    queueMetric('call_transport_recovery', Date.now() - this.reconnectStartedAtMs, { category: 'calls' });
+                    this.reconnectStartedAtMs = 0;
+                }
                 this.stopReconnectTimeoutTimer();
                 this.networkState = 'stable';
                 this.qualityNotice = '';
@@ -1570,6 +1588,7 @@ const createCallStore = ({ storeId, useAuthStore }) => defineStore(storeId, {
             if(state === 'reconnecting') {
                 if(this.networkState !== 'reconnecting') {
                     this.reconnectCount += 1;
+                    this.reconnectStartedAtMs = Date.now();
                 }
 
                 this.networkState = 'reconnecting';
@@ -1588,6 +1607,7 @@ const createCallStore = ({ storeId, useAuthStore }) => defineStore(storeId, {
                 if(this.mediaProvider === 'agora' && this.isActive) {
                     if(this.networkState !== 'reconnecting') {
                         this.reconnectCount += 1;
+                        this.reconnectStartedAtMs = Date.now();
                     }
 
                     this.networkState = 'reconnecting';
@@ -1934,6 +1954,10 @@ const createCallStore = ({ storeId, useAuthStore }) => defineStore(storeId, {
                 return this.mediaSession;
             }
 
+            if(! force && this.mediaSession?.provider === 'webrtc') {
+                return this.mediaSession;
+            }
+
             try {
                 const response = await colibriAPI().messenger().getFrom(`calls/${this.call.call_uuid}/media-token`);
                 const mediaSession = response.data?.data?.media || {};
@@ -1943,18 +1967,18 @@ const createCallStore = ({ storeId, useAuthStore }) => defineStore(storeId, {
 
                     return mediaSession;
                 }
+
+                if(mediaSession?.provider === 'webrtc') {
+                    this.mediaSession = mediaSession;
+
+                    return mediaSession;
+                }
+
+                throw new Error('The server did not select a supported call media provider.');
             }
             catch(error) {
-                if([409, 410, 422].includes(getErrorStatus(error))) {
-                    throw error;
-                }
+                throw error;
             }
-
-            this.mediaSession = {
-                provider: 'webrtc'
-            };
-
-            return this.mediaSession;
         },
         ensureMicrophonePermission: async function() {
             const bridge = this.getNativeCallBridge();
@@ -2238,6 +2262,8 @@ const createCallStore = ({ storeId, useAuthStore }) => defineStore(storeId, {
 
             if(! sameCall) {
                 this.reconnectCount = 0;
+                this.answerStartedAtMs = 0;
+                this.reconnectStartedAtMs = 0;
             }
 
             this.error = '';
@@ -2339,6 +2365,8 @@ const createCallStore = ({ storeId, useAuthStore }) => defineStore(storeId, {
             this.nextCallMediaEventId = 1;
             this.mediaReadyAtMs = 0;
             this.firstRemoteAudioAtMs = 0;
+            this.answerStartedAtMs = 0;
+            this.reconnectStartedAtMs = 0;
             this.appVisibility = 'visible';
             this.lastEngineActivityAtMs = 0;
             this.heartbeatVisibilityHandler = null;

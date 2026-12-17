@@ -115,10 +115,21 @@ jobs:
         run: |
           export DB_PASSWORD="$(openssl rand -hex 24)"
           echo "::add-mask::$DB_PASSWORD"
+          mysql_image=""
+          for attempt in 1 2 3; do
+            for candidate in public.ecr.aws/docker/library/mysql:8.4 docker.io/library/mysql:8.4; do
+              if docker pull "$candidate"; then
+                mysql_image="$candidate"
+                break 2
+              fi
+            done
+            sleep "$((attempt * 10))"
+          done
+          test -n "$mysql_image"
           campaign_db="$(docker run --detach --rm --publish 127.0.0.1::3306 \
             --env MYSQL_RANDOM_ROOT_PASSWORD=yes --env MYSQL_DATABASE="$DB_DATABASE" \
             --env MYSQL_USER="$DB_USERNAME" --env MYSQL_PASSWORD="$DB_PASSWORD" \
-            public.ecr.aws/docker/library/mysql:8.4)"
+            "$mysql_image")"
           trap 'docker stop "$campaign_db" >/dev/null' EXIT
           export DB_PORT="$(docker port "$campaign_db" 3306/tcp | cut -d: -f2)"
           for attempt in $(seq 1 60); do

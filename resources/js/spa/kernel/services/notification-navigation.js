@@ -4,9 +4,15 @@ export function notificationDestination(router, rawUrl, origin) {
         if (!rawUrl || url.origin !== origin || url.username || url.password) return null;
 
         const route = router.resolve(`${url.pathname}${url.search}${url.hash}`);
-        if (!route.matched.length || route.matched.some(record => record.redirect)) return null;
+        const leaf = route.matched.at(-1);
+        if (!leaf || leaf.path.includes(':pathMatch(.*)')) return null;
 
-        return { href: url.href, fullPath: route.fullPath, requiresAuth: route.meta.auth === true };
+        return {
+            href: url.href,
+            fullPath: route.fullPath,
+            requiresAuth: route.meta.auth === true,
+            redirects: Boolean(leaf.redirect),
+        };
     }
     catch {
         return null;
@@ -23,7 +29,9 @@ export async function openNotificationRoute(router, destination, canOpen, nextTi
         }
 
         await nextTick();
-        return router.currentRoute.value.fullPath === destination.fullPath;
+        const current = router.currentRoute.value;
+        return current.fullPath === destination.fullPath
+            || (destination.redirects && current.redirectedFrom?.fullPath === destination.fullPath);
     }
     catch {
         return false;

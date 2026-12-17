@@ -131,6 +131,30 @@
                 return timelineStore.posts;
             });
 
+            watch(() => Math.max(timelineStore.lastFirstPageLoadedAt, timelineStore.feedCacheHydratedAt), (timestamp) => {
+                const boot = window.__zulorsBoot;
+                const bridge = window.ZulorsStartup;
+                if (!timestamp || !bridge?.rememberHomePreview || !boot?.serverAuthenticated
+                    || String(boot.authUserId) !== String(boot.serverAuthUserId)) return;
+
+                const posts = timelinePosts.value.filter(post => post.type !== 'ad'
+                    && !post.meta?.is_sensitive && !post.meta?.is_optimistic && post.content && post.hash_id)
+                    .slice(0, 4).map(post => ({
+                        hash: post.hash_id,
+                        author: String(post.relations?.user?.name || post.relations?.user?.username || '').slice(0, 80),
+                        text: String(post.content).slice(0, 500),
+                    }));
+                try {
+                    bridge.rememberHomePreview(JSON.stringify({
+                        viewer: String(boot.authUserId),
+                        timestamp,
+                        posts,
+                        dark: document.documentElement.dataset.theme === 'dark',
+                    }));
+                }
+                catch {}
+            }, { flush: 'post', immediate: true });
+
             watch(() => timelinePosts.value.some(post => post.type !== 'ad'), async (hasPost) => {
                 if(!hasPost || firstPostMetricQueued) return;
                 firstPostMetricQueued = true;
@@ -141,8 +165,18 @@
                         category: 'timeline',
                         cache_status: cachedAtEntry ? 'hit' : 'miss',
                     });
+                    window.ZulorsStartup?.homeContentReady?.();
                 }));
             }, { immediate: true, flush: 'post' });
+
+            watch(() => state.isLoadingContent, (loading) => {
+                if (loading || timelinePosts.value.length) return;
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    if (swipeSurfaceRef.value?.isConnected && !state.isLoadingContent) {
+                        window.ZulorsStartup?.homeContentReady?.();
+                    }
+                }));
+            });
 
             const getTimelinePostKey = (postData, index) => postData?.type === 'ad'
                 ? `ad:${postData.id}`
@@ -181,7 +215,8 @@
             useSwipeRouteNavigation(swipeSurfaceRef, mobileHomeSwipeSequence);
 
             const refreshLatestFeed = async () => {
-                if(state.isUpdating) {
+                if(state.isUpdating || document.hidden || (!timelinePosts.value.length
+                    && (state.isLoadingContent || state.feedLoadFailed))) {
                     return;
                 }
 

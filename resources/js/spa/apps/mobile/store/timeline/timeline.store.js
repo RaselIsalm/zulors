@@ -18,6 +18,7 @@ import {
 } from '@/kernel/services/cache/feed-cache.js';
 import { defaultFeedMeta, extractFeedMeta } from '@/kernel/services/feed-session/index.js';
 import { coalesceFirstPageRequest } from '@/kernel/services/feed/first-page-request.js';
+import { fetchStartupFeedPage, takeStartupFeedPrefetch } from '@/kernel/services/feed/startup-prefetch.js';
 import { prefetchTimelineMedia, warmHomeFeedMedia } from '@/kernel/services/media-prefetch/index.js';
 import { queueMetric } from '@/kernel/services/performance/index.js';
 import { useAuthStore } from '@M/store/auth/auth.store.js';
@@ -404,15 +405,9 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                 const refreshReason = requestOptions.refreshReason || 'refresh';
                 const requestController = typeof AbortController !== 'undefined' ? new AbortController() : null;
                 this.requestController = requestController;
-                let initialPrefetch = window.__zulorsBoot?.initialHomeFeed;
-                if (refreshReason !== 'warm' || this.posts.length || this.feedType !== 'for_you'
-                    || initialPrefetch?.viewerId !== String(getBootAuthUserId())) {
-                    initialPrefetch = null;
-                }
-                if (initialPrefetch) {
-                    window.__zulorsBoot.initialHomeFeed = null;
-                    requestController?.signal.addEventListener('abort', () => initialPrefetch.controller.abort(), { once: true });
-                }
+                const initialPrefetch = refreshReason === 'warm' && !this.posts.length && this.feedType === 'for_you'
+                    ? takeStartupFeedPrefetch(getBootAuthUserId(), requestController?.signal)
+                    : null;
                 const sessionId = initialPrefetch?.sessionId ?? (requestOptions.revalidate ? this.feedSessionId : createFeedSessionId());
 
                 return this.fetchFirstPageWithRetry(requestOptions.attempts || 1, {
@@ -541,19 +536,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
 
             if(options.signal) request.withSignal(options.signal);
 
-            const fetchFeed = async () => {
-                if (options.initialPrefetch) {
-                    const prefetched = await options.initialPrefetch.response;
-                    if (options.signal?.aborted) throw new DOMException('Feed request canceled', 'AbortError');
-                    if (prefetched && Array.isArray(prefetched.data?.data)) return prefetched;
-                    if (![401, 419].includes(prefetched?.status)) {
-                        throw Object.assign(new Error('Could not preload the Home feed'), { response: prefetched });
-                    }
-                }
-                if (options.signal?.aborted) throw new DOMException('Feed request canceled', 'AbortError');
-                return request.getFrom('feed');
-            };
-            return await fetchFeed().then((response) => {
+            return await fetchStartupFeedPage(request, options).then((response) => {
                 if(requestId !== this.refreshRequestId) {
                     return response;
                 }
@@ -609,6 +592,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
             }).catch((error) => {
                 if(requestId === this.refreshRequestId && isAuthCachePurgeError(error)) {
                     evictViewerFeedSnapshots(getFeedViewerKey()).catch(() => {});
+                    window.ZulorsStartup?.clearHomePreview?.();
                 }
 
                 throw error;

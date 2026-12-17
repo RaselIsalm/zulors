@@ -279,6 +279,24 @@ public final class ZulorsCallSessionManager {
         clearCall(activeCallId, "native_end");
     }
 
+    public void endCallFromTelecom(String callId) {
+        final String normalizedCallId = trimToNull(callId);
+        final String callUrl;
+        final String cookies;
+
+        synchronized (this) {
+            if (normalizedCallId == null || !normalizedCallId.equals(activeCallId)) {
+                return;
+            }
+
+            callUrl = endCallUrl(normalizedCallId);
+            cookies = CookieManager.getInstance().getCookie(callUrl);
+        }
+
+        HEARTBEAT_EXECUTOR.execute(() -> postNativeCallEnd(callUrl, cookies));
+        clearCall(normalizedCallId, "telecom_hangup");
+    }
+
     public synchronized void setMuted(boolean nextMuted) {
         muted = nextMuted;
         persistSnapshot();
@@ -555,6 +573,7 @@ public final class ZulorsCallSessionManager {
         final String heartbeatUrl;
         final String cookies;
         final String heartbeatBody;
+        final String callId;
 
         synchronized (this) {
             if (!shouldSendNativeHeartbeat()) {
@@ -567,6 +586,7 @@ public final class ZulorsCallSessionManager {
             }
 
             heartbeatUrl = heartbeatUrl(activeCallId);
+            callId = activeCallId;
             cookies = CookieManager.getInstance().getCookie(heartbeatUrl);
             heartbeatBody = buildNativeHeartbeatPayload().toString();
             nativeHeartbeatInFlight = true;
@@ -580,7 +600,7 @@ public final class ZulorsCallSessionManager {
         HEARTBEAT_EXECUTOR.execute(new Runnable() {
             @Override
             public void run() {
-                postNativeHeartbeat(heartbeatUrl, cookies, heartbeatBody);
+                postNativeHeartbeat(callId, heartbeatUrl, cookies, heartbeatBody);
 
                 synchronized (ZulorsCallSessionManager.this) {
                     nativeHeartbeatInFlight = false;
@@ -618,7 +638,7 @@ public final class ZulorsCallSessionManager {
         return payload;
     }
 
-    private void postNativeHeartbeat(String heartbeatUrl, String cookies, String heartbeatBody) {
+    private void postNativeHeartbeat(String callId, String heartbeatUrl, String cookies, String heartbeatBody) {
         HttpURLConnection connection = null;
 
         try {
@@ -649,7 +669,13 @@ public final class ZulorsCallSessionManager {
                 outputStream.write(body);
             }
 
-            consumeResponse(connection);
+            int responseCode = connection.getResponseCode();
+            String responseBody = readResponseBody(connection, responseCode);
+            String serverStatus = callStatusFromResponse(responseBody);
+
+            if (responseCode == 404 || responseCode == 410 || isTerminalCallStatus(serverStatus)) {
+                clearCall(callId, "server_call_terminal");
+            }
         }
         catch (Throwable exception) {
             Log.w(TAG, "Unable to post native call heartbeat.", exception);
@@ -672,24 +698,104 @@ public final class ZulorsCallSessionManager {
             .toString();
     }
 
-    private static void consumeResponse(HttpURLConnection connection) throws Exception {
+    private String endCallUrl(String callId) {
+        Uri baseUri = Uri.parse(BuildConfig.APP_URL);
+
+        return baseUri.buildUpon()
+            .encodedPath("/api/messenger/calls/" + Uri.encode(callId) + "/end")
+            .encodedQuery(null)
+            .fragment(null)
+            .build()
+            .toString();
+    }
+
+    private void postNativeCallEnd(String endUrl, String cookies) {
+        HttpURLConnection connection = null;
+
+        try {
+            URL url = new URL(endUrl);
+            connection = (HttpURLConnection) url.openConnection();
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(5000);
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            connection.setRequestProperty("X-Requested-With", "XMLHttpRequest");
+            connection.setRequestProperty("User-Agent", System.getProperty("http.agent", "") + " " + BuildConfig.USER_AGENT_SUFFIX);
+
+            if (!isBlank(cookies)) {
+                connection.setRequestProperty("Cookie", cookies);
+                String csrfToken = cookieValue(cookies, "XSRF-TOKEN");
+                if (!isBlank(csrfToken)) {
+                    connection.setRequestProperty("X-XSRF-TOKEN", csrfToken);
+                }
+            }
+
+            byte[] body = "{\"reason\":\"user_ended\"}".getBytes(StandardCharsets.UTF_8);
+            connection.setFixedLengthStreamingMode(body.length);
+            try (OutputStream outputStream = connection.getOutputStream()) {
+                outputStream.write(body);
+            }
+            readResponseBody(connection, connection.getResponseCode());
+        }
+        catch (Throwable exception) {
+            Log.w(TAG, "Unable to send Telecom hang-up to call server.", exception);
+        }
+        finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    private static String readResponseBody(HttpURLConnection connection, int responseCode) throws Exception {
         if (connection == null) {
-            return;
+            return "";
         }
 
-        InputStream stream = connection.getResponseCode() >= 200 && connection.getResponseCode() < 400
+        InputStream stream = responseCode >= 200 && responseCode < 400
             ? connection.getInputStream()
             : connection.getErrorStream();
 
         if (stream == null) {
-            return;
+            return "";
         }
 
+        StringBuilder body = new StringBuilder();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-            while (reader.readLine() != null) {
-                // Drain the response so the connection can close cleanly.
+            String line;
+            while ((line = reader.readLine()) != null) {
+                body.append(line);
             }
         }
+
+        return body.toString();
+    }
+
+    private static String callStatusFromResponse(String responseBody) {
+        try {
+            JSONObject root = new JSONObject(responseBody);
+            JSONObject data = root.optJSONObject("data");
+            JSONObject call = data == null ? null : data.optJSONObject("call");
+            if (call == null) {
+                return null;
+            }
+
+            String status = call.optString("status", null);
+            return status == null || status.trim().isEmpty() ? null : status.trim();
+        }
+        catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean isTerminalCallStatus(String status) {
+        return "ended".equals(status)
+            || "missed".equals(status)
+            || "declined".equals(status)
+            || "busy".equals(status)
+            || "failed".equals(status);
     }
 
     private String cookieValue(String cookies, String key) {

@@ -10,7 +10,14 @@ const createNotificationRouter = () => createRouter({
     history: createMemoryHistory(),
     routes: [
         { path: '/', component },
-        { path: '/messenger/c/:chat', component, meta: { auth: true } },
+        {
+            path: '/messenger', component, meta: { auth: true },
+            redirect: '/messenger/inbox',
+            children: [
+                { path: 'inbox', component },
+                { path: 'c/:chat', component },
+            ],
+        },
         { path: '/publication/:post', component: () => Promise.reject(new Error('Chunk failed')) },
         { path: '/:pathMatch(.*)*', redirect: '/' },
     ],
@@ -24,6 +31,9 @@ test('notification routing completes after navigation with its query and hash in
     assert.equal(await openNotificationRoute(router, destination, () => true, async () => {}), true);
     assert.equal(router.currentRoute.value.fullPath, '/messenger/c/42?message_id=9#message');
     assert.equal(await openNotificationRoute(router, destination, () => true, async () => {}), true);
+    const messenger = notificationDestination(router, '/messenger', origin);
+    assert.equal(await openNotificationRoute(router, messenger, () => true, async () => {}), true);
+    assert.equal(router.currentRoute.value.fullPath, '/messenger/inbox');
 });
 
 test('notification routing rejects other origins, catch-all redirects, and failed loads', async () => {

@@ -40,7 +40,7 @@ class StoryMusicSearchIndex
             return '';
         }
 
-        $alias = preg_replace_callback('/[\p{Bengali}\p{Devanagari}]+/u', static function (array $match): string {
+        $alias = preg_replace_callback('/[\p{Bengali}\p{Devanagari}\p{M}]+/u', static function (array $match): string {
             $word = $match[0];
             $latin = transliterator_transliterate('Any-Latin; Latin-ASCII', str_replace('ং', 'ng', $word));
 

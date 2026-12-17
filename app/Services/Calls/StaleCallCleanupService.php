@@ -3,8 +3,10 @@
 namespace App\Services\Calls;
 
 use App\Enums\Call\CallStatus;
+use App\Events\User\Chat\CallSessionEvent;
 use App\Models\CallParticipant;
 use App\Models\CallSession;
+use App\Notifications\User\Call\MissedCallNotification;
 use Illuminate\Support\Carbon;
 use Throwable;
 
@@ -31,32 +33,20 @@ class StaleCallCleanupService
             $query->whereHas('participants', fn ($query) => $query->whereIn('user_id', $userIds));
         }
 
-        $now = now();
-
         $query->orderBy('id')
             ->limit(max(1, $limit))
             ->get()
-            ->each(function (CallSession $callSession) use (&$cleanedCount, $now) {
+            ->each(function (CallSession $callSession) use (&$cleanedCount) {
                 try {
-                    $resolution = $this->staleResolution($callSession, $now);
-
-                    if(empty($resolution)) {
-                        return;
-                    }
-
                     $beforeStatus = $callSession->status;
-
-                    $this->calls->finalize(
+                    $freshCallSession = $this->calls->finalizeWhen(
                         $callSession,
-                        $resolution['status'],
-                        $resolution['reason'] ?? null,
-                        $resolution['actor_user_id'] ?? null
+                        fn (CallSession $locked) => $this->staleResolution($locked, now())
                     );
-
-                    $freshCallSession = $callSession->fresh();
 
                     if($freshCallSession?->status->isFinal() && $freshCallSession->status !== $beforeStatus) {
                         $cleanedCount++;
+                        $this->publishTerminalState($freshCallSession);
                     }
                 }
                 catch(Throwable $exception) {
@@ -65,6 +55,45 @@ class StaleCallCleanupService
             });
 
         return $cleanedCount;
+    }
+
+    private function publishTerminalState(CallSession $callSession): void
+    {
+        $callSession->loadMissing(['chat', 'initiator', 'receiver', 'participants.user']);
+
+        try {
+            app(CallPushNotificationService::class)->cancelIncomingNotification($callSession);
+        }
+        catch(Throwable $exception) {
+            logger()->warning('Stale call notification cleanup failed.', [
+                'call_uuid' => $callSession->call_uuid,
+                'exception' => $exception::class,
+            ]);
+        }
+
+        try {
+            event(new CallSessionEvent('call.ended', $callSession, [
+                'reason' => $callSession->end_reason,
+            ]));
+        }
+        catch(Throwable $exception) {
+            logger()->warning('Stale call realtime dispatch failed.', [
+                'call_uuid' => $callSession->call_uuid,
+                'exception' => $exception::class,
+            ]);
+        }
+
+        if($callSession->status === CallStatus::MISSED) {
+            try {
+                $callSession->receiver?->notify(new MissedCallNotification($callSession));
+            }
+            catch(Throwable $exception) {
+                logger()->warning('Stale missed call notification dispatch failed.', [
+                    'call_uuid' => $callSession->call_uuid,
+                    'exception' => $exception::class,
+                ]);
+            }
+        }
     }
 
     public function isStale(CallSession $callSession, ?Carbon $now = null): bool
