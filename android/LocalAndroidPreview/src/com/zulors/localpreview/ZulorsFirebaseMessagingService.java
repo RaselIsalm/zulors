@@ -628,7 +628,11 @@ public class ZulorsFirebaseMessagingService extends FirebaseMessagingService {
         int notificationId = buildNotificationId(data, false);
 
         manager.cancel(notificationId);
-        ZulorsTelecomCallManager.cancelIncomingCall(this, data.get("call_id"), notificationId);
+        boolean accepted = "accepted".equals(data.get("call_status"))
+            || "connecting".equals(data.get("call_status"))
+            || "connected".equals(data.get("call_status"));
+
+        ZulorsTelecomCallManager.cancelIncomingCall(this, data.get("call_id"), notificationId, accepted);
     }
 
     private Uri defaultCallRingtoneUri() {

@@ -278,7 +278,7 @@ public final class ZulorsTelecomCallManager {
         }
     }
 
-    public static void cancelIncomingCall(Context context, String callId, int notificationId) {
+    public static void cancelIncomingCall(Context context, String callId, int notificationId, boolean callWasAccepted) {
         Bundle callBundle = loadCallBundle(context, callId);
 
         if (callBundle == null) {
@@ -287,10 +287,22 @@ public final class ZulorsTelecomCallManager {
             callBundle.putInt(EXTRA_NOTIFICATION_ID, notificationId);
         }
 
-        markConnectionDisconnected(callBundle, DisconnectCause.MISSED);
+        boolean acceptedOnThisDevice = callWasAccepted
+            && ZulorsCallSessionManager.getInstance(context).isActiveCall(callId);
+
+        if (acceptedOnThisDevice) {
+            markConnectionAnswered(callBundle);
+        }
+        else {
+            markConnectionDisconnected(callBundle, DisconnectCause.MISSED);
+        }
+
         cancelLocalNotification(context, callBundle);
         removeCallBundle(context, callId);
-        ZulorsCallSessionManager.getInstance(context).clearCall(callId, "incoming_cancel");
+
+        if (!callWasAccepted) {
+            ZulorsCallSessionManager.getInstance(context).clearCall(callId, "incoming_cancel");
+        }
     }
 
     public static void registerConnection(String callId, ZulorsTelecomConnection connection) {

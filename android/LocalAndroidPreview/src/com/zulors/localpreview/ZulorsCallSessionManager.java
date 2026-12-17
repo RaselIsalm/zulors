@@ -147,6 +147,14 @@ public final class ZulorsCallSessionManager {
         return audioRoute;
     }
 
+    public synchronized boolean isActiveCall(String callId) {
+        String normalizedCallId = trimToNull(callId);
+
+        return active
+            && !isBlank(activeCallId)
+            && activeCallId.equals(normalizedCallId);
+    }
+
     public synchronized void setAppVisibility(boolean visible) {
         appVisibility = visible ? "foreground" : "background";
 
