@@ -1,5 +1,6 @@
 <template>
-	<template v-if="appLoading">
+	<SessionLogoutScreen v-if="authStore.logoutStatus" v-bind:status="authStore.logoutStatus" v-on:retry="authStore.logoutUser()" />
+	<template v-else-if="appLoading">
 		<div class="zulors-boot-shell zulors-boot-shell--mobile" role="status" aria-label="Loading Zulors">
             <img v-bind:src="$embedder('assets.logos.url')" alt="Logo" class="zulors-boot-logo">
         </div>
@@ -20,6 +21,8 @@
 	import { useAppStore } from '@M/store/app/app.store.js';
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
 	import { useTimelineStore } from '@M/store/timeline/timeline.store.js';
+	import { useStoriesStore } from '@M/store/stories/stories.store.js';
+	import SessionLogoutScreen from '@/kernel/vue/components/SessionLogoutScreen.vue';
 	import { useExploreReelsStore } from '@M/store/explore/reels.store.js';
 	import { useRoute, useRouter } from 'vue-router';
 	import { Layouts } from '@M/core/constants/layouts.js';
@@ -67,7 +70,15 @@
                 try {
                     const response = await colibriAPI().userTimeline().params({ without_comments: 1 }).getFrom(`post/${hashId}`);
 
-                    colibriEventBus.emit('timeline:post-updated', response.data.data.post);
+                    const updatedPost = response.data.data.post;
+                    const feedPost = timelineStore.posts.find((post) => post.hash_id === hashId);
+
+                    if(feedPost?.relations && Array.isArray(updatedPost.relations?.reactions)) {
+                        feedPost.relations.reactions = updatedPost.relations.reactions;
+                        timelineStore.persistFirstPage();
+                    }
+
+                    colibriEventBus.emit('timeline:post-updated', updatedPost);
                 } catch (error) {
                     //
                 }
@@ -97,8 +108,17 @@
 			};
 
 			const startupReadyDetail = () => {
+				let launchContext = 'browser';
+				try {
+					launchContext = window.ZulorsStartup?.launchContext?.() || launchContext;
+				}
+				catch(error) {
+					// Startup telemetry may proceed without the native lifecycle bridge.
+				}
+
 				return {
 					variant: 'mobile',
+					launchContext,
 					route: route.name ?? null,
 					cachedBootstrap: hasCachedBootstrap,
 					authenticated: authStore.authCheck,
@@ -172,6 +192,9 @@
 				if(authStore.authCheck) {
 					hydrateInstantHomeFeed();
 					timelineStore.warmFirstPage().catch(() => {});
+					if(window.location.pathname === '/' && config('features.story_discovery.enabled', true)) {
+						useStoriesStore().fetchStoriesRail({ maxAgeMs: 10000 }).catch(() => {});
+					}
 				}
 			};
 
@@ -297,10 +320,11 @@
 				}, maxBootScreenMs);
 
                 try {
-                    if (window.location.pathname === '/' && window.__zulorsBoot?.serverAuthUserId) {
-                        timelineStore.warmFirstPage().catch(() => {});
-                    }
+                    if(window.location.pathname === '/') primeHomeFeed();
                     const isBootstrapped = await appStore.bootstrapApplication();
+
+					if(authStore.logoutStatus) return;
+					if(route.name === 'home_index') primeHomeFeed();
 
 					markStartupEvent('bootstrap_complete', {
 						variant: 'mobile',
@@ -335,12 +359,8 @@
 					title: __t('prompt.logout.title'),
 					description: __t('prompt.logout.description'),
 					confirmButtonText: __t('prompt.logout.confirm'),
-					submittingButtonText: __t('prompt.logout.submitting'),
-					closeOnSuccess: false,
-					onConfirm: async () => {
-						await authStore.logoutUser();
-						window.location.replace(embedder('routes.user_auth_index'));
-					}
+					closeOnConfirm: true,
+					onConfirm: () => authStore.logoutUser()
 				});
 			}
 
@@ -366,6 +386,7 @@
             });
 
 			return {
+				authStore: authStore,
 				appLoading: appLoading,
 				isMainLayout: computed(() => {
 					return layoutType.value == Layouts.MAIN;
@@ -382,6 +403,7 @@
 			};
 		},
 		components: {
+			SessionLogoutScreen,
 			ApplicationMainLayout: ApplicationMainLayout,
 			PostEditorLayout: PostEditorLayout,
 			MessengerLayout: MessengerLayout,

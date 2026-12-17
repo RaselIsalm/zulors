@@ -4,6 +4,8 @@ namespace App\Providers;
 
 use App\Data\DataCapsule;
 use App\Mail\Transport\BrevoApiTransport;
+use App\Models\Post;
+use App\Observers\PostAutoTestReactionObserver;
 use App\Services\Filesystem\RoundRobin\RoundRobinService;
 use App\Support\Languages;
 use Illuminate\Support\Facades\Mail;
@@ -34,6 +36,8 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         bcscale(2);
+
+        Post::observe(PostAutoTestReactionObserver::class);
 
         Mail::extend('brevo_api', function (array $config) {
             return new BrevoApiTransport(

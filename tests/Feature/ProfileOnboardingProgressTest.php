@@ -32,9 +32,10 @@ class ProfileOnboardingProgressTest extends TestCase
         ])
             ->assertSet('microSteps.first_name', true)
             ->assertSet('microSteps.last_name', true)
+            ->set('birthYear', '2000')
+            ->assertSet('birthMonth', null)
             ->set('birthMonth', '02')
-            ->set('birthDay', '29')
-            ->set('birthYear', '2000');
+            ->set('birthDay', '29');
 
         // Dropdown changes stay in the Livewire form until Continue is tapped.
         $this->assertNull($user->fresh()->birth_month);

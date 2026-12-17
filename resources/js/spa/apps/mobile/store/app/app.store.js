@@ -61,8 +61,14 @@ const useAppStore = defineStore('mobile_app_store', {
     actions: {
         hydrateCachedBootstrap: function() {
             const authStore = useAuthStore();
-            const userData = this.appData?.auth?.user ?? null;
-            const hasUsableHomeFeed = this.appDataCachedAt && ((Date.now() - this.appDataCachedAt) <= bootstrapCacheMaxAge);
+            const boot = window.__zulorsBoot;
+            const cachedUser = this.appData?.auth?.user;
+            const userData = boot?.serverAuthenticated
+                ? boot.serverAuthUser ?? (String(cachedUser?.id) === String(boot.serverAuthUserId) ? cachedUser : null)
+                : cachedUser;
+            const matchesCache = userData && String(cachedUser?.id) === String(userData.id);
+            if(cachedUser && !matchesCache) this.appData = null;
+            const hasUsableHomeFeed = matchesCache && this.appDataCachedAt && ((Date.now() - this.appDataCachedAt) <= bootstrapCacheMaxAge);
 
             if(userData) {
                 authStore.setUser(userData);
@@ -154,12 +160,14 @@ const useAppStore = defineStore('mobile_app_store', {
                         serverTiming: response?.headers?.['server-timing'] ?? null,
                         cacheHeader: response?.headers?.['x-zulors-home-feed-cache'] ?? null
                     };
+                    if(authStore.logoutStatus) return false;
                     this.applyBootstrapData(resolvedBootstrapData);
                     sessionStorage.removeItem('bootstrap-reload-attempted');
                     sessionStorage.removeItem('bootstrap-hard-reload-attempted');
 
                     return true;
                 } catch (error) {
+                    if(authStore.logoutStatus) return false;
                     const statusCode = error?.response?.status ?? null;
                     const errorMessage = String(error?.message ?? '').toLowerCase();
                     const isSessionError = isExpiredSessionStatus(statusCode);

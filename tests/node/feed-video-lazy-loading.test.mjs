@@ -87,7 +87,9 @@ for(const platform of Object.values(platforms)) {
         const store = (await readFile(new URL(storePath, import.meta.url))).toString();
 
         assert.match(timeline.script.content, /reelsStore\.primeWithPost\(postData\.value, \{ \.\.\.playbackState, fromHome: props\.source === 'home' \}\)/);
-        assert.match(store, /entryPostHashId === nextSeedHashId/);
+        assert.match(store, /this\.loadEntryPage\(entryPostId\)/);
+        assert.match(store, /if\(this\.entryPageRequest\) return this\.entryPageRequest/);
+        assert.doesNotMatch(timeline.script.content, /reelsStore\.prefetchFirstPage/);
         assert.match(store, /playbackHandoff/);
     });
 }

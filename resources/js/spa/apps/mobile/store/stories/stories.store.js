@@ -7,14 +7,37 @@ import { queueMetric } from '@/kernel/services/performance/index.js';
 const DEFAULT_STORY_REACTION_ID = '2764-fe0f';
 const storyCacheTtl = 1000 * 60 * 60;
 let storiesRailRequest = null;
+let storiesRailLoadedAt = 0;
 let storyViewerGeneration = 0;
 let activeStoryViewerScope = null;
 let storyScopeStore = null;
 let storyScopeEventsInstalled = false;
 
 const monotonicNow = () => globalThis.performance?.now?.() ?? Date.now();
+const wait = (timeout) => new Promise(resolve => setTimeout(resolve, timeout));
 const getStoryViewerId = () => useAuthStore().userData?.id ?? null;
 const getStoryViewerScope = (viewerId) => String(viewerId || 'guest');
+
+const requestStoryRailPart = async (request, isCurrentScope) => {
+    const retryDelays = [0, 350, 900];
+
+    for(const [attempt, delay] of retryDelays.entries()) {
+        if(delay) await wait(delay);
+        if(!isCurrentScope()) return;
+
+        try {
+            return await request();
+        }
+        catch(error) {
+            const canRetry = isCurrentScope()
+                && Boolean(window.__zulorsBoot?.serverAuthenticated)
+                && (!error?.response || [401, 419, 500, 502, 503, 504].includes(error.response.status))
+                && attempt < retryDelays.length - 1;
+
+            if(!canRetry) throw error;
+        }
+    }
+};
 
 const getStoriesFeedCacheKey = function(viewerId = getStoryViewerId()) {
     return `colibri.mobile.stories.feed.v2.${viewerId || 'guest'}`;
@@ -28,6 +51,8 @@ const restoreStoryViewerCache = (store, viewerId) => {
     store.storiesFeed = readCache(getStoriesFeedCacheKey(viewerId), [], storyCacheTtl).filter(storyVisibleInFeed);
     store.storyRail = readCache(getStoriesRailCacheKey(viewerId), [], storyCacheTtl);
     store.stories = [];
+    store.isLoadingSuggestions = false;
+    store.storySuggestionsFailed = false;
 };
 
 const installStoryScopeEvents = (store) => {
@@ -49,7 +74,12 @@ const installStoryScopeEvents = (store) => {
         activeStoryViewerScope = getStoryViewerScope(viewerId);
         storyViewerGeneration++;
         storiesRailRequest = null;
+        storiesRailLoadedAt = 0;
         restoreStoryViewerCache(currentStore, viewerId);
+
+        if(viewerId) {
+            currentStore.fetchStoriesRail().catch(() => {});
+        }
     });
 };
 
@@ -63,6 +93,7 @@ const ensureStoryViewerScope = (store) => {
         activeStoryViewerScope = scope;
         storyViewerGeneration++;
         storiesRailRequest = null;
+        storiesRailLoadedAt = 0;
         restoreStoryViewerCache(store, viewerId);
     }
 
@@ -98,7 +129,9 @@ const useStoriesStore = defineStore('mobile_stories_store', {
 		return {
 			storiesFeed: readCache(getStoriesFeedCacheKey(), [], storyCacheTtl).filter(storyVisibleInFeed),
             storyRail: readCache(getStoriesRailCacheKey(), [], storyCacheTtl),
-            stories: []
+            stories: [],
+            isLoadingSuggestions: false,
+            storySuggestionsFailed: false
 		}
 	},
     getters: {
@@ -193,17 +226,26 @@ const useStoriesStore = defineStore('mobile_stories_store', {
                 }
             });
         },
-        fetchStoriesRail: function() {
+        fetchStoriesRail: function({ maxAgeMs = 0 } = {}) {
             const { viewerId, scope, generation } = ensureStoryViewerScope(this);
 
             if(storiesRailRequest?.scope === scope && storiesRailRequest?.generation === generation) {
                 return storiesRailRequest.promise;
             }
 
+            if(!viewerId || (maxAgeMs && Date.now() - storiesRailLoadedAt < maxAgeMs)) {
+                return Promise.resolve(this.storyRail);
+            }
+
             const startedAt = monotonicNow();
             const currentScope = () => generation === storyViewerGeneration && scope === getStoryViewerScope(getStoryViewerId());
             let stories = this.storyRail.filter(item => item.type === 'story');
             let suggestions = this.storyRail.filter(item => item.type === 'suggestion');
+
+            if(!suggestions.length) {
+                this.isLoadingSuggestions = true;
+                this.storySuggestionsFailed = false;
+            }
 
             const applyParts = () => {
                 const owners = new Set(stories.map(item => item.user?.id));
@@ -213,23 +255,42 @@ const useStoriesStore = defineStore('mobile_stories_store', {
                 writeCache(getStoriesRailCacheKey(viewerId), this.storyRail);
             };
 
-            const storiesRequest = colibriAPI().stories().params({ include_suggestions: 0 }).getFrom('rail').then(response => {
+            const storiesRequest = requestStoryRailPart(
+                () => colibriAPI().stories().params({ include_suggestions: 0 }).getFrom('rail'),
+                currentScope
+            ).then(response => {
                 if(!currentScope()) return;
                 stories = (response.data.data?.items || []).filter(item => item.type === 'story');
                 applyParts();
                 queueMetric('story_rail_ready', monotonicNow() - startedAt, { category: 'stories' });
             });
 
-            const suggestionsRequest = colibriAPI().stories().params({ limit: 12, part: 'suggestions' }).getFrom('rail').then(response => {
+            const suggestionsRequest = requestStoryRailPart(
+                () => colibriAPI().stories().params({ limit: 12, part: 'suggestions' }).getFrom('rail'),
+                currentScope
+            ).then(response => {
                 if(!currentScope()) return;
                 suggestions = (response.data.data?.items || []).filter(item => item.type === 'suggestion');
                 applyParts();
+                this.isLoadingSuggestions = false;
+                this.storySuggestionsFailed = false;
+                queueMetric('story_suggestions_ready', monotonicNow() - startedAt, { category: 'stories' });
+            }).catch(error => {
+                if(currentScope()) {
+                    this.isLoadingSuggestions = false;
+                    this.storySuggestionsFailed = true;
+                    queueMetric('story_suggestions_failure', monotonicNow() - startedAt, { category: 'stories' });
+                }
+                throw error;
             });
 
             const promise = Promise.allSettled([storiesRequest, suggestionsRequest]).then(results => {
                 if(currentScope() && results.every(result => result.status === 'rejected')) {
                     const error = results[0].reason;
                     throw new Error(error?.response?.data?.message || error?.message || 'Unable to load the story rail.');
+                }
+                if(currentScope() && results.every(result => result.status === 'fulfilled')) {
+                    storiesRailLoadedAt = Date.now();
                 }
                 return this.storyRail;
             }).finally(() => {

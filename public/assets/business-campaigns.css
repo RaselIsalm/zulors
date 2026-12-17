@@ -158,6 +158,15 @@
     gap: 12px;
     margin-bottom: 18px;
 }
+@media (max-width: 1023px) {
+    .business-ads-page .business-ads-header { padding-block-start: 12px; }
+    .business-ads-header .campaign-create-button {
+        max-inline-size: 100%;
+        margin-inline-start: auto;
+        text-align: center;
+        overflow-wrap: anywhere;
+    }
+}
 .business-ads-page .business-ads-filterbar {
     display: grid;
     grid-template-columns: minmax(0, 1fr) max-content;

@@ -8,23 +8,44 @@ final class StartupNavigationPolicy {
     static final class LaunchPlan {
         final String initialUrl;
         final boolean homeFallbackAvailable;
+        final String launchContext;
 
-        LaunchPlan(String initialUrl, boolean homeFallbackAvailable) {
+        LaunchPlan(String initialUrl, boolean homeFallbackAvailable, String launchContext) {
             this.initialUrl = initialUrl;
             this.homeFallbackAvailable = homeFallbackAvailable;
+            this.launchContext = launchContext;
         }
     }
 
     private StartupNavigationPolicy() {}
 
     static LaunchPlan forColdStart(String homeUrl, String requestedUrl, boolean googleCallback) {
+        return forColdStart(homeUrl, requestedUrl, googleCallback, false, false);
+    }
+
+    static LaunchPlan forColdStart(
+        String homeUrl,
+        String requestedUrl,
+        boolean googleCallback,
+        boolean taskRestore,
+        boolean rendererRestore
+    ) {
+        String launchContext = rendererRestore
+            ? "renderer_restore"
+            : (taskRestore
+                ? "task_restore"
+                : (googleCallback ? "oauth" : (requestedUrl == null || requestedUrl.trim().isEmpty()
+                    ? "cold_home"
+                    : "notification")));
+
         if (requestedUrl == null || requestedUrl.trim().isEmpty()) {
-            return new LaunchPlan(homeUrl, false);
+            return new LaunchPlan(homeUrl, false, launchContext);
         }
 
         return new LaunchPlan(
             requestedUrl,
-            !googleCallback && hasHomeFallback(homeUrl, requestedUrl)
+            "notification".equals(launchContext) && hasHomeFallback(homeUrl, requestedUrl),
+            launchContext
         );
     }
 

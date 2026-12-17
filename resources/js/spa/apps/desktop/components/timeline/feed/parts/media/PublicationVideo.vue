@@ -26,6 +26,7 @@
 			v-on:video-dimensions="videoDimensions = $event"
 			v-bind:surfaceClickAction="openReelsOnTap ? 'emit' : 'toggle'"
 			v-on:surface-click="$emit('open-reels', $event)"
+			v-on:playback-visible="$emit('playback-visible')"
 			></VideoPlayer>
 		</div>
 	</div>
@@ -44,7 +45,7 @@
 	import BRD from '@/kernel/websockets/brd/index.js';
 
 	export default defineComponent({
-		emits: ['open-reels'],
+		emits: ['open-reels', 'playback-visible'],
 		props: {
 			postMedia: {
                 type: Object,

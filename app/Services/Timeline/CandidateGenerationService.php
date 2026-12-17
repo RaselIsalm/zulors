@@ -12,6 +12,7 @@ use App\Models\PostVideoMetric;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use App\Services\Features\FeatureRolloutService;
 
@@ -60,6 +61,83 @@ class CandidateGenerationService
             ->when($type === FeedService::TYPE_REELS, fn($query) => $this->excludeSelected($query, $this->feedbackSuppressedReelIds($user)))
             ->whereIn('id', $ids)
             ->get();
+    }
+
+    public function compactReelCandidates(User $user, array $excluded): Collection
+    {
+        $type = FeedService::TYPE_REELS;
+        $excluded = $this->mergeExcludedIds($excluded, $this->feedbackSuppressedReelIds($user));
+        $seen = $this->mergeExcludedIds($excluded, $this->recentlySeenReelIds($user));
+        $selected = collect();
+
+        $this->appendCandidates($selected, $this->followedCandidates(
+            $user, 0, $this->followedAuthorIds($user), $seen, 8, $type
+        ));
+        $this->appendCandidates($selected, $this->interestCandidates(
+            $user, 0, $this->positiveUserTopics($user), $this->mergeExcludedIds($seen, $this->selectedIds($selected)), 8, $type
+        ));
+
+        $country = (string) $user->country;
+        $language = (string) $user->language;
+        $discoveryExcluded = $this->mergeExcludedIds($seen, $this->selectedIds($selected));
+        $global = array_slice(array_diff($this->reelDiscoveryPool('', ''), $discoveryExcluded), 0, 20);
+        $regional = $country !== '' || $language !== ''
+            ? array_slice(array_diff($this->reelDiscoveryPool($country, $language), $discoveryExcluded), 0, 20)
+            : [];
+        $ids = $this->interleaveDiscoveryIds($regional, $global);
+        $visible = $this->visibleRankedPosts($user, $type, $ids)->keyBy('id');
+        $discovery = collect($ids)->map(fn ($id) => $visible->get($id))->filter()->values();
+        $this->appendCandidates($selected, $this->tagCandidateSource(
+            $discovery,
+            'cached_discovery'
+        ));
+
+        if($selected->count() < 8) {
+            $this->appendCandidates($selected, $this->recentCandidates(
+                $user, 0, $this->mergeExcludedIds($excluded, $this->selectedIds($selected)), 12, $type, 'fresh_exploration'
+            ));
+        }
+
+        return $selected->unique('id')->take(36)->values();
+    }
+
+    public function compactReelContinuation(User $user, array $excluded, ?int $beforeId): Collection
+    {
+        $query = $this->baseTimelineQuery($user, 0, FeedService::TYPE_REELS);
+        $this->excludeSelected($query, $this->mergeExcludedIds($excluded, $this->feedbackSuppressedReelIds($user)));
+
+        return $this->tagCandidateSource($query
+            ->when($beforeId !== null, fn (Builder $posts) => $posts->where('id', '<', $beforeId))
+            ->orderByDesc('id')->limit(36)->get(), 'recent_continuation');
+    }
+
+    /** Shared discovery pools contain only IDs. Viewer filters are applied on every read. */
+    public function reelDiscoveryPool(string $country, string $language): array
+    {
+        $key = 'timeline.reels.discovery.v1.'.sha1($country.'|'.$language);
+
+        return Cache::flexible($key, [120, 600], function () use ($country, $language) {
+            $query = Post::active()->whereHas('user', fn (Builder $user) => $user
+                ->active()
+                ->when($country !== '', fn (Builder $authors) => $authors->where('country', $country)));
+            $query->when($language !== '', fn (Builder $posts) => $posts
+                ->where(fn (Builder $localized) => $localized->where('text_language', $language)
+                    ->orWhereHas('user', fn (Builder $authors) => $authors->where('language', $language))));
+            $this->applyReelsFilter($query);
+
+            $recent = (clone $query)->latest('id')->limit(60)->pluck('id')->all();
+            $popular = $query->where('created_at', '>=', now()->subDays(14))
+                ->orderByDesc('views_count')->orderByDesc('id')->limit(60)->pluck('id')->all();
+
+            return $this->interleaveDiscoveryIds($recent, $popular);
+        });
+    }
+
+    private function interleaveDiscoveryIds(array $first, array $second): array
+    {
+        return array_values(array_unique(array_filter(array_merge(...array_map(
+            static fn ($left, $right) => [$left, $right], $first, $second
+        )))));
     }
 
     public function candidateLimit(int $limit): int

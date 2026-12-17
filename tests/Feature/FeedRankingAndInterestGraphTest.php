@@ -571,6 +571,81 @@ class FeedRankingAndInterestGraphTest extends TestCase
             ->assertJsonCount(1, 'data');
     }
 
+    public function test_reel_caption_tracks_only_expose_same_origin_webvtt(): void
+    {
+        $author = $this->createUser('reel-caption-author');
+        $post = $this->createVideoPost($author, 'Reel with captions');
+        $media = $post->media()->firstOrFail();
+        $media->update(['metadata' => array_merge($media->metadata, ['caption_tracks' => [
+            ['url' => '/captions/reel-bn.vtt', 'language' => 'bn', 'internal' => 'discard'],
+            ['url' => '//other-host/track.vtt', 'language' => 'en'],
+            ['url' => '/captions/not-vtt.mp4', 'language' => 'es'],
+            ['url' => '/captions/duplicate.vtt', 'language' => 'bn'],
+        ]])]);
+
+        $resource = \App\Http\Resources\User\Media\MediaResource::make($media->fresh())->resolve(request());
+        $this->assertSame([['url' => '/captions/reel-bn.vtt', 'language' => 'bn']], $resource['metadata']['caption_tracks']);
+    }
+
+    public function test_compact_reels_paginates_by_signed_offset_and_can_resume_an_expired_session(): void
+    {
+        config(['features.reels_compact_feed.enabled' => true, 'post.paginate_per' => 30]);
+        $viewer = $this->createUser('compact-reels-viewer');
+        $author = $this->createUser('compact-reels-author');
+        $blockedAuthor = $this->createUser('compact-reels-blocked');
+        $posts = collect(range(1, 213))->map(fn ($i) => $this->createVideoPost($author, "Compact reel {$i}"));
+        $blocked = $this->createVideoPost($blockedAuthor, 'Blocked reel');
+        DB::table(Table::BLOCKS)->insert(['blocker_id' => $viewer->id, 'blocked_id' => $blockedAuthor->id]);
+        $seed = $posts->first();
+        $this->withoutMiddleware()->actingAs($viewer);
+        $filter = ['type' => 'reels', 'session_id' => 'compact-reels', 'reels_compact' => 1, 'seed_hash_id' => $seed->hash_id];
+        $fetch = function (array $changes = []) use ($filter) {
+            app('router')->getRoutes()->match(\Illuminate\Http\Request::create('/api/timeline/feed'))->flushController();
+
+            return $this->getJson('/api/timeline/feed?'.http_build_query(['filter' => $changes + $filter]));
+        };
+
+        $first = $fetch(['reels_offset' => 22])->assertOk()->assertJsonCount(6, 'data')
+            ->assertJsonPath('meta.feed.reels_compact', true)->assertJsonPath('data.0.id', $seed->id);
+        $cursor = $first->json('meta.feed.next_cursor');
+        $firstIds = array_column($first->json('data'), 'id');
+        $next = $fetch(['cursor' => $cursor, 'reels_offset' => 1])->assertOk()->assertJsonCount(12, 'data');
+        $nextIds = array_column($next->json('data'), 'id');
+        $this->assertSame($nextIds, array_column($fetch(['cursor' => $cursor])->assertOk()->json('data'), 'id'));
+        $this->assertSame([], array_intersect($firstIds, $nextIds));
+        $this->assertNotContains($blocked->id, array_merge($firstIds, $nextIds));
+        $allIds = array_merge($firstIds, $nextIds);
+        $nextCursor = $next->json('meta.feed.next_cursor');
+        $pageCount = 2;
+        while($nextCursor) {
+            $response = $fetch(['cursor' => $nextCursor])->assertOk();
+            $ids = array_column($response->json('data'), 'id');
+            $this->assertSame([], array_intersect($allIds, $ids));
+            $this->assertNotContains($blocked->id, $ids);
+            $allIds = array_merge($allIds, $ids);
+            $nextCursor = $response->json('meta.feed.next_cursor');
+            if($nextCursor) $this->assertCount(12, $ids);
+            $this->assertLessThan(25, ++$pageCount);
+        }
+        $this->assertCount(213, $allIds);
+        $fetch(['cursor' => $cursor.'tampered'])->assertUnprocessable();
+        $fetch(['cursor' => $cursor, 'session_id' => 'wrong-session'])->assertUnprocessable();
+        $this->actingAs($this->createUser('compact-reels-other'));
+        $fetch(['cursor' => $cursor])->assertUnprocessable();
+        $this->actingAs($viewer);
+        \Illuminate\Support\Facades\Cache::forget('timeline.reels.compact.v1.'.sha1($viewer->id.'|compact-reels'));
+        $fetch(['cursor' => $cursor])->assertConflict();
+
+        $resumed = $fetch([
+            'session_id' => 'compact-resume', 'seed_hash_id' => '',
+            'reels_resume_ids' => implode(',', array_merge($firstIds, $nextIds)),
+        ])->assertOk()->assertJsonCount(6, 'data');
+        $this->assertSame([], array_intersect($firstIds, array_column($resumed->json('data'), 'id')));
+        $this->assertSame([], array_intersect($nextIds, array_column($resumed->json('data'), 'id')));
+        $fetch(['reels_compact' => 0, 'session_id' => 'legacy-reels'])->assertOk()
+            ->assertJsonMissingPath('meta.feed.reels_compact')->assertJsonCount(30, 'data');
+    }
+
     public function test_reels_seed_hash_appears_first_and_pagination_has_no_duplicates(): void
     {
         $viewer = $this->createUser('reels-seed-viewer');

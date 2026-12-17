@@ -42,6 +42,39 @@ public class StartupNavigationPolicyTest {
 
         assertFalse(homePlan.homeFallbackAvailable);
         assertFalse(callbackPlan.homeFallbackAvailable);
+        assertEquals("notification", homePlan.launchContext);
+        assertEquals("oauth", callbackPlan.launchContext);
+    }
+
+    @Test
+    public void savedTaskStateRestoresItsRouteAndMarksItAsTaskRestore() {
+        String savedRoute = "https://zulors.com/messenger/42";
+        StartupNavigationPolicy.LaunchPlan plan =
+            StartupNavigationPolicy.forColdStart(HOME, savedRoute, false, true, false);
+
+        assertEquals(savedRoute, plan.initialUrl);
+        assertEquals("task_restore", plan.launchContext);
+        assertFalse(plan.homeFallbackAvailable);
+    }
+
+    @Test
+    public void rendererRecoveryPreservesRouteAndIsNotTreatedAsColdHome() {
+        String route = "https://zulors.com/user/rasel";
+        StartupNavigationPolicy.LaunchPlan plan =
+            StartupNavigationPolicy.forColdStart(HOME, route, false, false, true);
+
+        assertEquals(route, plan.initialUrl);
+        assertEquals("renderer_restore", plan.launchContext);
+        assertFalse(plan.homeFallbackAvailable);
+    }
+
+    @Test
+    public void launcherColdStartUsesHomeAndHasColdHomeContext() {
+        StartupNavigationPolicy.LaunchPlan plan =
+            StartupNavigationPolicy.forColdStart(HOME, null, false, false, false);
+
+        assertEquals(HOME, plan.initialUrl);
+        assertEquals("cold_home", plan.launchContext);
     }
 
     @Test

@@ -1,5 +1,6 @@
 <template>
-    <template v-if="appLoading">
+    <SessionLogoutScreen v-if="authStore.logoutStatus" v-bind:status="authStore.logoutStatus" v-on:retry="authStore.logoutUser()" />
+    <template v-else-if="appLoading">
         <div class="zulors-boot-shell zulors-boot-shell--desktop" role="status" aria-label="Loading Zulors">
             <span class="zulors-boot-corner zulors-boot-corner--left">{{ $t('labels.hi_there') }}</span>
             <span class="zulors-boot-corner zulors-boot-corner--right">{{ $t('labels.one_moment') }}...</span>
@@ -27,6 +28,8 @@
     import { useAppStore } from '@D/store/app/app.store.js';
     import { useAuthStore } from '@D/store/auth/auth.store.js';
     import { useTimelineStore } from '@D/store/timeline/timeline.store.js';
+    import { useStoriesStore } from '@D/store/stories/stories.store.js';
+    import SessionLogoutScreen from '@/kernel/vue/components/SessionLogoutScreen.vue';
     import { useExploreReelsStore } from '@D/store/explore/reels.store.js';
     import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -93,7 +96,15 @@
                 try {
                     const response = await colibriAPI().userTimeline().getFrom(`post/${hashId}`);
 
-                    colibriEventBus.emit('timeline:post-updated', response.data.data.post);
+                    const updatedPost = response.data.data.post;
+                    const feedPost = timelineStore.posts.find((post) => post.hash_id === hashId);
+
+                    if(feedPost?.relations && Array.isArray(updatedPost.relations?.reactions)) {
+                        feedPost.relations.reactions = updatedPost.relations.reactions;
+                        timelineStore.persistFirstPage();
+                    }
+
+                    colibriEventBus.emit('timeline:post-updated', updatedPost);
                 } catch (error) {
                     //
                 }
@@ -193,6 +204,9 @@
                 if(authStore.authCheck) {
                     hydrateInstantHomeFeed();
                     timelineStore.warmFirstPage().catch(() => {});
+                    if(window.location.pathname === '/' && config('features.story_discovery.enabled', true)) {
+                        useStoriesStore().fetchStoriesRail({ maxAgeMs: 10000 }).catch(() => {});
+                    }
                 }
             };
 
@@ -275,10 +289,11 @@
                 }, maxBootScreenMs);
 
                 try {
-                    if (window.location.pathname === '/' && window.__zulorsBoot?.serverAuthUserId) {
-                        timelineStore.warmFirstPage().catch(() => {});
-                    }
+                    if(window.location.pathname === '/') primeHomeFeed();
                     const isBootstrapped = await appStore.bootstrapApplication();
+
+                    if(authStore.logoutStatus) return;
+                    if(route.name === 'home_index') primeHomeFeed();
 
                     markStartupEvent('bootstrap_complete', {
                         variant: 'desktop',
@@ -325,6 +340,7 @@
             });
 
             return {
+                authStore: authStore,
                 appLoading: appLoading,
                 isMainLayout: computed(() => {
                     return layoutType.value == Layouts.MAIN;
@@ -344,6 +360,7 @@
             }
         },
         components: {
+            SessionLogoutScreen,
             NetworkStatusBar: NetworkStatusBar,
             ApplicationMainLayout: ApplicationMainLayout,
             ApplicationStoriesLayout: defineAsyncComponent(() => {

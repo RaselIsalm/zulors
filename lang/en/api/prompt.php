@@ -49,6 +49,8 @@ return [
 		'description' => 'Logging out will end your current session. Do you want to proceed?',
 		'confirm' => 'Yes, logout',
 		'submitting' => 'Logging out…',
+		'failed' => 'Could not confirm sign-out. Please try again.',
+		'retry' => 'Retry',
 	],
     'unblock_user' => [
         'title' => 'Unblock user?',

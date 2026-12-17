@@ -17,6 +17,7 @@ import {
     writeFeedResponseSnapshot,
 } from '@/kernel/services/cache/feed-cache.js';
 import { defaultFeedMeta, extractFeedMeta } from '@/kernel/services/feed-session/index.js';
+import { coalesceFirstPageRequest } from '@/kernel/services/feed/first-page-request.js';
 import { prefetchTimelineMedia, warmHomeFeedMedia } from '@/kernel/services/media-prefetch/index.js';
 import { queueMetric } from '@/kernel/services/performance/index.js';
 import { useAuthStore } from '@D/store/auth/auth.store.js';
@@ -32,6 +33,7 @@ const getPublicFeedCacheKey = function() {
 const timelineCacheLimit = feedSnapshotIdbLimit;
 const sharedFeedCacheTtl = 1000 * 60 * 20;
 const sharedFeedCacheMaxAge = feedSnapshotMaxAgeMs;
+const homeFeedStartupEnabled = () => config('features.home_feed_startup_v1.enabled', true);
 let timelineScopeStore = null;
 let timelineScopeEventsInstalled = false;
 let activeTimelineViewerScope = null;
@@ -119,7 +121,7 @@ const installTimelineScopeEvents = function(store) {
             currentStore.applyCachedFeedSnapshot(cachedSnapshot);
         }
 
-        currentStore.warmFirstPage().catch(() => {});
+        if(scope !== 'guest') currentStore.warmFirstPage().catch(() => {});
     });
 };
 
@@ -139,6 +141,42 @@ const wait = function(timeout) {
     return new Promise((resolve) => {
         setTimeout(resolve, timeout);
     });
+};
+
+const isFeedCancellationError = (error) => {
+    return error?.name === 'AbortError'
+        || error?.name === 'CanceledError'
+        || error?.code === 'ERR_CANCELED'
+        || error?.__CANCEL__ === true;
+};
+
+const isRetryableFeedError = (error) => {
+    if(isFeedCancellationError(error)) return false;
+
+    const status = Number(error?.response?.status || 0);
+    if(!status) return true;
+
+    return status === 408 || status === 425 || status === 429 || status >= 500;
+};
+
+const getFeedRetryDelay = (error, attempt) => {
+    const headers = error?.response?.headers;
+    const retryAfter = typeof headers?.get === 'function'
+        ? headers.get('retry-after')
+        : (headers?.['retry-after'] ?? headers?.['Retry-After']);
+
+    if(retryAfter !== undefined && retryAfter !== null && retryAfter !== '') {
+        const seconds = Number(retryAfter);
+        const retryAt = Number.isFinite(seconds)
+            ? seconds * 1000
+            : Math.max(0, Date.parse(retryAfter) - Date.now());
+
+        return Number.isFinite(retryAt) && retryAt <= 5000 ? retryAt : null;
+    }
+
+    const baseDelay = attempt === 1 ? 250 : 750;
+
+    return Math.round(baseDelay * (0.8 + Math.random() * 0.4));
 };
 
 const bootHomeFeed = function() {
@@ -202,6 +240,7 @@ const useTimelineStore = defineStore('timeline_store', {
 			posts: cachedPosts,
             update: [],
             warmPromise: null,
+            firstPagePromise: null,
             cacheHydrationPromise: null,
             feedType: 'for_you',
             feedMeta: {
@@ -233,7 +272,15 @@ const useTimelineStore = defineStore('timeline_store', {
             let state = this;
 
             if(! state.posts.length) {
-                await state.refreshFirstPage();
+                if(state.firstPagePromise) {
+                    await state.firstPagePromise;
+                }
+                else if(homeFeedStartupEnabled()) {
+                    await state.warmFirstPage();
+                }
+                else {
+                    await state.refreshFirstPage();
+                }
 
                 return false;
             }
@@ -332,15 +379,36 @@ const useTimelineStore = defineStore('timeline_store', {
 
             await this.warmFirstPage();
         },
-        refreshFirstPage: async function(options = {}) {
+        retryInitialLoad: function() {
             this.abortFeedRequest();
-            const requestId = ++this.refreshRequestId;
-            const sessionId = createFeedSessionId();
-            const refreshReason = options.refreshReason || 'refresh';
-            const requestController = typeof AbortController !== 'undefined' ? new AbortController() : null;
-            this.requestController = requestController;
+            this.refreshRequestId++;
+            this.isRefreshingFirstPage = false;
+            this.warmPromise = null;
 
-            return await this.fetchFirstPageWithRetry(options.attempts || 1, { requestId, sessionId, refreshReason, signal: requestController?.signal });
+            return this.warmFirstPage();
+        },
+        refreshFirstPage: function(options = {}) {
+            const replace = options.supersede !== false;
+            const { supersede, ...requestOptions } = options;
+
+            return coalesceFirstPageRequest(this, () => {
+                const requestId = ++this.refreshRequestId;
+                const sessionId = createFeedSessionId();
+                const refreshReason = requestOptions.refreshReason || 'refresh';
+                const requestController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                this.requestController = requestController;
+
+                return this.fetchFirstPageWithRetry(requestOptions.attempts || 1, {
+                    ...requestOptions,
+                    requestId,
+                    sessionId,
+                    refreshReason,
+                    signal: requestController?.signal
+                });
+            }, {
+                replace: replace,
+                abortPrevious: () => this.abortFeedRequest()
+            });
         },
         warmFirstPage: function() {
             installTimelineScopeEvents(this);
@@ -350,7 +418,7 @@ const useTimelineStore = defineStore('timeline_store', {
 
                 const cachedAt = this.lastFirstPageLoadedAt || this.feedCacheHydratedAt;
                 if(! this.warmPromise && cachedAt && Date.now() - cachedAt > feedSnapshotStaleAfterMs) {
-                    const warmPromise = this.refreshFirstPage({ refreshReason: 'warm', attempts: 1 })
+                    const warmPromise = this.refreshFirstPage({ refreshReason: 'warm', attempts: 1, supersede: false })
                         .catch(() => this.posts)
                         .finally(() => {
                             if(this.warmPromise === warmPromise) {
@@ -377,7 +445,7 @@ const useTimelineStore = defineStore('timeline_store', {
                 return this.warmPromise;
             }
 
-            const warmPromise = this.refreshFirstPage({ refreshReason: 'warm', attempts: 2 })
+            const warmPromise = this.refreshFirstPage({ refreshReason: 'warm', attempts: 3, supersede: false })
                 .then(response => response?.data?.data ?? this.posts)
                 .finally(() => {
                     if(this.warmPromise === warmPromise) {
@@ -389,8 +457,9 @@ const useTimelineStore = defineStore('timeline_store', {
             return this.warmPromise;
         },
         fetchFirstPageWithRetry: async function(attempts = 1, options = {}) {
-            const requestAttempts = Math.max(1, attempts);
+            const requestAttempts = Math.min(3, Math.max(1, attempts));
             let lastError = null;
+            const startedAt = performance.now();
 
             for(let attempt = 1; attempt <= requestAttempts; attempt++) {
                 try {
@@ -398,14 +467,28 @@ const useTimelineStore = defineStore('timeline_store', {
                 } catch (error) {
                     lastError = error;
 
-                    if(options.signal?.aborted || error?.name === 'AbortError') {
+                    if(options.signal?.aborted || isFeedCancellationError(error)) {
+                        if(['initial', 'warm', 'retry'].includes(options.refreshReason)) {
+                            queueMetric('home_feed_initial_abort', performance.now() - startedAt, { category: 'timeline' });
+                        }
                         throw error;
                     }
 
-                    if(attempt < requestAttempts) {
-                        await wait(350 * attempt);
+                    if(attempt < requestAttempts && isRetryableFeedError(error)) {
+                        const delay = getFeedRetryDelay(error, attempt);
+
+                        if(delay !== null) {
+                            await wait(delay);
+                            continue;
+                        }
                     }
+
+                    break;
                 }
+            }
+
+            if(['initial', 'warm', 'retry'].includes(options.refreshReason)) {
+                queueMetric('home_feed_initial_failure', performance.now() - startedAt, { category: 'timeline' });
             }
 
             if(! this.posts.length) {
@@ -428,7 +511,7 @@ const useTimelineStore = defineStore('timeline_store', {
                     type: this.feedType,
                     session_id: sessionId,
                     refresh_reason: refreshReason,
-                    fast_start: ['initial', 'warm'].includes(refreshReason)
+                    fast_start: ['initial', 'warm', 'home_tap'].includes(refreshReason)
                 }
             });
             const validatorHeaders = sessionId === this.feedSessionId
@@ -625,6 +708,7 @@ const useTimelineStore = defineStore('timeline_store', {
         abortFeedRequest: function() {
             this.requestController?.abort?.();
             this.requestController = null;
+            this.firstPagePromise = null;
         },
         appendPosts: function(posts) {
             const existingIds = new Set(this.posts.map((postData) => postData.id));
@@ -716,7 +800,7 @@ const useTimelineStore = defineStore('timeline_store', {
             const minIntervalMs = Number(options.minIntervalMs || 12000);
             const now = Date.now();
 
-            if(this.isRefreshingFirstPage || this.warmPromise) {
+            if(this.isRefreshingFirstPage || this.firstPagePromise || this.warmPromise) {
                 return this.posts;
             }
 
@@ -786,7 +870,7 @@ const useTimelineStore = defineStore('timeline_store', {
             const minIntervalMs = Number(options.minIntervalMs || 4000);
             const now = Date.now();
 
-            if(this.isRefreshingFirstPage || this.warmPromise) {
+            if(this.isRefreshingFirstPage || this.firstPagePromise || this.warmPromise) {
                 return Promise.resolve(this.posts);
             }
 

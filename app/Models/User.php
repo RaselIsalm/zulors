@@ -45,6 +45,7 @@ class User extends Authenticatable
             'tips' => 'array',
             'status' => UserStatus::class,
             'role' => UserRole::class,
+            'auto_test_reactions_per_post' => 'integer',
             'verified_at' => ModelTimestampCast::class,
             'type' => UserType::class
         ];
@@ -52,7 +53,8 @@ class User extends Authenticatable
 
     protected $hidden = [
         'password',
-        'remember_token'
+        'remember_token',
+        'auto_test_reactions_per_post',
     ];
 
     public function getCreatedAt()
@@ -370,6 +372,16 @@ class User extends Authenticatable
     public function isAdmin()
     {
         return $this->role === UserRole::ADMIN;
+    }
+
+    public function canUseAutoTestReactions(): bool
+    {
+        return $this->status === UserStatus::ACTIVE && ($this->isAdmin() || $this->isRoot());
+    }
+
+    public function scopeActiveTestAccounts($query)
+    {
+        return $query->active()->whereRaw('LOWER(email) LIKE ?', ['%.test']);
     }
 
     public function isRoot()

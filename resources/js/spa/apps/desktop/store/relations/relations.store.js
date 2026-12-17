@@ -12,6 +12,7 @@ const useRelationsStore = defineStore('relations_store', {
             return await colibriAPI().relations().with({
                 muted_id: userId
             }).sendTo('mute/user').then((response) => {
+                window.dispatchEvent(new CustomEvent('zulors:recommendations-invalidated', { detail: { userId: Number(userId) } }));
                 return response.data.data;
             }).catch((error) => {
                 return null;

@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers\Admin\User;
 
+use App\Enums\Post\AutoTestReactionStatus;
 use App\Enums\User\UserType;
+use App\Models\Post;
 use App\Models\User;
 use App\Services\TestContent\BulkTestAccountFollowPublisher;
 use App\Support\Views\Flash;
@@ -11,6 +13,7 @@ use App\Enums\User\ASRStatus;
 use App\Services\Ad\AdRewardService;
 use App\Http\Controllers\Controller;
 use App\Actions\User\DeleteUserAction;
+use Illuminate\Support\Facades\DB;
 
 class UserController extends Controller
 {
@@ -160,6 +163,32 @@ class UserController extends Controller
         $message = "Test followers synced for @{$userData->username}: {$summary['current']} active .test followers set ({$summary['added']} added, {$summary['promoted']} promoted, {$summary['removed']} removed).";
 
         return redirect()->route('admin.users.show', $userId)->with('flashMessage', (new Flash(content: $message))->get());
+    }
+
+    public function updateAutoTestReactions(Request $request, int $userId)
+    {
+        DB::transaction(function () use ($request, $userId): void {
+            $user = User::onboarded()->lockForUpdate()->findOrFail($userId);
+            abort_unless($user->canUseAutoTestReactions(), 403);
+
+            $available = User::activeTestAccounts()->whereKeyNot($user->id)->count();
+            $validated = $request->validate([
+                'auto_test_reactions_per_post' => ['required', 'integer', 'min:0', 'max:'.$available],
+            ]);
+
+            $target = (int) $validated['auto_test_reactions_per_post'];
+            $user->update(['auto_test_reactions_per_post' => $target]);
+
+            if ($target === 0) {
+                Post::query()->where('user_id', $user->id)
+                    ->whereIn('auto_test_reactions_status', [AutoTestReactionStatus::PENDING, AutoTestReactionStatus::FAILED])
+                    ->update(['auto_test_reactions_status' => AutoTestReactionStatus::CANCELLED]);
+            }
+        }, 3);
+
+        return redirect()->route('admin.users.show', $userId)->with('flashMessage', (new Flash(
+            content: __('admin/users.auto_test_reactions.saved'),
+        ))->get());
     }
 
     private function fetchUserById(int $userId)

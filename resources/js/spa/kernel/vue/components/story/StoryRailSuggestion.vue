@@ -3,24 +3,14 @@
         <div class="relative isolate mx-auto size-[80px]">
             <RouterLink
                 v-bind:to="{ name: 'profile_index', params: { id: userData.username } }"
-                class="group block size-full rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900"
+                v-bind:aria-label="userData.name || userData.username"
+                class="block size-full rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900"
             >
-                <div class="relative size-full rounded-full bg-gradient-to-br from-brand-900 via-fuchsia-500 to-amber-400 p-[2px] shadow-sm transition-transform group-hover:scale-105">
-                    <div class="size-full overflow-hidden rounded-full border-2 border-bg-pr bg-fill-pr">
-                        <img
-                            class="size-full object-cover"
-                            v-bind:src="userData.avatar_url || $embedder('config.user.default_avatar')"
-                            v-on:error="replaceWithDefaultAvatar"
-                            v-bind:alt="userData.name || ''"
-                            loading="lazy"
-                            decoding="async"
-                        >
-                    </div>
-                </div>
+                <StoryRailAvatar class="size-full" v-bind:src="userData.avatar_url" v-bind:ring="item.has_active_story ? 'unseen' : undefined" loading="lazy"></StoryRailAvatar>
             </RouterLink>
 
             <button
-                class="absolute -bottom-1 -right-1 z-20 inline-flex size-7 items-center justify-center rounded-full border-2 border-bg-pr bg-lab-pr2 text-bg-pr shadow-md transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900 disabled:cursor-wait disabled:opacity-70"
+                class="absolute -bottom-1 -right-1 z-20 inline-flex size-7 items-center justify-center rounded-full border-2 border-bg-pr bg-lab-pr2 text-bg-pr transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-900 disabled:cursor-wait disabled:opacity-70"
                 type="button"
                 v-bind:disabled="isLoading || relationship.following || relationship.requested"
                 v-bind:aria-label="buttonLabel"
@@ -48,6 +38,7 @@
     import { computed, defineComponent, ref } from 'vue';
     import { colibriFollow } from '@/kernel/services/follows/index.js';
     import { colibriSounds } from '@/kernel/services/sounds/index.js';
+    import StoryRailAvatar from './StoryRailAvatar.vue';
 
     export default defineComponent({
         props: {
@@ -57,6 +48,7 @@
             }
         },
         emits: ['followed'],
+        components: { StoryRailAvatar },
         setup: function(props, context) {
             const isLoading = ref(false);
             const userData = computed(() => props.item.user || {});
@@ -122,14 +114,6 @@
                     }
                     finally {
                         isLoading.value = false;
-                    }
-                },
-                replaceWithDefaultAvatar: (event) => {
-                    const image = event?.target;
-                    const defaultAvatar = embedder('config.user.default_avatar');
-
-                    if(image && defaultAvatar && image.src !== new URL(defaultAvatar, window.location.href).href) {
-                        image.src = defaultAvatar;
                     }
                 }
             };

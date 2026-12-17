@@ -186,6 +186,8 @@ function evictViewerAppCaches(viewerId) {
         `colibri.${variant}.recommend.follow.v1.${userId}`,
         `colibri.${variant}.stories.feed.v2.${userId}`,
         `colibri.${variant}.stories.rail.v1.${userId}`,
+        `colibri.${variant}.stories.rail.v2.${userId}`,
+        `colibri.${variant}.explore.people.first_page.v2.${userId}.`,
         `colibri.${variant}.explore.posts.first_page.v2.${userId}.`,
         `colibri.${variant}.explore.reels.first_page.v1.${userId}.`,
     ]);

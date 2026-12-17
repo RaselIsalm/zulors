@@ -15,6 +15,8 @@ use App\Jobs\Payment\ProcessStripeWebhookEvent;
 */
 
 use App\Info\Zulors;
+use App\Jobs\User\Timeline\PublishAutoTestReactions;
+use App\Models\Post;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -68,6 +70,15 @@ Schedule::call(function () {
         });
 })->name('event-ingest-recovery')->everyMinute()->withoutOverlapping();
 Schedule::command('media:reconcile-publications')->everyFiveMinutes()->withoutOverlapping();
+Schedule::call(function (): void {
+    $postIds = Post::query()->pendingAutoTestReactions()
+        ->where('updated_at', '<=', now()->subMinutes(5))
+        ->orderBy('id')->limit(100)->pluck('id');
+
+    foreach ($postIds as $postId) {
+        PublishAutoTestReactions::dispatch($postId);
+    }
+})->name('auto-test-reaction-recovery')->everyFiveMinutes()->withoutOverlapping();
 Schedule::command('media:reconcile-reel-hls'.(config('media.stories_hls.enabled') ? ' --include-stories' : ''))
     ->everyFiveMinutes()
     ->withoutOverlapping();

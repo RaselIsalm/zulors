@@ -71,26 +71,14 @@ export function createReelEntryPlayback({
 		onBlocked(reason);
 	};
 
-	const armWatchdog = (current) => {
-		if(current.timer !== null || current.video.readyState < 2) return;
-		current.timer = setTimeout(() => {
-			current.timer = null;
-			if(! isActive(current) || current.video.readyState < 2) return;
-			failOrRetry(current, 'no_progress');
-		}, timeoutMs);
-	};
-
 	function play(video, beforePlay) {
-		if(! isCurrent(video) || video.seeking || video.readyState < 2) return;
-		if(attempt?.video === video) {
-			armWatchdog(attempt);
-			return;
-		}
+		if(! isCurrent(video) || attempt?.video === video) return;
 		clearAttempt();
 		const current = { video, beforePlay, position: video.currentTime, timer: null, frameId: null };
 		attempt = current;
 		observeNextFrame(current);
-		armWatchdog(current);
+		// play() can wait for data. Keep its deadline even if the buffer drains.
+		current.timer = setTimeout(() => failOrRetry(current, 'no_progress'), timeoutMs);
 		beforePlay();
 		video.play().catch(error => failOrRetry(current, error?.name || 'play_rejected'));
 	}

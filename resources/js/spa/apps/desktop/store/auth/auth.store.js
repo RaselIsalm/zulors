@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { setPublicationAccount } from '@/kernel/services/media/publications/index.js';
+import { requestSessionLogout } from '@/kernel/services/session/logout.js';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import { evictViewerAppCaches, readCacheEntry } from '@/kernel/services/cache/index.js';
 import { evictViewerFeedSnapshots, feedSnapshotMaxAgeMs } from '@/kernel/services/cache/feed-cache.js';
@@ -13,7 +14,8 @@ const useAuthStore = defineStore('auth_store', {
         queueMicrotask(() => setPublicationAccount(useAuthStore().user?.id));
 
 		return {
-            user: cachedUser,
+            user: window.__zulorsBoot?.serverAuthUser ?? cachedUser,
+            logoutStatus: null,
 		}
 	},
     getters: {
@@ -57,19 +59,19 @@ const useAuthStore = defineStore('auth_store', {
             this.user[key] = value;
         },
         logoutUser: async function() {
-            const userId = this.user?.id ?? null;
-            setPublicationAccount(null);
+            if(this.logoutStatus === 'pending') return;
+            this.logoutStatus = 'pending';
 
             try {
-                return await colibriAPI().userAuth().sendTo('logout');
+                await requestSessionLogout(signal => colibriAPI().userAuth().withSignal(signal).sendTo('logout'));
             }
-            finally {
-                if(userId) {
-                    evictViewerFeedSnapshots(`user:${userId}`).catch(() => {});
-                }
+            catch {
+                this.logoutStatus = 'failed';
+                return;
+            }
 
-                this.setUser(null);
-            }
+            this.setUser(null);
+            window.location.replace(embedder('routes.user_auth_index'));
         }
     }
 });

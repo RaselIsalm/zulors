@@ -5,39 +5,88 @@
         </div>
         <div class="px-4 pt-4 max-w-full">
             <div class="ml-small-avatar pl-2">
-                <div class="overflow-hidden mb-1">
-                    <div class="flex items-center overflow-hidden">
-                        <div class="min-w-0 flex-1 leading-4 overflow-hidden">
-                            <RouterLink v-bind:to="{ name: 'profile_index', params: { id: postData.relations.user.username } }" class="flex min-w-0 cursor-pointer gap-1">
-                                <h3 class="text-par-m text-lab-pr2 truncate">
-                                    <span class="flex items-center gap-1">
-                                        <span class="shrink-0 font-semibold">
-                                            {{ postData.relations.user.name }}
-                                        </span>
-                                        <VerificationBadge v-if="postData.relations.user.verified"></VerificationBadge>
-                                        <span v-if="postData.meta.is_ai_generated" v-bind:title="$t('labels.ai_generated')" class="size-icon-x-small inline-block text-amber-500">
-                                            <SvgIcon name="ai-icon"></SvgIcon>
-                                        </span>
+                <div class="mb-1 flex items-center gap-3">
+                    <div class="flex min-w-0 items-center gap-3">
+                        <div class="min-w-0 leading-4">
+                            <RouterLink v-bind:to="{ name: 'profile_index', params: { id: postData.relations.user.username } }" class="flex min-w-0 items-center gap-1 cursor-pointer">
+                                <h3 class="flex min-w-0 shrink-0 max-w-[65%] items-center gap-1 text-par-m text-lab-pr2">
+                                    <span class="min-w-0 truncate font-semibold">{{ postData.relations.user.name }}</span>
+                                    <VerificationBadge v-if="postData.relations.user.verified" class="shrink-0"></VerificationBadge>
+                                    <span v-if="postData.meta.is_ai_generated" v-bind:title="$t('labels.ai_generated')" class="size-icon-x-small shrink-0 text-amber-500">
+                                        <SvgIcon name="ai-icon"></SvgIcon>
                                     </span>
                                 </h3>
-                                <span class="text-par-n text-lab-sc truncate">
+                                <span class="min-w-0 text-par-n text-lab-sc truncate">
                                     {{ sponsoredAdData ? 'Ad' : `${postUserCaption} · ${postData.date.time_ago}` }}
                                     <template v-if="postData.meta.is_edited">
                                         · {{ $t('labels.edited') }}
                                     </template>
                                 </span>
-                                <span v-if="isPinned" class="size-icon-x-small inline-block text-brand-900 ml-1">
+                                <span v-if="isPinned" class="size-icon-x-small shrink-0 text-brand-900 ms-1">
                                     <SvgIcon name="pin-02"></SvgIcon>
                                 </span>
                             </RouterLink>
                         </div>
                         <FollowPillButton
                             v-if="!sponsoredAdData && !postData.relations.user.is_auth_user && postData.relations.user.meta?.relationship?.follow?.can_follow"
-                            class="ml-2 shrink-0"
+                            class="max-w-[48%] shrink-0 break-words"
                             buttonSize="md"
                             v-bind:followableId="postData.relations.user.id"
                             v-bind:relationship="postData.relations.user.meta.relationship.follow"
                         ></FollowPillButton>
+                    </div>
+                    <div class="ms-auto shrink-0">
+                        <AdDisclosureMenu v-if="sponsoredAdData" v-bind:adData="sponsoredAdData" placement="feed" v-on:hide="$emit('hide-ad')"></AdDisclosureMenu>
+                        <div v-else class="relative leading-none">
+                            <div class="opacity-30 hover:opacity-100">
+                                <DropdownButton v-bind:aria-label="$t('labels.more')" v-bind:aria-expanded="state.isMenuOpen" v-on:click.stop="toggleMenu"></DropdownButton>
+                            </div>
+
+                            <div class="absolute top-full right-0 z-50" v-if="state.isMenuOpen">
+                                <DropdownMenu v-outside-click="toggleMenu" v-on:click="toggleMenu">
+                                    <DropdownReactions v-on:add="addReaction"></DropdownReactions>
+                                    <DropdownMenuItem v-on:click="openReactionsPicker" iconName="heart-rounded" v-bind:textLabel="$t('dd.add_reaction')"></DropdownMenuItem>
+
+                                    <template v-if="postHasContent && isTranslatable">
+                                        <DropdownMenuItem
+                                            v-if="state.isTranslated"
+                                            v-on:click="cancelTranslation"
+                                            iconName="translate-01"
+                                        v-bind:textLabel="$t('labels.show_untranslated')"></DropdownMenuItem>
+
+                                        <DropdownMenuItem
+                                            v-else
+                                            v-on:click="translate"
+                                            iconName="translate-01"
+                                        v-bind:textLabel="$t('dd.translate')"></DropdownMenuItem>
+                                    </template>
+                                    <Border/>
+                                    <template v-if="! isOnPostPage">
+                                        <RouterLink v-bind:to="{ name: 'publication_index', params: { hash_id: postData.hash_id }}">
+                                            <DropdownMenuItem iconName="arrow-up-right" v-bind:textLabel="$t('dd.post.open_post')"></DropdownMenuItem>
+                                        </RouterLink>
+                                    </template>
+
+                                    <DropdownMenuItem v-on:click="quotePost" iconName="pencil-line" v-bind:textLabel="$t('dd.post.quote_post')"></DropdownMenuItem>
+                                    <DropdownMenuItem v-if="canEditPost" v-on:click="editPost" iconName="pencil-02" v-bind:textLabel="$t('dd.post.edit_post')"></DropdownMenuItem>
+                                    <DropdownMenuItem v-on:click="mentionAuthor" iconName="at-sign" v-bind:textLabel="$t('dd.post.mention_author', { name: `@${postData.relations.user.name}`})"></DropdownMenuItem>
+                                    <Border/>
+                                    <DropdownMenuItem
+                                        v-on:click="bookmarkPost"
+                                        v-bind:iconName="postData.meta.activity.bookmarked ? 'bookmark-minus' : 'bookmark'"
+                                    v-bind:textLabel="postData.meta.activity.bookmarked ? $t('dd.post.unbookmark') : $t('dd.post.bookmark')"></DropdownMenuItem>
+
+                                    <DropdownMenuItem v-on:click="sharePost" iconName="share-06" v-bind:textLabel="$t('dd.post.share')"></DropdownMenuItem>
+                                    <DropdownMenuItem v-on:click="copyLink" iconName="copy-06" v-bind:textLabel="$t('dd.post.copy_link')"></DropdownMenuItem>
+                                    <DropdownMenuItem v-if="postHasContent" v-on:click="copyContent" iconName="type-01" v-bind:textLabel="$t('dd.copy_text')"></DropdownMenuItem>
+                                    <Border/>
+                                    <DropdownMenuItem v-if="canReportPost" v-on:click="reportPost" itemColor="text-red-900" iconName="annotation-alert" v-bind:textLabel="$t('dd.post.report_post')"></DropdownMenuItem>
+                                    <template v-if="canDeletePost">
+                                        <DropdownMenuItem v-on:click="$emit('delete', postData)" itemColor="text-red-900" iconName="trash-04" v-bind:textLabel="$t('dd.post.delete_post')"></DropdownMenuItem>
+                                    </template>
+                                </DropdownMenu>
+                            </div>
+                        </div>
                     </div>
                 </div>
                 <div class="max-w-full">
@@ -76,7 +125,8 @@
                                 v-bind:sponsoredFeed="Boolean(sponsoredAdData)"
                                 v-bind:isPriority="position === 1"
                             v-bind:openReelsOnTap="true"
-                                v-on:open-reels="openReelsViewer"
+                                v-on:playback-visible="prepareReelsEntry"
+                            v-on:open-reels="openReelsViewer"
                             v-bind:key="postData.id"></PublicationVideo>
                         </template>
                         <template v-else-if="PostTypeUtils.isDocument(postData.type)">
@@ -162,59 +212,6 @@
             </div>
         </div>
 
-        <div class="absolute top-2 right-2.5">
-            <AdDisclosureMenu v-if="sponsoredAdData" v-bind:adData="sponsoredAdData" placement="feed" v-on:hide="$emit('hide-ad')"></AdDisclosureMenu>
-            <div v-else class="relative leading-none">
-                <div class="opacity-30 hover:opacity-100">
-                    <DropdownButton v-on:click.stop="toggleMenu"></DropdownButton>
-                </div>
-
-                <div class="absolute top-full right-0 z-50" v-if="state.isMenuOpen">
-                    <DropdownMenu v-outside-click="toggleMenu" v-on:click="toggleMenu">
-                        <DropdownReactions v-on:add="addReaction"></DropdownReactions>
-                        <DropdownMenuItem v-on:click="openReactionsPicker" iconName="heart-rounded" v-bind:textLabel="$t('dd.add_reaction')"></DropdownMenuItem>
-
-                        <template v-if="postHasContent && isTranslatable">
-                            <DropdownMenuItem
-                                v-if="state.isTranslated"
-                                v-on:click="cancelTranslation"
-                                iconName="translate-01"
-                            v-bind:textLabel="$t('labels.show_untranslated')"></DropdownMenuItem>
-
-                            <DropdownMenuItem
-                                v-else
-                                v-on:click="translate"
-                                iconName="translate-01"
-                            v-bind:textLabel="$t('dd.translate')"></DropdownMenuItem>
-                        </template>
-                        <Border/>
-                        <template v-if="! isOnPostPage">
-                            <RouterLink v-bind:to="{ name: 'publication_index', params: { hash_id: postData.hash_id }}">
-                                <DropdownMenuItem iconName="arrow-up-right" v-bind:textLabel="$t('dd.post.open_post')"></DropdownMenuItem>
-                            </RouterLink>
-                        </template>
-
-                        <DropdownMenuItem v-on:click="quotePost" iconName="pencil-line" v-bind:textLabel="$t('dd.post.quote_post')"></DropdownMenuItem>
-                        <DropdownMenuItem v-if="canEditPost" v-on:click="editPost" iconName="pencil-02" v-bind:textLabel="$t('dd.post.edit_post')"></DropdownMenuItem>
-                        <DropdownMenuItem v-on:click="mentionAuthor" iconName="at-sign" v-bind:textLabel="$t('dd.post.mention_author', { name: `@${postData.relations.user.name}`})"></DropdownMenuItem>
-                        <Border/>
-                        <DropdownMenuItem
-                            v-on:click="bookmarkPost"
-                            v-bind:iconName="postData.meta.activity.bookmarked ? 'bookmark-minus' : 'bookmark'"
-                        v-bind:textLabel="postData.meta.activity.bookmarked ? $t('dd.post.unbookmark') : $t('dd.post.bookmark')"></DropdownMenuItem>
-
-                        <DropdownMenuItem v-on:click="sharePost" iconName="share-06" v-bind:textLabel="$t('dd.post.share')"></DropdownMenuItem>
-                        <DropdownMenuItem v-on:click="copyLink" iconName="copy-06" v-bind:textLabel="$t('dd.post.copy_link')"></DropdownMenuItem>
-                        <DropdownMenuItem v-if="postHasContent" v-on:click="copyContent" iconName="type-01" v-bind:textLabel="$t('dd.copy_text')"></DropdownMenuItem>
-                        <Border/>
-                        <DropdownMenuItem v-if="canReportPost" v-on:click="reportPost" itemColor="text-red-900" iconName="annotation-alert" v-bind:textLabel="$t('dd.post.report_post')"></DropdownMenuItem>
-                        <template v-if="canDeletePost">
-                            <DropdownMenuItem v-on:click="$emit('delete', postData)" itemColor="text-red-900" iconName="trash-04" v-bind:textLabel="$t('dd.post.delete_post')"></DropdownMenuItem>
-                        </template>
-                    </DropdownMenu>
-                </div>
-            </div>
-        </div>
     </div>
 </template>
 
@@ -345,16 +342,18 @@
                 postData: postData,
                 publicationRootRef: publicationRootRef,
                 state: state,
-				openReelsViewer: (playbackState = {}) => {
+				prepareReelsEntry: () => {
+                    if(props.source === 'home' && !props.sponsoredAdId && !props.sponsoredAdData && postData.value?.hash_id) {
+                        reelsStore.prepareHomeEntry(postData.value.hash_id);
+                    }
+                },
+                openReelsViewer: (playbackState = {}) => {
                     if(! postData.value?.hash_id) {
                         return;
                     }
 
                     if(! props.sponsoredAdId) {
 						reelsStore.primeWithPost(postData.value, { ...playbackState, fromHome: props.source === 'home' });
-						reelsStore.prefetchFirstPage(postData.value.hash_id, {
-							refreshReason: 'post_entry'
-						}).catch(() => {});
                     }
 
                     router.push({

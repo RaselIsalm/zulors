@@ -29,7 +29,7 @@
 					></FollowPillButton>
 				</div>
 
-				<div v-if="postContent" class="mt-4 max-h-36 overflow-hidden text-par-s leading-5 text-white/90 content-text" v-html="$mdInline(postContent)"></div>
+				<div v-if="postContent" data-reel-swipe-block tabindex="0" class="mt-4 max-h-36 overflow-y-auto overscroll-contain text-par-s leading-5 text-white/90 content-text" v-html="$mdInline(postContent)"></div>
 
 				<div class="mt-4 flex max-w-full items-center gap-2 text-cap-l text-white/55">
 					<SvgIcon name="music-note-01" type="line" classes="size-4 shrink-0"></SvgIcon>
@@ -150,6 +150,9 @@
 						</template>
 					</ReactionActionButton>
 					<span>{{ reactionCountLabel }}</span>
+					<span v-if="testReactionCount" class="max-w-20 text-center text-xs leading-tight">
+						{{ $t('labels.test_reaction_count', { formatted: testReactionCount.toLocaleString() }, testReactionCount) }}
+					</span>
 				</div>
 
 				<RouterLink v-bind:to="{ name: 'publication_index', params: { hash_id: postData.hash_id }, query: sponsoredAd ? { ad_id: sponsoredAd.id, delivery_id: sponsoredAd.delivery_id, ad_placement: 'reels' } : {} }" class="reel-action-button">
@@ -228,6 +231,7 @@
     import { recordSponsoredSocialEvent } from '@/kernel/services/ads/sponsored-social.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { applyOptimisticReaction } from '@/kernel/services/reactions/optimistic.js';
+	import { getReactionCount, getTestReactionCount } from '@/kernel/services/reactions/counts.js';
 	import { MediaStatusUtils } from '@/kernel/enums/post/media.status.js';
 	import { canPlayVideoImmediately } from '@/kernel/services/media/immediate-video-playback.js';
 	import { sendFeedFeedbackEvent } from '@/kernel/services/timeline-feedback/index.js';
@@ -395,8 +399,8 @@
 			const stageStyle = computed(() => {
 				const ratio = mediaAspectRatio.value;
 				const viewportWidth = Math.max(320, Number(state.viewportWidth || 1440));
-				const viewportHeight = Math.max(420, Number(state.viewportHeight || 900));
-				const maxHeight = Math.max(280, Math.min(viewportHeight - 40, 900));
+				const viewportHeight = Number(state.viewportHeight || 900);
+				const maxHeight = Math.max(120, Math.min(viewportHeight - 40, 900));
 				const orientation = stageOrientation.value;
 
 				let reserveWidth = props.sponsoredAd ? 240 : 560;
@@ -443,11 +447,9 @@
 				return Boolean(postData.value.meta?.is_sensitive) && ! state.sensitiveRevealed;
 			});
 
-			const reactionCount = computed(() => {
-				return (postData.value.relations?.reactions || []).reduce((total, reactionItem) => {
-					return total + Number(reactionItem.total || 0);
-				}, 0);
-			});
+			const reactions = computed(() => postData.value.relations?.reactions || []);
+			const reactionCount = computed(() => reactions.value.reduce((total, item) => total + getReactionCount(item), 0));
+			const testReactionCount = computed(() => getTestReactionCount(reactions.value));
 
 			const hasReacted = computed(() => {
 				return (postData.value.relations?.reactions || []).some((reactionItem) => {
@@ -596,14 +598,21 @@
 				state.viewportWidth = window.innerWidth;
 				state.viewportHeight = window.innerHeight;
 			};
+			const syncReactions = (updatedPost) => {
+				if (updatedPost?.hash_id === postData.value.hash_id && Array.isArray(updatedPost.relations?.reactions)) {
+					postData.value.relations.reactions = updatedPost.relations.reactions;
+				}
+			};
 
 			onMounted(() => {
 				refreshViewportSize();
 				window.addEventListener('resize', refreshViewportSize);
+				colibriEventBus.on('timeline:post-updated', syncReactions);
 			});
 
 			onUnmounted(() => {
 				window.removeEventListener('resize', refreshViewportSize);
+				colibriEventBus.off('timeline:post-updated', syncReactions);
 
 				if(reactionBurstTimeout) {
 					clearTimeout(reactionBurstTimeout);
@@ -634,6 +643,7 @@
 				hasReacted: hasReacted,
 				hasHeartReaction: hasHeartReaction,
 				selectedReactionImageUrl: selectedReactionImageUrl,
+				testReactionCount,
 				reactionCountLabel: computed(() => {
 					return formatCount(reactionCount.value);
 				}),

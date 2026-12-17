@@ -32,6 +32,25 @@ class BulkTestAccountEngagementPublisher
 	) {
 	}
 
+	/** @return array<string, list<int>> */
+	public function assignPostReactions(Post $post, int $target): array
+	{
+		$existingUsers = $post->reactions()->get()->pluck('users')->collapse()->all();
+		$eligibleUsers = array_values(array_diff($this->testUserIds(), [$post->user_id, ...$existingUsers]));
+		$target = min($target, count($eligibleUsers));
+		if ($target < 1) {
+			return [];
+		}
+
+		$seed = "auto-test-reactions:{$post->id}";
+		$groups = [];
+		foreach ($this->rotatingUsers($eligibleUsers, $target, "$seed:reaction-users") as $userId) {
+			$groups[$this->reactionEmoji("$seed:$userId:reaction")][] = $userId;
+		}
+
+		return $groups;
+	}
+
 	/**
 	 * @return array{users: array<int, int>, posts: Collection<int, Post>, targets: array<int, array{reactions: int, comments: int}>}
 	 */
@@ -292,7 +311,7 @@ class BulkTestAccountEngagementPublisher
 				continue;
 			}
 
-			$unifiedId = self::REACTIONS[$this->index("{$campaignKey}:{$post->id}:{$userId}:reaction", count(self::REACTIONS))];
+			$unifiedId = $this->reactionEmoji("{$campaignKey}:{$post->id}:{$userId}:reaction");
 			$usersByType[$unifiedId][] = $userId;
 			$added++;
 		}
@@ -398,8 +417,7 @@ class BulkTestAccountEngagementPublisher
 	private function testUserIds(int $limit = 0): array
 	{
 		return User::query()
-			->active()
-			->whereRaw('LOWER(email) LIKE ?', ['%.test'])
+			->activeTestAccounts()
 			->orderBy('id')
 			->when($limit > 0, fn ($query) => $query->limit($limit))
 			->pluck('id')
@@ -441,6 +459,11 @@ class BulkTestAccountEngagementPublisher
 		}
 
 		return $min + $this->index($seed, ($max - $min) + 1);
+	}
+
+	private function reactionEmoji(string $seed): string
+	{
+		return self::REACTIONS[$this->index($seed, count(self::REACTIONS))];
 	}
 
 	private function index(string $seed, int $length): int

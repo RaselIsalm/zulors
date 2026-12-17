@@ -409,6 +409,58 @@ class GoogleSocialLoginFlowTest extends TestCase
         Http::assertSent(fn ($request) => $request->url() === 'https://lh3.googleusercontent.com/a/avatar-photo');
     }
 
+    public function test_new_native_google_account_can_load_home_and_story_apis_after_handoff(): void
+    {
+        $suggestion = $this->createUser('handoff_suggestion', 'handoff-suggestion@example.com');
+
+        $this->mockGoogleToken([
+            'iss' => 'https://accounts.google.com',
+            'aud' => 'test-google-client',
+            'sub' => 'native-google-new-home-123',
+            'email' => 'native-google-new-home@example.com',
+            'email_verified' => 'true',
+            'exp' => (string) now()->addMinutes(10)->timestamp,
+            'name' => 'Native New Home User',
+            'given_name' => 'Native',
+            'family_name' => 'Home',
+            'picture' => null,
+        ]);
+
+        $loginResponse = $this->postJson('/api/auth/google', [
+            'id_token' => 'valid-native-google-new-home-token',
+        ])->assertOk()->assertJsonPath('status', 'onboarding');
+
+        $user = User::query()->where('email', 'native-google-new-home@example.com')->firstOrFail();
+        $handoffPath = parse_url($loginResponse->json('redirect_url'), PHP_URL_PATH);
+
+        $this->get($handoffPath)
+            ->assertRedirect(route('user.onboarding.index', 'profile'));
+        $this->assertAuthenticatedAs($user);
+
+        $this->getJson('/api/bootstrap/bootstrap')
+            ->assertOk()
+            ->assertJsonPath('data.auth.status', true)
+            ->assertJsonPath('data.auth.user.id', $user->id);
+
+        $this->getJson('/api/timeline/feed?type=for_you&refresh_reason=home_tap')
+            ->assertOk()
+            ->assertJsonPath('meta.feed.type', 'for_you');
+
+        $this->getJson('/api/stories/rail?part=suggestions')
+            ->assertOk()
+            ->assertJsonPath('data.meta.story_count', 0)
+            ->assertJsonPath('data.items.0.user.id', $suggestion->id);
+
+        $this->postJson('/api/auth/logout')
+            ->assertOk()
+            ->assertJsonPath('status', 'success');
+        $this->assertGuest('web');
+
+        // Drop the Sanctum guard's in-memory user between simulated requests.
+        Auth::forgetGuards();
+        $this->getJson('/api/timeline/feed')->assertUnauthorized();
+    }
+
     public function test_native_google_sign_in_does_not_create_duplicate_user_when_linking_password_account(): void
     {
         $user = $this->createUser('password_first_google', 'password-first-google@example.com');

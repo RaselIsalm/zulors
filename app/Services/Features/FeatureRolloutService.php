@@ -47,7 +47,8 @@ class FeatureRolloutService
         }
 
         $subjectId = $subjectId ?: auth()->id();
-        $bucket = hexdec(substr(hash('sha256', $key.'|'.($subjectId ?: 'guest')), 0, 8)) % 100;
+        $cohortKey = in_array($key, ['reels_compact_feed', 'reels_home_handoff'], true) ? 'reels_compact_feed' : $key;
+        $bucket = hexdec(substr(hash('sha256', $cohortKey.'|'.($subjectId ?: 'guest')), 0, 8)) % 100;
 
         return $bucket < $percentage;
     }

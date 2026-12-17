@@ -440,7 +440,7 @@ class PostController extends Controller
             }
 
             return $this->responseSuccess([
-                'data' => ReactionCollection::make($postData->reactions)
+                'data' => ReactionCollection::forPost($postData)
             ]);
         }
         

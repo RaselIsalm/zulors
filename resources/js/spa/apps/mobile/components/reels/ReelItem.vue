@@ -1,7 +1,7 @@
 <template>
 	<section
 		ref="reelRootRef"
-		class="relative h-full snap-start snap-always overflow-hidden bg-black text-white"
+		class="reel-mobile-slide relative h-full snap-start snap-always overflow-hidden bg-black text-white"
 	>
 		<ReelVideoPlayer
 			v-if="canPlayImmediately"
@@ -66,7 +66,7 @@
 
 		<div class="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-1/2 bg-gradient-to-t from-black/85 via-black/35 to-transparent"></div>
 
-		<div v-if="!sponsoredAd" class="absolute left-4 right-20 bottom-5 z-20">
+		<div v-if="!sponsoredAd" class="reel-mobile-caption absolute z-20">
 			<div class="mb-3 flex max-w-full items-center gap-3">
 				<RouterLink v-bind:to="{ name: 'profile_index', params: { id: postUser.username } }" class="inline-flex min-w-0 flex-1 items-center gap-2">
 					<img v-bind:src="postUser.avatar_url" v-bind:alt="postUser.username" class="size-9 shrink-0 rounded-full object-cover border border-white/30">
@@ -84,11 +84,17 @@
 				></FollowPillButton>
 			</div>
 
-			<div v-if="postContent" class="text-par-s leading-5 text-white/95 line-clamp-3 content-text" v-html="$mdInline(postContent)"></div>
+			<div v-if="postContent" class="text-par-s leading-5 text-white/95 content-text"
+				v-bind:class="captionExpanded ? 'reel-caption-expanded overflow-y-auto overscroll-contain' : 'line-clamp-3'"
+				v-bind:data-reel-swipe-block="captionExpanded ? '' : undefined" v-html="$mdInline(postContent)"></div>
+			<button v-if="postContent.length > 60" type="button" class="min-h-8 text-cap-l font-semibold underline focus-visible:outline"
+				v-bind:aria-expanded="captionExpanded" v-on:click="captionExpanded = !captionExpanded">
+				{{ $t(captionExpanded ? 'labels.reels_less_caption' : 'labels.reels_more_caption') }}
+			</button>
 
 		</div>
 
-		<div class="absolute right-3 bottom-20 z-20 flex flex-col items-center gap-4">
+		<div class="reel-mobile-actions absolute z-20 flex flex-col items-center">
 			<div class="inline-flex flex-col items-center gap-1 text-white">
 				<ReactionActionButton
 					ref="reactionButtonRef"
@@ -109,6 +115,9 @@
 					</template>
 				</ReactionActionButton>
 				<span class="text-cap-l font-semibold leading-none">{{ reactionCountLabel }}</span>
+				<span v-if="testReactionCount" class="max-w-16 text-center text-xs leading-tight">
+					{{ $t('labels.test_reaction_count', { formatted: testReactionCount.toLocaleString() }, testReactionCount) }}
+				</span>
 			</div>
 
 			<button type="button" v-on:click.stop="openComments" class="inline-flex flex-col items-center gap-1 text-white">
@@ -178,11 +187,12 @@
 </template>
 
 <script>
-	import { computed, defineAsyncComponent, defineComponent, onUnmounted, reactive, ref } from 'vue';
+	import { computed, defineAsyncComponent, defineComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
     import { recordSponsoredSocialEvent } from '@/kernel/services/ads/sponsored-social.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { applyOptimisticReaction } from '@/kernel/services/reactions/optimistic.js';
+	import { getReactionCount, getTestReactionCount } from '@/kernel/services/reactions/counts.js';
 	import { MediaStatusUtils } from '@/kernel/enums/post/media.status.js';
 	import { canPlayVideoImmediately } from '@/kernel/services/media/immediate-video-playback.js';
 	import { sendFeedFeedbackEvent } from '@/kernel/services/timeline-feedback/index.js';
@@ -260,6 +270,10 @@
 				isReacting: false
 			});
 			const reactionButtonRef = ref(null);
+			const captionExpanded = ref(false);
+			watch(() => props.active, (active) => {
+				if(!active) captionExpanded.value = false;
+			});
 			let reactionBurstTimeout = null;
 			const reelsStore = useExploreReelsStore();
 
@@ -299,11 +313,9 @@
 				return Boolean(postData.value.meta?.is_sensitive) && ! state.sensitiveRevealed;
 			});
 
-			const reactionCount = computed(() => {
-				return (postData.value.relations?.reactions || []).reduce((total, reactionItem) => {
-					return total + Number(reactionItem.total || 0);
-				}, 0);
-			});
+			const reactions = computed(() => postData.value.relations?.reactions || []);
+			const reactionCount = computed(() => reactions.value.reduce((total, item) => total + getReactionCount(item), 0));
+			const testReactionCount = computed(() => getTestReactionCount(reactions.value));
 
 			const hasReacted = computed(() => {
 				return (postData.value.relations?.reactions || []).some((reactionItem) => {
@@ -449,13 +461,22 @@
 				}
 			};
 
+			const syncReactions = (updatedPost) => {
+				if (updatedPost?.hash_id === postData.value.hash_id && Array.isArray(updatedPost.relations?.reactions)) {
+					postData.value.relations.reactions = updatedPost.relations.reactions;
+				}
+			};
+
+			onMounted(() => colibriEventBus.on('timeline:post-updated', syncReactions));
 			onUnmounted(() => {
+				colibriEventBus.off('timeline:post-updated', syncReactions);
 				if(reactionBurstTimeout) {
 					clearTimeout(reactionBurstTimeout);
 				}
 			});
 
 			return {
+				captionExpanded,
 				recordSponsoredSocialEvent: recordSponsoredSocialEvent,
 				state: state,
 				reactionButtonRef: reactionButtonRef,
@@ -471,6 +492,7 @@
 				hasReacted: hasReacted,
 				hasHeartReaction: hasHeartReaction,
 				selectedReactionImageUrl: selectedReactionImageUrl,
+				testReactionCount,
 				reactionCountLabel: computed(() => {
 					return formatCount(reactionCount.value);
 				}),
@@ -594,4 +616,33 @@
 </script>
 
 <style scoped>
+.reel-mobile-slide {
+	container: reel / size;
+}
+.reel-mobile-caption {
+	inset-inline-start: max(1rem, var(--mobile-safe-left, 0px));
+	inset-inline-end: max(4.5rem, calc(var(--mobile-safe-right, 0px) + 3rem));
+	inset-block-end: clamp(0.5rem, 2cqh, 1.25rem);
+}
+.reel-mobile-actions {
+	inset-inline-end: max(0.5rem, var(--mobile-safe-right, 0px));
+	inset-block-end: clamp(0.5rem, 12cqh, 5rem);
+	gap: clamp(0.125rem, 2cqh, 1rem);
+}
+.reel-caption-expanded {
+	max-block-size: min(32cqh, 12rem);
+}
+@container reel (max-height: 490px) {
+	.reel-mobile-actions {
+		flex-direction: row;
+		inset-block-end: 0.375rem;
+	}
+	.reel-mobile-caption {
+		inset-inline-end: max(1rem, var(--mobile-safe-right, 0px));
+		inset-block-end: 3.5rem;
+	}
+	.reel-mobile-caption .line-clamp-3 {
+		-webkit-line-clamp: 1;
+	}
+}
 </style>

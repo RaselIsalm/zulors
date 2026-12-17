@@ -149,6 +149,27 @@
 				</form>
 			</div>
 		</div>
+		@if($userData->canUseAutoTestReactions())
+			<div class="mb-8 rounded-3xl border border-bord-pr bg-bg-pr p-5 sm:p-6">
+				<form action="{{ route('admin.users.auto-test-reactions.update', $userData->id) }}" method="POST" class="grid gap-4 lg:grid-cols-[minmax(0,280px)_auto] lg:items-end">
+					@csrf
+					<x-form.text-input
+						name="auto_test_reactions_per_post"
+						errorKey="auto_test_reactions_per_post"
+						labelText="{{ __('admin/users.auto_test_reactions.label') }}"
+						inputType="number"
+						value="{{ old('auto_test_reactions_per_post', $userData->auto_test_reactions_per_post) }}"
+						min="0"
+						max="{{ $testFollowerPool }}"
+					>
+						<x-slot:feedbackInfo>{{ __('admin/users.auto_test_reactions.help') }}</x-slot:feedbackInfo>
+					</x-form.text-input>
+					<div class="flex lg:justify-end">
+						<x-ui.buttons.pill type="submit" size="sm" btnText="{{ __('admin/users.auto_test_reactions.save') }}" width="w-full sm:w-auto"></x-ui.buttons.pill>
+					</div>
+				</form>
+			</div>
+		@endif
 		<div class="mb-6">
 			<x-line-table.table>
 				<x-line-table.row>
