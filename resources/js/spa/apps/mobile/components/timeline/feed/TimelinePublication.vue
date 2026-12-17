@@ -1,24 +1,24 @@
 <template>
     <div ref="publicationRootRef" class="base-publication min-h-40 border-b border-b-bord-tr select-none [-webkit-user-select:none] [-webkit-touch-callout:none]" v-longpress="openContextMenu">
         <div class="pt-4 max-w-full">
-            <div v-bind:class="sponsoredAdData ? 'overflow-visible' : 'overflow-hidden'" class="relative z-20 flex mb-2 px-4">
-                <div class="flex min-w-0 flex-1 items-center gap-2 pr-2">
-					<div class="min-w-0 flex-1">
+            <div v-bind:class="sponsoredAdData ? 'overflow-visible' : 'overflow-hidden'" class="relative z-20 mb-2 flex items-center gap-2 px-4">
+                <div class="flex min-w-0 items-center gap-3">
+					<div class="min-w-0">
 						<PublicationHeader v-bind:postData="postData" v-bind:sponsored="Boolean(sponsoredAdData)"></PublicationHeader>
 					</div>
 					<FollowPillButton
 						v-if="!sponsoredAdData && !postData.relations.user.is_auth_user && postData.relations.user.meta?.relationship?.follow?.can_follow"
-						class="shrink-0"
+						class="max-w-[48%] shrink-0 !px-3"
 						buttonSize="sm"
 						v-bind:followableId="postData.relations.user.id"
 						v-bind:relationship="postData.relations.user.meta.relationship.follow"
 					></FollowPillButton>
                 </div>
-                <div class="shrink-0">
+                <div class="ms-auto shrink-0">
                     <AdDisclosureMenu v-if="sponsoredAdData" v-bind:adData="sponsoredAdData" placement="feed" v-on:hide="$emit('hide-ad')"></AdDisclosureMenu>
                     <div v-else class="relative leading-none">
                         <div class="opacity-30 hover:opacity-100">
-                            <DropdownButton v-on:click.stop="state.mainMenu.open"></DropdownButton>
+                            <DropdownButton v-bind:aria-label="$t('labels.more')" v-on:click.stop="state.mainMenu.open"></DropdownButton>
                         </div>
                     </div>
                 </div>
