@@ -1,3 +1,5 @@
+import 'core-js/es/object/has-own';
+
 import '../alpinejs/confirm.modal.js';
 
 import '../alpinejs/components/code.js';

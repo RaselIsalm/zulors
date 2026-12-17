@@ -55,6 +55,23 @@ try {
             }
         }
     }
+
+    $legacyManifest = json_decode(file_get_contents($build.'/legacy-css.json'), true, 512, JSON_THROW_ON_ERROR);
+    foreach (array_merge($layoutEntries, ['assets/desktop-auth-dark.css', 'assets/admin-main-dark.css']) as $entry) {
+        $asset = $legacyManifest[$entry] ?? throw new RuntimeException("Missing legacy CSS entry {$entry}.");
+        $css = file_get_contents($build.'/'.$asset);
+        if ($css === false || preg_match('/@layer\b/', $css)) {
+            throw new RuntimeException("Invalid legacy stylesheet {$asset}.");
+        }
+        if (preg_match('/@media[^{}]*\((?:width|height)\s*[<>]=?/', $css)) {
+            throw new RuntimeException("Legacy stylesheet {$asset} contains unsupported media range syntax.");
+        }
+        foreach ($requiredRules as $class => $declaration) {
+            if (! preg_match('/\.'.preg_quote($class, '/').'[^{}]*\{\s*'.$declaration.'\b/', $css)) {
+                throw new RuntimeException("Legacy stylesheet {$asset} is missing the .{$class} utility.");
+            }
+        }
+    }
 } catch (Throwable $error) {
     fwrite(STDERR, 'Frontend build validation failed: '.$error->getMessage().PHP_EOL);
     exit(1);

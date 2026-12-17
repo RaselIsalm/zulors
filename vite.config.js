@@ -91,6 +91,7 @@ export default defineConfig({
         }
     },
     build: {
+        target: ['chrome80', 'edge111', 'firefox114', 'safari16.4'],
         rollupOptions: {
             onwarn: function(warning, warn) {
                 if (VITE_LOG_BUILD_WARNINGS) {

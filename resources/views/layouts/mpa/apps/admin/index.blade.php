@@ -21,10 +21,10 @@
         ])
 
         @if(theme_name() == 'dark')
-            <link rel="stylesheet" href="{{ asset('build/assets/admin-main-dark.css') }}?v={{ $buildNumber }}">
+            @include('layouts.parts.compatible-stylesheet', ['entry' => 'assets/admin-main-dark.css', 'standalone' => true])
         @else
-            @vite('resources/css/admin/main.css')
-            @vite('resources/css/mpa/rich.editor.css')
+            @include('layouts.parts.compatible-stylesheet', ['entry' => 'resources/css/admin/main.css'])
+            @include('layouts.parts.compatible-stylesheet', ['entry' => 'resources/css/mpa/rich.editor.css'])
         @endif
 
         @stack('styles')
