@@ -13,10 +13,11 @@
 
         @vite([
             'resources/js/document/main.js',
-            'resources/css/document/main.css',
             config('assets.fonts.sans'),
             config('assets.fonts.mono')
         ])
+
+        @include('layouts.parts.compatible-stylesheet', ['entry' => 'resources/css/document/main.css'])
 
         @stack('styles')
 

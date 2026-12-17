@@ -21,9 +21,9 @@
         @endphp
 
         @if(theme_name() == 'dark' && file_exists($desktopAuthDarkStylesheet))
-            <link rel="stylesheet" href="{{ asset('build/assets/desktop-auth-dark.css') }}?v={{ $buildNumber }}">
+            @include('layouts.parts.compatible-stylesheet', ['entry' => 'assets/desktop-auth-dark.css', 'standalone' => true])
         @else
-            @vite('resources/css/spa/apps/desktop/auth.css')
+            @include('layouts.parts.compatible-stylesheet', ['entry' => 'resources/css/spa/apps/desktop/auth.css'])
         @endif
 
         @livewireStyles

@@ -20,9 +20,9 @@
         ])
 
         @if(theme_name() == 'dark')
-            @vite('resources/css/spa/apps/desktop/dark/main.css')
+            @include('layouts.parts.compatible-stylesheet', ['entry' => 'resources/css/spa/apps/desktop/dark/main.css'])
         @else
-            @vite('resources/css/spa/apps/desktop/main.css')
+            @include('layouts.parts.compatible-stylesheet', ['entry' => 'resources/css/spa/apps/desktop/main.css'])
         @endif
 
         @include('layouts.spa.apps.parts.pwa')

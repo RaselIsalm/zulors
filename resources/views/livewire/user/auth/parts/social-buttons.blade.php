@@ -12,7 +12,7 @@
                 data-native-google-client-id="{{ $driverName === 'google' ? (string) config('social-login.providers.google.credentials.client_id', '') : '' }}"
             >
                 <x-slot:iconSlot>
-                    <img class="w-full" src="{{ asset($driver['meta']['logo']) }}" alt="Logo">
+                    <img width="16" height="16" class="w-full h-auto" src="{{ asset($driver['meta']['logo']) }}" alt="Logo">
                 </x-slot:iconSlot>
                 {{ __('auth.login_with', ['provider_name' => $driver['meta']['name'] ]) }}
             </x-auth.social.button>
