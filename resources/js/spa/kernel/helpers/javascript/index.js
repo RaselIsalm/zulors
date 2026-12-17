@@ -1,5 +1,5 @@
-import 'core-js/es/array/at';
-import 'core-js/es/string/replace-all';
+import 'core-js/es/array/at.js';
+import 'core-js/es/string/replace-all.js';
 
 import Num from './number/index.js';
 import Arr from './array/index.js';
