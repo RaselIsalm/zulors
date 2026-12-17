@@ -311,11 +311,29 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 
 			try {
 				if(this.creativeDraft?.file && ! this.storyMedia) {
-					await this.uploadMedia(this.creativeDraft.file, {
-						...(this.creativeDraft.legacyUploadOptions || {}),
-						...(this.creativeDraft.exportMetadata || {}),
-						skip_publication_manager: true,
-					});
+					const canQueueOriginal = ! this.creativeDraft.edited
+						&& ! this.selectedMusicTrack?.id
+						&& typeof indexedDB !== 'undefined'
+						&& await publicationManager.enabled('story');
+
+					if(canQueueOriginal) {
+						const selection = await selectPublicationMedia(this.creativeDraft.file, publicationManager.account);
+						this.publicationSelection = selection;
+						this.publicationOptions = {
+							...(this.creativeDraft.legacyUploadOptions || {}),
+							...(this.creativeDraft.exportMetadata || {}),
+						};
+						this.releaseMediaPreview();
+						this.storyMediaObjectUrl = selection.preview_url;
+						this.storyMedia = selection;
+					}
+					else {
+						await this.uploadMedia(this.creativeDraft.file, {
+							...(this.creativeDraft.legacyUploadOptions || {}),
+							...(this.creativeDraft.exportMetadata || {}),
+							skip_publication_manager: true,
+						});
+					}
 				}
 
 				const musicPayload = storyMusicPublishPayload(this.selectedMusicTrack, {
@@ -324,14 +342,14 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 				});
 
 				if (this.publicationSelection) {
-					await publicationManager.enqueue({ kind: 'story', content: '', privacy: this.storyData.privacy || 'all', selected_user_ids: this.storyData.selected_user_ids || [], ...this.publicationOptions, ...musicPayload }, [this.publicationSelection]);
+					await publicationManager.enqueue({ kind: 'story', content: this.storyData.content || '', privacy: this.storyData.privacy || 'all', selected_user_ids: this.storyData.selected_user_ids || [], ...this.publicationOptions, ...musicPayload }, [this.publicationSelection]);
 					return { queued: true };
 				}
 
 				const storiesStore = useStoriesStore();
 				if (this.storyMedia) {
 					await colibriAPI().storyEditor().with({
-						content: '',
+						content: this.storyData.content || '',
 						story_image_transform: this.storyMedia.type === 'image' ? this.storyImageTransform : undefined,
 						...musicPayload
 					}).sendTo('create').then((response) => {
