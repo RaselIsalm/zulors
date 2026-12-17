@@ -349,7 +349,11 @@
                     const chatId = props.callStore.call?.chat_id;
 
                     if(chatId) {
-                        runControlAction(() => router.push({ name: 'messenger_chat', params: { chat_id: chatId } }));
+                        runControlAction(() => {
+                            props.callStore.minimize();
+
+                            return router.push({ name: 'messenger_chat', params: { chat_id: chatId } });
+                        });
                     }
                     else {
                         runControlAction(() => props.callStore.minimize());
