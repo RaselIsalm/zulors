@@ -57,30 +57,6 @@
 			const router = useRouter();
 			const route = useRoute();
 			let isListening = false;
-			let callStore = null;
-			let callStorePromise = null;
-			const pendingCallNotifications = [];
-
-			const ensureCallStore = () => {
-				if(callStore) {
-					return Promise.resolve(callStore);
-				}
-
-				if(! callStorePromise) {
-					callStorePromise = import('@M/store/calls/call.store.js')
-						.then(({ useCallStore }) => {
-							callStore = useCallStore();
-							pendingCallNotifications.splice(0).forEach(payload => callStore.handleNotification(payload));
-							return callStore;
-						})
-						.catch(() => {
-							callStorePromise = null;
-							return null;
-						});
-				}
-
-				return callStorePromise;
-			};
 
 			const openEditor = (data) => {
 				if(data?.editPost) {
@@ -108,15 +84,6 @@
 
 			const syncAppNotifications = (event) => {
 				if(event.type === 'call.notification') {
-					if(callStore) {
-						callStore.handleNotification(event.data);
-					}
-					else {
-						pendingCallNotifications.push(event.data);
-						if(pendingCallNotifications.length > 4) pendingCallNotifications.shift();
-						ensureCallStore();
-					}
-
 					return;
 				}
 

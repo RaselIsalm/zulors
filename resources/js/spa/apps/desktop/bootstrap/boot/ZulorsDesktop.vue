@@ -17,6 +17,8 @@
         <ApplicationStoriesLayout v-else-if="isStoriesLayout"></ApplicationStoriesLayout>
 
         <ApplicationInfoLayout v-else-if="isInfoLayout"></ApplicationInfoLayout> 
+
+        <DesktopCallExperienceHost v-if="authStore.authCheck && !appLoading"></DesktopCallExperienceHost>
     </template>
 
     <NetworkStatusBar></NetworkStatusBar>
@@ -374,7 +376,8 @@
             }),
             ApplicationMessengerLayout: defineAsyncComponent(() => {
                 return import('@D/layouts/ApplicationMessengerLayout.vue');
-            })
+            }),
+            DesktopCallExperienceHost: defineAsyncComponent(() => import('@D/components/calls/DesktopCallExperienceHost.vue'))
         }
     });
 </script>

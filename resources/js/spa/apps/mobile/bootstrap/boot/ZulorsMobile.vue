@@ -13,11 +13,13 @@
 		<PostEditorLayout v-if="isPostEditorLayout"></PostEditorLayout>
 
 		<MessengerLayout v-if="isMessengerLayout"></MessengerLayout>
+
+		<MobileCallExperienceHost v-if="authStore.authCheck && !appLoading"></MobileCallExperienceHost>
 	</template>
 </template>
 
 <script>
-	import { defineComponent, computed, ref, onMounted, onUnmounted, nextTick, watch } from 'vue';
+	import { defineComponent, computed, ref, onMounted, onUnmounted, nextTick, watch, defineAsyncComponent } from 'vue';
 	import { useAppStore } from '@M/store/app/app.store.js';
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
 	import { useTimelineStore } from '@M/store/timeline/timeline.store.js';
@@ -407,7 +409,8 @@
 			ApplicationMainLayout: ApplicationMainLayout,
 			PostEditorLayout: PostEditorLayout,
 			MessengerLayout: MessengerLayout,
-			FlatLayout: FlatLayout
+			FlatLayout: FlatLayout,
+			MobileCallExperienceHost: defineAsyncComponent(() => import('@M/components/calls/MobileCallExperienceHost.vue'))
 		}
 	});
 </script>
