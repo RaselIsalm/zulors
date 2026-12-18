@@ -15,7 +15,6 @@ import android.graphics.Bitmap;
 import android.graphics.Insets;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.GradientDrawable;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
@@ -163,7 +162,6 @@ public class MainActivity extends Activity {
     private String lastMainFrameUrl;
     private String pendingLaunchUrlOverride;
     private String pendingExplicitLaunchUrl;
-    private String pendingPreviewLaunchUrl;
     private String savedTaskRestoreRoute;
     private volatile String currentSafeRoute;
     private volatile int currentScrollX;
@@ -186,9 +184,6 @@ public class MainActivity extends Activity {
     private FrameLayout startupLaunchCover;
     private TextView startupLaunchStatus;
     private Button startupRetryButton;
-    private StartupHomePreview startupHomePreview;
-    private View cachedStartupPreviewView;
-    private View startupPlaceholderView;
     private long notificationNavigationGeneration;
     private String pendingNotificationNavigationUrl;
     private boolean backNavigationPending = false;
@@ -329,7 +324,10 @@ public class MainActivity extends Activity {
             }
         });
 
-        startupHomePreview = new StartupHomePreview(this);
+        SharedPreferences legacyHomePreview = getSharedPreferences("zulors_home_preview_v1", Context.MODE_PRIVATE);
+        if (legacyHomePreview.contains("snapshot")) {
+            legacyHomePreview.edit().clear().apply();
+        }
         attachStartupLaunchCover();
 
         setContentView(rootLayout);
@@ -428,15 +426,13 @@ public class MainActivity extends Activity {
             explicitIntentRoute = resolveLaunchUrl(getIntent());
         }
         pendingExplicitLaunchUrl = null;
-        String previewRoute = explicitIntentRoute == null ? pendingPreviewLaunchUrl : null;
-        pendingPreviewLaunchUrl = null;
-        boolean taskRestore = restoredRoute != null && explicitIntentRoute == null && previewRoute == null;
-        boolean rendererRestore = pendingLaunchUrlOverride != null && explicitIntentRoute == null && previewRoute == null;
+        boolean taskRestore = restoredRoute != null && explicitIntentRoute == null;
+        boolean rendererRestore = pendingLaunchUrlOverride != null && explicitIntentRoute == null;
         String requestedLaunchUrl = explicitIntentRoute != null
             ? explicitIntentRoute
-            : (previewRoute != null ? previewRoute : (rendererRestore
+            : (rendererRestore
                 ? normalizeSafeRouteUrl(pendingLaunchUrlOverride)
-                : (taskRestore ? restoredRoute : null)));
+                : (taskRestore ? restoredRoute : null));
         pendingLaunchUrlOverride = null;
         boolean googleCallbackLaunch = requestedLaunchUrl != null
             && isGoogleCallbackUrl(Uri.parse(requestedLaunchUrl));
@@ -448,7 +444,7 @@ public class MainActivity extends Activity {
             rendererRestore
         );
         String launchUrl = launchPlan.initialUrl;
-        startupLaunchContext = previewRoute == null ? launchPlan.launchContext : "cold_home";
+        startupLaunchContext = launchPlan.launchContext;
         currentSafeRoute = normalizeSafeRouteUrl(launchUrl);
         startupNotificationHomeFallback = launchPlan.homeFallbackAvailable;
 
@@ -535,29 +531,6 @@ public class MainActivity extends Activity {
         startupLaunchCover.setContentDescription("Loading Zulors");
 
         float density = getResources().getDisplayMetrics().density;
-        LinearLayout preview = new LinearLayout(this);
-        startupPlaceholderView = preview;
-        preview.setOrientation(LinearLayout.VERTICAL);
-        preview.setPadding(Math.round(20 * density), Math.round(52 * density), Math.round(20 * density), 0);
-        preview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        for (int height : new int[]{24, 48, 112, 24, 92}) {
-            View placeholder = new View(this);
-            GradientDrawable background = new GradientDrawable();
-            background.setColor(0xfff2f3f5);
-            background.setCornerRadius(12 * density);
-            placeholder.setBackground(background);
-            LinearLayout.LayoutParams block = new LinearLayout.LayoutParams(
-                height == 24 ? Math.round(132 * density) : ViewGroup.LayoutParams.MATCH_PARENT,
-                Math.round(height * density)
-            );
-            block.bottomMargin = Math.round(16 * density);
-            preview.addView(placeholder, block);
-        }
-        if (savedTaskRestoreRoute == null && !hasLaunchUrl(getIntent())) {
-            cachedStartupPreviewView = startupHomePreview.create(this::navigateFromStartupPreview);
-        }
-        startupLaunchCover.addView(cachedStartupPreviewView != null ? cachedStartupPreviewView : preview);
-        if (cachedStartupPreviewView != null) recordStartupEvent("cached_home_preview_attached");
 
         startupLaunchStatus = new TextView(this);
         startupLaunchStatus.setText("Still connecting…");
@@ -625,33 +598,6 @@ public class MainActivity extends Activity {
         mainHandler.postDelayed(startupLaunchCoverFallbackRunnable, STARTUP_LAUNCH_COVER_STATUS_DELAY_MS);
     }
 
-    private void navigateFromStartupPreview(String path) {
-        String target = normalizeSafeRouteUrl(path);
-        if (target == null) return;
-        if (startupLaunchStatus != null) {
-            startupLaunchStatus.setText("Opening…");
-            startupLaunchStatus.setVisibility(View.VISIBLE);
-        }
-        if (webView == null) {
-            pendingPreviewLaunchUrl = target;
-        } else if (!target.equals(webView.getUrl()) || mainFrameLoadFailed) {
-            webView.loadUrl(target, noCacheHeaders());
-        }
-    }
-
-    private void clearStartupHomePreview() {
-        if (startupHomePreview != null) startupHomePreview.clear();
-        hideCachedStartupPreview();
-    }
-
-    private void hideCachedStartupPreview() {
-        if (startupLaunchCover != null && cachedStartupPreviewView != null) {
-            startupLaunchCover.removeView(cachedStartupPreviewView);
-            cachedStartupPreviewView = null;
-            if (startupPlaceholderView != null) startupLaunchCover.addView(startupPlaceholderView, 0);
-        }
-    }
-
     private void removeStartupLaunchCover(String reason) {
         if (startupLaunchCoverRemoved) {
             return;
@@ -676,8 +622,6 @@ public class MainActivity extends Activity {
             startupLaunchCover = null;
             startupLaunchStatus = null;
             startupRetryButton = null;
-            cachedStartupPreviewView = null;
-            startupPlaceholderView = null;
         }
 
         recordStartupEvent("launch_cover_removed", reason);
@@ -860,13 +804,6 @@ public class MainActivity extends Activity {
 
     private void showNetworkRecoveryOverlay(boolean retryAutomatically) {
         if (rootLayout == null || isFinishing() || isDestroyed()) {
-            return;
-        }
-
-        if (cachedStartupPreviewView != null && startupLaunchCover != null) {
-            startupLaunchStatus.setText("Offline · Saved posts");
-            startupLaunchStatus.setVisibility(View.VISIBLE);
-            startupRetryButton.setVisibility(View.VISIBLE);
             return;
         }
 
@@ -1346,7 +1283,6 @@ public class MainActivity extends Activity {
                 }
                 if (uploadBridge != null) uploadBridge.pageStarted(url);
                 if (isAccountCreationHandoffUrl(url) || isAuthenticationEntryUrl(url)) {
-                    clearStartupHomePreview();
                     flushCookiesAfterAuthHandoff = true;
                 }
                 recordStartupEvent("page_started", url);
@@ -3079,34 +3015,6 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void rememberHomePreview(final String payload) {
-            runOnUiThread(() -> {
-                if (webView == null || startupHomePreview == null) return;
-                Uri current = Uri.parse(webView.getUrl() == null ? "" : webView.getUrl());
-                Uri home = Uri.parse(BuildConfig.APP_URL);
-                if (!java.util.Objects.equals(current.getScheme(), home.getScheme())
-                    || !java.util.Objects.equals(current.getAuthority(), home.getAuthority())) return;
-                if ("/".equals(current.getPath()) || "/home".equals(current.getPath())) {
-                    startupHomePreview.remember(payload);
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void validateHomePreview(final String viewer) {
-            runOnUiThread(() -> {
-                if (startupHomePreview != null && !startupHomePreview.belongsTo(viewer)) {
-                    clearStartupHomePreview();
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void clearHomePreview() {
-            runOnUiThread(() -> clearStartupHomePreview());
-        }
-
-        @JavascriptInterface
         public void notificationNavigationResult(final String requestId, final boolean opened) {
             runOnUiThread(() -> finishNotificationNavigation(requestId, opened));
         }
@@ -3625,7 +3533,6 @@ public class MainActivity extends Activity {
                 }
             }
             else if (shouldHandleNotificationLaunch(intent, launchUrl)) {
-                hideCachedStartupPreview();
                 startupLaunchContext = "notification";
                 startupNotificationHomeFallback = StartupNavigationPolicy
                     .hasHomeFallback(BuildConfig.APP_URL, launchUrl);
