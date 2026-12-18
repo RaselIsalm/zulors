@@ -138,7 +138,6 @@ public class MainActivity extends Activity {
     private static final String STATE_SAFE_ROUTE = "zulors.saved_safe_route";
     private static final String STATE_SCROLL_X = "zulors.saved_scroll_x";
     private static final String STATE_SCROLL_Y = "zulors.saved_scroll_y";
-    private static final long STARTUP_LAUNCH_COVER_STATUS_DELAY_MS = 1500L;
     private static final long DEFERRED_STARTUP_TASK_DELAY_MS = 180L;
     private static final long FLEXIBLE_UPDATE_CHECK_DELAY_MS = 1800L;
     private static final long FLEXIBLE_UPDATE_INSTALL_DELAY_MS = 1200L;
@@ -182,8 +181,6 @@ public class MainActivity extends Activity {
     private WebChromeClient.CustomViewCallback customViewCallback;
     private FrameLayout rootLayout;
     private FrameLayout startupLaunchCover;
-    private TextView startupLaunchStatus;
-    private Button startupRetryButton;
     private long notificationNavigationGeneration;
     private String pendingNotificationNavigationUrl;
     private boolean backNavigationPending = false;
@@ -230,7 +227,6 @@ public class MainActivity extends Activity {
     private boolean startupLaunchCoverRemoved = false;
     private boolean deferredStartupTasksStarted = false;
     private Runnable deferredStartupTasksRunnable;
-    private Runnable startupLaunchCoverFallbackRunnable;
     private long startupStartedAtMs = 0L;
     private String startupSplashReleaseReason = "pending";
     private String lastNotificationLaunchUrl = null;
@@ -334,7 +330,6 @@ public class MainActivity extends Activity {
         rootLayout.requestApplyInsets();
         applySystemChrome(false);
         releaseStartupSplash("native_launch_screen");
-        scheduleStartupLaunchCoverFallback();
         startWebViewStartup();
     }
 
@@ -530,44 +525,6 @@ public class MainActivity extends Activity {
         startupLaunchCover.setFocusable(false);
         startupLaunchCover.setContentDescription("Loading Zulors");
 
-        float density = getResources().getDisplayMetrics().density;
-
-        startupLaunchStatus = new TextView(this);
-        startupLaunchStatus.setText("Still connecting…");
-        startupLaunchStatus.setTextColor(Color.DKGRAY);
-        startupLaunchStatus.setTextSize(14f);
-        startupLaunchStatus.setGravity(android.view.Gravity.CENTER);
-        startupLaunchStatus.setVisibility(View.GONE);
-        startupLaunchStatus.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL
-        );
-        statusParams.setMargins(24, 0, 24, Math.round(116f * density));
-        startupLaunchCover.addView(startupLaunchStatus, statusParams);
-
-        startupRetryButton = new Button(this);
-        startupRetryButton.setText("Retry");
-        startupRetryButton.setVisibility(View.GONE);
-        startupRetryButton.setOnClickListener(view -> {
-            if (mainFrameLoadFailed) {
-                retryPendingPageNow();
-            }
-            else if (webView != null) {
-                webView.reload();
-            }
-            else {
-                startWebViewStartup();
-            }
-        });
-        FrameLayout.LayoutParams retryParams = new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL
-        );
-        retryParams.bottomMargin = Math.round(56f * density);
-        startupLaunchCover.addView(startupRetryButton, retryParams);
-
         rootLayout.addView(
             startupLaunchCover,
             new FrameLayout.LayoutParams(
@@ -576,26 +533,6 @@ public class MainActivity extends Activity {
             )
         );
         recordStartupEvent("launch_cover_attached");
-    }
-
-    private void scheduleStartupLaunchCoverFallback() {
-        if (mainHandler == null || startupLaunchCoverFallbackRunnable != null) {
-            return;
-        }
-
-        startupLaunchCoverFallbackRunnable = new Runnable() {
-            @Override
-            public void run() {
-                startupLaunchCoverFallbackRunnable = null;
-                if (startupLaunchCover != null && !startupLaunchCoverRemoved) {
-                    if (startupLaunchStatus != null) startupLaunchStatus.setVisibility(View.VISIBLE);
-                    if (startupRetryButton != null) startupRetryButton.setVisibility(View.VISIBLE);
-                    recordStartupEvent("launch_cover_still_waiting");
-                }
-            }
-        };
-
-        mainHandler.postDelayed(startupLaunchCoverFallbackRunnable, STARTUP_LAUNCH_COVER_STATUS_DELAY_MS);
     }
 
     private void removeStartupLaunchCover(String reason) {
@@ -607,11 +544,6 @@ public class MainActivity extends Activity {
 
         startupLaunchCoverRemoved = true;
 
-        if (mainHandler != null && startupLaunchCoverFallbackRunnable != null) {
-            mainHandler.removeCallbacks(startupLaunchCoverFallbackRunnable);
-            startupLaunchCoverFallbackRunnable = null;
-        }
-
         if (startupLaunchCover != null) {
             startupLaunchCover.setVisibility(View.GONE);
 
@@ -620,8 +552,6 @@ public class MainActivity extends Activity {
             }
 
             startupLaunchCover = null;
-            startupLaunchStatus = null;
-            startupRetryButton = null;
         }
 
         recordStartupEvent("launch_cover_removed", reason);
@@ -3991,11 +3921,6 @@ public class MainActivity extends Activity {
         if (mainHandler != null && deferredStartupTasksRunnable != null) {
             mainHandler.removeCallbacks(deferredStartupTasksRunnable);
             deferredStartupTasksRunnable = null;
-        }
-
-        if (mainHandler != null && startupLaunchCoverFallbackRunnable != null) {
-            mainHandler.removeCallbacks(startupLaunchCoverFallbackRunnable);
-            startupLaunchCoverFallbackRunnable = null;
         }
 
         if (mainHandler != null && networkRecoveryRunnable != null) {

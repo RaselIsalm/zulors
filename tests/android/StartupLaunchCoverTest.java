@@ -2,7 +2,6 @@ package com.zulors.app;
 
 import android.content.Context;
 import android.graphics.drawable.LayerDrawable;
-import android.view.View;
 import android.widget.FrameLayout;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -34,9 +33,6 @@ public class StartupLaunchCoverTest {
         FrameLayout cover = (FrameLayout) root.getChildAt(0);
         assertTrue(cover.getBackground() instanceof LayerDrawable);
         assertEquals(2, ((LayerDrawable) cover.getBackground()).getNumberOfLayers());
-        assertEquals(2, cover.getChildCount());
-        for (int i = 0; i < cover.getChildCount(); i++) {
-            assertEquals(View.GONE, cover.getChildAt(i).getVisibility());
-        }
+        assertEquals(0, cover.getChildCount());
     }
 }
