@@ -252,7 +252,8 @@
             };
 
             useInstantRevalidation(refreshLatestFeed, {
-                minDelay: 2000
+                minDelay: 2000,
+                shouldRun: () => !state.isLoadingContent && timelinePosts.value.length > 0 && !document.hidden
             });
 
             const handleHomeScrollRefresh = async () => {

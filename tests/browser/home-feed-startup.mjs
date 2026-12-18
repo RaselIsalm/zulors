@@ -48,6 +48,9 @@ async function verifyStartup(browserType, contextOptions, label) {
 
     let firstPageRequests = 0;
     const firstPageUrls = [];
+    let holdRefresh = false;
+    let releaseRefresh;
+    const refreshGate = new Promise(resolve => { releaseRefresh = resolve; });
     let releaseFirstPage;
     let markRequestSeen;
     const requestSeen = new Promise(resolve => { markRequestSeen = resolve; });
@@ -61,6 +64,7 @@ async function verifyStartup(browserType, contextOptions, label) {
             firstPageUrls.push(route.request().url());
             markRequestSeen();
             if(firstPageRequests === 1) await firstPageGate;
+            if(holdRefresh) await refreshGate;
         }
         await route.continue();
     });
@@ -87,6 +91,11 @@ async function verifyStartup(browserType, contextOptions, label) {
         await expect(page.getByText('Home feed startup fixture 1', { exact: true }).first()).toBeVisible({ timeout: 20000 });
         await page.waitForTimeout(500);
         assert.equal(firstPageRequests, 1, `${label}: no replacement request should run after startup completes`);
+
+        holdRefresh = true;
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await expect(page.getByText('Home feed startup fixture 1', { exact: true }).first(),
+            `${label}: the actual Home renders its saved post while the refresh response is held`).toBeVisible({ timeout: 15000 });
         assert.deepEqual(pageErrors, [], `${label}: no uncaught browser errors`);
     }
     catch(error) {
@@ -94,6 +103,7 @@ async function verifyStartup(browserType, contextOptions, label) {
         throw new Error(`${label}: ${error.message}\nFeed responses: ${feedResponses.join(', ')}\nPage errors: ${pageErrors.join(' | ')}\n${serverLog}`);
     }
     finally {
+        releaseRefresh();
         await context.close();
     }
 }
