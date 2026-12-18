@@ -172,7 +172,6 @@
         setup: function(props) {
             const router = useRouter();
             const remoteAudioRef = ref(null);
-            const lastControlActionAt = ref(0);
             const formatDuration = (seconds) => {
                 const safeSeconds = Math.max(0, Number(seconds || 0));
                 const minutes = Math.floor(safeSeconds / 60);
@@ -195,14 +194,6 @@
                 catch(error) {}
             };
             const runControlAction = (callback) => {
-                const now = Date.now();
-
-                if(now - lastControlActionAt.value < 320) {
-                    return false;
-                }
-
-                lastControlActionAt.value = now;
-
                 // Invoke immediately so browser user activation is available for audio playback.
                 try {
                     Promise.resolve(callback?.()).catch(() => {});

@@ -45,6 +45,7 @@ public final class ZulorsCallSessionManager {
     private static final String ROUTE_EARPIECE = "earpiece";
     private static final long HEARTBEAT_INTERVAL_MS = 10000L;
     private static final ExecutorService HEARTBEAT_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final ExecutorService CALL_CONTROL_EXECUTOR = Executors.newSingleThreadExecutor();
 
     private static volatile ZulorsCallSessionManager instance;
 
@@ -293,7 +294,7 @@ public final class ZulorsCallSessionManager {
             cookies = CookieManager.getInstance().getCookie(callUrl);
         }
 
-        HEARTBEAT_EXECUTOR.execute(() -> postNativeCallEnd(callUrl, cookies));
+        CALL_CONTROL_EXECUTOR.execute(() -> postNativeCallEnd(callUrl, cookies));
         clearCall(normalizedCallId, "telecom_hangup");
     }
 

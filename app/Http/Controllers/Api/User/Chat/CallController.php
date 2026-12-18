@@ -300,8 +300,8 @@ class CallController extends Controller
         $callSession = $answerResult['call'];
 
         if($answerResult['expired']) {
-            $callPushNotifications->cancelIncomingNotification($callSession);
             event(new CallSessionEvent('call.ended', $callSession, ['reason' => 'no_answer']));
+            $callPushNotifications->cancelIncomingNotification($callSession);
         }
 
         if($callSession->status->isFinal()) {
@@ -311,8 +311,8 @@ class CallController extends Controller
         }
 
         if($answerResult['changed'] && ! $answerResult['expired']) {
-            $callPushNotifications->cancelIncomingNotification($callSession);
             event(new CallSessionEvent('call.answered', $callSession));
+            $callPushNotifications->cancelIncomingNotification($callSession);
         }
 
         return $this->responseSuccess([
@@ -340,10 +340,10 @@ class CallController extends Controller
         $callSession = $result['call'];
 
         if($result['changed']) {
-            $callPushNotifications->cancelIncomingNotification($callSession);
             event(new CallSessionEvent($result['expired'] ? 'call.ended' : 'call.declined', $callSession, [
                 'reason' => $result['expired'] ? 'no_answer' : 'declined',
             ]));
+            $callPushNotifications->cancelIncomingNotification($callSession);
         }
 
         return $this->responseSuccess([
@@ -397,10 +397,10 @@ class CallController extends Controller
 
         if($busyFinalized) {
             $calls->createCallMessage($callSession, me()->id);
-            $callPushNotifications->cancelIncomingNotification($callSession);
             event(new CallSessionEvent('call.busy', $callSession, [
                 'reason' => 'busy',
             ]));
+            $callPushNotifications->cancelIncomingNotification($callSession);
         }
 
         return $this->responseSuccess([
@@ -440,11 +440,11 @@ class CallController extends Controller
 
         $calls->finalize($callSession, $finalStatus, $reason, $actorUserId);
         $callSession = $callSession->fresh(['chat', 'initiator', 'receiver']);
-        $callPushNotifications->cancelIncomingNotification($callSession);
 
         event(new CallSessionEvent('call.ended', $callSession, [
             'reason' => $reason,
         ]));
+        $callPushNotifications->cancelIncomingNotification($callSession);
 
         return $this->responseSuccess([
             'data' => [

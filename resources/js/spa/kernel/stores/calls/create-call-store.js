@@ -91,6 +91,33 @@ const getErrorStatus = (error) => {
     return Number(error?.response?.status || 0);
 };
 
+const isRetryableCallEndError = (error) => {
+    const status = getErrorStatus(error);
+
+    return status === 0 || status === 408 || status === 429 || status >= 500;
+};
+
+const retryCallControl = async (callback) => {
+    for(let attempt = 1; attempt <= 3; attempt += 1) {
+        await new Promise((resolve) => {
+            window.setTimeout(resolve, attempt * 350);
+        });
+
+        try {
+            await callback();
+
+            return true;
+        }
+        catch(error) {
+            if(! isRetryableCallEndError(error)) {
+                return false;
+            }
+        }
+    }
+
+    return false;
+};
+
 const getErrorData = (error) => {
     return error?.response?.data || {};
 };
@@ -605,7 +632,10 @@ const createCallStore = ({ storeId, useAuthStore }) => defineStore(storeId, {
                     .sendTo(`calls/${callUuid}/decline`);
             }
             catch(error) {
-                // The local UI still closes. The server may already have finalized the call.
+                if(isRetryableCallEndError(error)) {
+                    retryCallControl(() => colibriAPI().messenger()
+                        .sendTo(`calls/${callUuid}/decline`)).catch(() => {});
+                }
             }
 
             return true;
@@ -639,8 +669,11 @@ const createCallStore = ({ storeId, useAuthStore }) => defineStore(storeId, {
                     .sendTo(`calls/${callUuid}/end`);
             }
             catch(error) {
-                // Finalization requests can race with the remote side or timeout jobs.
-                // Keep the local call UI deterministic and let realtime/history catch up.
+                if(isRetryableCallEndError(error)) {
+                    retryCallControl(() => colibriAPI().messenger().with({
+                        reason: reason
+                    }).sendTo(`calls/${callUuid}/end`)).catch(() => {});
+                }
             }
 
             return true;
@@ -1026,14 +1059,14 @@ const createCallStore = ({ storeId, useAuthStore }) => defineStore(storeId, {
             const call = normalizeCallPayload(normalizeEventData(event));
 
             if(this.isCurrentCall(call)) {
-                this.finishCall('declined');
+                this.finishCall('declined', 0);
             }
         },
         handleEnded: function(event = {}) {
             const call = normalizeCallPayload(normalizeEventData(event));
 
             if(this.isCurrentCall(call)) {
-                this.finishCall(finalStatuses.includes(call.status) ? call.status : 'ended');
+                this.finishCall(finalStatuses.includes(call.status) ? call.status : 'ended', 0);
             }
         },
         handleBusy: function(event = {}) {
@@ -1041,7 +1074,7 @@ const createCallStore = ({ storeId, useAuthStore }) => defineStore(storeId, {
 
             if(data.reason === 'busy' || data.call?.status === 'busy') {
                 this.error = busyCallMessage;
-                this.finishCall('busy', 1800);
+                this.finishCall('busy', 0);
             }
         },
         handleSignal: async function(event = {}) {
