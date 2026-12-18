@@ -9,6 +9,7 @@ use App\Enums\Chat\MessageType;
 use App\Enums\User\UserRole;
 use App\Enums\User\UserStatus;
 use App\Enums\User\UserType;
+use App\Events\User\Chat\CallSessionEvent;
 use App\Jobs\User\Chat\ExpireRingingCallJob;
 use App\Models\Block;
 use App\Models\CallSession;
@@ -18,11 +19,13 @@ use App\Notifications\User\Call\CancelCallNotification;
 use App\Notifications\User\Call\IncomingCallNotification;
 use App\Notifications\User\Call\MissedCallNotification;
 use App\Services\Calls\CallLifecycleService;
+use App\Services\Calls\CallPushNotificationService;
 use App\Services\Calls\StaleCallCleanupService;
 use App\Services\Notifications\PushNotificationPayloadFactory;
 use App\Services\Notifications\NotificationActionTokenService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
@@ -454,6 +457,34 @@ class AudioCallsTest extends TestCase
             ->assertJsonPath('data.call.status', 'ended');
 
         Notification::assertSentTo($receiver, CancelCallNotification::class);
+    }
+
+    public function test_ending_call_broadcasts_terminal_state_before_cancelling_push(): void
+    {
+        [$caller, $receiver, $chat] = $this->createDirectChat();
+        $call = $this->createRingingCall($caller, $receiver, $chat);
+        $sequence = [];
+
+        Event::listen(CallSessionEvent::class, function () use (&$sequence) {
+            $sequence[] = 'realtime';
+        });
+
+        $this->mock(CallPushNotificationService::class, function ($mock) use (&$sequence) {
+            $mock->shouldReceive('cancelIncomingNotification')
+                ->once()
+                ->andReturnUsing(function () use (&$sequence) {
+                    $sequence[] = 'push';
+                });
+        });
+
+        Sanctum::actingAs($caller);
+
+        $this->postJson("/api/messenger/calls/{$call->call_uuid}/end", [
+            'reason' => 'canceled',
+        ])->assertOk()
+            ->assertJsonPath('data.call.status', 'ended');
+
+        $this->assertSame(['realtime', 'push'], $sequence);
     }
 
     public function test_authenticated_user_receives_short_lived_turn_ice_servers(): void
