@@ -1148,6 +1148,7 @@ const useChatStore = defineStore('mobile_chats_chat', {
 			await colibriAPI().messenger().delete(`chat/${chatId}/unarchive`).then((response) => {
 				return Promise.all([
 					this.inboxStore.fetchChatsHistory({ force: true, preferCache: false }),
+					this.inboxStore.fetchChatsHistory({ force: true, preferCache: false, type: 'group' }),
 					this.inboxStore.fetchChatsArchive({ force: true, preferCache: false }),
 				]);
 			}).catch(function(error) {

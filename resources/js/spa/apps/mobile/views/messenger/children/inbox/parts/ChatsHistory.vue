@@ -73,7 +73,7 @@
 		</div>
 	</template>
 
-	<template v-else-if="isEmptyInbox && state.isLoading">
+	<template v-else-if="isEmptyInbox && (state.isLoading || pagination.isLoading)">
 		<div class="py-12 text-center">
 			<p class="text-par-s text-lab-sc">{{ $t('labels.loading') }}...</p>
 		</div>
@@ -156,7 +156,7 @@
 			const route = useRoute();
 			const router = useRouter();
 			const quickSearch = ref(null);
-			const initialHistoryType = props.historyType === 'groups' ? 'group' : 'direct';
+			const initialHistoryType = props.historyType === 'groups' ? 'group' : 'all';
 			const hasInitialHistory = (initialHistoryType === 'group' ? inboxStore.groupsHistory.length : inboxStore.chatsHistory.length) > 0
 				|| inboxStore.hydrateChatsHistoryCache(initialHistoryType);
 			const loadMoreSentinel = ref(null);
@@ -178,7 +178,7 @@
 
 			const chatsHistory = computed(() => props.historyType == 'groups' ? inboxStore.groupsHistory : inboxStore.chatsHistory);
 
-			const isDirectHistory = computed(() => {
+			const isChatsHistory = computed(() => {
 				return props.historyType === 'chats';
 			});
 
@@ -187,16 +187,16 @@
 					inboxStore.fetchChatsHistory({
 						force: true,
 						preferCache: false,
-						type: isDirectHistory.value ? 'direct' : 'group'
+						type: isChatsHistory.value ? 'all' : 'group'
 					}),
 					inboxStore.fetchUnreadCount()
 				]);
 			};
 
-			const pagination = computed(() => inboxStore.getListPagination(isDirectHistory.value ? 'direct' : 'group'));
+			const pagination = computed(() => inboxStore.getListPagination(isChatsHistory.value ? 'all' : 'group'));
 			const loadHistory = async () => {
 				const requestToken = ++historyLoadToken;
-				const listType = isDirectHistory.value ? 'direct' : 'group';
+				const listType = isChatsHistory.value ? 'all' : 'group';
 				const hasCachedHistory = chatsHistory.value.length > 0 || inboxStore.hydrateChatsHistoryCache(listType);
 				state.isLoading = ! hasCachedHistory;
 
@@ -208,20 +208,21 @@
 				observeLoadMore();
 			};
 			const loadMore = () => inboxStore.fetchChatsHistory({
-				type: isDirectHistory.value ? 'direct' : 'group',
+				type: isChatsHistory.value ? 'all' : 'group',
 				append: true,
 				preferCache: false
 			});
 			const observeLoadMore = () => {
 				nextTick(() => {
-					if(! loadMoreSentinel.value || typeof IntersectionObserver === 'undefined') return;
 					loadMoreObserver?.disconnect();
+					if(! loadMoreSentinel.value || typeof IntersectionObserver === 'undefined') return;
 					loadMoreObserver = new IntersectionObserver((entries) => {
-						if(entries.some(entry => entry.isIntersecting) && pagination.value.hasMore && ! pagination.value.isLoading) loadMore();
+						if(entries.some(entry => entry.isIntersecting) && pagination.value.hasMore && ! pagination.value.isLoading && ! pagination.value.error) loadMore();
 					}, { rootMargin: '320px' });
 					loadMoreObserver.observe(loadMoreSentinel.value);
 				});
 			};
+			watch([loadMoreSentinel, () => pagination.value.isLoading], observeLoadMore, { flush: 'post' });
 
 			useInstantRevalidation(refreshHistory, {
 				interval: 60000,
@@ -229,7 +230,7 @@
 			});
 
 			const openSearch = async () => {
-				if(state.isClosingSearch || !isDirectHistory.value) return;
+				if(state.isClosingSearch || !isChatsHistory.value) return;
 
 				state.isSearchOpen = true;
 				context.emit('search-mode-change', true);
@@ -246,7 +247,7 @@
 			};
 
 			watch(() => route.query.new_chat, (requested, previous) => {
-				if(requested && requested !== previous && isDirectHistory.value) {
+				if(requested && requested !== previous && isChatsHistory.value) {
 					openSearch();
 					clearNewChatQuery();
 				}
@@ -265,7 +266,7 @@
 			});
 
 			const fetchSearchBootstrap = async () => {
-				if(isDirectHistory.value) {
+				if(isChatsHistory.value) {
 					let hasCachedBootstrap = inboxStore.hydrateMessengerSearchCache();
 
 					state.isBootstrapLoading = ! hasCachedBootstrap && ! recentUsers.value.length && ! suggestionUsers.value.length;
@@ -290,7 +291,7 @@
 					window.clearTimeout(searchDebounceTimer);
 				}
 
-				if(! isDirectHistory.value) {
+				if(! isChatsHistory.value) {
 					localSearchResults.value = chatsHistory.value.filter((item) => {
 							return String(item.chat_info?.name || '').toLowerCase().includes(queryValue.toLowerCase());
 					});
@@ -301,6 +302,7 @@
 				if(state.isClosingSearch) {
 					return;
 				}
+				if(! queryValue.trim() && ! state.isSearchOpen) return;
 
 				state.isSearchOpen = true;
 				context.emit('search-mode-change', true);
@@ -350,6 +352,7 @@
 			});
 
 			watch(() => props.historyType, async () => {
+				if(searchDebounceTimer) window.clearTimeout(searchDebounceTimer);
 				searchQuery.value = '';
 				localSearchResults.value = [];
 				state.isSearchOpen = false;
@@ -363,11 +366,11 @@
 
 					observeLoadMore();
 
-					if(isDirectHistory.value && inboxStore.hydrateMessengerSearchCache()) {
+					if(isChatsHistory.value && inboxStore.hydrateMessengerSearchCache()) {
 						state.bootstrapLoaded = true;
 					}
 
-					if(route.query.new_chat && isDirectHistory.value) {
+					if(route.query.new_chat && isChatsHistory.value) {
 						openSearch();
 						clearNewChatQuery();
 					}
@@ -389,7 +392,7 @@
 					return (state.showAllRecents) ? recentUsers.value : recentUsers.value.slice(0, 3);
 				}),
 				isSearchPanelOpen: computed(() => {
-					return isDirectHistory.value && state.isSearchOpen;
+					return isChatsHistory.value && state.isSearchOpen;
 				}),
 				isEmptySearchResults: computed(() => {
 					return (! searchResults.value.chats.length && ! searchResults.value.users.length);

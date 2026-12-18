@@ -162,24 +162,22 @@
                         title: __t('prompt.decline_invitation.title'),
                         description: __t('prompt.decline_invitation.description'),
 						confirmButtonText: __t('prompt.decline_invitation.confirm'),
-                        onConfirm: () => {
-							colibriAPI().messenger().with({
+                        onConfirm: async () => {
+							await colibriAPI().messenger().with({
 								chat_id: props.chat_id
-							}).sendTo('groups/invite/decline').then((response) => {
-								// Do nothing
+							}).sendTo('groups/invite/decline').then(async () => {
+								await Promise.all([
+									inboxStore.fetchChatRequests({ force: true, preferCache: false }),
+									inboxStore.fetchChatRequestsCount({ force: true, preferCache: false }),
+								]);
+								toastSuccess(__t('toast.chat.declined_invitation', { name: groupData.value.name }));
+								await router.push({ name: 'messenger_index' });
 							}).catch((error) => {
 								if(error.response) {
 									toastError(error.response.data.message);
 								}
 							});
 
-							// Redirect to messenger index without waiting for the response.
-
-							router.push({
-								name: 'messenger_index'
-							});
-
-							toastSuccess(__t('toast.chat.declined_invitation', { name: groupData.value.name }));
                         }
                     });
 				},
@@ -196,7 +194,12 @@
 							}
 						});
 
-						await inboxStore.fetchChatsHistory({ force: true, preferCache: false, type: 'group' });
+						await Promise.all([
+							inboxStore.fetchChatsHistory({ force: true, preferCache: false }),
+							inboxStore.fetchChatsHistory({ force: true, preferCache: false, type: 'group' }),
+							inboxStore.fetchChatRequests({ force: true, preferCache: false }),
+							inboxStore.fetchChatRequestsCount({ force: true, preferCache: false }),
+						]);
 
 						toastSuccess(__t('toast.chat.joined_group', { name: groupData.value.name }));
 					}).catch((error) => {
@@ -236,26 +239,19 @@
                         title: __t('prompt.leave_group.title'),
                         description: __t('prompt.leave_group.description'),
 						confirmButtonText: __t('prompt.leave_group.confirm'),
-                        onConfirm: () => {
-							colibriAPI().messenger().with({
+                        onConfirm: async () => {
+							await colibriAPI().messenger().with({
 								chat_id: props.chat_id
-							}).sendTo('groups/leave').then((response) => {
-								// Do nothing
+							}).sendTo('groups/leave').then(async () => {
+								inboxStore.removeChatFromHistory(props.chat_id);
+								toastSuccess(__t('toast.chat.left_group', { name: groupData.value.name }));
+								await router.push({ name: 'messenger_index' });
 							}).catch((error) => {
 								if(error.response) {
 									toastError(error.response.data.message);
 								}
 							});
 
-							// Redirect to messenger index without waiting for the response.
-
-							router.push({
-								name: 'messenger_index'
-							});
-
-							inboxStore.removeChatFromHistory(props.chat_id);
-
-							toastSuccess(__t('toast.chat.left_group', { name: groupData.value.name }));
                         }
                     });
 				},
@@ -264,26 +260,19 @@
                         title: __t('prompt.delete_group.title'),
                         description: __t('prompt.delete_group.description'),
 						confirmButtonText: __t('prompt.delete_group.confirm'),
-                        onConfirm: () => {
-							colibriAPI().messenger().with({
+                        onConfirm: async () => {
+							await colibriAPI().messenger().with({
 								chat_id: props.chat_id
-							}).delete('groups/delete').then((response) => {
-								// Do nothing
+							}).delete('groups/delete').then(async () => {
+								inboxStore.removeChatFromHistory(props.chat_id);
+								toastSuccess(__t('toast.chat.delete_group', { name: groupData.value.name }));
+								await router.push({ name: 'messenger_index' });
 							}).catch((error) => {
 								if(error.response) {
 									toastError(error.response.data.message);
 								}
 							});
 
-							// Redirect to messenger index without waiting for the response.
-
-							router.push({
-								name: 'messenger_index'
-							});
-
-							inboxStore.removeChatFromHistory(props.chat_id);
-
-							toastSuccess(__t('toast.chat.delete_group', { name: groupData.value.name }));
                         }
                     });
 				},
