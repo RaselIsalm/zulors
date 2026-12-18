@@ -294,7 +294,23 @@ public final class ZulorsCallSessionManager {
             cookies = CookieManager.getInstance().getCookie(callUrl);
         }
 
-        CALL_CONTROL_EXECUTOR.execute(() -> postNativeCallEnd(callUrl, cookies));
+        CALL_CONTROL_EXECUTOR.execute(() -> {
+            for (int attempt = 1; attempt <= 3; attempt++) {
+                if (postNativeCallEnd(callUrl, cookies)) {
+                    return;
+                }
+
+                if (attempt < 3) {
+                    try {
+                        Thread.sleep(attempt * 350L);
+                    }
+                    catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+            }
+        });
         clearCall(normalizedCallId, "telecom_hangup");
     }
 
@@ -710,7 +726,7 @@ public final class ZulorsCallSessionManager {
             .toString();
     }
 
-    private void postNativeCallEnd(String endUrl, String cookies) {
+    private boolean postNativeCallEnd(String endUrl, String cookies) {
         HttpURLConnection connection = null;
 
         try {
@@ -738,10 +754,17 @@ public final class ZulorsCallSessionManager {
             try (OutputStream outputStream = connection.getOutputStream()) {
                 outputStream.write(body);
             }
-            readResponseBody(connection, connection.getResponseCode());
+            int responseCode = connection.getResponseCode();
+            readResponseBody(connection, responseCode);
+
+            return (responseCode >= 200 && responseCode < 300)
+                || responseCode == 404
+                || responseCode == 410;
         }
         catch (Throwable exception) {
             Log.w(TAG, "Unable to send Telecom hang-up to call server.", exception);
+
+            return false;
         }
         finally {
             if (connection != null) {

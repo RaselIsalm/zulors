@@ -11,6 +11,7 @@ use App\Enums\User\UserStatus;
 use App\Enums\User\UserType;
 use App\Events\User\Chat\CallSessionEvent;
 use App\Jobs\User\Chat\ExpireRingingCallJob;
+use App\Jobs\User\Chat\SendCallCancelPushNotificationJob;
 use App\Models\Block;
 use App\Models\CallSession;
 use App\Models\Chat;
@@ -485,6 +486,32 @@ class AudioCallsTest extends TestCase
             ->assertJsonPath('data.call.status', 'ended');
 
         $this->assertSame(['realtime', 'push'], $sequence);
+    }
+
+    public function test_ending_call_queues_notification_cleanup_after_realtime_state(): void
+    {
+        Config::set('notifications.push.enabled', true);
+        Queue::fake();
+
+        [$caller, $receiver, $chat] = $this->createDirectChat();
+        $call = $this->createRingingCall($caller, $receiver, $chat);
+        $events = [];
+
+        Event::listen(CallSessionEvent::class, function (CallSessionEvent $event) use (&$events) {
+            $events[] = $event->broadcastAs();
+        });
+
+        Sanctum::actingAs($caller);
+
+        $this->postJson("/api/messenger/calls/{$call->call_uuid}/end", [
+            'reason' => 'canceled',
+        ])->assertOk()
+            ->assertJsonPath('data.call.status', 'ended');
+
+        $this->assertSame(['call.ended'], $events);
+        Queue::assertPushed(SendCallCancelPushNotificationJob::class, function ($job) use ($call) {
+            return $job->callUuid() === $call->call_uuid;
+        });
     }
 
     public function test_authenticated_user_receives_short_lived_turn_ice_servers(): void
