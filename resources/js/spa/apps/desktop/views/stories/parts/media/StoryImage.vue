@@ -3,7 +3,7 @@
         <StoryMediaLoader v-show="isLoading || hasError" class="absolute inset-0 z-20" v-bind:lqipBase64="previewUrl" v-bind:showSpinner="isLoading && !hasError"></StoryMediaLoader>
         <img
             v-if="showBlurBackdrop"
-            v-bind:src="frameData.media.source_url"
+            v-bind:src="mediaItem.source_url"
             class="story-media-backdrop"
             alt=""
             aria-hidden="true"
@@ -48,6 +48,7 @@
             });
 
             return {
+                mediaItem,
                 isLoading: isLoading,
                 hasError: hasError,
                 previewUrl: computed(() => mediaItem.value.lqip_base64 || mediaItem.value.thumbnail_url || ''),
