@@ -87,8 +87,24 @@ export async function uploadR2DirectVideo(upload, file, onProgress = () => {}) {
     return upload.upload_type === 'multipart' ? [...completed.values()].sort((a, b) => a.part_number - b.part_number) : [];
 }
 
+async function completeUpload(request, completion, retryCompletion) {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await request('complete', completion);
+        } catch (error) {
+            const status = error.response?.status;
+            const retryable = [409, 500, 502, 503, 504].includes(status)
+                || (!status && error.isAxiosError && error.code !== 'ERR_CANCELED');
+
+            if (!retryCompletion || !retryable || attempt >= 2) throw error;
+
+            await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+        }
+    }
+}
+
 // Progress is advisory. Completion is sent only after all R2 requests settle.
-export async function directVideoUpload({ file, options, request, onProgress, onCreated, onStage, includePoster = false }) {
+export async function directVideoUpload({ file, options, request, onProgress, onCreated, onStage, includePoster = false, retryCompletion = false }) {
     const uploadFile = file;
     // Start frame extraction while the upload is being created and transferred;
     // it never delays the initial R2 request.
@@ -132,7 +148,7 @@ export async function directVideoUpload({ file, options, request, onProgress, on
         const thumbnailDataUrl = await posterPromise;
         if (thumbnailDataUrl) completion.thumbnail_data_url = thumbnailDataUrl;
         stage = 'finalizing the video upload';
-        const result = await request('complete', completion);
+        const result = await completeUpload(request, completion, retryCompletion);
         onStage?.({ stage: 'complete', progress: 100, label: 'upload_complete' });
         return result.data.data;
     }

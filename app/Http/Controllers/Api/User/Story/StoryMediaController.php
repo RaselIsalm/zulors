@@ -342,7 +342,8 @@ class StoryMediaController extends Controller
                 'uploads/stories/videos',
                 $storyMedia->extension ?: 'mp4',
                 $storyMedia->mime ?: 'video/mp4',
-                $temporaryDisk
+                $temporaryDisk,
+                deleteSource: false
             );
         }
         catch (Exception $e) {
@@ -392,6 +393,14 @@ class StoryMediaController extends Controller
         $storyMedia->metadata = $metadata;
         $storyMedia->status = MediaStatus::PROCESSED;
         $storyMedia->save();
+
+        // Keep the uploaded bytes available if saving the completed media fails.
+        try {
+            Storage::disk($temporaryDisk)->delete($temporaryPath);
+        }
+        catch (\Throwable $error) {
+            logger()->warning('story.video.temp_cleanup_deferred', ['media_id' => $storyMedia->id, 'exception' => $error::class]);
+        }
 
         return $this->responseSuccess([
             'data' => $this->buildStoryVideoPreviewPayload($storyMedia->refresh(), $this->clipDataFromMetadata($storyMedia))
@@ -715,10 +724,12 @@ class StoryMediaController extends Controller
     private function findOwnedDraftStoryVideoMedia(int $mediaId, string $uid): ?Media
     {
         $storyMedia = Media::with('storyFrame.story')->find($mediaId);
+        // The browser keeps the original upload UID after the source moves to R2 final.
+        $uploadUid = data_get($storyMedia?->metadata, 'temp_path') ?? $storyMedia?->source_path;
 
         if(
             empty($storyMedia)
-            || $storyMedia->source_path !== $uid
+            || $uploadUid !== $uid
             || ! $storyMedia->type->isVideo()
             || empty($storyMedia->storyFrame)
             || empty($storyMedia->storyFrame->story)
