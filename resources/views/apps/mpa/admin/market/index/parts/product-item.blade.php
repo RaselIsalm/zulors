@@ -29,22 +29,24 @@
 	<x-table.td variant="muted" numeric>
 		{{ $productData->id }}
 	</x-table.td>
-	<x-table.td>
-		<div class="flex justify-end items-center gap-2">
+	<x-table.td :truncate="false" max-width="max-w-none" min-width="min-w-[20rem]">
+		<div class="flex justify-end items-center gap-2 whitespace-nowrap">
 			@if($productData->approval->isPending())
 				<x-ui.buttons.pill
 					x-on:click="approveProduct('{{ route('admin.market.approve', $productData->id) }}')"
 					size="xs"
+					style="flex-shrink: 0"
 					btnText="{{ __('admin/dd.product.approve') }}"
 				></x-ui.buttons.pill>
 				<x-ui.buttons.pill
 					x-on:click="rejectProduct('{{ route('admin.market.reject', $productData->id) }}')"
 					variant="danger"
 					size="xs"
+					style="flex-shrink: 0"
 					btnText="{{ __('admin/dd.product.reject') }}"
 				></x-ui.buttons.pill>
 			@endif
-			<a href="{{ route('admin.market.show', $productData->id) }}">
+			<a style="flex-shrink: 0" href="{{ route('admin.market.show', $productData->id) }}">
 				<x-ui.buttons.icon iconName="arrow-up-right" iconType="line"></x-ui.buttons.icon>
 			</a>
 		</div>

@@ -17,6 +17,12 @@
 					class="w-full bg-transparent outline-hidden text-par-m text-lab-pr placeholder:text-lab-sc"
 				v-bind:placeholder="$t('market.search_product_placeholder')">
 			</label>
+			<details class="mt-3 rounded-xl border border-bord-pr bg-bg-pr p-3">
+				<summary class="cursor-pointer text-par-s font-semibold text-lab-pr2">{{ $t('market.location.title') }}</summary>
+				<div class="pt-3">
+					<MarketplaceLocationFilter :filter="filter" :showTitle="false" @change="applyFilters" />
+				</div>
+			</details>
 
 			<div v-if="categories.length" class="mt-3 flex gap-2 overflow-x-auto pb-1 no-scrollbar">
 				<button
@@ -49,7 +55,7 @@
 		</template>
 
 		<template v-else>
-				<AdListingSlot v-if="products.length >= 6" placement="marketplace" :context="selectedCategory?.name" />
+				<AdListingSlot v-if="products.length >= 6" placement="marketplace" :context="selectedCategory?.name" :filter="filter" />
 				<div v-if="products.length" class="columns-2 gap-4 pt-2">
 				<RouterLink
 					v-for="productData in products"
@@ -66,6 +72,9 @@
 						</div>
 						<p class="text-par-s text-lab-sc truncate">
 							{{ productData.relations.merchant.name }}, {{ productData.category_name }}
+						</p>
+						<p v-if="productData.location" class="text-cap-l text-lab-sc truncate">
+							{{ [productData.location.area, productData.location.city, productData.location.upazila, productData.location.district, productData.location.country].filter(Boolean).join(', ') }}
 						</p>
 					</div>
 				</RouterLink>
@@ -92,6 +101,7 @@
 	import Toolbar from '@M/components/layout/Toolbar.vue';
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
 	import ContentImage from '@/kernel/vue/components/media/image/ContentImage.vue';
+	import MarketplaceLocationFilter from '@/kernel/vue/components/marketplace/MarketplaceLocationFilter.vue';
 
 	export default defineComponent({
 		setup: function() {
@@ -116,6 +126,10 @@
 
 			const filter = computed(() => {
 				return marketStore.filter;
+			});
+
+			const hasLocationFilter = computed(() => {
+				return Boolean(filter.value.country_code || filter.value.city || filter.value.division_code || filter.value.district_code || filter.value.upazila_code || filter.value.area);
 			});
 
 			const applyFilters = async function() {
@@ -166,6 +180,7 @@
 				categories: categories,
 				searchQuery: searchQuery,
 				selectedCategory: selectedCategory,
+				hasLocationFilter: hasLocationFilter,
 				productPrice: (productData) => {
 					return productData.sale_price ? productData.sale_price.formatted : productData.price.formatted;
 				},
@@ -180,7 +195,8 @@
             AdListingSlot,
 			Toolbar: Toolbar,
 			PrimaryIconButton: PrimaryIconButton,
-			ContentImage: ContentImage
+			ContentImage: ContentImage,
+			MarketplaceLocationFilter: MarketplaceLocationFilter
 		}
 	});
 </script>

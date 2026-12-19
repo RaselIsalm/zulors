@@ -15,6 +15,9 @@
                     {{ merchant.name }}
                 </RouterLink>, <span class="text-lab-sc text-par-s">{{ productData.category_name }}</span>
             </div>
+            <div v-if="productData.location" class="text-cap-l text-lab-sc truncate">
+                {{ [productData.location.area, productData.location.city, productData.location.upazila, productData.location.district, productData.location.country].filter(Boolean).join(', ') }}
+            </div>
         </div>
     </div>
 </template>

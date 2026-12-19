@@ -91,7 +91,7 @@
             <div class="mb-6">
                 <x-form.select
                         :options="$currencies"
-                        wire:model="formData.currency"
+                    wire:model.live="formData.currency"
                         name="formData.currency"
                     labelText="{{ __('business/market.form.currency') }} *">
                 </x-form.select>
@@ -130,9 +130,9 @@
             <label class="mb-1 font-normal block text-lab-pr3 text-par-s">
                 {{ __('business/market.form.photos') }} *
             </label>
-            <div class="mb-2">
+            <div class="mb-2" x-data="{ previews: [], uploadError: false, async chooseFiles(fileList) { const files = Array.from(fileList); this.previews = files.map((file) => URL.createObjectURL(file)); this.uploadError = false; this.$refs.input.value = ''; for (let offset = 0; offset < files.length; offset += 4) { const batch = files.slice(offset, offset + 4); try { await new Promise((resolve, reject) => $wire.uploadMultiple('images', batch, resolve, reject)); } catch (error) { this.uploadError = true; break; } } this.previews.forEach((url) => URL.revokeObjectURL(url)); this.previews = []; } }">
                 <div class="grid grid-cols-4 gap-2 business-media-grid">
-                    <div class="aspect-square" x-data>
+                    <div class="aspect-square">
                         <button x-on:click="$refs.input.click()" type="button" class="border-2 cursor-pointer border-fill-pr border-dashed size-full rounded-md px-4 text-brand-900 transition-all ease-linear hover:border-brand-900">
                             <span class="flex flex-col items-center justify-center size-full">
                                 <span class="size-6 mb-2">
@@ -143,27 +143,45 @@
                                 </span>
                             </span>
                         </button>
-                        <input x-ref="input" wire:model="image" type="file" class="hidden" accept="image/*">
+                        <input x-ref="input" x-on:change="chooseFiles($event.target.files)" type="file" class="hidden" accept="image/jpeg,image/png,image/webp,image/gif" multiple>
                     </div>
+
+                    <template x-for="(preview, index) in previews" x-bind:key="`${preview}-${index}`">
+                        <div class="aspect-square border border-bord-pr rounded-md overflow-hidden">
+                            <img class="size-full object-cover" x-bind:src="preview" alt="Selected product image preview">
+                        </div>
+                    </template>
 
                     @if($productMedia->isNotEmpty())
                         @foreach($productMedia as $mediaItem)
                             <div class="relative aspect-square border border-bord-pr rounded-md overflow-hidden cursor-pointer smoothing group">
-                                <div class="absolute invisible inset-0 flex-center bg-black/40 z-10 group-hover:visible smoothing">
+                                <div class="absolute visible sm:invisible inset-0 flex-center gap-2 bg-black/40 z-10 sm:group-hover:visible smoothing">
+                                    @if(! $loop->first)
+                                        <button type="button" wire:click="moveProductImage({{ $mediaItem->id }}, 'left')" class="rounded-full bg-bg-pr p-2 text-lab-pr" aria-label="Move image earlier"><x-ui-icon name="arrow-left" type="line"></x-ui-icon></button>
+                                    @endif
                                     <x-trash-btn wire:click="deleteProductImage({{ $mediaItem->id }})"></x-trash-btn>
+                                    @if(! $loop->last)
+                                        <button type="button" wire:click="moveProductImage({{ $mediaItem->id }}, 'right')" class="rounded-full bg-bg-pr p-2 text-lab-pr" aria-label="Move image later"><x-ui-icon name="arrow-right" type="line"></x-ui-icon></button>
+                                    @endif
                                 </div>
                                 <img class="size-full object-cover" src="{{ $mediaItem->source_url }}" alt="Image">
                             </div>
                         @endforeach
                     @endif
                 </div>
+                <p x-show="uploadError" class="mt-2 text-cap-l text-red-600" role="alert">{{ __('business/market.validation.image.upload_failed') }}</p>
             </div>
             <div class="mb-6">
+                <p wire:loading wire:target="images" class="mb-2 text-cap-l text-lab-sc">{{ __('business/market.form.uploading_images') }}</p>
                 <p class="text-cap-l text-lab-sc">
                     {!! __('business/market.form.photos_helper', ['width' => config('marketplace.product.image_width'), 'height' => config('marketplace.product.image_height')]) !!}
                 </p>
-
                 @error('image')
+                    <x-form.valerr>
+                        {{ $message }}
+                    </x-form.valerr>
+                @enderror
+                @error('images')
                     <x-form.valerr>
                         {{ $message }}
                     </x-form.valerr>
@@ -171,10 +189,149 @@
             </div>
         </x-accordion.form>
         <x-accordion.form title="{{ __('labels.additional_info') }}">
+            <div class="mb-6" x-data="{
+                detecting: false,
+                locationAttempted: false,
+                locationMessage: '',
+                async detectLocation(force = false) {
+                    if (this.detecting || (this.locationAttempted && !force)) return;
+                    this.locationAttempted = true;
+
+                    if (!navigator.geolocation) {
+                        this.locationMessage = @js(__('business/market.form.location_detection_unavailable'));
+                        return;
+                    }
+
+                    this.detecting = true;
+                    this.locationMessage = @js(__('business/market.form.location_detecting'));
+
+                    navigator.geolocation.getCurrentPosition(async (position) => {
+                        try {
+                            const endpoint = new URL('https://api.bigdatacloud.net/data/reverse-geocode-client');
+                            endpoint.searchParams.set('latitude', position.coords.latitude);
+                            endpoint.searchParams.set('longitude', position.coords.longitude);
+                            endpoint.searchParams.set('localityLanguage', 'en');
+
+                            const response = await fetch(endpoint, { headers: { Accept: 'application/json' } });
+                            if (!response.ok) throw new Error('Location lookup failed');
+                            const place = await response.json();
+                            if (!place.countryCode) throw new Error('No country returned');
+
+                            await $wire.applyDetectedLocation({
+                                country_code: place.countryCode,
+                                principal_subdivision: place.principalSubdivision || '',
+                                city: place.city || '',
+                                locality: place.locality || '',
+                                postcode: place.postcode || '',
+                                administrative: (place.localityInfo?.administrative || []).map((item) => ({
+                                    name: item.name || '',
+                                    level: Number(item.adminLevel || 0),
+                                })),
+                                informative: (place.localityInfo?.informative || []).map((item) => ({
+                                    name: item.name || '',
+                                    description: item.description || '',
+                                })),
+                            });
+                            this.locationMessage = @js(__('business/market.form.location_detected'));
+                        } catch (error) {
+                            this.locationMessage = @js(__('business/market.form.location_detection_failed'));
+                        } finally {
+                            this.detecting = false;
+                        }
+                    }, (error) => {
+                        this.detecting = false;
+                        this.locationMessage = error.code === 1
+                            ? @js(__('business/market.form.location_permission_denied'))
+                            : @js(__('business/market.form.location_detection_failed'));
+                    }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
+                }
+            }" x-init="if ({{ $shouldDetectLocation ? 'true' : 'false' }} && 'IntersectionObserver' in window) {
+                const locationObserver = new IntersectionObserver((entries) => {
+                    if (entries.some((entry) => entry.isIntersecting)) {
+                        locationObserver.disconnect();
+                        detectLocation();
+                    }
+                }, { threshold: 0.25 });
+                locationObserver.observe($refs.locationPrivacy);
+            }">
+                <h3 class="mb-3 text-par-m font-semibold text-lab-pr2">{{ __('business/market.form.location') }}</h3>
+                <div class="mb-4">
+                    <x-form.select
+                        :options="$countries"
+                        name="formData.country_code"
+                        wire:model.live="formData.country_code"
+                        labelText="{{ __('business/market.form.country') }} *"></x-form.select>
+                </div>
+                @if($formData['country_code'] === 'BD')
+                <div class="mb-4">
+                    <x-form.select
+                        :options="$divisions"
+                        name="formData.division_code"
+                        wire:model.live="formData.division_code"
+                        placeholder="{{ __('business/market.form.division_placeholder') }}"
+                        labelText="{{ __('business/market.form.division') }} *"></x-form.select>
+                </div>
+                <div class="mb-4" wire:key="marketplace-district-select-{{ $formData['division_code'] ?? 'none' }}">
+                    <x-form.select
+                        :options="$districts"
+                        name="formData.district_code"
+                        wire:model.live="formData.district_code"
+                        placeholder="{{ __('business/market.form.district_placeholder') }}"
+                        labelText="{{ __('business/market.form.district') }} *"></x-form.select>
+                </div>
+                <div class="mb-4" wire:key="marketplace-upazila-select-{{ $formData['district_code'] ?? 'none' }}">
+                    <x-form.select
+                        :options="$upazilas"
+                        name="formData.upazila_code"
+                        wire:model.live="formData.upazila_code"
+                        placeholder="{{ __('business/market.form.upazila_placeholder') }}"
+                        labelText="{{ __('business/market.form.upazila') }}"></x-form.select>
+                </div>
+                @else
+                <div class="mb-4">
+                    <x-form.text-input
+                        labelText="{{ __('business/market.form.city') }} *"
+                        wire:model.live.debounce.300ms="formData.city"
+                        name="formData.city"
+                        placeholder="{{ __('business/market.form.city_placeholder') }}"></x-form.text-input>
+                </div>
+                @endif
+                <div class="mb-4">
+                    <x-form.text-input
+                        labelText="{{ __('business/market.form.area') }}"
+                        wire:model.live.debounce.300ms="formData.area"
+                        name="formData.area"
+                        list="market-area-suggestions"
+                        placeholder="{{ __('business/market.form.area_placeholder') }}">
+                        <x-slot:feedbackInfo>{{ __('business/market.form.area_helper') }}</x-slot:feedbackInfo>
+                    </x-form.text-input>
+                    <datalist id="market-area-suggestions">
+                        @foreach($areaSuggestions as $suggestion)
+                            <option value="{{ $suggestion['value'] }}">{{ $suggestion['label'] }}</option>
+                        @endforeach
+                    </datalist>
+                </div>
+                <div class="mb-4">
+                    <x-form.text-input
+                        labelText="{{ __('business/market.form.postal_code') }}"
+                        wire:model.live.debounce.300ms="formData.postal_code"
+                        name="formData.postal_code"
+                        placeholder="{{ __('business/market.form.postal_code_placeholder') }}"></x-form.text-input>
+                </div>
+                <p x-ref="locationPrivacy" class="mb-2 text-cap-l text-lab-sc">{{ __('business/market.form.location_hierarchy_helper') }}</p>
+                <div class="mb-6 flex flex-wrap items-center gap-x-3 gap-y-1 text-cap-l text-lab-sc">
+                    <button type="button" x-on:click="detectLocation(true)" x-bind:disabled="detecting" class="text-brand-900 underline disabled:opacity-60">
+                        {{ __('business/market.form.detect_location') }}
+                    </button>
+                    <span x-show="locationMessage" x-text="locationMessage" role="status" aria-live="polite"></span>
+                </div>
+            </div>
             <div class="mb-16">
                 <x-form.text-input
                     labelText="{{ __('business/market.form.location') }}"
                     wire:model="formData.address"
+                    :value="$formData['address']"
+                    :isReadonly="true"
                     name="formData.address"
                     placeholder="{{ __('business/market.form.location_placeholder') }}">
 
@@ -187,7 +344,7 @@
                 <div class="business-form-actions mb-6">
                     <x-ui.buttons.pill size="sm" wire:loading.attr="disabled" type="submit" btnText="{{ route_is('business.market.create') ? __('business/market.form.create_button') : __('business/market.form.save_button') }}"></x-ui.buttons.pill>
 
-                    <a href="{{ route('business.market.index') }}">
+                    <a href="{{ route('business.market.index') }}" wire:click.prevent="cancelForm">
                         <x-ui.buttons.pill
                             variant="danger"
                             size="sm"

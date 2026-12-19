@@ -16,6 +16,10 @@
 						<span class="font-semibold text-lab-pr2">{{ $t('labels.address')}}:</span> {{ productData.address }}
 					</li>
 				</template>
+				<li v-if="productData.location" class="text-par-s">
+					<span class="font-semibold text-lab-pr2">{{ $t('market.location.title') }}:</span>
+					{{ [productData.location.area, productData.location.city, productData.location.upazila, productData.location.district, productData.location.division, productData.location.country].filter(Boolean).join(', ') }}
+				</li>
 			</ul>
 
 			<div class="block break-words">

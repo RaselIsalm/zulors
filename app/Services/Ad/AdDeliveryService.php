@@ -25,6 +25,7 @@ class AdDeliveryService
         return ['feed', 'reels', 'sidebar',
             ...(config('ads.campaign_story_ads') ? ['stories'] : []),
             ...(config('ads.campaign_marketplace_placement') ? ['marketplace'] : []),
+            ...(config('ads.campaign_marketplace_detail_placement') ? ['marketplace_detail'] : []),
             ...(config('ads.campaign_jobs_placement') ? ['jobs'] : []),
         ];
     }
@@ -335,6 +336,11 @@ class AdDeliveryService
         }
         if (! CampaignDeliverySchedule::allows($ad)) return false;
         if((float) $ad->spent_budget >= (float) $ad->total_budget) {
+            return false;
+        }
+        if ($placement === 'marketplace_detail'
+            && ($ad->status !== \App\Enums\Ad\AdStatus::PUBLISHED
+                || $ad->approval !== \App\Enums\Ad\AdApproval::APPROVED)) {
             return false;
         }
         return in_array($placement, self::placements(), true)

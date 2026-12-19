@@ -26,6 +26,9 @@ class AdResource extends JsonResource
             : 'sidebar';
         $nativeMessage = $this->destination_type === AdMessenger::DESTINATION;
         $ctaEnabled = $legacyCtaType !== 'NO_BUTTON' && ($nativeMessage ? AdMessenger::enabled() : filled($destination));
+        $clickThroughEnabled = $placement === 'marketplace_detail'
+            ? ($nativeMessage ? AdMessenger::enabled() : filled($destination))
+            : $ctaEnabled;
         $clickPath = $nativeMessage ? "/ads/{$this->id}/message" : "/api/ads/click/{$this->id}";
         $viewer = $request->user();
         $advertiser = $this->user;
@@ -44,7 +47,7 @@ class AdResource extends JsonResource
             : $this->resource->mediaForPlacement($placement);
         $placementMedia = $items->first();
         $presentation = $rotation && $placement === 'reels' && (int) $placementMedia?->id !== (int) $this->reels_media_id ? null : $this->media_presentation;
-        $creative = ! $this->promoted_product_id && in_array($placement, ['feed', 'reels', 'sidebar'], true) ? $items : collect();
+        $creative = ! $this->promoted_product_id && in_array($placement, ['feed', 'reels', 'sidebar', 'marketplace_detail'], true) ? $items : collect();
         $compact = $creative->first(fn ($item) => $item->type->isImage() || $item->type->isGif()) ?? $placementMedia;
         $separateReel = $placement === 'reels' && $placementMedia && (int) $placementMedia->id === (int) $this->reels_media_id;
         $placementSourceType = $sourceType === 'post' && ! $separateReel ? 'post' : 'asset';
@@ -65,7 +68,7 @@ class AdResource extends JsonResource
             'share_url' => $this->isPostSourced() && $this->sourcePost ? $this->sourcePost->url : url("/ads/{$this->id}/details"),
             // Deliberately never expose the advertiser's destination URL to clients.
             'target_url' => null,
-            'click_url' => $ctaEnabled ? url("{$clickPath}?placement={$placement}" . ($this->delivery_id ? '&delivery_id=' . urlencode($this->delivery_id) : '')) : null,
+            'click_url' => $clickThroughEnabled ? url("{$clickPath}?placement={$placement}" . ($this->delivery_id ? '&delivery_id=' . urlencode($this->delivery_id) : '')) : null,
             'delivery_id' => $this->delivery_id,
             'qualified_view_billing' => $this->billing_policy_version === \App\Services\Ad\BangladeshAdBudget::VERSION
                 || \App\Services\Ad\FixedViewCampaignBudget::applies($this->resource),

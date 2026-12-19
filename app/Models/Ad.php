@@ -311,6 +311,10 @@ class Ad extends Model
             return $this->cta_type !== 'NO_BUTTON' && $this->displayMedia()?->status->isProcessed()
                 && app(\App\Services\Ad\CampaignListingDestination::class)->find($placement, $this->target_url, $this->user_id);
         }
+        if ($placement === 'marketplace_detail') {
+            return $this->displayMedia()?->status->isProcessed()
+                && CampaignCreativeList::supportsMedia($this->displayMedia());
+        }
         if ($this->rotatesPlacementCreative($placement)) return $this->placementMedia($placement)->isNotEmpty();
 
         if ($placement === 'stories') {

@@ -22,6 +22,7 @@
         'reels' => __('business/ads.form.reels'),
         'stories' => __('business/ads.form.stories'),
         'marketplace' => __('business/ads.form.marketplace'),
+        'marketplace_detail' => __('business/ads.form.marketplace_detail'),
         'jobs' => __('business/ads.form.jobs'),
         'sidebar' => __('business/ads.form.sidebar'),
         'placement' => __('business/ads.builder.placement_preview'),

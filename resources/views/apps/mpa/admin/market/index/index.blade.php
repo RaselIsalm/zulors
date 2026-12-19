@@ -33,7 +33,7 @@
 				<x-table.th>{{ __('table.labels.price') }}</x-table.th>
 				<x-table.th>{{ __('table.labels.created_at') }}</x-table.th>
 				<x-table.th>#ID</x-table.th>
-				<x-table.th>{{ __('labels.table.actions') }}</x-table.th>
+				<x-table.th classes="min-w-[20rem]">{{ __('labels.table.actions') }}</x-table.th>
 			</x-table.thead>
 			<x-table.tbody>
 				@if($products->isNotEmpty())

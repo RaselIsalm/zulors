@@ -1,5 +1,9 @@
 <template>
 	<div class="block">
+		<FilterBlock v-bind:title="$t('market.location.title')" v-bind:isExpanded="true">
+			<MarketplaceLocationFilter v-bind:filter="filter" />
+		</FilterBlock>
+		<Border></Border>
 		<FilterBlock v-bind:title="$t('market.filter.price')" v-bind:isExpanded="true">
 			<div class="flex gap-2">
 				<div class="w-6/12">
@@ -63,6 +67,7 @@
 	import SecondarySwitcher from '@D/components/inter-ui/switchers/SecondarySwitcher.vue';
 	import Checkbox from '@D/components/inter-ui/checkbox/Checkbox.vue';
 	import FilterBlock from '@D/components/forms/filter/FilterBlock.vue';
+	import MarketplaceLocationFilter from '@/kernel/vue/components/marketplace/MarketplaceLocationFilter.vue';
 
 	export default defineComponent({
 		setup(props, context) {
@@ -82,6 +87,7 @@
 			SecondarySwitcher: SecondarySwitcher,
 			Checkbox: Checkbox,
 			FilterBlock: FilterBlock,
+			MarketplaceLocationFilter: MarketplaceLocationFilter,
 			TextInput: TextInput
 		}
 	});

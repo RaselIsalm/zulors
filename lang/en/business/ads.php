@@ -300,6 +300,7 @@ return [
 		'placements' => 'Placements',
         'stories' => 'Stories',
         'marketplace' => 'Marketplace',
+        'marketplace_detail' => 'Marketplace product details',
         'jobs' => 'Jobs',
 		'feed' => 'Feed',
 		'reels' => 'Reels',

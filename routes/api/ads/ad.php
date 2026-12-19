@@ -16,6 +16,7 @@
 use Illuminate\Support\Facades\Route;
 
 Route::get('/ad', [App\Http\Controllers\Api\Ad\AdController::class, 'getAd']);
+Route::get('/marketplace-detail/{productId}', [App\Http\Controllers\Api\Ad\AdController::class, 'marketplaceDetail']);
 Route::get('/click/{adId}', [App\Http\Controllers\Api\Ad\AdController::class, 'click'])->where('adId', '\d+');
 Route::post('/event/{adId}', [App\Http\Controllers\Api\Ad\AdController::class, 'event'])->where('adId', '\d+');
 Route::post('/deliveries/{deliveryId}/viewable', [App\Http\Controllers\Api\Ad\AdController::class, 'viewable'])->whereUuid('deliveryId');

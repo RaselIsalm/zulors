@@ -16,16 +16,38 @@ import { useAdViewability } from '@/kernel/services/media/ad-viewability.js';
 import AdCompactCreative from './AdCompactCreative.vue';
 import AdDisclosureMenu from './AdDisclosureMenu.vue';
 
-const props = defineProps({ placement: { type: String, required: true }, context: String });
+const props = defineProps({ placement: { type: String, required: true }, context: String, filter: Object });
 const root = ref(null);
 const ad = ref(null);
 
-watch(() => [props.placement, props.context], async ([placement, context], _, cleanup) => {
+const targetFilter = () => JSON.stringify(props.placement === 'marketplace' ? {
+    country_code: props.filter?.country_code,
+    city: props.filter?.city,
+    division_code: props.filter?.division_code,
+    district_code: props.filter?.district_code,
+    upazila_code: props.filter?.upazila_code,
+    area: props.filter?.area,
+    query: props.filter?.query,
+} : {});
+
+watch(() => [props.placement, props.context, targetFilter()], async ([placement, context], _, cleanup) => {
     ad.value = null;
     let current = true;
     cleanup(() => { current = false; });
     try {
-        const response = await colibriAPI().ads().params({ placement, context_topics: context ? [context] : [] }).getFrom('ad');
+        const response = await colibriAPI().ads().params({
+            placement,
+            context_topics: context ? [context] : [],
+            ...(placement === 'marketplace' ? {
+                country_code: props.filter?.country_code,
+                city: props.filter?.city,
+                division_code: props.filter?.division_code,
+                district_code: props.filter?.district_code,
+                upazila_code: props.filter?.upazila_code,
+                area: props.filter?.area,
+                query: props.filter?.query,
+            } : {}),
+        }).getFrom('ad');
         const data = response.data.data;
         if (current && data?.click_url) {
             ad.value = { ...data, media_type: 'image', placement_creative: null };

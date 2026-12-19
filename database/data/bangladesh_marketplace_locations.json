@@ -1,0 +1,3974 @@
+{
+  "_attribution": "Data from Open Admin Data (https://openadmindata.org/bd/) — CC-BY-4.0. Please cite: https://github.com/open-admin-data/bangladesh-administrative-divisions",
+  "data": [
+    {
+      "code": "BD10",
+      "type": "division",
+      "parent_code": null,
+      "name_en": "Barishal",
+      "name_bn": "বরিশাল"
+    },
+    {
+      "code": "BD1004",
+      "type": "district",
+      "parent_code": "BD10",
+      "name_en": "Barguna",
+      "name_bn": "বরগুনা"
+    },
+    {
+      "code": "BD10040009",
+      "type": "upazila",
+      "parent_code": "BD1004",
+      "name_en": "Amtali",
+      "name_bn": "আমতলী"
+    },
+    {
+      "code": "BD10040019",
+      "type": "upazila",
+      "parent_code": "BD1004",
+      "name_en": "Bamna",
+      "name_bn": "বামনা"
+    },
+    {
+      "code": "BD10040028",
+      "type": "upazila",
+      "parent_code": "BD1004",
+      "name_en": "Barguna Sadar",
+      "name_bn": "বরগুনা সদর"
+    },
+    {
+      "code": "BD10040047",
+      "type": "upazila",
+      "parent_code": "BD1004",
+      "name_en": "Betagi",
+      "name_bn": "বেতাগী"
+    },
+    {
+      "code": "BD10040085",
+      "type": "upazila",
+      "parent_code": "BD1004",
+      "name_en": "Patharghata",
+      "name_bn": "চারঘাট"
+    },
+    {
+      "code": "BD10040090",
+      "type": "upazila",
+      "parent_code": "BD1004",
+      "name_en": "Taltali",
+      "name_bn": "তালতলি"
+    },
+    {
+      "code": "BD1006",
+      "type": "district",
+      "parent_code": "BD10",
+      "name_en": "Barishal",
+      "name_bn": "বরিশাল"
+    },
+    {
+      "code": "BD10060002",
+      "type": "upazila",
+      "parent_code": "BD1006",
+      "name_en": "Agailjhara",
+      "name_bn": "আগৈলঝাড়া"
+    },
+    {
+      "code": "BD10060003",
+      "type": "upazila",
+      "parent_code": "BD1006",
+      "name_en": "Babuganj",
+      "name_bn": "বাবুগঞ্জ"
+    },
+    {
+      "code": "BD10060007",
+      "type": "upazila",
+      "parent_code": "BD1006",
+      "name_en": "Bakerganj",
+      "name_bn": "বাকেরগঞ্জ"
+    },
+    {
+      "code": "BD10060010",
+      "type": "upazila",
+      "parent_code": "BD1006",
+      "name_en": "Banaripara",
+      "name_bn": "বানারীপাড়া"
+    },
+    {
+      "code": "BD10060051",
+      "type": "upazila",
+      "parent_code": "BD1006",
+      "name_en": "Barishal Sadar (Kotwali)",
+      "name_bn": "বরিশাল সদর (কোতোয়ালি)"
+    },
+    {
+      "code": "BD10060032",
+      "type": "upazila",
+      "parent_code": "BD1006",
+      "name_en": "Gaurnadi",
+      "name_bn": "গৌরনদী"
+    },
+    {
+      "code": "BD10060036",
+      "type": "upazila",
+      "parent_code": "BD1006",
+      "name_en": "Hijla",
+      "name_bn": "হিজলা"
+    },
+    {
+      "code": "BD10060062",
+      "type": "upazila",
+      "parent_code": "BD1006",
+      "name_en": "Mehendiganj",
+      "name_bn": "মেহেন্দিগঞ্জ"
+    },
+    {
+      "code": "BD10060069",
+      "type": "upazila",
+      "parent_code": "BD1006",
+      "name_en": "Muladi",
+      "name_bn": "মুলাদী"
+    },
+    {
+      "code": "BD10060094",
+      "type": "upazila",
+      "parent_code": "BD1006",
+      "name_en": "Ujirpur",
+      "name_bn": "মিরপুর"
+    },
+    {
+      "code": "BD1009",
+      "type": "district",
+      "parent_code": "BD10",
+      "name_en": "Bhola",
+      "name_bn": "ভোলা"
+    },
+    {
+      "code": "BD10090018",
+      "type": "upazila",
+      "parent_code": "BD1009",
+      "name_en": "Bhola Sadar",
+      "name_bn": "ভোলা সদর"
+    },
+    {
+      "code": "BD10090021",
+      "type": "upazila",
+      "parent_code": "BD1009",
+      "name_en": "Borhanuddin",
+      "name_bn": "বোরহানউদ্দিন"
+    },
+    {
+      "code": "BD10090025",
+      "type": "upazila",
+      "parent_code": "BD1009",
+      "name_en": "Charfasson",
+      "name_bn": "চরফ্যাশন"
+    },
+    {
+      "code": "BD10090029",
+      "type": "upazila",
+      "parent_code": "BD1009",
+      "name_en": "Daulatkhan",
+      "name_bn": "দৌলতখান"
+    },
+    {
+      "code": "BD10090054",
+      "type": "upazila",
+      "parent_code": "BD1009",
+      "name_en": "Lalmohan",
+      "name_bn": "লালমোহন"
+    },
+    {
+      "code": "BD10090065",
+      "type": "upazila",
+      "parent_code": "BD1009",
+      "name_en": "Monpura",
+      "name_bn": "মনপুরা"
+    },
+    {
+      "code": "BD10090091",
+      "type": "upazila",
+      "parent_code": "BD1009",
+      "name_en": "Tazumuddin",
+      "name_bn": "তজুমদ্দিন"
+    },
+    {
+      "code": "BD1042",
+      "type": "district",
+      "parent_code": "BD10",
+      "name_en": "Jhalokati",
+      "name_bn": "ঝালকাঠি"
+    },
+    {
+      "code": "BD10420040",
+      "type": "upazila",
+      "parent_code": "BD1042",
+      "name_en": "Jhalokathi Sadar",
+      "name_bn": "ঝালকাঠি সদর"
+    },
+    {
+      "code": "BD10420043",
+      "type": "upazila",
+      "parent_code": "BD1042",
+      "name_en": "Kanthalia",
+      "name_bn": "কাঠালিয়া"
+    },
+    {
+      "code": "BD10420073",
+      "type": "upazila",
+      "parent_code": "BD1042",
+      "name_en": "Nalchhity",
+      "name_bn": "নলছিটি"
+    },
+    {
+      "code": "BD10420084",
+      "type": "upazila",
+      "parent_code": "BD1042",
+      "name_en": "Rajapur",
+      "name_bn": "রাজাপুর"
+    },
+    {
+      "code": "BD1078",
+      "type": "district",
+      "parent_code": "BD10",
+      "name_en": "Patuakhali",
+      "name_bn": "পটুয়াখালী"
+    },
+    {
+      "code": "BD10780038",
+      "type": "upazila",
+      "parent_code": "BD1078",
+      "name_en": "Bauphal",
+      "name_bn": "বাউফল"
+    },
+    {
+      "code": "BD10780052",
+      "type": "upazila",
+      "parent_code": "BD1078",
+      "name_en": "Dashmina",
+      "name_bn": "দশমিনা"
+    },
+    {
+      "code": "BD10780055",
+      "type": "upazila",
+      "parent_code": "BD1078",
+      "name_en": "Dumki",
+      "name_bn": "দুমকি"
+    },
+    {
+      "code": "BD10780057",
+      "type": "upazila",
+      "parent_code": "BD1078",
+      "name_en": "Galachipa",
+      "name_bn": "গলাচিপা"
+    },
+    {
+      "code": "BD10780066",
+      "type": "upazila",
+      "parent_code": "BD1078",
+      "name_en": "Kalapara",
+      "name_bn": "কলাপাড়া"
+    },
+    {
+      "code": "BD10780076",
+      "type": "upazila",
+      "parent_code": "BD1078",
+      "name_en": "Mirzaganj",
+      "name_bn": "মির্জাগঞ্জ"
+    },
+    {
+      "code": "BD10780095",
+      "type": "upazila",
+      "parent_code": "BD1078",
+      "name_en": "Patuakhali Sadar",
+      "name_bn": "পটুয়াখালী সদর"
+    },
+    {
+      "code": "BD10780097",
+      "type": "upazila",
+      "parent_code": "BD1078",
+      "name_en": "Rangabali",
+      "name_bn": "রাঙ্গাবালী"
+    },
+    {
+      "code": "BD1079",
+      "type": "district",
+      "parent_code": "BD10",
+      "name_en": "Pirojpur",
+      "name_bn": "পিরোজপুর"
+    },
+    {
+      "code": "BD10790014",
+      "type": "upazila",
+      "parent_code": "BD1079",
+      "name_en": "Bhandaria",
+      "name_bn": "ভান্ডারিয়া"
+    },
+    {
+      "code": "BD10790090",
+      "type": "upazila",
+      "parent_code": "BD1079",
+      "name_en": "Indurkani",
+      "name_bn": "ইন্দুরকানী"
+    },
+    {
+      "code": "BD10790047",
+      "type": "upazila",
+      "parent_code": "BD1079",
+      "name_en": "Kawkhali",
+      "name_bn": "কাউখালী"
+    },
+    {
+      "code": "BD10790058",
+      "type": "upazila",
+      "parent_code": "BD1079",
+      "name_en": "Mathbaria",
+      "name_bn": "মঠবাড়ীয়া"
+    },
+    {
+      "code": "BD10790076",
+      "type": "upazila",
+      "parent_code": "BD1079",
+      "name_en": "Nazirpur",
+      "name_bn": "নাজিরপুর"
+    },
+    {
+      "code": "BD10790087",
+      "type": "upazila",
+      "parent_code": "BD1079",
+      "name_en": "Nesarabad (Swarupkathi)",
+      "name_bn": "নেছারাবাদ (স্বরূপকাঠি)"
+    },
+    {
+      "code": "BD10790080",
+      "type": "upazila",
+      "parent_code": "BD1079",
+      "name_en": "Pirojpur Sadar",
+      "name_bn": "পিরোজপুর সদর"
+    },
+    {
+      "code": "BD20",
+      "type": "division",
+      "parent_code": null,
+      "name_en": "Chattogram",
+      "name_bn": "চট্টগ্রাম"
+    },
+    {
+      "code": "BD2003",
+      "type": "district",
+      "parent_code": "BD20",
+      "name_en": "Bandarban",
+      "name_bn": "বান্দরবান"
+    },
+    {
+      "code": "BD20030004",
+      "type": "upazila",
+      "parent_code": "BD2003",
+      "name_en": "Alikadam",
+      "name_bn": "আলীকদম"
+    },
+    {
+      "code": "BD20030014",
+      "type": "upazila",
+      "parent_code": "BD2003",
+      "name_en": "Bandarban Sadar",
+      "name_bn": "বান্দরবান সদর"
+    },
+    {
+      "code": "BD20030051",
+      "type": "upazila",
+      "parent_code": "BD2003",
+      "name_en": "Lama",
+      "name_bn": "লামা"
+    },
+    {
+      "code": "BD20030073",
+      "type": "upazila",
+      "parent_code": "BD2003",
+      "name_en": "Naikkhongchhari",
+      "name_bn": "নাইক্ষ্যংছড়ি"
+    },
+    {
+      "code": "BD20030089",
+      "type": "upazila",
+      "parent_code": "BD2003",
+      "name_en": "Rowangchhari",
+      "name_bn": "রোয়াংছড়ি"
+    },
+    {
+      "code": "BD20030091",
+      "type": "upazila",
+      "parent_code": "BD2003",
+      "name_en": "Ruma",
+      "name_bn": "রুমা"
+    },
+    {
+      "code": "BD20030095",
+      "type": "upazila",
+      "parent_code": "BD2003",
+      "name_en": "Thanchi",
+      "name_bn": "থানচি"
+    },
+    {
+      "code": "BD2012",
+      "type": "district",
+      "parent_code": "BD20",
+      "name_en": "Brahmanbaria",
+      "name_bn": "ব্রাহ্মণবাড়ীয়া"
+    },
+    {
+      "code": "BD20120002",
+      "type": "upazila",
+      "parent_code": "BD2012",
+      "name_en": "Akhaura",
+      "name_bn": "আখাউড়া"
+    },
+    {
+      "code": "BD20120033",
+      "type": "upazila",
+      "parent_code": "BD2012",
+      "name_en": "Ashuganj",
+      "name_bn": "আশুগঞ্জ"
+    },
+    {
+      "code": "BD20120004",
+      "type": "upazila",
+      "parent_code": "BD2012",
+      "name_en": "Banchharampur",
+      "name_bn": "বাঞ্ছারামপুর"
+    },
+    {
+      "code": "BD20120007",
+      "type": "upazila",
+      "parent_code": "BD2012",
+      "name_en": "Bijoynagar",
+      "name_bn": "বিজয়নগর"
+    },
+    {
+      "code": "BD20120013",
+      "type": "upazila",
+      "parent_code": "BD2012",
+      "name_en": "Brahmanbaria Sadar",
+      "name_bn": "ব্রাহ্মণবাড়িয়া সদর"
+    },
+    {
+      "code": "BD20120063",
+      "type": "upazila",
+      "parent_code": "BD2012",
+      "name_en": "Kasba",
+      "name_bn": "কসবা"
+    },
+    {
+      "code": "BD20120085",
+      "type": "upazila",
+      "parent_code": "BD2012",
+      "name_en": "Nabinagar",
+      "name_bn": "নবীনগর"
+    },
+    {
+      "code": "BD20120090",
+      "type": "upazila",
+      "parent_code": "BD2012",
+      "name_en": "Nasirnagar",
+      "name_bn": "নাসিরনগর"
+    },
+    {
+      "code": "BD20120094",
+      "type": "upazila",
+      "parent_code": "BD2012",
+      "name_en": "Sarail",
+      "name_bn": "সরাইল"
+    },
+    {
+      "code": "BD2013",
+      "type": "district",
+      "parent_code": "BD20",
+      "name_en": "Chandpur",
+      "name_bn": "চাঁদপুর"
+    },
+    {
+      "code": "BD20130022",
+      "type": "upazila",
+      "parent_code": "BD2013",
+      "name_en": "Chandpur Sadar",
+      "name_bn": "চাঁদপুর সদর"
+    },
+    {
+      "code": "BD20130045",
+      "type": "upazila",
+      "parent_code": "BD2013",
+      "name_en": "Faridganj",
+      "name_bn": "ফরিদগঞ্জ"
+    },
+    {
+      "code": "BD20130047",
+      "type": "upazila",
+      "parent_code": "BD2013",
+      "name_en": "Haimchar",
+      "name_bn": "হাইমচর"
+    },
+    {
+      "code": "BD20130049",
+      "type": "upazila",
+      "parent_code": "BD2013",
+      "name_en": "Hajiganj",
+      "name_bn": "হাজীগঞ্জ"
+    },
+    {
+      "code": "BD20130058",
+      "type": "upazila",
+      "parent_code": "BD2013",
+      "name_en": "Kachua",
+      "name_bn": "কচুয়া"
+    },
+    {
+      "code": "BD20130076",
+      "type": "upazila",
+      "parent_code": "BD2013",
+      "name_en": "Matlab Dakkhin",
+      "name_bn": "মতলব দক্ষিণ"
+    },
+    {
+      "code": "BD20130079",
+      "type": "upazila",
+      "parent_code": "BD2013",
+      "name_en": "Matlab Uttar",
+      "name_bn": "মতলব উত্তর"
+    },
+    {
+      "code": "BD20130095",
+      "type": "upazila",
+      "parent_code": "BD2013",
+      "name_en": "Shahrasti",
+      "name_bn": "শাহরাস্তি"
+    },
+    {
+      "code": "BD2015",
+      "type": "district",
+      "parent_code": "BD20",
+      "name_en": "Chattogram",
+      "name_bn": "চট্টগ্রাম"
+    },
+    {
+      "code": "BD20150004",
+      "type": "upazila",
+      "parent_code": "BD2015",
+      "name_en": "Anwara",
+      "name_bn": "আনোয়ারা"
+    },
+    {
+      "code": "BD20150008",
+      "type": "upazila",
+      "parent_code": "BD2015",
+      "name_en": "Banshkhali",
+      "name_bn": "বাঁশখালী"
+    },
+    {
+      "code": "BD20150012",
+      "type": "upazila",
+      "parent_code": "BD2015",
+      "name_en": "Boalkhali",
+      "name_bn": "বোয়ালখালী"
+    },
+    {
+      "code": "BD20150018",
+      "type": "upazila",
+      "parent_code": "BD2015",
+      "name_en": "Chandanaish",
+      "name_bn": "চন্দনাইশ"
+    },
+    {
+      "code": "BD20150033",
+      "type": "upazila",
+      "parent_code": "BD2015",
+      "name_en": "Fatikchhari",
+      "name_bn": "ফটিকছড়ি"
+    },
+    {
+      "code": "BD20150037",
+      "type": "upazila",
+      "parent_code": "BD2015",
+      "name_en": "Hathazari",
+      "name_bn": "হাটহাজারী"
+    },
+    {
+      "code": "BD20150039",
+      "type": "upazila",
+      "parent_code": "BD2015",
+      "name_en": "Karnaphuli",
+      "name_bn": "কর্ণফুলী"
+    },
+    {
+      "code": "BD20150047",
+      "type": "upazila",
+      "parent_code": "BD2015",
+      "name_en": "Lohagara",
+      "name_bn": "লোহাগড়া"
+    },
+    {
+      "code": "BD20150053",
+      "type": "upazila",
+      "parent_code": "BD2015",
+      "name_en": "Mirsarai",
+      "name_bn": "সরাইল"
+    },
+    {
+      "code": "BD20150061",
+      "type": "upazila",
+      "parent_code": "BD2015",
+      "name_en": "Patiya",
+      "name_bn": "পটিয়া"
+    },
+    {
+      "code": "BD20150070",
+      "type": "upazila",
+      "parent_code": "BD2015",
+      "name_en": "Rangunia",
+      "name_bn": "রাঙ্গুনিয়া"
+    },
+    {
+      "code": "BD20150074",
+      "type": "upazila",
+      "parent_code": "BD2015",
+      "name_en": "Raozan",
+      "name_bn": "রাউজান"
+    },
+    {
+      "code": "BD20150078",
+      "type": "upazila",
+      "parent_code": "BD2015",
+      "name_en": "Sandwip",
+      "name_bn": "সন্দ্বীপ"
+    },
+    {
+      "code": "BD20150082",
+      "type": "upazila",
+      "parent_code": "BD2015",
+      "name_en": "Satkania",
+      "name_bn": "সাতকানিয়া"
+    },
+    {
+      "code": "BD20150086",
+      "type": "upazila",
+      "parent_code": "BD2015",
+      "name_en": "Sitakunda",
+      "name_bn": "সীতাকুন্ড"
+    },
+    {
+      "code": "BD2019",
+      "type": "district",
+      "parent_code": "BD20",
+      "name_en": "Cumilla",
+      "name_bn": "কুমিল্লা"
+    },
+    {
+      "code": "BD20190067",
+      "type": "upazila",
+      "parent_code": "BD2019",
+      "name_en": "Adarsha Sadar",
+      "name_bn": "আদর্শ সদর"
+    },
+    {
+      "code": "BD20190009",
+      "type": "upazila",
+      "parent_code": "BD2019",
+      "name_en": "Barura",
+      "name_bn": "বরুড়া"
+    },
+    {
+      "code": "BD20190015",
+      "type": "upazila",
+      "parent_code": "BD2019",
+      "name_en": "Brahmanpara",
+      "name_bn": "ব্রাহ্মণপাড়া"
+    },
+    {
+      "code": "BD20190018",
+      "type": "upazila",
+      "parent_code": "BD2019",
+      "name_en": "Burichang",
+      "name_bn": "বুড়িচং"
+    },
+    {
+      "code": "BD20190027",
+      "type": "upazila",
+      "parent_code": "BD2019",
+      "name_en": "Chandina",
+      "name_bn": "চান্দিনা"
+    },
+    {
+      "code": "BD20190031",
+      "type": "upazila",
+      "parent_code": "BD2019",
+      "name_en": "Chauddagram",
+      "name_bn": "চৌদ্দগ্রাম"
+    },
+    {
+      "code": "BD20190036",
+      "type": "upazila",
+      "parent_code": "BD2019",
+      "name_en": "Daudkandi",
+      "name_bn": "দাউদকান্দি"
+    },
+    {
+      "code": "BD20190040",
+      "type": "upazila",
+      "parent_code": "BD2019",
+      "name_en": "Debidwar",
+      "name_bn": "দেবিদ্বার"
+    },
+    {
+      "code": "BD20190054",
+      "type": "upazila",
+      "parent_code": "BD2019",
+      "name_en": "Homna",
+      "name_bn": "হোমনা"
+    },
+    {
+      "code": "BD20190072",
+      "type": "upazila",
+      "parent_code": "BD2019",
+      "name_en": "Laksam",
+      "name_bn": "লাকসাম"
+    },
+    {
+      "code": "BD20190073",
+      "type": "upazila",
+      "parent_code": "BD2019",
+      "name_en": "Lalmai",
+      "name_bn": "লালমাই"
+    },
+    {
+      "code": "BD20190074",
+      "type": "upazila",
+      "parent_code": "BD2019",
+      "name_en": "Manoharganj",
+      "name_bn": "মনোহরগঞ্জ"
+    },
+    {
+      "code": "BD20190075",
+      "type": "upazila",
+      "parent_code": "BD2019",
+      "name_en": "Meghna",
+      "name_bn": "মেঘনা"
+    },
+    {
+      "code": "BD20190081",
+      "type": "upazila",
+      "parent_code": "BD2019",
+      "name_en": "Muradnagar",
+      "name_bn": "মুরাদনগর"
+    },
+    {
+      "code": "BD20190087",
+      "type": "upazila",
+      "parent_code": "BD2019",
+      "name_en": "Nangalkot",
+      "name_bn": "নাঙ্গলকোট"
+    },
+    {
+      "code": "BD20190033",
+      "type": "upazila",
+      "parent_code": "BD2019",
+      "name_en": "Sadar Dakkhin",
+      "name_bn": "সদর দক্ষিণ"
+    },
+    {
+      "code": "BD20190094",
+      "type": "upazila",
+      "parent_code": "BD2019",
+      "name_en": "Titas",
+      "name_bn": "তিতাস"
+    },
+    {
+      "code": "BD2022",
+      "type": "district",
+      "parent_code": "BD20",
+      "name_en": "Cox's Bazar",
+      "name_bn": "কক্সবাজার"
+    },
+    {
+      "code": "BD20220016",
+      "type": "upazila",
+      "parent_code": "BD2022",
+      "name_en": "Chakaria",
+      "name_bn": "চকরিয়া"
+    },
+    {
+      "code": "BD20220024",
+      "type": "upazila",
+      "parent_code": "BD2022",
+      "name_en": "Coxs Bazar Sadar",
+      "name_bn": "কক্সবাজার সদর"
+    },
+    {
+      "code": "BD20220032",
+      "type": "upazila",
+      "parent_code": "BD2022",
+      "name_en": "Eidgaon",
+      "name_bn": "ঈদগাঁও"
+    },
+    {
+      "code": "BD20220045",
+      "type": "upazila",
+      "parent_code": "BD2022",
+      "name_en": "Kutubdia",
+      "name_bn": "কুতুবদিয়া"
+    },
+    {
+      "code": "BD20220049",
+      "type": "upazila",
+      "parent_code": "BD2022",
+      "name_en": "Maheshkhali",
+      "name_bn": "মহেশখালী"
+    },
+    {
+      "code": "BD20220056",
+      "type": "upazila",
+      "parent_code": "BD2022",
+      "name_en": "Pekua",
+      "name_bn": "পেকুয়া"
+    },
+    {
+      "code": "BD20220066",
+      "type": "upazila",
+      "parent_code": "BD2022",
+      "name_en": "Ramu",
+      "name_bn": "রামু"
+    },
+    {
+      "code": "BD20220090",
+      "type": "upazila",
+      "parent_code": "BD2022",
+      "name_en": "Teknaf",
+      "name_bn": "টেকনাফ"
+    },
+    {
+      "code": "BD20220094",
+      "type": "upazila",
+      "parent_code": "BD2022",
+      "name_en": "Ukhia",
+      "name_bn": "উখিয়া"
+    },
+    {
+      "code": "BD2030",
+      "type": "district",
+      "parent_code": "BD20",
+      "name_en": "Feni",
+      "name_bn": "ফেনী"
+    },
+    {
+      "code": "BD20300014",
+      "type": "upazila",
+      "parent_code": "BD2030",
+      "name_en": "Chhagalnaiya",
+      "name_bn": "ছাগলনাইয়া"
+    },
+    {
+      "code": "BD20300025",
+      "type": "upazila",
+      "parent_code": "BD2030",
+      "name_en": "Daganbhuiyan",
+      "name_bn": "দাগনভূঞা"
+    },
+    {
+      "code": "BD20300029",
+      "type": "upazila",
+      "parent_code": "BD2030",
+      "name_en": "Feni Sadar",
+      "name_bn": "ফেনী সদর"
+    },
+    {
+      "code": "BD20300041",
+      "type": "upazila",
+      "parent_code": "BD2030",
+      "name_en": "Fulgazi",
+      "name_bn": "ফুলগাজী"
+    },
+    {
+      "code": "BD20300051",
+      "type": "upazila",
+      "parent_code": "BD2030",
+      "name_en": "Parashuram",
+      "name_bn": "পরশুরাম"
+    },
+    {
+      "code": "BD20300094",
+      "type": "upazila",
+      "parent_code": "BD2030",
+      "name_en": "Sonagazi",
+      "name_bn": "সোনাগাজী"
+    },
+    {
+      "code": "BD2046",
+      "type": "district",
+      "parent_code": "BD20",
+      "name_en": "Khagrachhari",
+      "name_bn": "খাগড়াছড়ি"
+    },
+    {
+      "code": "BD20460043",
+      "type": "upazila",
+      "parent_code": "BD2046",
+      "name_en": "Dighinala",
+      "name_bn": "দিঘীনালা"
+    },
+    {
+      "code": "BD20460047",
+      "type": "upazila",
+      "parent_code": "BD2046",
+      "name_en": "Guimara",
+      "name_bn": "গুইমারা"
+    },
+    {
+      "code": "BD20460049",
+      "type": "upazila",
+      "parent_code": "BD2046",
+      "name_en": "Khagrachhari Sadar",
+      "name_bn": "খাগড়াছড়ি সদর"
+    },
+    {
+      "code": "BD20460061",
+      "type": "upazila",
+      "parent_code": "BD2046",
+      "name_en": "Lakkhichhari",
+      "name_bn": "লক্ষ্মীছড়ি"
+    },
+    {
+      "code": "BD20460065",
+      "type": "upazila",
+      "parent_code": "BD2046",
+      "name_en": "Mahalchhari",
+      "name_bn": "মহালছড়ি"
+    },
+    {
+      "code": "BD20460067",
+      "type": "upazila",
+      "parent_code": "BD2046",
+      "name_en": "Manikchhari",
+      "name_bn": "ফটিকছড়ি"
+    },
+    {
+      "code": "BD20460070",
+      "type": "upazila",
+      "parent_code": "BD2046",
+      "name_en": "Matiranga",
+      "name_bn": "মাটিরাঙ্গা"
+    },
+    {
+      "code": "BD20460077",
+      "type": "upazila",
+      "parent_code": "BD2046",
+      "name_en": "Panchhari",
+      "name_bn": "পানছড়ি"
+    },
+    {
+      "code": "BD20460080",
+      "type": "upazila",
+      "parent_code": "BD2046",
+      "name_en": "Ramgarh",
+      "name_bn": "রামগড়"
+    },
+    {
+      "code": "BD2051",
+      "type": "district",
+      "parent_code": "BD20",
+      "name_en": "Lakshmipur",
+      "name_bn": "লক্ষ্মীপুর"
+    },
+    {
+      "code": "BD20510033",
+      "type": "upazila",
+      "parent_code": "BD2051",
+      "name_en": "Kamalnagar",
+      "name_bn": "কমলনগর"
+    },
+    {
+      "code": "BD20510043",
+      "type": "upazila",
+      "parent_code": "BD2051",
+      "name_en": "Lakshmipur Sadar",
+      "name_bn": "লক্ষ্মীপুর সদর"
+    },
+    {
+      "code": "BD20510058",
+      "type": "upazila",
+      "parent_code": "BD2051",
+      "name_en": "Raipur",
+      "name_bn": "রায়পুর"
+    },
+    {
+      "code": "BD20510065",
+      "type": "upazila",
+      "parent_code": "BD2051",
+      "name_en": "Ramganj",
+      "name_bn": "রামগঞ্জ"
+    },
+    {
+      "code": "BD20510073",
+      "type": "upazila",
+      "parent_code": "BD2051",
+      "name_en": "Ramgati",
+      "name_bn": "রামগতি"
+    },
+    {
+      "code": "BD2075",
+      "type": "district",
+      "parent_code": "BD20",
+      "name_en": "Noakhali",
+      "name_bn": "নোয়াখালী"
+    },
+    {
+      "code": "BD20750007",
+      "type": "upazila",
+      "parent_code": "BD2075",
+      "name_en": "Begumganj",
+      "name_bn": "বেগমগঞ্জ"
+    },
+    {
+      "code": "BD20750010",
+      "type": "upazila",
+      "parent_code": "BD2075",
+      "name_en": "Chatkhil",
+      "name_bn": "চাটখিল"
+    },
+    {
+      "code": "BD20750021",
+      "type": "upazila",
+      "parent_code": "BD2075",
+      "name_en": "Companiganj",
+      "name_bn": "কোম্পানীগঞ্জ"
+    },
+    {
+      "code": "BD20750036",
+      "type": "upazila",
+      "parent_code": "BD2075",
+      "name_en": "Hatiya",
+      "name_bn": "পটিয়া"
+    },
+    {
+      "code": "BD20750047",
+      "type": "upazila",
+      "parent_code": "BD2075",
+      "name_en": "Kabirhat",
+      "name_bn": "কবিরহাট"
+    },
+    {
+      "code": "BD20750087",
+      "type": "upazila",
+      "parent_code": "BD2075",
+      "name_en": "Noakhali Sadar",
+      "name_bn": "নোয়াখালী সদর"
+    },
+    {
+      "code": "BD20750080",
+      "type": "upazila",
+      "parent_code": "BD2075",
+      "name_en": "Senbag",
+      "name_bn": "সেনবাগ"
+    },
+    {
+      "code": "BD20750083",
+      "type": "upazila",
+      "parent_code": "BD2075",
+      "name_en": "Sonaimuri",
+      "name_bn": "সোনাইমুড়ী"
+    },
+    {
+      "code": "BD20750085",
+      "type": "upazila",
+      "parent_code": "BD2075",
+      "name_en": "Subarnachar",
+      "name_bn": "সুবর্ণচর"
+    },
+    {
+      "code": "BD2084",
+      "type": "district",
+      "parent_code": "BD20",
+      "name_en": "Rangamati",
+      "name_bn": "রাঙ্গামাটি"
+    },
+    {
+      "code": "BD20840007",
+      "type": "upazila",
+      "parent_code": "BD2084",
+      "name_en": "Baghaichhari",
+      "name_bn": "বাঘাইছড়ি"
+    },
+    {
+      "code": "BD20840021",
+      "type": "upazila",
+      "parent_code": "BD2084",
+      "name_en": "Barkal",
+      "name_bn": "বরকল"
+    },
+    {
+      "code": "BD20840029",
+      "type": "upazila",
+      "parent_code": "BD2084",
+      "name_en": "Belaichhari",
+      "name_bn": "বিলাইছড়ি"
+    },
+    {
+      "code": "BD20840047",
+      "type": "upazila",
+      "parent_code": "BD2084",
+      "name_en": "Jurachhari",
+      "name_bn": "জুরাছড়ি"
+    },
+    {
+      "code": "BD20840036",
+      "type": "upazila",
+      "parent_code": "BD2084",
+      "name_en": "Kaptai",
+      "name_bn": "কাপ্তাই"
+    },
+    {
+      "code": "BD20840025",
+      "type": "upazila",
+      "parent_code": "BD2084",
+      "name_en": "Kawkhali",
+      "name_bn": "কাউখালী"
+    },
+    {
+      "code": "BD20840058",
+      "type": "upazila",
+      "parent_code": "BD2084",
+      "name_en": "Langadu",
+      "name_bn": "লংগদু"
+    },
+    {
+      "code": "BD20840075",
+      "type": "upazila",
+      "parent_code": "BD2084",
+      "name_en": "Naniarchar",
+      "name_bn": "নানিয়ারচর"
+    },
+    {
+      "code": "BD20840078",
+      "type": "upazila",
+      "parent_code": "BD2084",
+      "name_en": "Rajasthali",
+      "name_bn": "রাজস্থলী"
+    },
+    {
+      "code": "BD20840087",
+      "type": "upazila",
+      "parent_code": "BD2084",
+      "name_en": "Rangamati Sadar",
+      "name_bn": "রাঙ্গামাটি সদর"
+    },
+    {
+      "code": "BD30",
+      "type": "division",
+      "parent_code": null,
+      "name_en": "Dhaka",
+      "name_bn": "ঢাকা"
+    },
+    {
+      "code": "BD3026",
+      "type": "district",
+      "parent_code": "BD30",
+      "name_en": "Dhaka",
+      "name_bn": "ঢাকা"
+    },
+    {
+      "code": "BD30260014",
+      "type": "upazila",
+      "parent_code": "BD3026",
+      "name_en": "Dhamrai",
+      "name_bn": "ধামরাই"
+    },
+    {
+      "code": "BD30260018",
+      "type": "upazila",
+      "parent_code": "BD3026",
+      "name_en": "Dohar",
+      "name_bn": "দোহার"
+    },
+    {
+      "code": "BD30260038",
+      "type": "upazila",
+      "parent_code": "BD3026",
+      "name_en": "Keraniganj",
+      "name_bn": "কেরাণীগঞ্জ"
+    },
+    {
+      "code": "BD30260062",
+      "type": "upazila",
+      "parent_code": "BD3026",
+      "name_en": "Nawabganj",
+      "name_bn": "নবাবগঞ্জ"
+    },
+    {
+      "code": "BD30260072",
+      "type": "upazila",
+      "parent_code": "BD3026",
+      "name_en": "Savar",
+      "name_bn": "সাভার"
+    },
+    {
+      "code": "BD3029",
+      "type": "district",
+      "parent_code": "BD30",
+      "name_en": "Faridpur",
+      "name_bn": "ফরিদপুর"
+    },
+    {
+      "code": "BD30290003",
+      "type": "upazila",
+      "parent_code": "BD3029",
+      "name_en": "Alfadanga",
+      "name_bn": "আলফাডাঙ্গা"
+    },
+    {
+      "code": "BD30290010",
+      "type": "upazila",
+      "parent_code": "BD3029",
+      "name_en": "Bhanga",
+      "name_bn": "ভাঙ্গা"
+    },
+    {
+      "code": "BD30290018",
+      "type": "upazila",
+      "parent_code": "BD3029",
+      "name_en": "Boalmari",
+      "name_bn": "বোয়ালমারী"
+    },
+    {
+      "code": "BD30290021",
+      "type": "upazila",
+      "parent_code": "BD3029",
+      "name_en": "Char Bhadrasan",
+      "name_bn": "চরভদ্রাসন"
+    },
+    {
+      "code": "BD30290047",
+      "type": "upazila",
+      "parent_code": "BD3029",
+      "name_en": "Faridpur Sadar",
+      "name_bn": "ফরিদপুর সদর"
+    },
+    {
+      "code": "BD30290056",
+      "type": "upazila",
+      "parent_code": "BD3029",
+      "name_en": "Madhukhali",
+      "name_bn": "মধুখালী"
+    },
+    {
+      "code": "BD30290062",
+      "type": "upazila",
+      "parent_code": "BD3029",
+      "name_en": "Nagarkanda",
+      "name_bn": "নগরকান্দা"
+    },
+    {
+      "code": "BD30290084",
+      "type": "upazila",
+      "parent_code": "BD3029",
+      "name_en": "Sadarpur",
+      "name_bn": "সদরপুর"
+    },
+    {
+      "code": "BD30290090",
+      "type": "upazila",
+      "parent_code": "BD3029",
+      "name_en": "Saltha",
+      "name_bn": "সালথা"
+    },
+    {
+      "code": "BD3033",
+      "type": "district",
+      "parent_code": "BD30",
+      "name_en": "Gazipur",
+      "name_bn": "গাজীপুর"
+    },
+    {
+      "code": "BD30330030",
+      "type": "upazila",
+      "parent_code": "BD3033",
+      "name_en": "Gazipur Sadar",
+      "name_bn": "গাজীপুর সদর"
+    },
+    {
+      "code": "BD30330032",
+      "type": "upazila",
+      "parent_code": "BD3033",
+      "name_en": "Kaliakair",
+      "name_bn": "কালিয়াকৈর"
+    },
+    {
+      "code": "BD30330034",
+      "type": "upazila",
+      "parent_code": "BD3033",
+      "name_en": "Kaliganj",
+      "name_bn": "কালীগঞ্জ"
+    },
+    {
+      "code": "BD30330036",
+      "type": "upazila",
+      "parent_code": "BD3033",
+      "name_en": "Kapasia",
+      "name_bn": "কাপাসিয়া"
+    },
+    {
+      "code": "BD30330086",
+      "type": "upazila",
+      "parent_code": "BD3033",
+      "name_en": "Sreepur",
+      "name_bn": "শ্রীপুর"
+    },
+    {
+      "code": "BD3035",
+      "type": "district",
+      "parent_code": "BD30",
+      "name_en": "Gopalganj",
+      "name_bn": "গোপালগঞ্জ"
+    },
+    {
+      "code": "BD30350032",
+      "type": "upazila",
+      "parent_code": "BD3035",
+      "name_en": "Gopalganj Sadar",
+      "name_bn": "গোপালগঞ্জ সদর"
+    },
+    {
+      "code": "BD30350043",
+      "type": "upazila",
+      "parent_code": "BD3035",
+      "name_en": "Kashiani",
+      "name_bn": "কাশিয়ানী"
+    },
+    {
+      "code": "BD30350051",
+      "type": "upazila",
+      "parent_code": "BD3035",
+      "name_en": "Kotalipara",
+      "name_bn": "কোটালীপাড়া"
+    },
+    {
+      "code": "BD30350058",
+      "type": "upazila",
+      "parent_code": "BD3035",
+      "name_en": "Muksudpur",
+      "name_bn": "মুকসুদপুর"
+    },
+    {
+      "code": "BD30350091",
+      "type": "upazila",
+      "parent_code": "BD3035",
+      "name_en": "Tungipara",
+      "name_bn": "টুংগীপাড়া"
+    },
+    {
+      "code": "BD3048",
+      "type": "district",
+      "parent_code": "BD30",
+      "name_en": "Kishoreganj",
+      "name_bn": "কিশোরগঞ্জ"
+    },
+    {
+      "code": "BD30480002",
+      "type": "upazila",
+      "parent_code": "BD3048",
+      "name_en": "Austagram",
+      "name_bn": "অষ্টগ্রাম"
+    },
+    {
+      "code": "BD30480006",
+      "type": "upazila",
+      "parent_code": "BD3048",
+      "name_en": "Bajitpur",
+      "name_bn": "বাজিতপুর"
+    },
+    {
+      "code": "BD30480011",
+      "type": "upazila",
+      "parent_code": "BD3048",
+      "name_en": "Bhairab",
+      "name_bn": "ভৈরব"
+    },
+    {
+      "code": "BD30480027",
+      "type": "upazila",
+      "parent_code": "BD3048",
+      "name_en": "Hossainpur",
+      "name_bn": "হোসেনপুর"
+    },
+    {
+      "code": "BD30480033",
+      "type": "upazila",
+      "parent_code": "BD3048",
+      "name_en": "Itna",
+      "name_bn": "ইটনা"
+    },
+    {
+      "code": "BD30480042",
+      "type": "upazila",
+      "parent_code": "BD3048",
+      "name_en": "Karimganj",
+      "name_bn": "করিমগঞ্জ"
+    },
+    {
+      "code": "BD30480045",
+      "type": "upazila",
+      "parent_code": "BD3048",
+      "name_en": "Katiadi",
+      "name_bn": "কটিয়াদী"
+    },
+    {
+      "code": "BD30480049",
+      "type": "upazila",
+      "parent_code": "BD3048",
+      "name_en": "Kishoreganj Sadar",
+      "name_bn": "কিশোরগঞ্জ সদর"
+    },
+    {
+      "code": "BD30480054",
+      "type": "upazila",
+      "parent_code": "BD3048",
+      "name_en": "Kuliarchar",
+      "name_bn": "কুলিয়ারচর"
+    },
+    {
+      "code": "BD30480059",
+      "type": "upazila",
+      "parent_code": "BD3048",
+      "name_en": "Mithamain",
+      "name_bn": "মিঠামইন"
+    },
+    {
+      "code": "BD30480076",
+      "type": "upazila",
+      "parent_code": "BD3048",
+      "name_en": "Nikli",
+      "name_bn": "নিকলী"
+    },
+    {
+      "code": "BD30480079",
+      "type": "upazila",
+      "parent_code": "BD3048",
+      "name_en": "Pakundia",
+      "name_bn": "পাকুন্দিয়া"
+    },
+    {
+      "code": "BD30480092",
+      "type": "upazila",
+      "parent_code": "BD3048",
+      "name_en": "Tarail",
+      "name_bn": "তাড়াইল"
+    },
+    {
+      "code": "BD3054",
+      "type": "district",
+      "parent_code": "BD30",
+      "name_en": "Madaripur",
+      "name_bn": "মাদারীপুর"
+    },
+    {
+      "code": "BD30540018",
+      "type": "upazila",
+      "parent_code": "BD3054",
+      "name_en": "Dasar",
+      "name_bn": "ডাসার"
+    },
+    {
+      "code": "BD30540040",
+      "type": "upazila",
+      "parent_code": "BD3054",
+      "name_en": "Kalkini",
+      "name_bn": "কালকিনি"
+    },
+    {
+      "code": "BD30540054",
+      "type": "upazila",
+      "parent_code": "BD3054",
+      "name_en": "Madaripur Sadar",
+      "name_bn": "মাদারীপুর সদর"
+    },
+    {
+      "code": "BD30540080",
+      "type": "upazila",
+      "parent_code": "BD3054",
+      "name_en": "Rajoir",
+      "name_bn": "রাজৈর"
+    },
+    {
+      "code": "BD30540087",
+      "type": "upazila",
+      "parent_code": "BD3054",
+      "name_en": "Shibchar",
+      "name_bn": "শিবচর"
+    },
+    {
+      "code": "BD3056",
+      "type": "district",
+      "parent_code": "BD30",
+      "name_en": "Manikganj",
+      "name_bn": "মানিকগঞ্জ"
+    },
+    {
+      "code": "BD30560010",
+      "type": "upazila",
+      "parent_code": "BD3056",
+      "name_en": "Daulatpur",
+      "name_bn": "দৌলতপুর"
+    },
+    {
+      "code": "BD30560022",
+      "type": "upazila",
+      "parent_code": "BD3056",
+      "name_en": "Ghior",
+      "name_bn": "ঘিওর"
+    },
+    {
+      "code": "BD30560028",
+      "type": "upazila",
+      "parent_code": "BD3056",
+      "name_en": "Harirampur",
+      "name_bn": "হরিরামপুর"
+    },
+    {
+      "code": "BD30560046",
+      "type": "upazila",
+      "parent_code": "BD3056",
+      "name_en": "Manikganj Sadar",
+      "name_bn": "মানিকগঞ্জ সদর"
+    },
+    {
+      "code": "BD30560070",
+      "type": "upazila",
+      "parent_code": "BD3056",
+      "name_en": "Saturia",
+      "name_bn": "সাটুরিয়া"
+    },
+    {
+      "code": "BD30560078",
+      "type": "upazila",
+      "parent_code": "BD3056",
+      "name_en": "Shibalay",
+      "name_bn": "শিবালয়"
+    },
+    {
+      "code": "BD30560082",
+      "type": "upazila",
+      "parent_code": "BD3056",
+      "name_en": "Singair",
+      "name_bn": "সিংগাইর"
+    },
+    {
+      "code": "BD3059",
+      "type": "district",
+      "parent_code": "BD30",
+      "name_en": "Munshiganj",
+      "name_bn": "মুন্সিগঞ্জ"
+    },
+    {
+      "code": "BD30590024",
+      "type": "upazila",
+      "parent_code": "BD3059",
+      "name_en": "Gazaria",
+      "name_bn": "গজারিয়া"
+    },
+    {
+      "code": "BD30590044",
+      "type": "upazila",
+      "parent_code": "BD3059",
+      "name_en": "Louhajang",
+      "name_bn": "লৌহজং"
+    },
+    {
+      "code": "BD30590056",
+      "type": "upazila",
+      "parent_code": "BD3059",
+      "name_en": "Munshiganj Sadar",
+      "name_bn": "মুন্সিগঞ্জ সদর"
+    },
+    {
+      "code": "BD30590074",
+      "type": "upazila",
+      "parent_code": "BD3059",
+      "name_en": "Sirajdikhan",
+      "name_bn": "সিরাজদিখান"
+    },
+    {
+      "code": "BD30590084",
+      "type": "upazila",
+      "parent_code": "BD3059",
+      "name_en": "Sreenagar",
+      "name_bn": "শ্রীনগর"
+    },
+    {
+      "code": "BD30590094",
+      "type": "upazila",
+      "parent_code": "BD3059",
+      "name_en": "Tongibari",
+      "name_bn": "টংগীবাড়ি"
+    },
+    {
+      "code": "BD3067",
+      "type": "district",
+      "parent_code": "BD30",
+      "name_en": "Narayanganj",
+      "name_bn": "নারায়ণগঞ্জ"
+    },
+    {
+      "code": "BD30670002",
+      "type": "upazila",
+      "parent_code": "BD3067",
+      "name_en": "Araihazar",
+      "name_bn": "আড়াইহাজার"
+    },
+    {
+      "code": "BD30670006",
+      "type": "upazila",
+      "parent_code": "BD3067",
+      "name_en": "Bandar",
+      "name_bn": "বন্দর"
+    },
+    {
+      "code": "BD30670058",
+      "type": "upazila",
+      "parent_code": "BD3067",
+      "name_en": "Narayanganj Sadar",
+      "name_bn": "নারায়নগঞ্জ সদর"
+    },
+    {
+      "code": "BD30670068",
+      "type": "upazila",
+      "parent_code": "BD3067",
+      "name_en": "Rupganj",
+      "name_bn": "রূপগঞ্জ"
+    },
+    {
+      "code": "BD30670004",
+      "type": "upazila",
+      "parent_code": "BD3067",
+      "name_en": "Sonargaon",
+      "name_bn": "সোনারগাঁ"
+    },
+    {
+      "code": "BD3068",
+      "type": "district",
+      "parent_code": "BD30",
+      "name_en": "Narsingdi",
+      "name_bn": "নরসিংদী"
+    },
+    {
+      "code": "BD30680007",
+      "type": "upazila",
+      "parent_code": "BD3068",
+      "name_en": "Belabo",
+      "name_bn": "বেলাবো"
+    },
+    {
+      "code": "BD30680052",
+      "type": "upazila",
+      "parent_code": "BD3068",
+      "name_en": "Manohardi",
+      "name_bn": "মনোহরদী"
+    },
+    {
+      "code": "BD30680060",
+      "type": "upazila",
+      "parent_code": "BD3068",
+      "name_en": "Narsingdi Sadar",
+      "name_bn": "নরসিংদী সদর"
+    },
+    {
+      "code": "BD30680063",
+      "type": "upazila",
+      "parent_code": "BD3068",
+      "name_en": "Palash",
+      "name_bn": "পলাশ"
+    },
+    {
+      "code": "BD30680064",
+      "type": "upazila",
+      "parent_code": "BD3068",
+      "name_en": "Raipura",
+      "name_bn": "রায়পুরা"
+    },
+    {
+      "code": "BD30680076",
+      "type": "upazila",
+      "parent_code": "BD3068",
+      "name_en": "Shibpur",
+      "name_bn": "শিবপুর"
+    },
+    {
+      "code": "BD3082",
+      "type": "district",
+      "parent_code": "BD30",
+      "name_en": "Rajbari",
+      "name_bn": "রাজবাড়ী"
+    },
+    {
+      "code": "BD30820007",
+      "type": "upazila",
+      "parent_code": "BD3082",
+      "name_en": "Baliakandi",
+      "name_bn": "বালিয়াকান্দি"
+    },
+    {
+      "code": "BD30820029",
+      "type": "upazila",
+      "parent_code": "BD3082",
+      "name_en": "Goalanda",
+      "name_bn": "গোয়ালন্দ"
+    },
+    {
+      "code": "BD30820047",
+      "type": "upazila",
+      "parent_code": "BD3082",
+      "name_en": "Kalukhali",
+      "name_bn": "কালুখালী"
+    },
+    {
+      "code": "BD30820073",
+      "type": "upazila",
+      "parent_code": "BD3082",
+      "name_en": "Pangsha",
+      "name_bn": "পাংশা"
+    },
+    {
+      "code": "BD30820076",
+      "type": "upazila",
+      "parent_code": "BD3082",
+      "name_en": "Rajbari Sadar",
+      "name_bn": "রাজবাড়ী সদর"
+    },
+    {
+      "code": "BD3086",
+      "type": "district",
+      "parent_code": "BD30",
+      "name_en": "Shariatpur",
+      "name_bn": "শরিয়তপুর"
+    },
+    {
+      "code": "BD30860014",
+      "type": "upazila",
+      "parent_code": "BD3086",
+      "name_en": "Bhedarganj",
+      "name_bn": "ভেদরগঞ্জ"
+    },
+    {
+      "code": "BD30860025",
+      "type": "upazila",
+      "parent_code": "BD3086",
+      "name_en": "Damudya",
+      "name_bn": "ডামুড্যা"
+    },
+    {
+      "code": "BD30860036",
+      "type": "upazila",
+      "parent_code": "BD3086",
+      "name_en": "Gosairhat",
+      "name_bn": "গোসাইরহাট"
+    },
+    {
+      "code": "BD30860065",
+      "type": "upazila",
+      "parent_code": "BD3086",
+      "name_en": "Naria",
+      "name_bn": "নড়িয়া"
+    },
+    {
+      "code": "BD30860069",
+      "type": "upazila",
+      "parent_code": "BD3086",
+      "name_en": "Shariatpur Sadar",
+      "name_bn": "শরিয়তপুর সদর"
+    },
+    {
+      "code": "BD30860094",
+      "type": "upazila",
+      "parent_code": "BD3086",
+      "name_en": "Zajira",
+      "name_bn": "জাজিরা"
+    },
+    {
+      "code": "BD3093",
+      "type": "district",
+      "parent_code": "BD30",
+      "name_en": "Tangail",
+      "name_bn": "টাঙ্গাইল"
+    },
+    {
+      "code": "BD30930009",
+      "type": "upazila",
+      "parent_code": "BD3093",
+      "name_en": "Basail",
+      "name_bn": "বাসাইল"
+    },
+    {
+      "code": "BD30930019",
+      "type": "upazila",
+      "parent_code": "BD3093",
+      "name_en": "Bhuanpur",
+      "name_bn": "ভূঞাপুর"
+    },
+    {
+      "code": "BD30930023",
+      "type": "upazila",
+      "parent_code": "BD3093",
+      "name_en": "Delduar",
+      "name_bn": "দেলদুয়ার"
+    },
+    {
+      "code": "BD30930025",
+      "type": "upazila",
+      "parent_code": "BD3093",
+      "name_en": "Dhanbari",
+      "name_bn": "ধনবাড়ী"
+    },
+    {
+      "code": "BD30930028",
+      "type": "upazila",
+      "parent_code": "BD3093",
+      "name_en": "Ghatail",
+      "name_bn": "ঘাটাইল"
+    },
+    {
+      "code": "BD30930038",
+      "type": "upazila",
+      "parent_code": "BD3093",
+      "name_en": "Gopalpur",
+      "name_bn": "গোপালপুর"
+    },
+    {
+      "code": "BD30930047",
+      "type": "upazila",
+      "parent_code": "BD3093",
+      "name_en": "Kalihati",
+      "name_bn": "কালিহাতী"
+    },
+    {
+      "code": "BD30930057",
+      "type": "upazila",
+      "parent_code": "BD3093",
+      "name_en": "Madhupur",
+      "name_bn": "মধুপুর"
+    },
+    {
+      "code": "BD30930066",
+      "type": "upazila",
+      "parent_code": "BD3093",
+      "name_en": "Mirzapur",
+      "name_bn": "মির্জাপুর"
+    },
+    {
+      "code": "BD30930076",
+      "type": "upazila",
+      "parent_code": "BD3093",
+      "name_en": "Nagarpur",
+      "name_bn": "নাগরপুর"
+    },
+    {
+      "code": "BD30930085",
+      "type": "upazila",
+      "parent_code": "BD3093",
+      "name_en": "Sakhipur",
+      "name_bn": "সখিপুর"
+    },
+    {
+      "code": "BD30930095",
+      "type": "upazila",
+      "parent_code": "BD3093",
+      "name_en": "Tangail Sadar",
+      "name_bn": "টাঙ্গাইল সদর"
+    },
+    {
+      "code": "BD40",
+      "type": "division",
+      "parent_code": null,
+      "name_en": "Khulna",
+      "name_bn": "খুলনা"
+    },
+    {
+      "code": "BD4001",
+      "type": "district",
+      "parent_code": "BD40",
+      "name_en": "Bagerhat",
+      "name_bn": "বাগেরহাট"
+    },
+    {
+      "code": "BD40010008",
+      "type": "upazila",
+      "parent_code": "BD4001",
+      "name_en": "Bagerhat Sadar",
+      "name_bn": "বাগেরহাট সদর"
+    },
+    {
+      "code": "BD40010014",
+      "type": "upazila",
+      "parent_code": "BD4001",
+      "name_en": "Chitalmari",
+      "name_bn": "চিতলমারী"
+    },
+    {
+      "code": "BD40010034",
+      "type": "upazila",
+      "parent_code": "BD4001",
+      "name_en": "Fakirhat",
+      "name_bn": "ফকিরহাট"
+    },
+    {
+      "code": "BD40010038",
+      "type": "upazila",
+      "parent_code": "BD4001",
+      "name_en": "Kachua",
+      "name_bn": "কচুয়া"
+    },
+    {
+      "code": "BD40010056",
+      "type": "upazila",
+      "parent_code": "BD4001",
+      "name_en": "Mollahat",
+      "name_bn": "মোল্লাহাট"
+    },
+    {
+      "code": "BD40010058",
+      "type": "upazila",
+      "parent_code": "BD4001",
+      "name_en": "Mongla",
+      "name_bn": "মোংলা"
+    },
+    {
+      "code": "BD40010060",
+      "type": "upazila",
+      "parent_code": "BD4001",
+      "name_en": "Morelganj",
+      "name_bn": "মোড়েলগঞ্জ"
+    },
+    {
+      "code": "BD40010073",
+      "type": "upazila",
+      "parent_code": "BD4001",
+      "name_en": "Rampal",
+      "name_bn": "রামপাল"
+    },
+    {
+      "code": "BD40010077",
+      "type": "upazila",
+      "parent_code": "BD4001",
+      "name_en": "Sharankhola",
+      "name_bn": "শরণখোলা"
+    },
+    {
+      "code": "BD4018",
+      "type": "district",
+      "parent_code": "BD40",
+      "name_en": "Chuadanga",
+      "name_bn": "চুয়াডাঙ্গা"
+    },
+    {
+      "code": "BD40180007",
+      "type": "upazila",
+      "parent_code": "BD4018",
+      "name_en": "Alamdanga",
+      "name_bn": "আলমডাঙ্গা"
+    },
+    {
+      "code": "BD40180023",
+      "type": "upazila",
+      "parent_code": "BD4018",
+      "name_en": "Chuadanga Sadar",
+      "name_bn": "চুয়াডাঙ্গা সদর"
+    },
+    {
+      "code": "BD40180031",
+      "type": "upazila",
+      "parent_code": "BD4018",
+      "name_en": "Damurhuda",
+      "name_bn": "দামুড়হুদা"
+    },
+    {
+      "code": "BD40180055",
+      "type": "upazila",
+      "parent_code": "BD4018",
+      "name_en": "Jibannagar",
+      "name_bn": "জীবননগর"
+    },
+    {
+      "code": "BD4041",
+      "type": "district",
+      "parent_code": "BD40",
+      "name_en": "Jashore",
+      "name_bn": "যশোর"
+    },
+    {
+      "code": "BD40410004",
+      "type": "upazila",
+      "parent_code": "BD4041",
+      "name_en": "Abhaynagar",
+      "name_bn": "অভয়নগর"
+    },
+    {
+      "code": "BD40410009",
+      "type": "upazila",
+      "parent_code": "BD4041",
+      "name_en": "Bagharpara",
+      "name_bn": "বাঘারপাড়া"
+    },
+    {
+      "code": "BD40410011",
+      "type": "upazila",
+      "parent_code": "BD4041",
+      "name_en": "Chaugachha",
+      "name_bn": "চৌগাছা"
+    },
+    {
+      "code": "BD40410047",
+      "type": "upazila",
+      "parent_code": "BD4041",
+      "name_en": "Jashore Sadar",
+      "name_bn": "নাটোর সদর"
+    },
+    {
+      "code": "BD40410023",
+      "type": "upazila",
+      "parent_code": "BD4041",
+      "name_en": "Jhikargachha",
+      "name_bn": "ঝিকরগাছা"
+    },
+    {
+      "code": "BD40410038",
+      "type": "upazila",
+      "parent_code": "BD4041",
+      "name_en": "Keshabpur",
+      "name_bn": "কেশবপুর"
+    },
+    {
+      "code": "BD40410061",
+      "type": "upazila",
+      "parent_code": "BD4041",
+      "name_en": "Manirampur",
+      "name_bn": "মণিরামপুর"
+    },
+    {
+      "code": "BD40410090",
+      "type": "upazila",
+      "parent_code": "BD4041",
+      "name_en": "Sharsha",
+      "name_bn": "শার্শা"
+    },
+    {
+      "code": "BD4044",
+      "type": "district",
+      "parent_code": "BD40",
+      "name_en": "Jhenaidah",
+      "name_bn": "ঝিনাইদহ"
+    },
+    {
+      "code": "BD40440014",
+      "type": "upazila",
+      "parent_code": "BD4044",
+      "name_en": "Harinakundu",
+      "name_bn": "হরিণাকুন্ডু"
+    },
+    {
+      "code": "BD40440019",
+      "type": "upazila",
+      "parent_code": "BD4044",
+      "name_en": "Jhenaidah Sadar",
+      "name_bn": "ঝিনাইদহ সদর"
+    },
+    {
+      "code": "BD40440033",
+      "type": "upazila",
+      "parent_code": "BD4044",
+      "name_en": "Kaliganj",
+      "name_bn": "কালীগঞ্জ"
+    },
+    {
+      "code": "BD40440042",
+      "type": "upazila",
+      "parent_code": "BD4044",
+      "name_en": "Kotchandpur",
+      "name_bn": "কোটচাঁদপুর"
+    },
+    {
+      "code": "BD40440071",
+      "type": "upazila",
+      "parent_code": "BD4044",
+      "name_en": "Maheshpur",
+      "name_bn": "মহেশপুর"
+    },
+    {
+      "code": "BD40440080",
+      "type": "upazila",
+      "parent_code": "BD4044",
+      "name_en": "Shailkupa",
+      "name_bn": "শৈলকুপা"
+    },
+    {
+      "code": "BD4047",
+      "type": "district",
+      "parent_code": "BD40",
+      "name_en": "Khulna",
+      "name_bn": "খুলনা"
+    },
+    {
+      "code": "BD40470012",
+      "type": "upazila",
+      "parent_code": "BD4047",
+      "name_en": "Batiaghata",
+      "name_bn": "বটিয়াঘাটা"
+    },
+    {
+      "code": "BD40470017",
+      "type": "upazila",
+      "parent_code": "BD4047",
+      "name_en": "Dacope",
+      "name_bn": "দাকোপ"
+    },
+    {
+      "code": "BD40470040",
+      "type": "upazila",
+      "parent_code": "BD4047",
+      "name_en": "Dighalia",
+      "name_bn": "কাঠালিয়া"
+    },
+    {
+      "code": "BD40470030",
+      "type": "upazila",
+      "parent_code": "BD4047",
+      "name_en": "Dumuria",
+      "name_bn": "ডুমুরিয়া"
+    },
+    {
+      "code": "BD40470053",
+      "type": "upazila",
+      "parent_code": "BD4047",
+      "name_en": "Koyra",
+      "name_bn": "কয়রা"
+    },
+    {
+      "code": "BD40470064",
+      "type": "upazila",
+      "parent_code": "BD4047",
+      "name_en": "Paikgachha",
+      "name_bn": "চৌগাছা"
+    },
+    {
+      "code": "BD40470069",
+      "type": "upazila",
+      "parent_code": "BD4047",
+      "name_en": "Phultala",
+      "name_bn": "ফুলতলা"
+    },
+    {
+      "code": "BD40470075",
+      "type": "upazila",
+      "parent_code": "BD4047",
+      "name_en": "Rupsa",
+      "name_bn": "রূপসা"
+    },
+    {
+      "code": "BD40470094",
+      "type": "upazila",
+      "parent_code": "BD4047",
+      "name_en": "Terokhada",
+      "name_bn": "তেরখাদা"
+    },
+    {
+      "code": "BD4050",
+      "type": "district",
+      "parent_code": "BD40",
+      "name_en": "Kushtia",
+      "name_bn": "কুষ্টিয়া"
+    },
+    {
+      "code": "BD40500015",
+      "type": "upazila",
+      "parent_code": "BD4050",
+      "name_en": "Bheramara",
+      "name_bn": "ভেড়ামারা"
+    },
+    {
+      "code": "BD40500039",
+      "type": "upazila",
+      "parent_code": "BD4050",
+      "name_en": "Daulatpur",
+      "name_bn": "দৌলতপুর"
+    },
+    {
+      "code": "BD40500063",
+      "type": "upazila",
+      "parent_code": "BD4050",
+      "name_en": "Khoksa",
+      "name_bn": "খোকসা"
+    },
+    {
+      "code": "BD40500071",
+      "type": "upazila",
+      "parent_code": "BD4050",
+      "name_en": "Kumarkhali",
+      "name_bn": "কুমারখালী"
+    },
+    {
+      "code": "BD40500079",
+      "type": "upazila",
+      "parent_code": "BD4050",
+      "name_en": "Kushtia Sadar",
+      "name_bn": "কুষ্টিয়া সদর"
+    },
+    {
+      "code": "BD40500094",
+      "type": "upazila",
+      "parent_code": "BD4050",
+      "name_en": "Mirpur",
+      "name_bn": "মিরপুর"
+    },
+    {
+      "code": "BD4055",
+      "type": "district",
+      "parent_code": "BD40",
+      "name_en": "Magura",
+      "name_bn": "মাগুরা"
+    },
+    {
+      "code": "BD40550057",
+      "type": "upazila",
+      "parent_code": "BD4055",
+      "name_en": "Magura Sadar",
+      "name_bn": "মাগুরা সদর"
+    },
+    {
+      "code": "BD40550066",
+      "type": "upazila",
+      "parent_code": "BD4055",
+      "name_en": "Mohammadpur",
+      "name_bn": "মহম্মদপুর"
+    },
+    {
+      "code": "BD40550085",
+      "type": "upazila",
+      "parent_code": "BD4055",
+      "name_en": "Shalikha",
+      "name_bn": "শালিখা"
+    },
+    {
+      "code": "BD40550095",
+      "type": "upazila",
+      "parent_code": "BD4055",
+      "name_en": "Sreepur",
+      "name_bn": "শ্রীপুর"
+    },
+    {
+      "code": "BD4057",
+      "type": "district",
+      "parent_code": "BD40",
+      "name_en": "Meherpur",
+      "name_bn": "মেহেরপুর"
+    },
+    {
+      "code": "BD40570047",
+      "type": "upazila",
+      "parent_code": "BD4057",
+      "name_en": "Gangni",
+      "name_bn": "গাংনী"
+    },
+    {
+      "code": "BD40570087",
+      "type": "upazila",
+      "parent_code": "BD4057",
+      "name_en": "Meherpur Sadar",
+      "name_bn": "মেহেরপুর সদর"
+    },
+    {
+      "code": "BD40570060",
+      "type": "upazila",
+      "parent_code": "BD4057",
+      "name_en": "Mujibnagar",
+      "name_bn": "মুজিবনগর"
+    },
+    {
+      "code": "BD4065",
+      "type": "district",
+      "parent_code": "BD40",
+      "name_en": "Narail",
+      "name_bn": "নড়াইল"
+    },
+    {
+      "code": "BD40650028",
+      "type": "upazila",
+      "parent_code": "BD4065",
+      "name_en": "Kalia",
+      "name_bn": "কালিয়া"
+    },
+    {
+      "code": "BD40650052",
+      "type": "upazila",
+      "parent_code": "BD4065",
+      "name_en": "Lohagara",
+      "name_bn": "লোহাগড়া"
+    },
+    {
+      "code": "BD40650076",
+      "type": "upazila",
+      "parent_code": "BD4065",
+      "name_en": "Narail Sadar",
+      "name_bn": "নড়াইল সদর"
+    },
+    {
+      "code": "BD4087",
+      "type": "district",
+      "parent_code": "BD40",
+      "name_en": "Satkhira",
+      "name_bn": "সাতক্ষীরা"
+    },
+    {
+      "code": "BD40870004",
+      "type": "upazila",
+      "parent_code": "BD4087",
+      "name_en": "Ashashuni",
+      "name_bn": "আশাশুনি"
+    },
+    {
+      "code": "BD40870025",
+      "type": "upazila",
+      "parent_code": "BD4087",
+      "name_en": "Debhata",
+      "name_bn": "দেবহাটা"
+    },
+    {
+      "code": "BD40870043",
+      "type": "upazila",
+      "parent_code": "BD4087",
+      "name_en": "Kalaroa",
+      "name_bn": "কলারোয়া"
+    },
+    {
+      "code": "BD40870047",
+      "type": "upazila",
+      "parent_code": "BD4087",
+      "name_en": "Kaliganj",
+      "name_bn": "কালীগঞ্জ"
+    },
+    {
+      "code": "BD40870082",
+      "type": "upazila",
+      "parent_code": "BD4087",
+      "name_en": "Satkhira Sadar",
+      "name_bn": "সাতক্ষীরা সদর"
+    },
+    {
+      "code": "BD40870086",
+      "type": "upazila",
+      "parent_code": "BD4087",
+      "name_en": "Shyamnagar",
+      "name_bn": "শ্যামনগর"
+    },
+    {
+      "code": "BD40870090",
+      "type": "upazila",
+      "parent_code": "BD4087",
+      "name_en": "Tala",
+      "name_bn": "তালা"
+    },
+    {
+      "code": "BD45",
+      "type": "division",
+      "parent_code": null,
+      "name_en": "Mymensingh",
+      "name_bn": "ময়মনসিংহ"
+    },
+    {
+      "code": "BD4539",
+      "type": "district",
+      "parent_code": "BD45",
+      "name_en": "Jamalpur",
+      "name_bn": "জামালপুর"
+    },
+    {
+      "code": "BD45390007",
+      "type": "upazila",
+      "parent_code": "BD4539",
+      "name_en": "Bakshiganj",
+      "name_bn": "বকশীগঞ্জ"
+    },
+    {
+      "code": "BD45390015",
+      "type": "upazila",
+      "parent_code": "BD4539",
+      "name_en": "Dewanganj",
+      "name_bn": "দেওয়ানগঞ্জ"
+    },
+    {
+      "code": "BD45390029",
+      "type": "upazila",
+      "parent_code": "BD4539",
+      "name_en": "Islampur",
+      "name_bn": "ইসলামপুর"
+    },
+    {
+      "code": "BD45390036",
+      "type": "upazila",
+      "parent_code": "BD4539",
+      "name_en": "Jamalpur Sadar",
+      "name_bn": "জামালপুর সদর"
+    },
+    {
+      "code": "BD45390058",
+      "type": "upazila",
+      "parent_code": "BD4539",
+      "name_en": "Madarganj",
+      "name_bn": "মাদারগঞ্জ"
+    },
+    {
+      "code": "BD45390061",
+      "type": "upazila",
+      "parent_code": "BD4539",
+      "name_en": "Melandaha",
+      "name_bn": "মেলান্দহ"
+    },
+    {
+      "code": "BD45390085",
+      "type": "upazila",
+      "parent_code": "BD4539",
+      "name_en": "Sarishabari",
+      "name_bn": "সরিষাবাড়ী"
+    },
+    {
+      "code": "BD4561",
+      "type": "district",
+      "parent_code": "BD45",
+      "name_en": "Mymensingh",
+      "name_bn": "ময়মনসিংহ"
+    },
+    {
+      "code": "BD45610013",
+      "type": "upazila",
+      "parent_code": "BD4561",
+      "name_en": "Bhaluka",
+      "name_bn": "ভালুকা"
+    },
+    {
+      "code": "BD45610016",
+      "type": "upazila",
+      "parent_code": "BD4561",
+      "name_en": "Dhobaura",
+      "name_bn": "ধোবাউড়া"
+    },
+    {
+      "code": "BD45610020",
+      "type": "upazila",
+      "parent_code": "BD4561",
+      "name_en": "Fulbaria",
+      "name_bn": "ফুলবাড়ীয়া"
+    },
+    {
+      "code": "BD45610081",
+      "type": "upazila",
+      "parent_code": "BD4561",
+      "name_en": "Fulpur",
+      "name_bn": "ফুলপুর"
+    },
+    {
+      "code": "BD45610022",
+      "type": "upazila",
+      "parent_code": "BD4561",
+      "name_en": "Gafargaon",
+      "name_bn": "গফরগাঁও"
+    },
+    {
+      "code": "BD45610023",
+      "type": "upazila",
+      "parent_code": "BD4561",
+      "name_en": "Gouripur",
+      "name_bn": "গৌরীপুর"
+    },
+    {
+      "code": "BD45610024",
+      "type": "upazila",
+      "parent_code": "BD4561",
+      "name_en": "Haluaghat",
+      "name_bn": "হালুয়াঘাট"
+    },
+    {
+      "code": "BD45610031",
+      "type": "upazila",
+      "parent_code": "BD4561",
+      "name_en": "Ishwarganj",
+      "name_bn": "ঈশ্বরগঞ্জ"
+    },
+    {
+      "code": "BD45610065",
+      "type": "upazila",
+      "parent_code": "BD4561",
+      "name_en": "Muktagachha",
+      "name_bn": "মুক্তাগাছা"
+    },
+    {
+      "code": "BD45610052",
+      "type": "upazila",
+      "parent_code": "BD4561",
+      "name_en": "Mymensingh Sadar",
+      "name_bn": "ময়মনসিংহ সদর"
+    },
+    {
+      "code": "BD45610072",
+      "type": "upazila",
+      "parent_code": "BD4561",
+      "name_en": "Nandail",
+      "name_bn": "নান্দাইল"
+    },
+    {
+      "code": "BD45610088",
+      "type": "upazila",
+      "parent_code": "BD4561",
+      "name_en": "Tarakanda",
+      "name_bn": "তারাকান্দা"
+    },
+    {
+      "code": "BD45610094",
+      "type": "upazila",
+      "parent_code": "BD4561",
+      "name_en": "Trishal",
+      "name_bn": "ত্রিশাল"
+    },
+    {
+      "code": "BD4572",
+      "type": "district",
+      "parent_code": "BD45",
+      "name_en": "Netrakona",
+      "name_bn": "নেত্রকোনা"
+    },
+    {
+      "code": "BD45720004",
+      "type": "upazila",
+      "parent_code": "BD4572",
+      "name_en": "Atpara",
+      "name_bn": "আটপাড়া"
+    },
+    {
+      "code": "BD45720009",
+      "type": "upazila",
+      "parent_code": "BD4572",
+      "name_en": "Barhatta",
+      "name_bn": "বারহাট্টা"
+    },
+    {
+      "code": "BD45720018",
+      "type": "upazila",
+      "parent_code": "BD4572",
+      "name_en": "Durgapur",
+      "name_bn": "দুর্গাপুর"
+    },
+    {
+      "code": "BD45720040",
+      "type": "upazila",
+      "parent_code": "BD4572",
+      "name_en": "Kalmakanda",
+      "name_bn": "কলমাকান্দা"
+    },
+    {
+      "code": "BD45720047",
+      "type": "upazila",
+      "parent_code": "BD4572",
+      "name_en": "Kendua",
+      "name_bn": "কেন্দুয়া"
+    },
+    {
+      "code": "BD45720038",
+      "type": "upazila",
+      "parent_code": "BD4572",
+      "name_en": "Khaliajuri",
+      "name_bn": "খালিয়াজুরী"
+    },
+    {
+      "code": "BD45720056",
+      "type": "upazila",
+      "parent_code": "BD4572",
+      "name_en": "Madan",
+      "name_bn": "মদন"
+    },
+    {
+      "code": "BD45720063",
+      "type": "upazila",
+      "parent_code": "BD4572",
+      "name_en": "Mohanganj",
+      "name_bn": "মোহনগঞ্জ"
+    },
+    {
+      "code": "BD45720074",
+      "type": "upazila",
+      "parent_code": "BD4572",
+      "name_en": "Netrakona Sadar",
+      "name_bn": "নেত্রকোণা সদর"
+    },
+    {
+      "code": "BD45720083",
+      "type": "upazila",
+      "parent_code": "BD4572",
+      "name_en": "Purbadhala",
+      "name_bn": "পূর্বধলা"
+    },
+    {
+      "code": "BD4589",
+      "type": "district",
+      "parent_code": "BD45",
+      "name_en": "Sherpur",
+      "name_bn": "শেরপুর"
+    },
+    {
+      "code": "BD45890037",
+      "type": "upazila",
+      "parent_code": "BD4589",
+      "name_en": "Jhenaigati",
+      "name_bn": "ঝিনাইগাতী"
+    },
+    {
+      "code": "BD45890067",
+      "type": "upazila",
+      "parent_code": "BD4589",
+      "name_en": "Nakla",
+      "name_bn": "নকলা"
+    },
+    {
+      "code": "BD45890070",
+      "type": "upazila",
+      "parent_code": "BD4589",
+      "name_en": "Nalitabari",
+      "name_bn": "নালিতাবাড়ী"
+    },
+    {
+      "code": "BD45890088",
+      "type": "upazila",
+      "parent_code": "BD4589",
+      "name_en": "Sherpur Sadar",
+      "name_bn": "শেরপুর সদর"
+    },
+    {
+      "code": "BD45890090",
+      "type": "upazila",
+      "parent_code": "BD4589",
+      "name_en": "Sreebardi",
+      "name_bn": "শ্রীবরদী"
+    },
+    {
+      "code": "BD50",
+      "type": "division",
+      "parent_code": null,
+      "name_en": "Rajshahi",
+      "name_bn": "রাজশাহী"
+    },
+    {
+      "code": "BD5010",
+      "type": "district",
+      "parent_code": "BD50",
+      "name_en": "Bogura",
+      "name_bn": "বগুড়া"
+    },
+    {
+      "code": "BD50100006",
+      "type": "upazila",
+      "parent_code": "BD5010",
+      "name_en": "Adamdighi",
+      "name_bn": "আদমদিঘি"
+    },
+    {
+      "code": "BD50100020",
+      "type": "upazila",
+      "parent_code": "BD5010",
+      "name_en": "Bogura Sadar",
+      "name_bn": "মাগুরা সদর"
+    },
+    {
+      "code": "BD50100027",
+      "type": "upazila",
+      "parent_code": "BD5010",
+      "name_en": "Dhunat",
+      "name_bn": "ধুনট"
+    },
+    {
+      "code": "BD50100033",
+      "type": "upazila",
+      "parent_code": "BD5010",
+      "name_en": "Dupchachia",
+      "name_bn": "দুপচাঁচিয়া"
+    },
+    {
+      "code": "BD50100040",
+      "type": "upazila",
+      "parent_code": "BD5010",
+      "name_en": "Gabtali",
+      "name_bn": "গাবতলী"
+    },
+    {
+      "code": "BD50100054",
+      "type": "upazila",
+      "parent_code": "BD5010",
+      "name_en": "Kahaloo",
+      "name_bn": "কাহালু"
+    },
+    {
+      "code": "BD50100067",
+      "type": "upazila",
+      "parent_code": "BD5010",
+      "name_en": "Nandigram",
+      "name_bn": "নন্দিগ্রাম"
+    },
+    {
+      "code": "BD50100081",
+      "type": "upazila",
+      "parent_code": "BD5010",
+      "name_en": "Sariakandi",
+      "name_bn": "সারিয়াকান্দি"
+    },
+    {
+      "code": "BD50100085",
+      "type": "upazila",
+      "parent_code": "BD5010",
+      "name_en": "Shajahanpur",
+      "name_bn": "শাজাহানপুর"
+    },
+    {
+      "code": "BD50100088",
+      "type": "upazila",
+      "parent_code": "BD5010",
+      "name_en": "Sherpur",
+      "name_bn": "শেরপুর"
+    },
+    {
+      "code": "BD50100094",
+      "type": "upazila",
+      "parent_code": "BD5010",
+      "name_en": "Shibganj",
+      "name_bn": "শিবগঞ্জ"
+    },
+    {
+      "code": "BD50100095",
+      "type": "upazila",
+      "parent_code": "BD5010",
+      "name_en": "Sonatala",
+      "name_bn": "সোনাতলা"
+    },
+    {
+      "code": "BD5038",
+      "type": "district",
+      "parent_code": "BD50",
+      "name_en": "Joypurhat",
+      "name_bn": "জয়পুরহাট"
+    },
+    {
+      "code": "BD50380013",
+      "type": "upazila",
+      "parent_code": "BD5038",
+      "name_en": "Akkelpur",
+      "name_bn": "আক্কেলপুর"
+    },
+    {
+      "code": "BD50380047",
+      "type": "upazila",
+      "parent_code": "BD5038",
+      "name_en": "Joypurhat Sadar",
+      "name_bn": "জয়পুরহাট সদর"
+    },
+    {
+      "code": "BD50380058",
+      "type": "upazila",
+      "parent_code": "BD5038",
+      "name_en": "Kalai",
+      "name_bn": "কালাই"
+    },
+    {
+      "code": "BD50380061",
+      "type": "upazila",
+      "parent_code": "BD5038",
+      "name_en": "Khetlal",
+      "name_bn": "ক্ষেতলাল"
+    },
+    {
+      "code": "BD50380074",
+      "type": "upazila",
+      "parent_code": "BD5038",
+      "name_en": "Panchbibi",
+      "name_bn": "পাঁচবিবি"
+    },
+    {
+      "code": "BD5064",
+      "type": "district",
+      "parent_code": "BD50",
+      "name_en": "Naogaon",
+      "name_bn": "নওগাঁ"
+    },
+    {
+      "code": "BD50640003",
+      "type": "upazila",
+      "parent_code": "BD5064",
+      "name_en": "Atrai",
+      "name_bn": "আত্রাই"
+    },
+    {
+      "code": "BD50640006",
+      "type": "upazila",
+      "parent_code": "BD5064",
+      "name_en": "Badalgachhi",
+      "name_bn": "বদলগাছী"
+    },
+    {
+      "code": "BD50640028",
+      "type": "upazila",
+      "parent_code": "BD5064",
+      "name_en": "Dhamoirhat",
+      "name_bn": "ধামইরহাট"
+    },
+    {
+      "code": "BD50640050",
+      "type": "upazila",
+      "parent_code": "BD5064",
+      "name_en": "Mahadebpur",
+      "name_bn": "মহাদেবপুর"
+    },
+    {
+      "code": "BD50640047",
+      "type": "upazila",
+      "parent_code": "BD5064",
+      "name_en": "Manda",
+      "name_bn": "মান্দা"
+    },
+    {
+      "code": "BD50640060",
+      "type": "upazila",
+      "parent_code": "BD5064",
+      "name_en": "Naogaon Sadar",
+      "name_bn": "নওগাঁ সদর"
+    },
+    {
+      "code": "BD50640069",
+      "type": "upazila",
+      "parent_code": "BD5064",
+      "name_en": "Niamatpur",
+      "name_bn": "নিয়ামতপুর"
+    },
+    {
+      "code": "BD50640075",
+      "type": "upazila",
+      "parent_code": "BD5064",
+      "name_en": "Patnitala",
+      "name_bn": "পত্নিতলা"
+    },
+    {
+      "code": "BD50640079",
+      "type": "upazila",
+      "parent_code": "BD5064",
+      "name_en": "Porsha",
+      "name_bn": "পোরশা"
+    },
+    {
+      "code": "BD50640085",
+      "type": "upazila",
+      "parent_code": "BD5064",
+      "name_en": "Raninagar",
+      "name_bn": "রাণীনগর"
+    },
+    {
+      "code": "BD50640086",
+      "type": "upazila",
+      "parent_code": "BD5064",
+      "name_en": "Sapahar",
+      "name_bn": "সাপাহার"
+    },
+    {
+      "code": "BD5069",
+      "type": "district",
+      "parent_code": "BD50",
+      "name_en": "Natore",
+      "name_bn": "নাটোর"
+    },
+    {
+      "code": "BD50690009",
+      "type": "upazila",
+      "parent_code": "BD5069",
+      "name_en": "Bagatipara",
+      "name_bn": "বাগাতিপাড়া"
+    },
+    {
+      "code": "BD50690015",
+      "type": "upazila",
+      "parent_code": "BD5069",
+      "name_en": "Baraigram",
+      "name_bn": "বড়াইগ্রাম"
+    },
+    {
+      "code": "BD50690041",
+      "type": "upazila",
+      "parent_code": "BD5069",
+      "name_en": "Gurudaspur",
+      "name_bn": "গুরুদাসপুর"
+    },
+    {
+      "code": "BD50690044",
+      "type": "upazila",
+      "parent_code": "BD5069",
+      "name_en": "Lalpur",
+      "name_bn": "লালপুর"
+    },
+    {
+      "code": "BD50690055",
+      "type": "upazila",
+      "parent_code": "BD5069",
+      "name_en": "Naldanga",
+      "name_bn": "নলডাঙ্গা"
+    },
+    {
+      "code": "BD50690063",
+      "type": "upazila",
+      "parent_code": "BD5069",
+      "name_en": "Natore Sadar",
+      "name_bn": "নাটোর সদর"
+    },
+    {
+      "code": "BD50690091",
+      "type": "upazila",
+      "parent_code": "BD5069",
+      "name_en": "Singra",
+      "name_bn": "সিংড়া"
+    },
+    {
+      "code": "BD5070",
+      "type": "district",
+      "parent_code": "BD50",
+      "name_en": "Chapainababganj",
+      "name_bn": "চাঁপাইনবাবগঞ্জ"
+    },
+    {
+      "code": "BD50700018",
+      "type": "upazila",
+      "parent_code": "BD5070",
+      "name_en": "Bholahat",
+      "name_bn": "ভোলাহাট"
+    },
+    {
+      "code": "BD50700066",
+      "type": "upazila",
+      "parent_code": "BD5070",
+      "name_en": "Chapainawabganj Sadar",
+      "name_bn": "চাঁপাইনবাবগঞ্জ সদর"
+    },
+    {
+      "code": "BD50700037",
+      "type": "upazila",
+      "parent_code": "BD5070",
+      "name_en": "Gomastapur",
+      "name_bn": "গোমস্তাপুর"
+    },
+    {
+      "code": "BD50700056",
+      "type": "upazila",
+      "parent_code": "BD5070",
+      "name_en": "Nachole",
+      "name_bn": "নাচোল"
+    },
+    {
+      "code": "BD50700088",
+      "type": "upazila",
+      "parent_code": "BD5070",
+      "name_en": "Shibganj",
+      "name_bn": "শিবগঞ্জ"
+    },
+    {
+      "code": "BD5076",
+      "type": "district",
+      "parent_code": "BD50",
+      "name_en": "Pabna",
+      "name_bn": "পাবনা"
+    },
+    {
+      "code": "BD50760005",
+      "type": "upazila",
+      "parent_code": "BD5076",
+      "name_en": "Atgharia",
+      "name_bn": "আটঘরিয়া"
+    },
+    {
+      "code": "BD50760016",
+      "type": "upazila",
+      "parent_code": "BD5076",
+      "name_en": "Bera",
+      "name_bn": "বেড়া"
+    },
+    {
+      "code": "BD50760019",
+      "type": "upazila",
+      "parent_code": "BD5076",
+      "name_en": "Bhangura",
+      "name_bn": "ভাঙ্গুড়া"
+    },
+    {
+      "code": "BD50760022",
+      "type": "upazila",
+      "parent_code": "BD5076",
+      "name_en": "Chatmohar",
+      "name_bn": "চাটমোহর"
+    },
+    {
+      "code": "BD50760033",
+      "type": "upazila",
+      "parent_code": "BD5076",
+      "name_en": "Faridpur",
+      "name_bn": "ফরিদপুর"
+    },
+    {
+      "code": "BD50760039",
+      "type": "upazila",
+      "parent_code": "BD5076",
+      "name_en": "Ishwardi",
+      "name_bn": "ঈশ্বরদী"
+    },
+    {
+      "code": "BD50760055",
+      "type": "upazila",
+      "parent_code": "BD5076",
+      "name_en": "Pabna Sadar",
+      "name_bn": "পাবনা সদর"
+    },
+    {
+      "code": "BD50760072",
+      "type": "upazila",
+      "parent_code": "BD5076",
+      "name_en": "Santhia",
+      "name_bn": "সাঁথিয়া"
+    },
+    {
+      "code": "BD50760083",
+      "type": "upazila",
+      "parent_code": "BD5076",
+      "name_en": "Sujanagar",
+      "name_bn": "সুজানগর"
+    },
+    {
+      "code": "BD5081",
+      "type": "district",
+      "parent_code": "BD50",
+      "name_en": "Rajshahi",
+      "name_bn": "রাজশাহী"
+    },
+    {
+      "code": "BD50810010",
+      "type": "upazila",
+      "parent_code": "BD5081",
+      "name_en": "Bagha",
+      "name_bn": "বাঘা"
+    },
+    {
+      "code": "BD50810012",
+      "type": "upazila",
+      "parent_code": "BD5081",
+      "name_en": "Bagmara",
+      "name_bn": "বাগমারা"
+    },
+    {
+      "code": "BD50810025",
+      "type": "upazila",
+      "parent_code": "BD5081",
+      "name_en": "Charghat",
+      "name_bn": "চারঘাট"
+    },
+    {
+      "code": "BD50810031",
+      "type": "upazila",
+      "parent_code": "BD5081",
+      "name_en": "Durgapur",
+      "name_bn": "দুর্গাপুর"
+    },
+    {
+      "code": "BD50810034",
+      "type": "upazila",
+      "parent_code": "BD5081",
+      "name_en": "Godagari",
+      "name_bn": "গোদাগাড়ী"
+    },
+    {
+      "code": "BD50810053",
+      "type": "upazila",
+      "parent_code": "BD5081",
+      "name_en": "Mohanpur",
+      "name_bn": "লালমোহন"
+    },
+    {
+      "code": "BD50810072",
+      "type": "upazila",
+      "parent_code": "BD5081",
+      "name_en": "Paba",
+      "name_bn": "পবা"
+    },
+    {
+      "code": "BD50810082",
+      "type": "upazila",
+      "parent_code": "BD5081",
+      "name_en": "Puthia",
+      "name_bn": "পুঠিয়া"
+    },
+    {
+      "code": "BD50810094",
+      "type": "upazila",
+      "parent_code": "BD5081",
+      "name_en": "Tanore",
+      "name_bn": "তানোর"
+    },
+    {
+      "code": "BD5088",
+      "type": "district",
+      "parent_code": "BD50",
+      "name_en": "Sirajganj",
+      "name_bn": "সিরাজগঞ্জ"
+    },
+    {
+      "code": "BD50880011",
+      "type": "upazila",
+      "parent_code": "BD5088",
+      "name_en": "Belkuchi",
+      "name_bn": "বেলকুচি"
+    },
+    {
+      "code": "BD50880027",
+      "type": "upazila",
+      "parent_code": "BD5088",
+      "name_en": "Chouhali",
+      "name_bn": "চৌহালি"
+    },
+    {
+      "code": "BD50880044",
+      "type": "upazila",
+      "parent_code": "BD5088",
+      "name_en": "Kamarkhanda",
+      "name_bn": "কামারখন্দ"
+    },
+    {
+      "code": "BD50880050",
+      "type": "upazila",
+      "parent_code": "BD5088",
+      "name_en": "Kazipur",
+      "name_bn": "কাজীপুর"
+    },
+    {
+      "code": "BD50880061",
+      "type": "upazila",
+      "parent_code": "BD5088",
+      "name_en": "Rayganj",
+      "name_bn": "রায়গঞ্জ"
+    },
+    {
+      "code": "BD50880067",
+      "type": "upazila",
+      "parent_code": "BD5088",
+      "name_en": "Shahjadpur",
+      "name_bn": "শাহজাদপুর"
+    },
+    {
+      "code": "BD50880078",
+      "type": "upazila",
+      "parent_code": "BD5088",
+      "name_en": "Sirajganj Sadar",
+      "name_bn": "সিরাজগঞ্জ সদর"
+    },
+    {
+      "code": "BD50880089",
+      "type": "upazila",
+      "parent_code": "BD5088",
+      "name_en": "Tarash",
+      "name_bn": "তাড়াশ"
+    },
+    {
+      "code": "BD50880094",
+      "type": "upazila",
+      "parent_code": "BD5088",
+      "name_en": "Ullapara",
+      "name_bn": "উল্লাপাড়া"
+    },
+    {
+      "code": "BD55",
+      "type": "division",
+      "parent_code": null,
+      "name_en": "Rangpur",
+      "name_bn": "রংপুর"
+    },
+    {
+      "code": "BD5527",
+      "type": "district",
+      "parent_code": "BD55",
+      "name_en": "Dinajpur",
+      "name_bn": "দিনাজপুর"
+    },
+    {
+      "code": "BD55270010",
+      "type": "upazila",
+      "parent_code": "BD5527",
+      "name_en": "Birampur",
+      "name_bn": "বিরামপুর"
+    },
+    {
+      "code": "BD55270012",
+      "type": "upazila",
+      "parent_code": "BD5527",
+      "name_en": "Birganj",
+      "name_bn": "বীরগঞ্জ"
+    },
+    {
+      "code": "BD55270017",
+      "type": "upazila",
+      "parent_code": "BD5527",
+      "name_en": "Birol",
+      "name_bn": "বিরল"
+    },
+    {
+      "code": "BD55270021",
+      "type": "upazila",
+      "parent_code": "BD5527",
+      "name_en": "Bochaganj",
+      "name_bn": "বোচাগঞ্জ"
+    },
+    {
+      "code": "BD55270030",
+      "type": "upazila",
+      "parent_code": "BD5527",
+      "name_en": "Chirirbandar",
+      "name_bn": "চিরিরবন্দর"
+    },
+    {
+      "code": "BD55270064",
+      "type": "upazila",
+      "parent_code": "BD5527",
+      "name_en": "Dinajpur Sadar",
+      "name_bn": "দিনাজপুর সদর"
+    },
+    {
+      "code": "BD55270038",
+      "type": "upazila",
+      "parent_code": "BD5527",
+      "name_en": "Fulbari",
+      "name_bn": "ফুলবাড়ী"
+    },
+    {
+      "code": "BD55270043",
+      "type": "upazila",
+      "parent_code": "BD5527",
+      "name_en": "Ghoraghat",
+      "name_bn": "ঘোড়াঘাট"
+    },
+    {
+      "code": "BD55270047",
+      "type": "upazila",
+      "parent_code": "BD5527",
+      "name_en": "Hakimpur",
+      "name_bn": "হাকিমপুর"
+    },
+    {
+      "code": "BD55270056",
+      "type": "upazila",
+      "parent_code": "BD5527",
+      "name_en": "Kaharole",
+      "name_bn": "কাহারোল"
+    },
+    {
+      "code": "BD55270060",
+      "type": "upazila",
+      "parent_code": "BD5527",
+      "name_en": "Khansama",
+      "name_bn": "খানসামা"
+    },
+    {
+      "code": "BD55270069",
+      "type": "upazila",
+      "parent_code": "BD5527",
+      "name_en": "Nababganj",
+      "name_bn": "নবাবগঞ্জ"
+    },
+    {
+      "code": "BD55270077",
+      "type": "upazila",
+      "parent_code": "BD5527",
+      "name_en": "Parbatipur",
+      "name_bn": "পার্বতীপুর"
+    },
+    {
+      "code": "BD5532",
+      "type": "district",
+      "parent_code": "BD55",
+      "name_en": "Gaibandha",
+      "name_bn": "গাইবান্ধা"
+    },
+    {
+      "code": "BD55320021",
+      "type": "upazila",
+      "parent_code": "BD5532",
+      "name_en": "Fulchhari",
+      "name_bn": "ফুলছড়ি"
+    },
+    {
+      "code": "BD55320024",
+      "type": "upazila",
+      "parent_code": "BD5532",
+      "name_en": "Gaibandha Sadar",
+      "name_bn": "গাইবান্ধা সদর"
+    },
+    {
+      "code": "BD55320030",
+      "type": "upazila",
+      "parent_code": "BD5532",
+      "name_en": "Gobindaganj",
+      "name_bn": "গোবিন্দগঞ্জ"
+    },
+    {
+      "code": "BD55320067",
+      "type": "upazila",
+      "parent_code": "BD5532",
+      "name_en": "Palashbari",
+      "name_bn": "পলাশবাড়ী"
+    },
+    {
+      "code": "BD55320082",
+      "type": "upazila",
+      "parent_code": "BD5532",
+      "name_en": "Sadullapur",
+      "name_bn": "সাদুল্লাপুর"
+    },
+    {
+      "code": "BD55320088",
+      "type": "upazila",
+      "parent_code": "BD5532",
+      "name_en": "Saghata",
+      "name_bn": "সাঘাটা"
+    },
+    {
+      "code": "BD55320091",
+      "type": "upazila",
+      "parent_code": "BD5532",
+      "name_en": "Sundarganj",
+      "name_bn": "সুন্দরগঞ্জ"
+    },
+    {
+      "code": "BD5549",
+      "type": "district",
+      "parent_code": "BD55",
+      "name_en": "Kurigram",
+      "name_bn": "কুড়িগ্রাম"
+    },
+    {
+      "code": "BD55490006",
+      "type": "upazila",
+      "parent_code": "BD5549",
+      "name_en": "Bhurungamari",
+      "name_bn": "ভুরুঙ্গামারী"
+    },
+    {
+      "code": "BD55490009",
+      "type": "upazila",
+      "parent_code": "BD5549",
+      "name_en": "Chilmari",
+      "name_bn": "চিলমারী"
+    },
+    {
+      "code": "BD55490052",
+      "type": "upazila",
+      "parent_code": "BD5549",
+      "name_en": "Kurigram Sadar",
+      "name_bn": "কুড়িগ্রাম সদর"
+    },
+    {
+      "code": "BD55490061",
+      "type": "upazila",
+      "parent_code": "BD5549",
+      "name_en": "Nageshwari",
+      "name_bn": "নাগেশ্বরী"
+    },
+    {
+      "code": "BD55490018",
+      "type": "upazila",
+      "parent_code": "BD5549",
+      "name_en": "Phulbari",
+      "name_bn": "ফুলবাড়ী"
+    },
+    {
+      "code": "BD55490077",
+      "type": "upazila",
+      "parent_code": "BD5549",
+      "name_en": "Rajarhat",
+      "name_bn": "রাজারহাট"
+    },
+    {
+      "code": "BD55490008",
+      "type": "upazila",
+      "parent_code": "BD5549",
+      "name_en": "Rajibpur",
+      "name_bn": "চর রাজিবপুর"
+    },
+    {
+      "code": "BD55490079",
+      "type": "upazila",
+      "parent_code": "BD5549",
+      "name_en": "Roumari",
+      "name_bn": "রৌমারী"
+    },
+    {
+      "code": "BD55490094",
+      "type": "upazila",
+      "parent_code": "BD5549",
+      "name_en": "Ulipur",
+      "name_bn": "উলিপুর"
+    },
+    {
+      "code": "BD5552",
+      "type": "district",
+      "parent_code": "BD55",
+      "name_en": "Lalmonirhat",
+      "name_bn": "লালমনিরহাট"
+    },
+    {
+      "code": "BD55520002",
+      "type": "upazila",
+      "parent_code": "BD5552",
+      "name_en": "Aditmari",
+      "name_bn": "আদিতমারী"
+    },
+    {
+      "code": "BD55520033",
+      "type": "upazila",
+      "parent_code": "BD5552",
+      "name_en": "Hatibandha",
+      "name_bn": "হাতীবান্ধা"
+    },
+    {
+      "code": "BD55520039",
+      "type": "upazila",
+      "parent_code": "BD5552",
+      "name_en": "Kaliganj",
+      "name_bn": "কালীগঞ্জ"
+    },
+    {
+      "code": "BD55520055",
+      "type": "upazila",
+      "parent_code": "BD5552",
+      "name_en": "Lalmonirhat Sadar",
+      "name_bn": "লালমনিরহাট সদর"
+    },
+    {
+      "code": "BD55520070",
+      "type": "upazila",
+      "parent_code": "BD5552",
+      "name_en": "Patgram",
+      "name_bn": "পাটগ্রাম"
+    },
+    {
+      "code": "BD5573",
+      "type": "district",
+      "parent_code": "BD55",
+      "name_en": "Nilphamari",
+      "name_bn": "নীলফামারী"
+    },
+    {
+      "code": "BD55730012",
+      "type": "upazila",
+      "parent_code": "BD5573",
+      "name_en": "Dimla",
+      "name_bn": "ডিমলা"
+    },
+    {
+      "code": "BD55730015",
+      "type": "upazila",
+      "parent_code": "BD5573",
+      "name_en": "Domar",
+      "name_bn": "ডোমার"
+    },
+    {
+      "code": "BD55730036",
+      "type": "upazila",
+      "parent_code": "BD5573",
+      "name_en": "Jaldhaka",
+      "name_bn": "জলঢাকা"
+    },
+    {
+      "code": "BD55730045",
+      "type": "upazila",
+      "parent_code": "BD5573",
+      "name_en": "Kishoreganj",
+      "name_bn": "কিশোরগঞ্জ সদর"
+    },
+    {
+      "code": "BD55730064",
+      "type": "upazila",
+      "parent_code": "BD5573",
+      "name_en": "Nilphamari Sadar",
+      "name_bn": "নীলফামারী সদর"
+    },
+    {
+      "code": "BD55730085",
+      "type": "upazila",
+      "parent_code": "BD5573",
+      "name_en": "Saidpur",
+      "name_bn": "ফরিদপুর"
+    },
+    {
+      "code": "BD5577",
+      "type": "district",
+      "parent_code": "BD55",
+      "name_en": "Panchagarh",
+      "name_bn": "পঞ্চগড়"
+    },
+    {
+      "code": "BD55770004",
+      "type": "upazila",
+      "parent_code": "BD5577",
+      "name_en": "Atowari",
+      "name_bn": "আটোয়ারী"
+    },
+    {
+      "code": "BD55770025",
+      "type": "upazila",
+      "parent_code": "BD5577",
+      "name_en": "Boda",
+      "name_bn": "বোদা"
+    },
+    {
+      "code": "BD55770034",
+      "type": "upazila",
+      "parent_code": "BD5577",
+      "name_en": "Debiganj",
+      "name_bn": "দেবীগঞ্জ"
+    },
+    {
+      "code": "BD55770073",
+      "type": "upazila",
+      "parent_code": "BD5577",
+      "name_en": "Panchagarh Sadar",
+      "name_bn": "পঞ্চগড় সদর"
+    },
+    {
+      "code": "BD55770090",
+      "type": "upazila",
+      "parent_code": "BD5577",
+      "name_en": "Tetulia",
+      "name_bn": "তেতুলিয়া"
+    },
+    {
+      "code": "BD5585",
+      "type": "district",
+      "parent_code": "BD55",
+      "name_en": "Rangpur",
+      "name_bn": "রংপুর"
+    },
+    {
+      "code": "BD55850003",
+      "type": "upazila",
+      "parent_code": "BD5585",
+      "name_en": "Badarganj",
+      "name_bn": "মাদারগঞ্জ"
+    },
+    {
+      "code": "BD55850027",
+      "type": "upazila",
+      "parent_code": "BD5585",
+      "name_en": "Gangachara",
+      "name_bn": "গংগাচড়া"
+    },
+    {
+      "code": "BD55850042",
+      "type": "upazila",
+      "parent_code": "BD5585",
+      "name_en": "Kaunia",
+      "name_bn": "কাউনিয়া"
+    },
+    {
+      "code": "BD55850058",
+      "type": "upazila",
+      "parent_code": "BD5585",
+      "name_en": "Mithapukur",
+      "name_bn": "মিঠাপুকুর"
+    },
+    {
+      "code": "BD55850073",
+      "type": "upazila",
+      "parent_code": "BD5585",
+      "name_en": "Pirgachha",
+      "name_bn": "পীরগাছা"
+    },
+    {
+      "code": "BD55850076",
+      "type": "upazila",
+      "parent_code": "BD5585",
+      "name_en": "Pirganj",
+      "name_bn": "পীরগঞ্জ"
+    },
+    {
+      "code": "BD55850049",
+      "type": "upazila",
+      "parent_code": "BD5585",
+      "name_en": "Rangpur Sadar",
+      "name_bn": "রংপুর সদর"
+    },
+    {
+      "code": "BD55850092",
+      "type": "upazila",
+      "parent_code": "BD5585",
+      "name_en": "Taraganj",
+      "name_bn": "বালাগঞ্জ"
+    },
+    {
+      "code": "BD5594",
+      "type": "district",
+      "parent_code": "BD55",
+      "name_en": "Thakurgaon",
+      "name_bn": "ঠাকুরগাঁও"
+    },
+    {
+      "code": "BD55940008",
+      "type": "upazila",
+      "parent_code": "BD5594",
+      "name_en": "Baliadangi",
+      "name_bn": "বালিয়াডাঙ্গী"
+    },
+    {
+      "code": "BD55940051",
+      "type": "upazila",
+      "parent_code": "BD5594",
+      "name_en": "Haripur",
+      "name_bn": "হরিপুর"
+    },
+    {
+      "code": "BD55940082",
+      "type": "upazila",
+      "parent_code": "BD5594",
+      "name_en": "Pirganj",
+      "name_bn": "পীরগঞ্জ"
+    },
+    {
+      "code": "BD55940086",
+      "type": "upazila",
+      "parent_code": "BD5594",
+      "name_en": "Ranishankail",
+      "name_bn": "রাণীশংকৈল"
+    },
+    {
+      "code": "BD55940094",
+      "type": "upazila",
+      "parent_code": "BD5594",
+      "name_en": "Thakurgaon Sadar",
+      "name_bn": "ঠাকুরগাঁও সদর"
+    },
+    {
+      "code": "BD60",
+      "type": "division",
+      "parent_code": null,
+      "name_en": "Sylhet",
+      "name_bn": "সিলেট"
+    },
+    {
+      "code": "BD6036",
+      "type": "district",
+      "parent_code": "BD60",
+      "name_en": "Habiganj",
+      "name_bn": "হবিগঞ্জ"
+    },
+    {
+      "code": "BD60360002",
+      "type": "upazila",
+      "parent_code": "BD6036",
+      "name_en": "Ajmiriganj",
+      "name_bn": "আজমিরীগঞ্জ"
+    },
+    {
+      "code": "BD60360005",
+      "type": "upazila",
+      "parent_code": "BD6036",
+      "name_en": "Bahubal",
+      "name_bn": "বাহুবল"
+    },
+    {
+      "code": "BD60360011",
+      "type": "upazila",
+      "parent_code": "BD6036",
+      "name_en": "Baniachong",
+      "name_bn": "বানিয়াচং"
+    },
+    {
+      "code": "BD60360026",
+      "type": "upazila",
+      "parent_code": "BD6036",
+      "name_en": "Chunarughat",
+      "name_bn": "চুনারুঘাট"
+    },
+    {
+      "code": "BD60360044",
+      "type": "upazila",
+      "parent_code": "BD6036",
+      "name_en": "Habiganj Sadar",
+      "name_bn": "হবিগঞ্জ সদর"
+    },
+    {
+      "code": "BD60360068",
+      "type": "upazila",
+      "parent_code": "BD6036",
+      "name_en": "Lakhai",
+      "name_bn": "লাখাই"
+    },
+    {
+      "code": "BD60360071",
+      "type": "upazila",
+      "parent_code": "BD6036",
+      "name_en": "Madhabpur",
+      "name_bn": "মাধবপুর"
+    },
+    {
+      "code": "BD60360077",
+      "type": "upazila",
+      "parent_code": "BD6036",
+      "name_en": "Nabiganj",
+      "name_bn": "নবীগঞ্জ"
+    },
+    {
+      "code": "BD60360087",
+      "type": "upazila",
+      "parent_code": "BD6036",
+      "name_en": "Shayestaganj",
+      "name_bn": "শায়েস্তাগঞ্জ"
+    },
+    {
+      "code": "BD6058",
+      "type": "district",
+      "parent_code": "BD60",
+      "name_en": "Moulvibazar",
+      "name_bn": "মৌলভীবাজার"
+    },
+    {
+      "code": "BD60580014",
+      "type": "upazila",
+      "parent_code": "BD6058",
+      "name_en": "Baralekha",
+      "name_bn": "বড়লেখা"
+    },
+    {
+      "code": "BD60580035",
+      "type": "upazila",
+      "parent_code": "BD6058",
+      "name_en": "Juri",
+      "name_bn": "জুড়ী"
+    },
+    {
+      "code": "BD60580056",
+      "type": "upazila",
+      "parent_code": "BD6058",
+      "name_en": "Kamalganj",
+      "name_bn": "জামালগঞ্জ"
+    },
+    {
+      "code": "BD60580065",
+      "type": "upazila",
+      "parent_code": "BD6058",
+      "name_en": "Kulaura",
+      "name_bn": "কুলাউড়া"
+    },
+    {
+      "code": "BD60580074",
+      "type": "upazila",
+      "parent_code": "BD6058",
+      "name_en": "Moulvibazar Sadar",
+      "name_bn": "মৌলভীবাজার সদর"
+    },
+    {
+      "code": "BD60580080",
+      "type": "upazila",
+      "parent_code": "BD6058",
+      "name_en": "Rajnagar",
+      "name_bn": "রাজনগর"
+    },
+    {
+      "code": "BD60580083",
+      "type": "upazila",
+      "parent_code": "BD6058",
+      "name_en": "Sreemangal",
+      "name_bn": "শ্রীমঙ্গল"
+    },
+    {
+      "code": "BD6090",
+      "type": "district",
+      "parent_code": "BD60",
+      "name_en": "Sunamganj",
+      "name_bn": "সুনামগঞ্জ"
+    },
+    {
+      "code": "BD60900018",
+      "type": "upazila",
+      "parent_code": "BD6090",
+      "name_en": "Bishwambharpur",
+      "name_bn": "বিশ্বম্ভরপুর"
+    },
+    {
+      "code": "BD60900023",
+      "type": "upazila",
+      "parent_code": "BD6090",
+      "name_en": "Chhatak",
+      "name_bn": "ছাতক"
+    },
+    {
+      "code": "BD60900029",
+      "type": "upazila",
+      "parent_code": "BD6090",
+      "name_en": "Derai",
+      "name_bn": "দিরাই"
+    },
+    {
+      "code": "BD60900032",
+      "type": "upazila",
+      "parent_code": "BD6090",
+      "name_en": "Dharmapasha",
+      "name_bn": "ধর্মপাশা"
+    },
+    {
+      "code": "BD60900033",
+      "type": "upazila",
+      "parent_code": "BD6090",
+      "name_en": "Dowarabazar",
+      "name_bn": "দোয়ারাবাজার"
+    },
+    {
+      "code": "BD60900047",
+      "type": "upazila",
+      "parent_code": "BD6090",
+      "name_en": "Jagannathpur",
+      "name_bn": "জগন্নাথপুর"
+    },
+    {
+      "code": "BD60900050",
+      "type": "upazila",
+      "parent_code": "BD6090",
+      "name_en": "Jamalganj",
+      "name_bn": "জামালগঞ্জ"
+    },
+    {
+      "code": "BD60900063",
+      "type": "upazila",
+      "parent_code": "BD6090",
+      "name_en": "Madhyanagar",
+      "name_bn": "মধ্যনগর"
+    },
+    {
+      "code": "BD60900086",
+      "type": "upazila",
+      "parent_code": "BD6090",
+      "name_en": "Shalla",
+      "name_bn": "শাল্লা"
+    },
+    {
+      "code": "BD60900087",
+      "type": "upazila",
+      "parent_code": "BD6090",
+      "name_en": "Shantiganj",
+      "name_bn": "শান্তিগঞ্জ"
+    },
+    {
+      "code": "BD60900089",
+      "type": "upazila",
+      "parent_code": "BD6090",
+      "name_en": "Sunamganj Sadar",
+      "name_bn": "সুনামগঞ্জ সদর"
+    },
+    {
+      "code": "BD60900092",
+      "type": "upazila",
+      "parent_code": "BD6090",
+      "name_en": "Tahirpur",
+      "name_bn": "তাহিরপুর"
+    },
+    {
+      "code": "BD6091",
+      "type": "district",
+      "parent_code": "BD60",
+      "name_en": "Sylhet",
+      "name_bn": "সিলেট"
+    },
+    {
+      "code": "BD60910008",
+      "type": "upazila",
+      "parent_code": "BD6091",
+      "name_en": "Balaganj",
+      "name_bn": "বালাগঞ্জ"
+    },
+    {
+      "code": "BD60910017",
+      "type": "upazila",
+      "parent_code": "BD6091",
+      "name_en": "Beanibazar",
+      "name_bn": "বিয়ানীবাজার"
+    },
+    {
+      "code": "BD60910020",
+      "type": "upazila",
+      "parent_code": "BD6091",
+      "name_en": "Bishwanath",
+      "name_bn": "বিশ্বনাথ"
+    },
+    {
+      "code": "BD60910027",
+      "type": "upazila",
+      "parent_code": "BD6091",
+      "name_en": "Companiganj",
+      "name_bn": "কোম্পানীগঞ্জ"
+    },
+    {
+      "code": "BD60910031",
+      "type": "upazila",
+      "parent_code": "BD6091",
+      "name_en": "Dakkhin Surma",
+      "name_bn": "দক্ষিণ সুরমা"
+    },
+    {
+      "code": "BD60910035",
+      "type": "upazila",
+      "parent_code": "BD6091",
+      "name_en": "Fenchuganj",
+      "name_bn": "ফেঞ্চুগঞ্জ"
+    },
+    {
+      "code": "BD60910038",
+      "type": "upazila",
+      "parent_code": "BD6091",
+      "name_en": "Golapganj",
+      "name_bn": "গোলাপগঞ্জ"
+    },
+    {
+      "code": "BD60910041",
+      "type": "upazila",
+      "parent_code": "BD6091",
+      "name_en": "Gowainghat",
+      "name_bn": "গোয়াইনঘাট"
+    },
+    {
+      "code": "BD60910053",
+      "type": "upazila",
+      "parent_code": "BD6091",
+      "name_en": "Jaintapur",
+      "name_bn": "জৈন্তাপুর"
+    },
+    {
+      "code": "BD60910059",
+      "type": "upazila",
+      "parent_code": "BD6091",
+      "name_en": "Kanaighat",
+      "name_bn": "কানাইঘাট"
+    },
+    {
+      "code": "BD60910060",
+      "type": "upazila",
+      "parent_code": "BD6091",
+      "name_en": "Osmaninagar",
+      "name_bn": "ওসমানী নগর"
+    },
+    {
+      "code": "BD60910062",
+      "type": "upazila",
+      "parent_code": "BD6091",
+      "name_en": "Sylhet Sadar",
+      "name_bn": "সিলেট সদর"
+    },
+    {
+      "code": "BD60910094",
+      "type": "upazila",
+      "parent_code": "BD6091",
+      "name_en": "Zakiganj",
+      "name_bn": "জকিগঞ্জ"
+    }
+  ]
+}

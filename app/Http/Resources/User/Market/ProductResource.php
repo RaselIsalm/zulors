@@ -29,6 +29,7 @@ class ProductResource extends JsonResource
         
         $item = [
             'id' => $this->id,
+            'cursor' => $this->marketplace_cursor ?? (string) $this->id,
             'hash_id' => $this->hash_id,
             'title' => $this->title,
             'description' => $this->description,
@@ -53,6 +54,16 @@ class ProductResource extends JsonResource
             'stock_quantity' => $this->stock_quantity,
             'discount' => $this->discount,
             'address' => $this->address,
+            'location' => ($this->country_code || $this->city || $this->division || $this->district || $this->location) ? [
+                'country_code' => $this->country_code,
+                'country' => $this->country_code ? app(\App\Services\World\WorldService::class)->getCountryName($this->country_code) : null,
+                'city' => $this->city,
+                'division' => $this->division ? (app()->getLocale() === 'bn' ? $this->division->name_bn : $this->division->name_en) : null,
+                'district' => $this->district ? (app()->getLocale() === 'bn' ? $this->district->name_bn : $this->district->name_en) : null,
+                'upazila' => $this->location ? (app()->getLocale() === 'bn' ? $this->location->name_bn : $this->location->name_en) : null,
+                'area' => $this->area,
+                'postal_code' => $this->postal_code,
+            ] : null,
             'views_count' => [
                 'raw' => $this->views_count,
                 'formatted' => Num::abbreviate($this->views_count)

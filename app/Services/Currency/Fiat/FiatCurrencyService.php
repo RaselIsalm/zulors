@@ -76,6 +76,44 @@ class FiatCurrencyService
         return $this->currencies->firstWhere('status', true)?->alpha_3_code ?: $configuredCurrency;
     }
 
+    public function getCurrencyCodeForCountry(string $countryCode): ?string
+    {
+        $currencyCode = $this->currencyCodeForCountry(strtoupper(trim($countryCode)));
+
+        return $currencyCode && $this->isActiveCurrency($currencyCode) ? $currencyCode : null;
+    }
+
+    /**
+     * Return a country only when the selected currency has one clear country match.
+     * Currencies such as USD and EUR are intentionally excluded because they are
+     * used by many countries and cannot safely identify a seller's country.
+     */
+    public function getCountryCodeForCurrency(string $currencyCode): ?string
+    {
+        $currencyCode = strtoupper(trim($currencyCode));
+
+        if (! $this->isActiveCurrency($currencyCode)) {
+            return null;
+        }
+
+        return match ($currencyCode) {
+            'BDT' => 'BD',
+            'INR' => 'IN',
+            'GBP' => 'GB',
+            'CAD' => 'CA',
+            'AED' => 'AE',
+            'SAR' => 'SA',
+            'MYR' => 'MY',
+            'SGD' => 'SG',
+            'CNY' => 'CN',
+            'JPY' => 'JP',
+            'KRW' => 'KR',
+            'BRL' => 'BR',
+            'TRY' => 'TR',
+            default => null,
+        };
+    }
+
     public static function forgetCache(): void
     {
         Cache::forget(self::CACHE_KEY);

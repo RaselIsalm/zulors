@@ -55,6 +55,18 @@
                     <p v-else class="ad-reel-preview-placeholder">{{ labels.empty_preview }}</p>
                     <AdReelOverlay :ad-data="data" :labels="labels" preview @activate="openDestination" />
                 </div>
+                <div v-else-if="item === 'marketplace_detail'" class="overflow-hidden rounded-xl border border-bord-pr bg-bg-pr">
+                    <div class="flex items-center gap-2 p-3">
+                        <img v-if="data.advertiser?.avatar_url" :src="data.advertiser.avatar_url" alt="" class="size-9 rounded-full object-cover">
+                        <span class="min-w-0 flex-1">
+                            <strong class="block truncate text-sm">{{ data.advertiser?.name || 'Advertiser' }}</strong>
+                            <small class="text-lab-sc">{{ labels.ad }} · {{ labels.sponsored }}</small>
+                        </span>
+                    </div>
+                    <AdMediaSequence v-if="sidebarItems.length" :items="sidebarItems" :alt="data.headline" :active="!destinationOpen" preview />
+                    <img v-else-if="data.media_url" :src="data.media_url" :alt="data.headline" class="aspect-square w-full object-contain bg-fill-qt">
+                    <h3 class="p-3 text-sm font-semibold text-lab-pr2 line-clamp-2">{{ data.headline }}</h3>
+                </div>
                 <AdCompactCreative v-else :ad-data="data" :desktop="desktop" :ad-label="labels[item] || labels.ad" preview @activate="openDestination">
                     <template #media>
                         <AdMediaSequence v-if="item === 'sidebar' && sidebarItems.length" :items="sidebarItems"
@@ -100,7 +112,7 @@ const id = useId();
 const placementLabel = `${id}-placement`;
 const tabId = item => `${id}-${item}-tab`;
 const panelId = item => `${id}-${item}-panel`;
-const available = computed(() => ['feed', 'reels', 'sidebar', 'stories', 'marketplace', 'jobs'].filter(item => props.data.placements.includes(item)));
+const available = computed(() => ['feed', 'reels', 'sidebar', 'stories', 'marketplace', 'marketplace_detail', 'jobs'].filter(item => props.data.placements.includes(item)));
 const placement = ref(available.value.includes(props.initialPlacement) ? props.initialPlacement : available.value[0]);
 const safeZone = ref(false);
 const dialog = ref(null);

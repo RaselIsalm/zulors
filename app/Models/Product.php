@@ -50,10 +50,57 @@ class Product extends Model
 
 	public function scopeWithRelations($query)
 	{
-		return $query->with(['media', 'category', 'store', 'user' => function($query) {
+		return $query->with(['media', 'category', 'store', 'division', 'district', 'location', 'user' => function($query) {
             $query->select(['id', 'first_name', 'last_name', 'username', 'avatar', 'caption', 'verified']);
         }]);
 	}
+
+	public function division()
+	{
+		return $this->belongsTo(MarketplaceLocation::class, 'division_code', 'code');
+	}
+
+	public function district()
+	{
+		return $this->belongsTo(MarketplaceLocation::class, 'district_code', 'code');
+	}
+
+	public function location()
+	{
+		return $this->belongsTo(MarketplaceLocation::class, 'upazila_code', 'code');
+	}
+
+    public function addressIncludesStructuredLocation(): bool
+    {
+        $address = \App\Services\Marketplace\MarketplaceLocationService::normalize($this->address);
+
+        if (! $address) {
+            return false;
+        }
+
+        $requiredParts = [];
+        foreach ([$this->location, $this->district, $this->division] as $location) {
+            if ($location) {
+                $requiredParts[] = [$location->name_en, $location->name_bn];
+            }
+        }
+
+        foreach (['area', 'postal_code'] as $field) {
+            if (! empty($this->{$field})) {
+                $requiredParts[] = [$this->{$field}];
+            }
+        }
+
+        if ($this->country_code !== 'BD' && ! empty($this->city)) {
+            $requiredParts[] = [$this->city];
+        }
+
+        return $requiredParts !== [] && collect($requiredParts)->every(
+            fn ($variants) => collect($variants)->filter()->contains(
+                fn ($part) => str_contains($address, \App\Services\Marketplace\MarketplaceLocationService::normalize((string) $part))
+            )
+        );
+    }
 
 	public function scopeActive($query)
 	{
@@ -72,16 +119,51 @@ class Product extends Model
 
 	public function scopeFilter($query, array $filterOptions)
 	{
-		if(! empty($filterOptions['cursor'])) {
+		if (! empty($filterOptions['location_conflict'])) {
+			$query->whereRaw('1 = 0');
+		}
+
+		if(! empty($filterOptions['cursor']) && is_numeric($filterOptions['cursor'])) {
 			$query->where('id', '<', $filterOptions['cursor']);
 		}
 
 		if(! empty($filterOptions['query'])) {
-			$term = "%{$filterOptions['query']}%";
-			
-			$query->where(function ($query) use ($term) {
-				$query->where('title', 'LIKE', $term)->orWhere('description', 'LIKE', $term);
-			});
+			$terms = preg_split('/\s+/u', trim($filterOptions['query'])) ?: [];
+			foreach ($terms as $word) {
+				$term = "%{$word}%";
+				$query->where(function ($query) use ($term) {
+					$query->where('title', 'LIKE', $term)
+						->orWhere('description', 'LIKE', $term)
+						->orWhere('address', 'LIKE', $term)
+						->orWhere('area', 'LIKE', $term)
+						->orWhere('city', 'LIKE', $term)
+						->orWhere('postal_code', 'LIKE', $term)
+						->orWhereHas('category', fn ($category) => $category->where('localization->en', 'LIKE', $term)->orWhere('localization->bn', 'LIKE', $term))
+						->orWhereHas('location', fn ($location) => $location->where('name_en', 'LIKE', $term)->orWhere('name_bn', 'LIKE', $term))
+						->orWhereHas('district', fn ($location) => $location->where('name_en', 'LIKE', $term)->orWhere('name_bn', 'LIKE', $term))
+						->orWhereHas('division', fn ($location) => $location->where('name_en', 'LIKE', $term)->orWhere('name_bn', 'LIKE', $term));
+				});
+			}
+		}
+
+		foreach (['country_code', 'city', 'division_code', 'district_code', 'upazila_code'] as $locationLevel) {
+			if (! empty($filterOptions[$locationLevel])) {
+				if ($locationLevel === 'city') {
+					$query->whereRaw('LOWER(city) = ?', [mb_strtolower(trim($filterOptions[$locationLevel]))]);
+				} elseif ($locationLevel === 'country_code' && strtoupper($filterOptions[$locationLevel]) === 'BD') {
+					$query->where(function ($products) {
+						$products->where('country_code', 'BD')->orWhere(function ($legacy) {
+							$legacy->whereNull('country_code')->whereNotNull('division_code');
+						});
+					});
+				} else {
+					$query->where($locationLevel, $filterOptions[$locationLevel]);
+				}
+			}
+		}
+
+		if (! empty($filterOptions['area'])) {
+			$query->where('area_normalized', \App\Services\Marketplace\MarketplaceLocationService::normalize($filterOptions['area']));
 		}
 
 		if(! empty($filterOptions['category_id'])) {

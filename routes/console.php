@@ -117,6 +117,79 @@ Artisan::command('db:test', function () {
     }
 });
 
+Artisan::command('marketplace:backfill-locations {--apply : Save high-confidence address matches}', function () {
+    $aliases = [
+        'BD2015' => ['chittagong', 'chattagram', 'চিটাগাং', 'চট্টগ্রাম'],
+        'BD2030' => ['cox bazar', "cox's bazar", 'কক্সবাজার'],
+        'BD3026' => ['dhaka', 'ঢাকা'],
+    ];
+    $districts = \App\Models\MarketplaceLocation::query()->where('type', 'district')->get();
+    $matched = 0;
+    $ambiguous = 0;
+    $unmatched = 0;
+
+    \App\Models\Product::query()->whereNotNull('address')->whereNull('district_code')
+        ->where('status', '!=', \App\Enums\Product\ProductStatus::DRAFT->value)
+        ->orderBy('id')->chunkById(200, function ($products) use ($districts, $aliases, &$matched, &$ambiguous, &$unmatched) {
+            foreach ($products as $product) {
+                $originalAddress = (string) $product->address;
+                $address = mb_strtolower($originalAddress);
+                $candidates = $districts->filter(function ($district) use ($address, $aliases) {
+                    $names = [$district->name_en, $district->name_bn, ...($aliases[$district->code] ?? [])];
+                    return collect($names)->contains(fn ($name) => $name !== '' && str_contains($address, mb_strtolower($name)));
+                })->values();
+
+                if ($candidates->count() !== 1) {
+                    $candidates->isEmpty() ? $unmatched++ : $ambiguous++;
+                    continue;
+                }
+
+                $district = $candidates->first();
+                $division = \App\Models\MarketplaceLocation::query()->whereKey($district->parent_code)->first();
+                $namesToRemove = [
+                    $district->name_en,
+                    $district->name_bn,
+                    $division?->name_en,
+                    $division?->name_bn,
+                    'Bangladesh',
+                    'বাংলাদেশ',
+                    ...($aliases[$district->code] ?? []),
+                ];
+                $upazilas = \App\Models\MarketplaceLocation::query()->where('type', 'upazila')->where('parent_code', $district->code)->get();
+                $upazila = $upazilas->first(fn ($location) => str_contains($address, mb_strtolower($location->name_en))
+                    || str_contains($address, mb_strtolower($location->name_bn)));
+
+                if ($upazila) {
+                    $namesToRemove[] = $upazila->name_en;
+                    $namesToRemove[] = $upazila->name_bn;
+                }
+
+                $area = trim(preg_replace('/[\\s,;|]+/u', ' ', preg_replace(
+                    '/'.implode('|', array_map(fn ($name) => preg_quote(mb_strtolower($name), '/'), array_filter($namesToRemove))).'/iu',
+                    ' ',
+                    $originalAddress,
+                ) ?? ''), " \t\n\r\0\x0B,-|");
+                $matched++;
+
+                if ($this->option('apply')) {
+                    $product->update([
+                        'division_code' => $division?->code,
+                        'district_code' => $district->code,
+                        'upazila_code' => $upazila?->code,
+                        'area' => $area !== '' ? $area : null,
+                        'area_normalized' => \App\Services\Marketplace\MarketplaceLocationService::normalize($area),
+                    ]);
+                }
+            }
+        });
+
+    $this->info(($this->option('apply') ? 'Updated' : 'Would update')." {$matched} listings.");
+    $this->line("Ambiguous: {$ambiguous}. Unmatched: {$unmatched}.");
+    if (! $this->option('apply')) {
+        $this->comment('Run again with --apply to save these high-confidence matches.');
+    }
+})->purpose('Preview or apply safe location matches for existing marketplace addresses');
+
 Artisan::command('interests:decay', function () {
     $updatedCount = app(UserInterestService::class)->decayAll();
 

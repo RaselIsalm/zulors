@@ -163,6 +163,36 @@
 						{{ $productData->stock_quantity }}
 					</x-slot:labelValue>
 				</x-line-table.row>
+				<x-line-table.row>
+					<x-slot:labelText>{{ __('labels.address') }}</x-slot:labelText>
+					<x-slot:labelValue>
+						@php($locationText = collect([
+							$productData->area,
+							$productData->location ? (app()->getLocale() === 'bn' ? $productData->location->name_bn : $productData->location->name_en) : null,
+							$productData->district ? (app()->getLocale() === 'bn' ? $productData->district->name_bn : $productData->district->name_en) : null,
+							$productData->division ? (app()->getLocale() === 'bn' ? $productData->division->name_bn : $productData->division->name_en) : null,
+							$productData->country_code !== 'BD' ? $productData->city : null,
+							$productData->postal_code,
+							$productData->country_code ? app(\App\Services\World\WorldService::class)->getCountryName($productData->country_code) : null,
+						])->filter()->implode(', '))
+						{{ $locationText && $productData->addressIncludesStructuredLocation() ? $productData->address : ($locationText ?: $productData->address ?: __('labels.not_set')) }}
+					</x-slot:labelValue>
+				</x-line-table.row>
+				<x-line-table.row>
+					<x-slot:labelText>{{ __('labels.address') }}</x-slot:labelText>
+					<x-slot:labelValue>
+						@php($locationText = collect([
+							$productData->area,
+							$productData->location ? (app()->getLocale() === 'bn' ? $productData->location->name_bn : $productData->location->name_en) : null,
+							$productData->district ? (app()->getLocale() === 'bn' ? $productData->district->name_bn : $productData->district->name_en) : null,
+							$productData->division ? (app()->getLocale() === 'bn' ? $productData->division->name_bn : $productData->division->name_en) : null,
+							$productData->country_code !== 'BD' ? $productData->city : null,
+							$productData->postal_code,
+							$productData->country_code ? app(\App\Services\World\WorldService::class)->getCountryName($productData->country_code) : null,
+						])->filter()->implode(', '))
+						{{ $locationText && $productData->addressIncludesStructuredLocation() ? $productData->address : ($locationText ?: $productData->address ?: __('labels.not_set')) }}
+					</x-slot:labelValue>
+				</x-line-table.row>
 			</x-line-table.table>
 		</div>
 
