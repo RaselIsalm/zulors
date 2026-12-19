@@ -10,6 +10,7 @@ import { clearStoryEditorDraft, loadStoryEditorDraft, saveStoryEditorDraft } fro
 const STORY_EDITOR_PROVIDER = String(import.meta.env.VITE_STORY_EDITOR_PROVIDER || 'legacy').toLowerCase();
 const STORY_EDITOR_LEGACY_FALLBACK = String(import.meta.env.VITE_STORY_EDITOR_LEGACY_FALLBACK ?? 'true') !== 'false';
 const IMGLY_CESDK_LICENSE = String(import.meta.env.VITE_IMGLY_CESDK_LICENSE_KEY || import.meta.env.VITE_IMGLY_LICENSE_KEY || '').trim();
+const activeStoryUploads = new WeakMap();
 
 function isLocalEditableMedia(file) {
 	const mime = file?.type || file?.mime || '';
@@ -331,6 +332,12 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 			this.isPublishing = true;
 
 			try {
+				// Upload starts when media is selected. A Publish tap during a large
+				// transfer joins that transfer and publishes once it completes.
+				const activeUpload = activeStoryUploads.get(this);
+				if(activeUpload) await activeUpload;
+				if(this.isUploading) throw new Error('Story media is still uploading. Please try again shortly.');
+
 				if(this.creativeDraft?.file && (!this.storyMedia?.upload_complete || this.creativeDraft.edited)) {
 					const selectedMusicTrack = this.selectedMusicTrack;
 					if(this.storyMedia?.upload_created) await this.deleteMedia();
@@ -364,7 +371,8 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 						}
 					}).catch((error) => {
 						if(error.response) {
-							throw new Error(error.response.data.message);
+							const status = error.response.status ? ` (HTTP ${error.response.status})` : '';
+							throw new Error(`Story publish failed${status}: ${error.response.data?.message || 'server error'}`);
 						}
 						throw error;
 					});
@@ -374,7 +382,15 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 				this.isPublishing = false;
 			}
 		},
-		uploadMedia: async function(mediaFile, options = {}) {
+		uploadMedia: function(mediaFile, options = {}) {
+			const upload = this.performMediaUpload(mediaFile, options);
+			activeStoryUploads.set(this, upload);
+
+			return upload.finally(() => {
+				if(activeStoryUploads.get(this) === upload) activeStoryUploads.delete(this);
+			});
+		},
+		performMediaUpload: async function(mediaFile, options = {}) {
 			const mediaOptions = { ...options };
 			delete mediaOptions.skip_publication_manager;
 			const uploadOptions = storyMusicUploadOptions(mediaFile, mediaOptions);

@@ -99,6 +99,7 @@ export async function directVideoUpload({ file, options, request, onProgress, on
     let pendingProgress = Promise.resolve();
     let lastProgress = -1;
     let lastProgressAt = 0;
+    let stage = 'creating the upload session';
 
     try {
         onStage?.({ stage: 'uploading', progress: 0, label: 'uploading_original_to_r2' });
@@ -107,6 +108,7 @@ export async function directVideoUpload({ file, options, request, onProgress, on
         if(! upload.direct_upload) return upload.already_received ? upload.result : null;
         identity = { media_id: upload.media_id || upload.id || upload.media?.id, uid: upload.uid };
         onCreated?.(upload);
+        stage = 'transferring video to storage';
         onStage?.({ stage: 'uploading', progress: 0, label: 'uploading_to_r2' });
         queueMetric('upload_start', performance.now() - uploadRequestedAt, {
             category: 'uploads'
@@ -129,6 +131,7 @@ export async function directVideoUpload({ file, options, request, onProgress, on
         const completion = { ...identity, upload_id: upload.upload_id, parts };
         const thumbnailDataUrl = await posterPromise;
         if (thumbnailDataUrl) completion.thumbnail_data_url = thumbnailDataUrl;
+        stage = 'finalizing the video upload';
         const result = await request('complete', completion);
         onStage?.({ stage: 'complete', progress: 100, label: 'upload_complete' });
         return result.data.data;
@@ -136,6 +139,12 @@ export async function directVideoUpload({ file, options, request, onProgress, on
     catch(error) {
         await pendingProgress;
         if(identity) await request('progress', { ...identity, upload_state: 'failed', upload_progress: 0 }).catch(() => {});
-        throw error;
+        const status = Number(error?.response?.status || 0);
+        const detail = status ? `HTTP ${status}` : (error?.message || 'unknown error');
+        const stagedError = new Error(`Story upload failed while ${stage} (${detail}).`);
+        stagedError.cause = error;
+        stagedError.storyUploadStage = stage;
+        stagedError.status = status || null;
+        throw stagedError;
     }
 }

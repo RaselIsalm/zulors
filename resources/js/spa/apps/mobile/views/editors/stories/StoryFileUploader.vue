@@ -50,7 +50,9 @@
 					storiesEditorStore.uploadMedia(file, {
 						...storyClipUploadOptions(clipCandidate),
 						skip_publication_manager: true,
-					}).catch((error) => toastError(error.message));
+					}).catch((error) => {
+						if(! storiesEditorStore.isPublishing) toastError(error.message);
+					});
 				} catch (e) {
 					toastError(e.message);
 
