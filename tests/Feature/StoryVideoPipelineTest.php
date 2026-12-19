@@ -179,14 +179,31 @@ class StoryVideoPipelineTest extends TestCase
         imagejpeg($poster, null, 68);
         $posterBytes = ob_get_clean();
         imagedestroy($poster);
-        $completed = $this->postJson('/api/story/editor/media/video/direct/complete', $identity + [
+        $completion = $identity + [
             'parts' => [['part_number' => 1, 'etag' => 'test']],
             'thumbnail_data_url' => 'data:image/jpeg;base64,'.base64_encode($posterBytes),
-        ])->assertOk()
+        ];
+        $failNextSave = true;
+        \App\Models\Media::updating(static function ($media) use ($upload, &$failNextSave): void {
+            if ($failNextSave && $media->id === $upload['media_id'] && data_get($media->metadata, 'upload_state') === 'uploaded') {
+                $failNextSave = false;
+                throw new \RuntimeException('Simulated failure recording the completed upload');
+            }
+        });
+
+        $this->postJson('/api/story/editor/media/video/direct/complete', $completion)->assertServerError();
+        \Illuminate\Support\Facades\Storage::disk('r2_temp')->assertExists($upload['uid']);
+
+        $completed = $this->postJson('/api/story/editor/media/video/direct/complete', $completion)->assertOk()
             ->assertJsonPath('data.metadata.upload_state', 'uploaded')
             ->assertJsonPath('data.metadata.processing_state', 'queued');
         $this->assertNull($completed->json('data.source_url'));
         $this->assertFalse($completed->json('data.playback_ready'));
+        \Illuminate\Support\Facades\Storage::disk('r2_temp')->assertMissing($upload['uid']);
+        $this->postJson('/api/story/editor/media/video/direct/complete', $completion)
+            ->assertOk()->assertJsonPath('data.id', $upload['media_id']);
+        $this->postJson('/api/story/editor/media/video/direct/progress', $identity + ['upload_progress' => 50, 'upload_state' => 'uploading'])
+            ->assertOk()->assertJsonPath('data.metadata.upload_state', 'uploaded');
         Queue::assertNothingPushed();
         $this->postJson('/api/story/editor/create', ['content' => 'Ready to process'])
             ->assertOk()
