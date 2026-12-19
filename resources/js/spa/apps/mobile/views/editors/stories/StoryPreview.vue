@@ -67,9 +67,13 @@
 				<span>{{ musicError }}</span>
 				<button type="button" class="shrink-0 font-semibold underline" v-on:click="retryMusic">Retry</button>
 			</div>
-			<div v-if="isPublishing || isUploading" class="mb-3 rounded-2xl border border-white/15 bg-black/45 px-4 py-3 text-center text-par-s text-white/85 backdrop-blur-md">
+			<div v-if="isPublishing || isUploading" class="mb-3 rounded-2xl border border-white/15 bg-black/45 px-4 py-3 text-center text-par-s text-white/85 backdrop-blur-md" role="status" aria-live="polite">
 				{{ publishLabel }}
 				<span v-if="uploadProgress"> {{ uploadProgress }}%</span>
+			</div>
+			<div v-if="uploadError && !isUploading" class="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-red-300/30 bg-red-950/70 px-4 py-3 text-par-s text-white" role="alert">
+				<span>{{ uploadError }}</span>
+				<button type="button" class="shrink-0 font-semibold underline" v-on:click="retryUpload">Retry</button>
 			</div>
 
 			<div class="grid grid-cols-2 gap-3">
@@ -84,10 +88,10 @@
 				<button
 					type="button"
 					class="min-h-12 rounded-2xl bg-white px-4 text-par-m font-semibold text-black disabled:cursor-wait disabled:opacity-50"
-					v-bind:disabled="! media || isPublishing || isUploading"
+					v-bind:disabled="! media || isPublishing"
 					v-on:click="publish"
 				>
-					Publish story
+					{{ publishButtonLabel }}
 				</button>
 			</div>
 		</div>
@@ -132,7 +136,17 @@
 			const isUploading = computed(() => storiesEditorStore.isUploading);
 			const isPublishing = computed(() => storiesEditorStore.isPublishing);
 			const uploadProgress = computed(() => storiesEditorStore.uploadProgress);
-			const publishLabel = computed(() => isUploading.value ? 'Uploading media' : 'Publishing story');
+			const uploadError = computed(() => storiesEditorStore.uploadError);
+			const publishLabel = computed(() => {
+				if(isPublishing.value && isUploading.value) return 'Publishing when upload finishes';
+				if(isUploading.value) return 'Uploading media — you can publish now';
+				return 'Publishing story';
+			});
+			const publishButtonLabel = computed(() => {
+				if(isPublishing.value && isUploading.value) return 'Publishing after upload…';
+				if(isPublishing.value) return 'Publishing…';
+				return isUploading.value ? 'Publish after upload' : 'Publish story';
+			});
 			const selectedMusicTrack = computed(() => storiesEditorStore.selectedMusicTrack);
 			const musicIsBaked = computed(() => Boolean(storiesEditorStore.creativeMusicBaked && selectedMusicTrack.value?.id));
 
@@ -266,6 +280,15 @@
 				}
 			};
 
+			const retryUpload = async () => {
+				try {
+					await storiesEditorStore.retryUpload();
+				}
+				catch(error) {
+					toastError(error?.message || 'Story upload failed.');
+				}
+			};
+
 			const leavePreview = () => {
 				if(isPublishing.value || isUploading.value) return;
 
@@ -285,9 +308,12 @@
 				isUploading,
 				isPublishing,
 				uploadProgress,
+				uploadError,
 				publishLabel,
+				publishButtonLabel,
 				editNotice,
 				retryMusic,
+				retryUpload,
 				clearMusic,
 				togglePlayback,
 				handlePause,
