@@ -15,8 +15,12 @@ use App\Jobs\Payment\ProcessStripeWebhookEvent;
 */
 
 use App\Info\Zulors;
+use App\Enums\Post\AutoTestReactionStatus;
+use App\Jobs\User\Timeline\ApplyStagingPostTestReactions;
 use App\Jobs\User\Timeline\PublishAutoTestReactions;
 use App\Models\Post;
+use App\Models\PostTestReactionRequest;
+use App\Services\TestContent\StagingPostTestReactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -78,7 +82,19 @@ Schedule::call(function (): void {
     foreach ($postIds as $postId) {
         PublishAutoTestReactions::dispatch($postId);
     }
-})->name('auto-test-reaction-recovery')->everyFiveMinutes()->withoutOverlapping();
+})->name('auto-test-reaction-recovery')->everyFiveMinutes()->withoutOverlapping()
+    ->skip(fn () => app()->environment('staging'));
+Schedule::call(function (): void {
+    $requests = PostTestReactionRequest::query()
+        ->where('status', AutoTestReactionStatus::PENDING)
+        ->where('updated_at', '<=', now()->subMinutes(5))
+        ->orderBy('updated_at')->orderBy('post_id')->limit(100)->get(['post_id', 'attempt']);
+
+    foreach ($requests as $request) {
+        ApplyStagingPostTestReactions::dispatchRequest($request->post_id, $request->attempt);
+    }
+})->name('staging-post-test-reaction-recovery')->everyFiveMinutes()->withoutOverlapping()
+    ->when(fn () => StagingPostTestReactions::enabled());
 Schedule::command('media:reconcile-reel-hls'.(config('media.stories_hls.enabled') ? ' --include-stories' : ''))
     ->everyFiveMinutes()
     ->withoutOverlapping();

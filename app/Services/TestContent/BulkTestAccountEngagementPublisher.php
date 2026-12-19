@@ -33,12 +33,16 @@ class BulkTestAccountEngagementPublisher
 	}
 
 	/** @return array<string, list<int>> */
-	public function assignPostReactions(Post $post, int $target): array
+	public function assignPostReactions(Post $post, int $target, array $assignedUsers = []): array
 	{
-		$existingUsers = $post->reactions()->get()->pluck('users')->collapse()->all();
-		$eligibleUsers = array_values(array_diff($this->testUserIds(), [$post->user_id, ...$existingUsers]));
-		$target = min($target, count($eligibleUsers));
 		if ($target < 1) {
+			return [];
+		}
+
+		$existingUsers = $post->reactions->pluck('users')->collapse()->all();
+		$eligibleUsers = array_values(array_diff($this->testUserIds(), [$post->user_id, ...$existingUsers, ...$assignedUsers]));
+		$target = min($target, count($eligibleUsers));
+		if ($target === 0) {
 			return [];
 		}
 

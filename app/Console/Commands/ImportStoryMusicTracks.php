@@ -7,6 +7,7 @@ use App\Support\StoryMusic\StoryMusicSearchIndex;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use RuntimeException;
 use SplFileObject;
 
 class ImportStoryMusicTracks extends Command
@@ -55,12 +56,18 @@ class ImportStoryMusicTracks extends Command
             return self::SUCCESS;
         }
 
-        $imported = 0;
+        $tracks = [];
+        $hasInvalidRows = false;
 
         foreach($rows as $rowNumber => $row) {
+            if(blank(implode('', $row))) {
+                continue;
+            }
+
             $track = $this->normalizeRow($row, $rowNumber + 2);
 
             if($track === null) {
+                $hasInvalidRows = true;
                 continue;
             }
 
@@ -69,14 +76,26 @@ class ImportStoryMusicTracks extends Command
 
             if(! file_exists($audioPath)) {
                 $this->error("Audio file not found on row {$track['_row']}: {$audioPath}");
-                return self::FAILURE;
+                $hasInvalidRows = true;
+                continue;
             }
 
             if($coverPath !== null && ! file_exists($coverPath)) {
                 $this->error("Cover file not found on row {$track['_row']}: {$coverPath}");
-                return self::FAILURE;
+                $hasInvalidRows = true;
+                continue;
             }
 
+            $tracks[] = [$track, $audioPath, $coverPath];
+        }
+
+        if($hasInvalidRows) {
+            return self::FAILURE;
+        }
+
+        $imported = 0;
+
+        foreach($tracks as [$track, $audioPath, $coverPath]) {
             $remoteBasePath = trim(config('story_music.prefix'), '/') . '/' . $track['source_key'] . '/' . $track['slug'];
             $remoteAudioPath = "{$remoteBasePath}/audio." . strtolower(pathinfo($audioPath, PATHINFO_EXTENSION));
             $remoteCoverPath = $coverPath ? "{$remoteBasePath}/cover." . strtolower(pathinfo($coverPath, PATHINFO_EXTENSION)) : null;
@@ -131,6 +150,7 @@ class ImportStoryMusicTracks extends Command
                         'imported_from' => $catalogPath,
                         'original_audio_file' => $track['audio_file'],
                         'original_cover_file' => $track['cover_file'],
+                        'catalog_metadata_source' => $track['metadata_source'],
                     ],
                 ]
             );
@@ -148,6 +168,7 @@ class ImportStoryMusicTracks extends Command
     {
         $file = new SplFileObject($catalogPath);
         $file->setFlags(SplFileObject::READ_CSV | SplFileObject::SKIP_EMPTY);
+        $file->setCsvControl(',', '"', '');
 
         $headers = [];
         $rows = [];
@@ -159,6 +180,7 @@ class ImportStoryMusicTracks extends Command
 
             if($index === 0) {
                 $headers = array_map(fn ($header) => trim((string) $header), $columns);
+                $headers[0] = preg_replace('/^\xEF\xBB\xBF/', '', $headers[0]);
                 continue;
             }
 
@@ -176,10 +198,6 @@ class ImportStoryMusicTracks extends Command
 
     private function normalizeRow(array $row, int $rowNumber): ?array
     {
-        if(blank(implode('', $row))) {
-            return null;
-        }
-
         $licenseType = strtolower((string) data_get($row, 'license_type'));
         $blockedLicenseFragments = ['nc', 'nd', 'non-commercial', 'no-derivatives'];
 
@@ -227,6 +245,7 @@ class ImportStoryMusicTracks extends Command
             'genre' => (string) data_get($row, 'genre') ?: null,
             'collection' => $collection,
             'tags' => $this->parseTags((string) data_get($row, 'tags')),
+            'metadata_source' => data_get($row, 'metadata_source') ?: null,
             'sort_order' => filled(data_get($row, 'sort_order')) ? (int) data_get($row, 'sort_order') : 0,
             'is_active' => ! in_array(strtolower((string) data_get($row, 'is_active', '1')), ['0', 'false', 'no'], true),
         ];
@@ -269,12 +288,19 @@ class ImportStoryMusicTracks extends Command
         }
 
         $stream = fopen($localPath, 'rb');
+        if($stream === false) {
+            throw new RuntimeException("Unable to read source file: {$localPath}");
+        }
 
         try {
-            Storage::disk($disk)->put($remotePath, $stream, [
+            $uploaded = Storage::disk($disk)->put($remotePath, $stream, [
                 'visibility' => 'private',
                 'ContentType' => mime_content_type($localPath) ?: 'application/octet-stream',
             ]);
+
+            if(! $uploaded) {
+                throw new RuntimeException("Upload failed for {$remotePath} on disk {$disk}.");
+            }
         }
         finally {
             if(is_resource($stream)) {

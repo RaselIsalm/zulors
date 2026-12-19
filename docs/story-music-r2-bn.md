@@ -4,7 +4,7 @@
 
 ## 1. গান download
 
-Pixabay/Mixkit/CC0/CC-BY থেকে গান manually বাছাই করুন। Popular copyrighted গান, Spotify/YouTube/Apple Music থেকে ripped গান, CC-BY-NC/CC-BY-ND গান ব্যবহার করবেন না।
+Zulors-এর শেয়ার করা মিউজিক লাইব্রেরিতে রাখার অনুমতি আছে এমন অডিও সংগ্রহ করুন। উৎস ও লাইসেন্সের তথ্য সঙ্গে রাখুন।
 
 শুরুতে 100টা যথেষ্ট:
 
@@ -25,7 +25,28 @@ storage/app/story-music-library/sources/pixabay/song-name.jpg
 storage/app/story-music-library/sources/mixkit/song-name.mp3
 ```
 
-## 3. CSV বানান
+## 3. ফোল্ডার থেকে CSV বানান
+
+একই ফোল্ডারে বাংলা, হিন্দি ও ইংরেজি গান রাখা যায়। `bangla/`, `hindi/` এবং `english/` সাবফোল্ডার ব্যবহার করলে সেগুলোর নাম সার্চের ট্যাগ হিসেবে যোগ হবে। ZIP খুলে অডিও ফাইলগুলো রাখুন।
+
+```bash
+php artisan story-music:catalog
+```
+
+কমান্ডটি FFmpeg ও FFprobe ব্যবহার করে অডিও ট্যাগ থেকে নাম, শিল্পী ও দৈর্ঘ্য পড়ে। নামের ট্যাগ খালি থাকলে `Artist - Title.mp3` বা `Title.mp3` ফাইলের নাম ব্যবহার করে। একই ফাইলের হুবহু কপি একবার তালিকায় আসে। তৈরি CSV থাকবে `storage/app/story-music-library/music_catalog.generated.csv`-এ। নামহীন বা ত্রুটিপূর্ণ ফাইলগুলো থাকলে একই পাশে `.review.csv` তৈরি হবে।
+
+একটি ব্যাচের সব ফাইলে একই উৎস ও লাইসেন্স প্রযোজ্য হলে `--source`, `--source-url`, `--license-type` ও `--license-url` একবার দেওয়া যায়। অন্য ক্ষেত্রে CSV-তে সংশ্লিষ্ট কলামগুলো পূরণ করুন। অন্য ফোল্ডারের জন্য `--source-dir` দিন। আবার স্ক্যান করতে হলে সম্পাদিত CSV ধরে রাখার জন্য `--output` দিয়ে নতুন ফাইল বেছে নিন। কোনো গানের প্রচলিত বিকল্প বানান `tags` কলামে `|` দিয়ে যোগ করা যায়।
+
+নামহীন অডিও শনাক্ত করতে চাইলে সার্ভারের `.env`-এ `STORY_MUSIC_AUDD_TOKEN` বসিয়ে `story-music:catalog --recognize` চালান। এ অপশন নামহীন ফাইলের ছোট অডিও নমুনা AudD-তে পাঠায়। ফল মিলে গেলে গানটির প্রস্তাবিত নাম CSV-তে আসে। প্রকাশের আগে মিলগুলো যাচাই করুন।
+
+CSV যাচাই করে বর্তমান importer চালান। `--source-dir` বদলালে দুই কমান্ডেই একই ফোল্ডার দিন।
+
+```bash
+php artisan story-music:import --catalog=storage/app/story-music-library/music_catalog.generated.csv --dry-run
+php artisan story-music:import --catalog=storage/app/story-music-library/music_catalog.generated.csv
+```
+
+### হাতে CSV যোগ করা
 
 ```bash
 cp database/data/story_music/music_catalog.example.csv database/data/story_music/music_catalog.csv

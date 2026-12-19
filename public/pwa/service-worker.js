@@ -2,10 +2,10 @@ const scriptUrl = new URL(self.location.href);
 const serviceWorkerVersion = scriptUrl.searchParams.get('v') || 'dev';
 const cachePrefix = 'zulors';
 const shellCacheName = `${cachePrefix}-shell-${serviceWorkerVersion}`;
-const mediaCacheName = `${cachePrefix}-media-v1`;
-const navigationShellRequest = new Request('/__zulors_cached_navigation_shell__');
+const mediaCacheName = `${cachePrefix}-media-v2`;
+const offlineShellUrl = '/pwa/offline.html';
+const offlineScriptUrl = '/pwa/offline.js';
 const mediaMetaRequest = new Request('/__zulors_media_cache_meta__');
-const navigationTimeoutMs = 850;
 const mediaCacheMaxBytes = 80 * 1024 * 1024;
 const mediaCacheMaxEntries = 160;
 const mediaCacheMaxSingleBytes = 25 * 1024 * 1024;
@@ -22,12 +22,6 @@ const appShellManifestEntries = [
 ];
 
 const homeDynamicImportPattern = /resources\/js\/spa\/apps\/(desktop|mobile)\/views\/home\//;
-
-const wait = (timeout) => {
-    return new Promise((resolve) => {
-        setTimeout(resolve, timeout);
-    });
-};
 
 const sameOrigin = (url) => {
     return url.origin === self.location.origin;
@@ -114,6 +108,7 @@ const precacheAppShell = async () => {
     const cache = await caches.open(shellCacheName);
     const assets = await collectAppShellAssets();
 
+    await cache.addAll([offlineShellUrl, offlineScriptUrl]);
     await Promise.allSettled(Array.from(assets).map((assetUrl) => {
         return cache.add(new Request(assetUrl, {
             cache: 'reload',
@@ -143,15 +138,13 @@ const isApiRequest = (url) => {
 };
 
 const isBuildAssetRequest = (url) => {
-    return sameOrigin(url) && (
-        url.pathname.startsWith('/build/assets/') ||
-        url.pathname === '/build/manifest.json'
-    );
+    return sameOrigin(url) && url.pathname.startsWith('/build/assets/');
 };
 
 const isPwaStaticRequest = (url) => {
     return sameOrigin(url) && (
         url.pathname === '/pwa/manifest.json' ||
+        url.pathname === offlineScriptUrl ||
         url.pathname.startsWith('/pwa/icons/') ||
         url.pathname.startsWith('/assets/logos/') ||
         url.pathname === '/favicon.ico'
@@ -251,45 +244,23 @@ const cacheFirst = async (request, cacheName) => {
     return response;
 };
 
-const isHtmlNavigationResponse = (response) => {
-    const contentType = response?.headers?.get('content-type') || '';
-
-    return isCacheableBasicResponse(response) && contentType.includes('text/html');
-};
+const supportsOfflineNavigation = (url) => sameOrigin(url)
+    && /^\/(?:home\/?$|(?:messenger|publication|explore)(?:\/|$)|$)/.test(url.pathname);
 
 const networkFirstNavigation = async (request) => {
-    const cache = await caches.open(shellCacheName);
-    const cachedShell = await cache.match(navigationShellRequest);
-    const networkPromise = fetch(request)
-        .then((response) => {
-            if(isHtmlNavigationResponse(response)) {
-                cache.put(navigationShellRequest, response.clone()).catch(() => {});
-            }
-
-            return response;
-        })
-        .catch(() => null);
-
-    const fastResponse = await Promise.race([
-        networkPromise,
-        wait(navigationTimeoutMs).then(() => cachedShell || null),
-    ]);
-
-    if(fastResponse) {
-        return fastResponse;
+    try {
+        return await fetch(request);
     }
+    catch {
+        const cache = await caches.open(shellCacheName);
+        const shell = await cache.match(offlineShellUrl);
+        if (!shell) return Response.error();
 
-    const networkResponse = await networkPromise;
-
-    if(networkResponse) {
-        return networkResponse;
+        return new Response(shell.body, {
+            status: 503,
+            headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+        });
     }
-
-    if(cachedShell) {
-        return cachedShell;
-    }
-
-    return Response.error();
 };
 
 const readMediaMeta = async (cache) => {
@@ -366,6 +337,9 @@ const canCacheMediaResponse = (request, response) => {
     if(request.headers.has('range') || response.status === 206) {
         return false;
     }
+
+    const cacheControl = response.headers.get('cache-control') || '';
+    if (!/\bpublic\b/i.test(cacheControl) || /\b(?:private|no-store)\b/i.test(cacheControl)) return false;
 
     const contentLength = Number(response.headers.get('content-length') || 0);
 
@@ -574,7 +548,7 @@ const mediaStaleWhileRevalidate = async (request) => {
 };
 
 self.addEventListener('install', (event) => {
-    event.waitUntil(precacheAppShell().finally(() => self.skipWaiting()));
+    event.waitUntil(precacheAppShell());
 });
 
 self.addEventListener('activate', (event) => {
@@ -586,12 +560,6 @@ self.addEventListener('message', (event) => {
 
     if(messageType === 'ZULORS_SKIP_WAITING') {
         self.skipWaiting();
-    }
-
-    if(messageType === 'ZULORS_PURGE_NAVIGATION_SHELL') {
-        caches.open(shellCacheName)
-            .then((cache) => cache.delete(navigationShellRequest))
-            .catch(() => {});
     }
 
     if(messageType === 'ZULORS_REELS_CACHE_WINDOW') {
@@ -683,12 +651,13 @@ self.addEventListener('notificationclick', (event) => {
             try {
                 const navigatedInApp = await new Promise((resolve) => {
                     const channel = new MessageChannel();
-                    const timeout = setTimeout(() => resolve(false), 250);
-                    channel.port1.onmessage = (messageEvent) => {
+                    const finish = (handled) => {
                         clearTimeout(timeout);
-                        resolve(Boolean(messageEvent.data?.handled));
                         channel.port1.close();
+                        resolve(handled);
                     };
+                    const timeout = setTimeout(() => finish(false), 750);
+                    channel.port1.onmessage = (messageEvent) => finish(Boolean(messageEvent.data?.handled));
                     existingClient.postMessage({
                         type: 'zulors:navigate-notification-target',
                         url: target.href,
@@ -727,8 +696,7 @@ self.addEventListener('fetch', (event) => {
     }
 
     if(request.mode === 'navigate') {
-        event.respondWith(networkFirstNavigation(request));
-
+        if (supportsOfflineNavigation(url)) event.respondWith(networkFirstNavigation(request));
         return;
     }
 

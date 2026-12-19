@@ -3,13 +3,18 @@
         <StoryMediaLoader v-show="isLoading || hasError" class="absolute inset-0 z-20" v-bind:lqipBase64="previewUrl" v-bind:showSpinner="isLoading && !hasError"></StoryMediaLoader>
         <img
             v-if="showBlurBackdrop"
-            v-bind:src="frameData.media.source_url"
+            v-bind:src="mediaItem.source_url"
             class="story-media-backdrop"
             alt=""
             aria-hidden="true"
         >
         <div v-if="showBlurBackdrop" class="story-media-backdrop-shade"></div>
+        <div v-if="hasError" class="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-black/45 px-6 text-center text-white" role="alert">
+            <p class="text-sm">This photo could not be loaded.</p>
+            <button type="button" class="rounded-full bg-white px-4 py-2 text-xs font-semibold text-black" v-on:click="retryImage">Retry</button>
+        </div>
         <img
+            v-bind:key="reloadToken"
             v-show="! isLoading && !hasError"
             v-bind:style="foregroundStyle"
             v-bind:class="foregroundFitClass"
@@ -38,6 +43,7 @@
         setup: function(props, context) {
             const isLoading = ref(true);
             const hasError = ref(false);
+            const reloadToken = ref(0);
             const loadedDimensions = ref({});
             const mediaItem = computed(() => {
                 return props.frameData.media || {};
@@ -48,8 +54,10 @@
             });
 
             return {
+                mediaItem,
                 isLoading: isLoading,
                 hasError: hasError,
+                reloadToken: reloadToken,
                 previewUrl: computed(() => mediaItem.value.lqip_base64 || mediaItem.value.thumbnail_url || ''),
                 foregroundFitClass: computed(() => {
                     return storyMediaObjectFitClass(mediaItem.value, loadedDimensions.value);
@@ -65,7 +73,13 @@
                     colibriEventBus.emit('story:play');
                 },
                 onError: () => {
+                    isLoading.value = false;
                     hasError.value = true;
+                },
+                retryImage: () => {
+                    isLoading.value = true;
+                    hasError.value = false;
+                    reloadToken.value += 1;
                 }
             };
         },

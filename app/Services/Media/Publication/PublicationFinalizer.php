@@ -131,6 +131,14 @@ class PublicationFinalizer
                         if ($entity instanceof Post) {
                             $metadata = app(\App\Services\Media\CanonicalVideoPlaybackPolicy::class)
                                 ->applyTo($metadata, $actor->id);
+                        } elseif ($entity instanceof StoryFrame) {
+                            // A direct upload is not yet safe to show in the
+                            // story viewer. Keep it in the owner's processing
+                            // state until ProcessStoryVideo writes the verified
+                            // canonical MP4 and marks the frame active.
+                            $entity->status = StoryStatus::PROCESSING;
+                            $entity->save();
+                            $metadata['playback_readiness'] = \App\Services\Media\CanonicalVideoPlaybackPolicy::MODE;
                         }
                         $hlsEnabled = (bool) config('media.reels_hls.enabled', false);
                         $metadata['playback_state'] = 'processing';

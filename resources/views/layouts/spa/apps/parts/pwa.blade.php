@@ -15,11 +15,15 @@
 		if ('serviceWorker' in navigator) {
 			window.addEventListener('load', () => {
 				const swVersion = @json((string) ($buildNumber ?? '1'));
-				const swUrl = `/pwa/service-worker.js?v=${encodeURIComponent(swVersion)}`;
+				const swUrl = `/service-worker.js?v=${encodeURIComponent(swVersion)}`;
 
-				navigator.serviceWorker.register(swUrl).then((reg) => {
-					reg.update().catch(() => {});
-					console.log('Service worker registered');
+				navigator.serviceWorker.register(swUrl, { scope: '/' }).then(async () => {
+					const registrations = await navigator.serviceWorker.getRegistrations();
+					await Promise.all(registrations.filter(registration =>
+						new URL(registration.scope).pathname === '/pwa/'
+						&& [registration.active, registration.waiting, registration.installing].some(worker =>
+							worker && new URL(worker.scriptURL).pathname === '/pwa/service-worker.js')
+					).map(registration => registration.unregister()));
 				}).catch((err) => {
 					console.error('Service worker error', err);
 				});
@@ -30,14 +34,16 @@
 	<script>
 		if ('serviceWorker' in navigator) {
 			(async () => {
-				const hadController = Boolean(navigator.serviceWorker.controller);
+				const isZulorsWorker = worker => worker && ['/service-worker.js', '/pwa/service-worker.js'].includes(new URL(worker.scriptURL).pathname);
+				const hadController = isZulorsWorker(navigator.serviceWorker.controller);
 				const registrations = await navigator.serviceWorker.getRegistrations();
 
-				await Promise.all(registrations.map((registration) => registration.unregister()));
+				await Promise.all(registrations.filter(registration => [registration.active, registration.waiting, registration.installing]
+					.some(isZulorsWorker)).map(registration => registration.unregister()));
 
 				if ('caches' in window) {
 					const cacheNames = await caches.keys();
-					await Promise.all(cacheNames.map((cacheName) => caches.delete(cacheName)));
+					await Promise.all(cacheNames.filter(cacheName => cacheName.startsWith('zulors-')).map(cacheName => caches.delete(cacheName)));
 				}
 
 				if (hadController && ! sessionStorage.getItem('pwa-local-reset-complete')) {

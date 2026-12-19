@@ -121,7 +121,7 @@ const openViewer = () => {
     overflow: hidden;
     padding: 0;
     border: 0;
-    border-radius: 18px;
+    border-radius: 12px;
     background: #0f172a;
     color: white;
     cursor: pointer;

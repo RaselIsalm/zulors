@@ -3,5 +3,7 @@ export function getReactionCount(reaction) {
 }
 
 export function getTestReactionCount(reactions) {
-    return reactions.reduce((total, reaction) => total + Number(reaction.test_total || 0), 0);
+    return reactions.reduce((total, reaction) => {
+        return total + (reaction.show_test_reaction_label === false ? 0 : Number(reaction.test_total || 0));
+    }, 0);
 }

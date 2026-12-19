@@ -2,7 +2,18 @@
     <ChatCallout iconName="message-question-circle" v-bind:title="$t('chat.chat_requests.title')" v-bind:description="$t('chat.chat_requests.description')"></ChatCallout>
     <Border></Border>
 	<div class="block">
-	<template v-if="isEmptyList">
+	<template v-if="(state.isLoading || pagination.isLoading) && isEmptyList">
+		<div class="py-12 text-center">
+			<p class="text-par-s text-lab-sc">{{ $t('labels.loading') }}...</p>
+		</div>
+	</template>
+	<template v-else-if="pagination.error && isEmptyList">
+		<div class="px-4 py-12 text-center" role="alert">
+			<p class="text-par-s text-lab-sc">{{ pagination.error }}</p>
+			<button type="button" class="mt-3 text-par-s font-medium text-brand-900" v-on:click="refreshRequests">{{ $t('labels.retry') }}</button>
+		</div>
+	</template>
+	<template v-else-if="isEmptyList">
 		<div class="py-24 text-center">
 			<p class="text-par-s text-lab-sc">
 				{{  $t('chat.no_chat_requests') }}
@@ -19,7 +30,7 @@
 </template>
 
 <script>
-    import { defineComponent, onMounted, onUnmounted, reactive, computed, ref, nextTick } from 'vue';
+    import { defineComponent, onMounted, onUnmounted, reactive, computed, ref, nextTick, watch } from 'vue';
     
     import { useInboxStore } from '@M/store/chats/inbox.store.js';
 
@@ -38,16 +49,18 @@
 			let loadMoreObserver = null;
 			const pagination = computed(() => inboxStore.getListPagination('direct', 'requests'));
 			const loadMore = () => inboxStore.fetchChatRequests({ append: true, preferCache: false });
+			const refreshRequests = () => inboxStore.fetchChatRequests({ force: true, preferCache: false });
 			const observeLoadMore = () => {
 				nextTick(() => {
-					if(! loadMoreSentinel.value || typeof IntersectionObserver === 'undefined') return;
 					loadMoreObserver?.disconnect();
+					if(! loadMoreSentinel.value || typeof IntersectionObserver === 'undefined') return;
 					loadMoreObserver = new IntersectionObserver((entries) => {
-						if(entries.some(entry => entry.isIntersecting) && pagination.value.hasMore && ! pagination.value.isLoading) loadMore();
+						if(entries.some(entry => entry.isIntersecting) && pagination.value.hasMore && ! pagination.value.isLoading && ! pagination.value.error) loadMore();
 					}, { rootMargin: '320px' });
 					loadMoreObserver.observe(loadMoreSentinel.value);
 				});
 			};
+			watch([loadMoreSentinel, () => pagination.value.isLoading], observeLoadMore, { flush: 'post' });
 
 			const chatRequests = computed(() => {
 				return inboxStore.chatRequests;
@@ -58,9 +71,7 @@
 
                 state.isLoading = ! hasCachedRequests;
 
-				inboxStore.fetchChatRequests({
-                    preferCache: true
-                }).finally(() => {
+				refreshRequests().finally(() => {
                     state.isLoading = false;
 					observeLoadMore();
                 });
@@ -79,6 +90,7 @@
 				pagination: pagination,
 				loadMore: loadMore,
 				loadMoreSentinel: loadMoreSentinel,
+				refreshRequests: refreshRequests,
             }
         },
         components: {

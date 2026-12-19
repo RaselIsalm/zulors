@@ -13,17 +13,18 @@
 		<PostEditorLayout v-if="isPostEditorLayout"></PostEditorLayout>
 
 		<MessengerLayout v-if="isMessengerLayout"></MessengerLayout>
+
+		<MobileCallExperienceHost v-if="authStore.authCheck && !appLoading"></MobileCallExperienceHost>
 	</template>
 </template>
 
 <script>
-	import { defineComponent, computed, ref, onMounted, onUnmounted, nextTick, watch } from 'vue';
+	import { defineComponent, computed, ref, onMounted, onUnmounted, nextTick, watch, defineAsyncComponent } from 'vue';
 	import { useAppStore } from '@M/store/app/app.store.js';
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
 	import { useTimelineStore } from '@M/store/timeline/timeline.store.js';
 	import { useStoriesStore } from '@M/store/stories/stories.store.js';
 	import SessionLogoutScreen from '@/kernel/vue/components/SessionLogoutScreen.vue';
-	import { useExploreReelsStore } from '@M/store/explore/reels.store.js';
 	import { useRoute, useRouter } from 'vue-router';
 	import { Layouts } from '@M/core/constants/layouts.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -47,7 +48,6 @@
 			const authStore = useAuthStore();
 			const hasCachedBootstrap = appStore.hydrateCachedBootstrap();
 			const timelineStore = useTimelineStore();
-			const reelsStore = useExploreReelsStore();
 			// Keep the boot shell visible until the initial async route has resolved.
 			// A cached bootstrap can be ready before the Messenger route chunks are.
 			const appLoading = ref(true);
@@ -57,8 +57,6 @@
 			let appShellRevealPending = false;
 			let bootDeadlineTimer = null;
 			let postVisualStartupHandle = null;
-			let reelsWarmupHandle = null;
-			let reelsWarmupScheduled = false;
 
 			const fetchUpdatedPost = async (event) => {
                 const hashId = event?.data?.hash_id;
@@ -137,7 +135,6 @@
 				}
 
 				setupRealtimePostUpdates();
-				scheduleReelsWarmup();
 			};
 
 			const schedulePostVisualStartupTasks = () => {
@@ -164,7 +161,7 @@
 
 				appShellReady = true;
 				hydrateInstantHomeFeed();
-				primeHomeFeed();
+				primeHomeStories();
 
 				appLoading.value = false;
 
@@ -188,56 +185,14 @@
 				});
 			};
 
-			const primeHomeFeed = () => {
-				if(authStore.authCheck) {
-					hydrateInstantHomeFeed();
-					timelineStore.warmFirstPage().catch(() => {});
+			let primedHomeViewer = null;
+			const primeHomeStories = () => {
+				const viewer = authStore.userData?.id;
+				if(viewer && route.name === 'home_index' && primedHomeViewer !== viewer) {
+					primedHomeViewer = viewer;
 					if(window.location.pathname === '/' && config('features.story_discovery.enabled', true)) {
 						useStoriesStore().fetchStoriesRail({ maxAgeMs: 10000 }).catch(() => {});
 					}
-				}
-			};
-
-			const refreshHomeFeedOnResume = () => {
-				if(authStore.authCheck && document.visibilityState === 'visible') {
-					timelineStore.warmFirstPage().catch(() => {});
-				}
-			};
-
-			const clearReelsWarmup = () => {
-				if(! reelsWarmupHandle || typeof window === 'undefined') {
-					return;
-				}
-
-				if(typeof reelsWarmupHandle === 'number') {
-					window.clearTimeout(reelsWarmupHandle);
-				}
-				else if('cancelIdleCallback' in window) {
-					window.cancelIdleCallback(reelsWarmupHandle);
-				}
-
-				reelsWarmupHandle = null;
-			};
-
-			const scheduleReelsWarmup = () => {
-				if(reelsWarmupScheduled || ! authStore.authCheck || typeof window === 'undefined') {
-					return;
-				}
-
-				reelsWarmupScheduled = true;
-
-				const runWarmup = () => {
-					reelsWarmupHandle = null;
-					reelsStore.prefetchFirstPage().catch(() => {});
-				};
-
-				if('requestIdleCallback' in window) {
-					reelsWarmupHandle = window.requestIdleCallback(runWarmup, {
-						timeout: 700
-					});
-				}
-				else {
-					reelsWarmupHandle = window.setTimeout(runWarmup, 400);
 				}
 			};
 
@@ -261,8 +216,6 @@
 			};
 
 			onMounted(async () => {
-				window.addEventListener('online', refreshHomeFeedOnResume);
-				document.addEventListener('visibilitychange', refreshHomeFeedOnResume);
 
 				const finishInitialRoute = () => {
 					if(initialRouteReady) {
@@ -320,11 +273,11 @@
 				}, maxBootScreenMs);
 
                 try {
-                    if(window.location.pathname === '/') primeHomeFeed();
+                    if(window.location.pathname === '/') primeHomeStories();
                     const isBootstrapped = await appStore.bootstrapApplication();
 
 					if(authStore.logoutStatus) return;
-					if(route.name === 'home_index') primeHomeFeed();
+					if(route.name === 'home_index') primeHomeStories();
 
 					markStartupEvent('bootstrap_complete', {
 						variant: 'mobile',
@@ -369,10 +322,7 @@
 					window.clearTimeout(bootDeadlineTimer);
 				}
 
-				clearReelsWarmup();
 				cancelDeferredStartupTask(postVisualStartupHandle);
-				window.removeEventListener('online', refreshHomeFeedOnResume);
-				document.removeEventListener('visibilitychange', refreshHomeFeedOnResume);
 
 				colibriEventBus.off('auth:logout', logoutUser);
 
@@ -407,7 +357,8 @@
 			ApplicationMainLayout: ApplicationMainLayout,
 			PostEditorLayout: PostEditorLayout,
 			MessengerLayout: MessengerLayout,
-			FlatLayout: FlatLayout
+			FlatLayout: FlatLayout,
+			MobileCallExperienceHost: defineAsyncComponent(() => import('@M/components/calls/MobileCallExperienceHost.vue'))
 		}
 	});
 </script>

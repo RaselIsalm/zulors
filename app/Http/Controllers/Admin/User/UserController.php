@@ -167,6 +167,8 @@ class UserController extends Controller
 
     public function updateAutoTestReactions(Request $request, int $userId)
     {
+        abort_if(app()->environment('staging'), 404);
+
         DB::transaction(function () use ($request, $userId): void {
             $user = User::onboarded()->lockForUpdate()->findOrFail($userId);
             abort_unless($user->canUseAutoTestReactions(), 403);

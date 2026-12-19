@@ -115,18 +115,49 @@ class CallController extends Controller
             ], Response::HTTP_GONE);
         }
 
-        if(! $agoraTokens->enabled()) {
+        $mediaProvider = DB::transaction(function () use ($callSession, $agoraTokens) {
+            $locked = CallSession::query()->whereKey($callSession->id)->lockForUpdate()->firstOrFail();
+
+            if(! $locked->status->isActive() || empty($locked->answered_at)) {
+                return null;
+            }
+
+            $metadata = $locked->metadata ?: [];
+            $provider = data_get($metadata, 'media.provider');
+
+            if(! in_array($provider, ['agora', 'webrtc'], true)) {
+                $provider = $agoraTokens->enabled() ? 'agora' : 'webrtc';
+                data_set($metadata, 'media.provider', $provider);
+                $locked->forceFill(['metadata' => $metadata])->save();
+            }
+
+            return $provider;
+        });
+
+        if(empty($mediaProvider)) {
+            return $this->responseError([
+                'message' => 'This call is no longer active.',
+            ], Response::HTTP_GONE);
+        }
+
+        if($mediaProvider === 'webrtc') {
             return $this->responseSuccess([
                 'data' => [
                     'media' => [
                         'provider' => 'webrtc',
-                        'reason' => 'agora_not_configured',
+                        'reason' => $agoraTokens->enabled() ? 'call_provider_locked' : 'agora_not_configured',
                     ],
                 ],
             ]);
         }
 
-        $media = $agoraTokens->make($callSession, me()->id);
+        if(! $agoraTokens->enabled()) {
+            return $this->responseError([
+                'message' => 'The selected call media provider is temporarily unavailable.',
+            ], Response::HTTP_SERVICE_UNAVAILABLE);
+        }
+
+        $media = $agoraTokens->make($callSession->fresh(), me()->id);
 
         return $this->responseSuccess([
             'data' => [
@@ -168,14 +199,16 @@ class CallController extends Controller
 
         $this->finalizeStaleActiveCallsForUsers([me()->id, $receiver->id]);
 
-        if($this->hasActiveCall(me()->id) || $this->hasActiveCall($receiver->id)) {
-            return $this->responseBusy($chat);
-        }
-
         $mediaType = CallMediaType::AUDIO;
         $expiresAt = now()->addSeconds(self::RING_TIMEOUT_SECONDS);
 
-        $callSession = DB::transaction(function () use ($chat, $receiver, $mediaType, $expiresAt) {
+        $callSession = DB::transaction(function () use ($calls, $chat, $receiver, $mediaType, $expiresAt) {
+            $calls->lockUsersForCall([me()->id, $receiver->id]);
+
+            if($this->hasActiveCall(me()->id) || $this->hasActiveCall($receiver->id)) {
+                return null;
+            }
+
             $callSession = CallSession::query()->create([
                 'call_uuid' => (string) Str::uuid(),
                 'chat_id' => $chat->id,
@@ -202,7 +235,13 @@ class CallController extends Controller
             ]);
 
             return $callSession;
-        })->load(['chat', 'initiator', 'receiver']);
+        });
+
+        if(empty($callSession)) {
+            return $this->responseBusy($chat);
+        }
+
+        $callSession->load(['chat', 'initiator', 'receiver']);
 
         try {
             event(new CallSessionEvent('call.incoming', $callSession));
@@ -226,7 +265,7 @@ class CallController extends Controller
         ]);
     }
 
-    public function answer(string $callUuid, CallPushNotificationService $callPushNotifications)
+    public function answer(string $callUuid, CallLifecycleService $calls, CallPushNotificationService $callPushNotifications)
     {
         $callSession = $this->resolveCallForMe($callUuid);
 
@@ -257,30 +296,24 @@ class CallController extends Controller
             ]);
         }
 
-        $callSession = DB::transaction(function () use ($callSession) {
-            $lockedCallSession = CallSession::query()
-                ->whereKey($callSession->id)
-                ->lockForUpdate()
-                ->firstOrFail();
+        $answerResult = $calls->answerIncoming($callSession, (int) me()->id);
+        $callSession = $answerResult['call'];
 
-            if($lockedCallSession->status === CallStatus::RINGING) {
-                $lockedCallSession->forceFill([
-                    'status' => CallStatus::ACCEPTED,
-                    'answered_at' => now(),
-                ])->save();
+        if($answerResult['expired']) {
+            event(new CallSessionEvent('call.ended', $callSession, ['reason' => 'no_answer']));
+            $callPushNotifications->cancelIncomingNotification($callSession);
+        }
 
-                $lockedCallSession->participants()
-                    ->where('user_id', me()->id)
-                    ->update([
-                        'status' => CallStatus::ACCEPTED,
-                        'joined_at' => now(),
-                    ]);
-            }
+        if($callSession->status->isFinal()) {
+            return $this->responseError([
+                'message' => 'This call is no longer active.',
+            ], Response::HTTP_GONE);
+        }
 
-            return $lockedCallSession->fresh(['chat', 'initiator', 'receiver']);
-        });
-        $callPushNotifications->cancelIncomingNotification($callSession);
-        event(new CallSessionEvent('call.answered', $callSession));
+        if($answerResult['changed'] && ! $answerResult['expired']) {
+            event(new CallSessionEvent('call.answered', $callSession));
+            $callPushNotifications->cancelIncomingNotification($callSession);
+        }
 
         return $this->responseSuccess([
             'data' => [
@@ -303,13 +336,15 @@ class CallController extends Controller
             ], Response::HTTP_FORBIDDEN);
         }
 
-        $calls->finalize($callSession, CallStatus::DECLINED, 'declined', me()->id);
-        $callSession = $callSession->fresh(['chat', 'initiator', 'receiver']);
-        $callPushNotifications->cancelIncomingNotification($callSession);
+        $result = $calls->declineIncoming($callSession, (int) me()->id);
+        $callSession = $result['call'];
 
-        event(new CallSessionEvent('call.declined', $callSession, [
-            'reason' => 'declined',
-        ]));
+        if($result['changed']) {
+            event(new CallSessionEvent($result['expired'] ? 'call.ended' : 'call.declined', $callSession, [
+                'reason' => $result['expired'] ? 'no_answer' : 'declined',
+            ]));
+            $callPushNotifications->cancelIncomingNotification($callSession);
+        }
 
         return $this->responseSuccess([
             'data' => [
@@ -362,10 +397,10 @@ class CallController extends Controller
 
         if($busyFinalized) {
             $calls->createCallMessage($callSession, me()->id);
-            $callPushNotifications->cancelIncomingNotification($callSession);
             event(new CallSessionEvent('call.busy', $callSession, [
                 'reason' => 'busy',
             ]));
+            $callPushNotifications->cancelIncomingNotification($callSession);
         }
 
         return $this->responseSuccess([
@@ -405,11 +440,11 @@ class CallController extends Controller
 
         $calls->finalize($callSession, $finalStatus, $reason, $actorUserId);
         $callSession = $callSession->fresh(['chat', 'initiator', 'receiver']);
-        $callPushNotifications->cancelIncomingNotification($callSession);
 
         event(new CallSessionEvent('call.ended', $callSession, [
             'reason' => $reason,
         ]));
+        $callPushNotifications->cancelIncomingNotification($callSession);
 
         return $this->responseSuccess([
             'data' => [
@@ -558,6 +593,13 @@ class CallController extends Controller
             ], Response::HTTP_GONE);
         }
 
+        $qualitySummary = DB::transaction(function () use ($callSession, $request) {
+        $callSession = CallSession::query()->whereKey($callSession->id)->lockForUpdate()->firstOrFail();
+
+        if(! $callSession->status->isActive()) {
+            return null;
+        }
+
         $metadata = $callSession->metadata ?: [];
         $qualityData = $metadata['quality'] ?? [];
         $latest = $qualityData['latest'] ?? [];
@@ -682,11 +724,20 @@ class CallController extends Controller
             'metadata' => $metadata,
         ])->save();
 
+        return $summary[$userKey];
+        });
+
+        if($qualitySummary === null) {
+            return $this->responseError([
+                'message' => 'This call is no longer active.',
+            ], Response::HTTP_GONE);
+        }
+
         return $this->responseSuccess([
             'data' => [
                 'quality' => [
                     'accepted' => true,
-                    'summary' => $summary[$userKey],
+                    'summary' => $qualitySummary,
                 ],
             ],
         ]);
@@ -736,10 +787,28 @@ class CallController extends Controller
                 return $lockedCallSession->fresh(['chat', 'initiator', 'receiver']);
             }
 
+            if(empty($lockedCallSession->answered_at) || $lockedCallSession->status === CallStatus::RINGING) {
+                abort(Response::HTTP_CONFLICT, 'Call signaling is unavailable until the receiver answers.');
+            }
+
             $metadata = $lockedCallSession->metadata ?: [];
             $signalProvider = $this->signalProvider($signalPayload);
-            $isAgoraCall = $signalProvider === 'agora'
-                || data_get($metadata, 'media.provider') === 'agora';
+            $mediaProvider = data_get($metadata, 'media.provider');
+
+            if(filled($mediaProvider) && filled($signalProvider) && $mediaProvider !== $signalProvider) {
+                abort(Response::HTTP_CONFLICT, 'Call media provider does not match this session.');
+            }
+
+            if(! filled($mediaProvider) && filled($signalProvider)) {
+                $mediaProvider = $signalProvider;
+                data_set($metadata, 'media.provider', $mediaProvider);
+            }
+
+            if(! in_array($mediaProvider, ['agora', 'webrtc'], true)) {
+                abort(Response::HTTP_CONFLICT, 'Call media must be initialized before signaling.');
+            }
+
+            $isAgoraCall = $mediaProvider === 'agora';
 
             $this->recordParticipantSignalState(
                 $lockedCallSession,
@@ -756,10 +825,6 @@ class CallController extends Controller
             ]);
 
             data_set($metadata, 'signaling.latest', $latestSignals);
-
-            if(filled($signalProvider)) {
-                data_set($metadata, 'media.provider', $signalProvider);
-            }
 
             $attributes = [
                 'metadata' => $metadata,
@@ -781,8 +846,14 @@ class CallController extends Controller
                 }
             }
             elseif($signalType === 'connected') {
-                $attributes['status'] = CallStatus::CONNECTED;
-                $attributes['connected_at'] = $lockedCallSession->connected_at ?: now();
+                if($this->allWebRtcParticipantsConnected($lockedCallSession)) {
+                    $attributes['status'] = CallStatus::CONNECTED;
+                    $attributes['connected_at'] = $lockedCallSession->connected_at ?: now();
+                    $this->markWebRtcParticipantsConnected($lockedCallSession);
+                }
+                elseif($lockedCallSession->status !== CallStatus::CONNECTED) {
+                    $attributes['status'] = CallStatus::CONNECTING;
+                }
             }
 
             $lockedCallSession->forceFill($attributes)->save();
@@ -1047,6 +1118,23 @@ class CallController extends Controller
                 data_get($participant->metadata, 'media_provider') === 'agora'
                 && filled(data_get($participant->metadata, 'media_ready_at'))
             );
+    }
+
+    private function allWebRtcParticipantsConnected(CallSession $callSession): bool
+    {
+        $participants = $callSession->participants()->get();
+
+        return $participants->count() === 2
+            && $participants->every(fn (CallParticipant $participant) =>
+                filled(data_get($participant->metadata, 'signaling.connected_at'))
+            );
+    }
+
+    private function markWebRtcParticipantsConnected(CallSession $callSession): void
+    {
+        foreach($callSession->participants()->get() as $participant) {
+            $participant->forceFill(['status' => CallStatus::CONNECTED])->save();
+        }
     }
 
     private function markAgoraParticipantsConnected(CallSession $callSession): void

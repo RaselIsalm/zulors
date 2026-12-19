@@ -14,6 +14,12 @@ function useInstantRevalidation(callback, options = {}) {
 	let intervalId = null;
 
 	const run = async (reason = 'manual', force = false) => {
+		if(typeof options.shouldRun === 'function' && ! options.shouldRun()) {
+			clearTimeout(deferredRefreshId);
+			deferredRefreshId = null;
+			return false;
+		}
+
 		if(refreshInProgress) {
 			return false;
 		}
@@ -24,7 +30,10 @@ function useInstantRevalidation(callback, options = {}) {
 			clearTimeout(deferredRefreshId);
 
 			deferredRefreshId = setTimeout(() => {
-				run(reason, true);
+				deferredRefreshId = null;
+				if(typeof options.shouldRun !== 'function' || options.shouldRun()) {
+					run(reason, true);
+				}
 			}, Math.max(minDelay - elapsed, 0));
 
 			return false;

@@ -17,14 +17,14 @@
 					</h3>
                     <template v-if="messageData.relations?.link_snapshot">
                         <div class="mt-2 max-w-full">
-                            <LinkSnapshot v-bind:linkSnapshot="messageData.relations.link_snapshot"></LinkSnapshot>
+                            <LinkSnapshot class="chat-message-link-snapshot" v-bind:linkSnapshot="messageData.relations.link_snapshot"></LinkSnapshot>
                         </div>
                     </template>
                     <template v-else>
                     <template v-if="['video_circle', 'video'].includes(messageData.type)">
                         <div class="flex mt-2 items-center gap-2">
                             <div class="shrink-0">
-                                <AvatarSmall v-bind:avatarSrc="messageData.relations.media.thumbnail_url"></AvatarSmall>
+								<AvatarSmall class="chat-message-reply-avatar" v-bind:avatarSrc="messageData.relations.media.thumbnail_url"></AvatarSmall>
                             </div>
                             <p class="text-par-m truncate text-lab-sc max-w-content">
                                 {{ $t('labels.video_message') }}
@@ -34,7 +34,7 @@
                     <template v-else-if="messageData.type === 'audio'">
                         <div class="flex mt-2 items-center gap-2">
                             <div class="shrink-0">
-                                <AvatarSmall v-bind:avatarSrc="messageData.relations.user.avatar_url"></AvatarSmall>
+								<AvatarSmall class="chat-message-reply-avatar" v-bind:avatarSrc="messageData.relations.user.avatar_url"></AvatarSmall>
                             </div>
                             <p class="text-par-m truncate text-lab-sc max-w-content">
                                 {{ $t('labels.audio_message') }}
@@ -105,3 +105,16 @@
 		}
 	});
 </script>
+
+<style scoped>
+	.chat-message-reply-avatar :deep(img) {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+
+	.chat-message-link-snapshot {
+		border-color: var(--color-bord-pr, rgba(127, 127, 127, 0.18));
+		border-radius: 0.75rem;
+	}
+</style>

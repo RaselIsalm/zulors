@@ -8,7 +8,6 @@ import {
 } from '@/kernel/services/media/reel-preload-policy.js';
 
 const prefetchedUrls = new Map();
-const prefetchedVideoUrls = new Map();
 let queuedPosts = new Map();
 let queuedLimit = 0;
 let prefetchHandle = null;
@@ -54,34 +53,6 @@ function prefetchImage(url) {
     image.src = url;
 }
 
-// Warming the first byte range lets the browser establish the R2 connection
-// and read the MP4 header before the card becomes visible.  A preload hint is
-// used instead of downloading the whole file so quality is never sacrificed
-// and mobile data is not consumed for videos the user never watches.
-function prefetchDirectVideo(url) {
-	if(! url || ! canPrefetch() || prefetchedVideoUrls.has(url)) {
-		return;
-	}
-
-	prefetchedVideoUrls.set(url, 1);
-
-	const link = document.createElement('link');
-	link.rel = 'preload';
-	link.as = 'video';
-	link.href = url;
-	link.setAttribute('fetchpriority', 'low');
-	link.crossOrigin = 'anonymous';
-	(document.head || document.documentElement)?.appendChild(link);
-
-	// Keep the hint around for the browser cache, but cap the DOM growth.
-	if(prefetchedVideoUrls.size > 40) {
-		const oldest = prefetchedVideoUrls.keys().next().value;
-		prefetchedVideoUrls.delete(oldest);
-		const links = document.querySelectorAll?.('link[rel="preload"][as="video"]') || [];
-		Array.from(links).find((candidate) => candidate.href === oldest || candidate.getAttribute('href') === oldest)?.remove();
-	}
-}
-
 function prefetchPostMedia(postData, state) {
 	const mediaItems = postData?.relations?.media || [];
 
@@ -92,10 +63,6 @@ function prefetchPostMedia(postData, state) {
 
 		if(mediaItem.type === 'video') {
 			prefetchImage(mediaItem.thumbnail_url);
-			const source = buildAdaptiveVideoSource(mediaItem);
-			if(source.transport === 'direct') {
-				prefetchDirectVideo(source.url);
-			}
 		}
 		else {
 			prefetchImage(mediaItem.source_url);
@@ -250,12 +217,13 @@ function prefetchTimelineMedia(posts = [], limit = 8, options = {}) {
 }
 
 function prefetchReelsPlaybackWindow(posts = [], activeIndex = 0, options = {}) {
-    if(! Array.isArray(posts) || ! posts.length) {
+    if(!canPrefetch() || !Array.isArray(posts) || !posts.length) {
         return;
     }
 
     const posterOnly = options.posterOnly ?? (typeof config === 'function' && config('features.reels_smooth_playback.enabled', false));
     const networkProfile = getNetworkProfileSnapshot();
+    if (networkProfile.offline || networkProfile.saveData || document.visibilityState === 'hidden') return;
 
     const safeActiveIndex = Math.max(0, Math.min(posts.length - 1, Number(activeIndex || 0)));
     const activePost = posts[safeActiveIndex];
@@ -274,19 +242,15 @@ function prefetchReelsPlaybackWindow(posts = [], activeIndex = 0, options = {}) 
 
             if(posterOnly) return [];
             const source = buildAdaptiveVideoSource(mediaItem);
-			if(source.transport === 'direct' && !networkProfile.offline && !networkProfile.saveData) {
-				prefetchDirectVideo(source.url);
-			}
 
             return [mediaItem.thumbnail_url, source.transport === 'hls' ? source.url : ''].filter(Boolean);
         });
     };
 
     const currentUrls = options.upcomingOnly ? collectHlsPlaybackUrls([activePost], 1) : collectPostCacheUrls(activePost);
-    const nextUrls = upcomingPosts.slice(0, 1).flatMap(collectPostCacheUrls);
-    upcomingPosts.slice(1).forEach(post => (post.relations?.media || []).forEach(media => prefetchImage(media.thumbnail_url)));
+    const nextUrls = upcomingPosts.flatMap(collectPostCacheUrls);
 
-    if(!posterOnly && !networkProfile.saveData && !networkProfile.offline && document.visibilityState !== 'hidden') {
+    if(!posterOnly) {
         publishPlaybackCacheWindow(currentUrls, nextUrls, networkProfile);
     }
 }

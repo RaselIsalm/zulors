@@ -22,7 +22,7 @@
 			<ProfileMetrics></ProfileMetrics>
 		</div>
 
-		<div v-if="profileData.meta.permissions.can_follow || profileData.meta.permissions.can_message" class="px-4 py-3">
+		<div v-if="profileData.meta?.permissions?.can_follow || profileData.meta?.permissions?.can_message" class="px-4 py-3">
 			<ProfileActions></ProfileActions>
 		</div>
 
@@ -46,7 +46,7 @@
 </template>
 
 <script>
-	import { defineComponent, computed, ref, watch, provide, onMounted, reactive } from 'vue';
+	import { defineComponent, computed, ref, watch, provide, onMounted, onUnmounted, reactive } from 'vue';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 	import { useRoute, useRouter } from 'vue-router';
 	import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
@@ -76,6 +76,7 @@
 			const authStore = useAuthStore();
 			const { isHeaderHidden } = useAutoHideHeader();
 			let profileRequestId = 0;
+			let profileRequest = null;
 
 			const state = reactive({
 				isLoading: true
@@ -110,6 +111,7 @@
 
 			const fetchProfile = async (showLoader = true) => {
 				const requestId = ++profileRequestId;
+				profileRequest?.abort();
 				const currentProfileId = normalizeProfileUsername(profileId.value);
 				profileId.value = currentProfileId;
 
@@ -121,7 +123,10 @@
 					return;
 				}
 
-				const cacheKey = profileHeaderCacheKey(authStore.user?.id, currentProfileId);
+				const viewerId = authStore.userData?.id;
+				const request = new AbortController();
+				profileRequest = request;
+				const cacheKey = profileHeaderCacheKey(viewerId, currentProfileId);
 				const cachedProfile = cacheKey
 					? readLocalFirstSnapshot(cacheKey, null, 30000, 5 * 60 * 1000).data
 					: null;
@@ -139,10 +144,10 @@
 				}
 
 				try {
-					const response = await colibriAPI().userProfile().params({ id: currentProfileId }).getFrom('profile');
+					const response = await colibriAPI().userProfile().params({ id: currentProfileId }).withSignal(request.signal).getFrom('profile');
 					const freshProfile = response.data.data;
 
-					if(requestId !== profileRequestId || currentProfileId !== profileId.value) {
+					if(requestId !== profileRequestId || currentProfileId !== profileId.value || viewerId !== authStore.userData?.id) {
 						return;
 					}
 
@@ -152,15 +157,26 @@
 						writeLocalFirstSnapshot(cacheKey, profileHeaderSnapshot(freshProfile));
 					}
 				} catch (error) {
-					if(requestId === profileRequestId && !cachedProfile) {
+					const unavailable = [401, 403, 404].includes(error?.response?.status);
+					if (requestId === profileRequestId && !request.signal.aborted && (unavailable || !cachedProfile)) {
+						if (unavailable && cacheKey) {
+							try { window.localStorage.removeItem(cacheKey); } catch {}
+						}
+						profileData.value = {};
 						await redirectProfileHome();
 					}
 				} finally {
 					if(requestId === profileRequestId) {
+						profileRequest = null;
 						state.isLoading = false;
 					}
 				}
 			};
+
+			onUnmounted(() => {
+				++profileRequestId;
+				profileRequest?.abort();
+			});
 
 			useInstantRevalidation(async () => {
 				await fetchProfile(false);

@@ -1,9 +1,5 @@
 <template>
-	<div v-if="state.isLoading" class="zulors-boot-shell zulors-boot-shell--mobile zulors-route-loader" role="status" aria-label="Loading Zulors">
-		<img v-bind:src="$embedder('assets.logos.url')" alt="Logo" class="zulors-boot-logo">
-	</div>
-
-	<div v-else ref="swipeSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchmove="handlePullMove" v-on:touchend.passive="handlePullEnd" v-on:touchcancel.passive="cancelPull">
+	<div ref="swipeSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchmove="handlePullMove" v-on:touchend.passive="handlePullEnd" v-on:touchcancel.passive="cancelPull">
 		<Teleport to="body">
 			<PullToRefreshIndicator v-bind:distance="pullDistance" v-bind:pulling="isPulling" v-bind:refreshing="isRefreshing"></PullToRefreshIndicator>
 		</Teleport>
@@ -64,7 +60,7 @@
 </template>
 
 <script>
-    import { defineComponent, reactive, onMounted, computed, onUnmounted, ref, nextTick, watch } from 'vue';
+    import { defineComponent, defineAsyncComponent, reactive, onMounted, computed, onUnmounted, ref, nextTick, watch } from 'vue';
     import { useTimelineStore } from '@M/store/timeline/timeline.store.js';
     import { useDeletePost } from '@/kernel/vue/composables/delete-post/index.js';
     import { useInfiniteScroll } from '@/kernel/vue/composables/infinite-scroll/index.js';
@@ -83,11 +79,9 @@
     import StoriesFeed from '@M/components/stories/feed/StoriesFeed.vue';
     import { useStoriesStore } from '@M/store/stories/stories.store.js';
     import PublicationOutbox from '@/kernel/vue/components/media/publications/PublicationOutbox.vue';
-    import NativeSponsoredPost from '@M/components/ads/NativeSponsoredPost.vue';
-    import FollowRecommendation from '@M/components/recommend/follow/FollowRecommendation.vue';
     import PullToRefreshIndicator from '@M/components/general/pull-to-refresh/PullToRefreshIndicator.vue';
 
-    const maxRouteLoaderMs = 120;
+    const initialCacheReadTimeoutMs = 120;
     const feedLoadTimeoutMs = 10000;
 
     const isFeedCancellationError = (error) => error?.name === 'AbortError'
@@ -114,8 +108,7 @@
             let firstPostMetricQueued = false;
             const swipeSurfaceRef = ref(null);
             const state = reactive({
-                isLoading: true,
-                isLoadingContent: false,
+                isLoadingContent: true,
                 feedLoadFailed: false,
                 noMoreContent: false,
                 isUpdating: false,
@@ -127,23 +120,63 @@
 
             let updateIntervalId = null;
             let realtimeChannel = null;
-            let routeLoaderTimer = null;
             let isHomeTapRefreshing = false;
 
             const { postDeleter } = useDeletePost();
 
             const timelineStore = useTimelineStore();
+            const cachedAtEntry = timelineStore.posts.some(post => post.type !== 'ad');
 
             const timelinePosts = computed(() => {
                 return timelineStore.posts;
             });
 
-            watch(() => timelinePosts.value.length, async (count) => {
-                if(! count || firstPostMetricQueued) return;
+            watch(() => Math.max(timelineStore.lastFirstPageLoadedAt, timelineStore.feedCacheHydratedAt), (timestamp) => {
+                const boot = window.__zulorsBoot;
+                const bridge = window.ZulorsStartup;
+                if (!timestamp || !bridge?.rememberHomePreview || !boot?.serverAuthenticated
+                    || String(boot.authUserId) !== String(boot.serverAuthUserId)) return;
+
+                const posts = timelinePosts.value.filter(post => post.type !== 'ad'
+                    && !post.meta?.is_sensitive && !post.meta?.is_optimistic && post.content && post.hash_id)
+                    .slice(0, 4).map(post => ({
+                        hash: post.hash_id,
+                        author: String(post.relations?.user?.name || post.relations?.user?.username || '').slice(0, 80),
+                        text: String(post.content).slice(0, 500),
+                    }));
+                try {
+                    bridge.rememberHomePreview(JSON.stringify({
+                        viewer: String(boot.authUserId),
+                        timestamp,
+                        posts,
+                        dark: document.documentElement.dataset.theme === 'dark',
+                    }));
+                }
+                catch {}
+            }, { flush: 'post', immediate: true });
+
+            watch(() => timelinePosts.value.some(post => post.type !== 'ad'), async (hasPost) => {
+                if(!hasPost || firstPostMetricQueued) return;
                 firstPostMetricQueued = true;
                 await nextTick();
-                queueMetric('home_feed_first_post', performance.now() - homeFeedStartedAt, { category: 'timeline' });
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    if (!swipeSurfaceRef.value?.isConnected) return;
+                    queueMetric('home_feed_first_post', performance.now() - homeFeedStartedAt, {
+                        category: 'timeline',
+                        cache_status: cachedAtEntry ? 'hit' : 'miss',
+                    });
+                    window.ZulorsStartup?.homeContentReady?.();
+                }));
             }, { immediate: true, flush: 'post' });
+
+            watch(() => state.isLoadingContent, (loading) => {
+                if (loading || timelinePosts.value.length) return;
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    if (swipeSurfaceRef.value?.isConnected && !state.isLoadingContent) {
+                        window.ZulorsStartup?.homeContentReady?.();
+                    }
+                }));
+            });
 
             const getTimelinePostKey = (postData, index) => postData?.type === 'ad'
                 ? `ad:${postData.id}`
@@ -175,14 +208,15 @@
                 }
 
                 return await timelineStore.hydrateCachedFirstPage({
-                    timeoutMs: maxRouteLoaderMs
+                    timeoutMs: initialCacheReadTimeoutMs
                 });
             };
 
             useSwipeRouteNavigation(swipeSurfaceRef, mobileHomeSwipeSequence);
 
             const refreshLatestFeed = async () => {
-                if(state.isUpdating) {
+                if(state.isUpdating || document.hidden || (!timelinePosts.value.length
+                    && (state.isLoadingContent || state.feedLoadFailed))) {
                     return;
                 }
 
@@ -218,7 +252,8 @@
             };
 
             useInstantRevalidation(refreshLatestFeed, {
-                minDelay: 2000
+                minDelay: 2000,
+                shouldRun: () => !state.isLoadingContent && timelinePosts.value.length > 0 && !document.hidden
             });
 
             const handleHomeScrollRefresh = async () => {
@@ -266,7 +301,7 @@
             } = usePullToRefresh({
                 onRefresh: refreshHomeManually,
                 scrollTarget: () => window,
-                enabled: () => !state.isLoading
+                enabled: () => timelinePosts.value.length > 0 || !state.isLoadingContent
             });
 
             const loadInitialFeed = async (firstRequest = timelineStore.initialLoad()) => {
@@ -315,21 +350,11 @@
                 earlyLoad?.catch(() => {});
                 const hasInstantPosts = await hydrateInstantTimeline();
 
-                state.isLoading = ! hasInstantPosts;
-
-                if(state.isLoading) {
-                    routeLoaderTimer = window.setTimeout(() => {
-                        state.isLoading = false;
-                        state.isLoadingContent = true;
-                    }, maxRouteLoaderMs);
-                }
-
                 try {
                     if(hasInstantPosts) {
-                        timelineStore.refreshOnAppVisible({
-                            refreshReason: 'open',
-                            minIntervalMs: 0
-                        }).catch(() => {});
+                        if (!earlyLoad && Date.now() - timelineStore.lastFirstPageLoadedAt >= 4000) {
+                            timelineStore.refreshOnAppVisible({ refreshReason: 'open' }).catch(() => {});
+                        }
                     }
                     else {
                         await loadInitialFeed(earlyLoad || timelineStore.initialLoad());
@@ -337,12 +362,6 @@
                 } catch (error) {
                     state.feedLoadFailed = !timelinePosts.value.length && !isFeedCancellationError(error);
                 } finally {
-                    if(routeLoaderTimer) {
-                        window.clearTimeout(routeLoaderTimer);
-                        routeLoaderTimer = null;
-                    }
-
-                    state.isLoading = false;
                     state.isLoadingContent = false;
 
                     setupFeedUpdateInterval();
@@ -352,10 +371,6 @@
 
             onUnmounted(() => {
                 colibriEventBus.off(homeScrollRefreshEvent, handleHomeScrollRefresh);
-
-                if(routeLoaderTimer) {
-                    window.clearTimeout(routeLoaderTimer);
-                }
 
                 if(updateIntervalId) {
                     clearInterval(updateIntervalId);
@@ -433,8 +448,8 @@
             TimelineContainer: TimelineContainer,
             VirtualizedPostList: VirtualizedPostList,
             StoriesFeed: StoriesFeed,
-            NativeSponsoredPost: NativeSponsoredPost,
-            FollowRecommendation: FollowRecommendation,
+            NativeSponsoredPost: defineAsyncComponent(() => import('@M/components/ads/NativeSponsoredPost.vue')),
+            FollowRecommendation: defineAsyncComponent(() => import('@M/components/recommend/follow/FollowRecommendation.vue')),
             PullToRefreshIndicator: PullToRefreshIndicator,
         }
     });

@@ -23,10 +23,12 @@ use Illuminate\Http\Request;
 use App\Enums\Media\MediaType;
 use App\Enums\Post\PostStatus;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Facades\DB;
 use App\Http\Controllers\Controller;
 use App\Actions\Post\DeletePostAction;
 use App\Services\Text\LinkPreviewService;
 use App\Services\Reaction\ReactionService;
+use App\Services\TestContent\StagingPostTestReactions;
 use App\Services\Timeline\UserInterestService;
 use App\Services\Timeline\TopicExtractionService;
 use App\Services\Safety\SafetyService;
@@ -421,13 +423,20 @@ class PostController extends Controller
         $postId = $request->get('post_id');
 
         try {
-            $postData = Post::activeById($postId)->firstOrFail();
+            $lockPost = StagingPostTestReactions::enabled();
+            $applyReaction = function () use ($postId, $reactionService, $reactionUnifiedId, $lockPost): array {
+                $postQuery = Post::activeById($postId);
+                $postData = $postQuery->when($lockPost, fn ($query) => $query->lockForUpdate())->firstOrFail();
+                $isReactionAdded = $reactionService
+                    ->setUserId(me()->id)
+                    ->setReactable($postData)
+                    ->setUnifiable(strtolower($reactionUnifiedId))
+                    ->handleReaction();
 
-            $isReactionAdded = $reactionService
-                ->setUserId(me()->id)
-                ->setReactable($postData)
-                ->setUnifiable(strtolower($reactionUnifiedId))
-                ->handleReaction();
+                return [$postData, $isReactionAdded];
+            };
+
+            [$postData, $isReactionAdded] = $lockPost ? DB::transaction($applyReaction, 3) : $applyReaction();
                 
             if (! $postData->is_owner && $isReactionAdded) {
                 $postData->user->notify(new PostReactedNotification($postData, strtolower($reactionUnifiedId)));

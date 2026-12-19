@@ -39,9 +39,18 @@ async function verifyStartup(browserType, contextOptions, label) {
     const page = await context.newPage();
     const pageErrors = [];
     page.on('pageerror', error => pageErrors.push(error.message));
+    const feedResponses = [];
+    page.on('response', response => {
+        if (new URL(response.url()).pathname === '/api/timeline/feed') {
+            feedResponses.push(response.status());
+        }
+    });
 
     let firstPageRequests = 0;
     const firstPageUrls = [];
+    let holdRefresh = false;
+    let releaseRefresh;
+    const refreshGate = new Promise(resolve => { releaseRefresh = resolve; });
     let releaseFirstPage;
     let markRequestSeen;
     const requestSeen = new Promise(resolve => { markRequestSeen = resolve; });
@@ -55,6 +64,7 @@ async function verifyStartup(browserType, contextOptions, label) {
             firstPageUrls.push(route.request().url());
             markRequestSeen();
             if(firstPageRequests === 1) await firstPageGate;
+            if(holdRefresh) await refreshGate;
         }
         await route.continue();
     });
@@ -78,16 +88,22 @@ async function verifyStartup(browserType, contextOptions, label) {
         assert.equal(firstPageRequests, 1, `${label}: startup and lifecycle refresh must share the first-page request (${firstPageUrls.join(' | ')})`);
 
         releaseFirstPage();
-        await expect(page.getByText('Home feed startup fixture 1', { exact: true })).toBeVisible({ timeout: 20000 });
+        await expect(page.getByText('Home feed startup fixture 1', { exact: true }).first()).toBeVisible({ timeout: 20000 });
         await page.waitForTimeout(500);
         assert.equal(firstPageRequests, 1, `${label}: no replacement request should run after startup completes`);
+
+        holdRefresh = true;
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await expect(page.getByText('Home feed startup fixture 1', { exact: true }).first(),
+            `${label}: the actual Home renders its saved post while the refresh response is held`).toBeVisible({ timeout: 15000 });
         assert.deepEqual(pageErrors, [], `${label}: no uncaught browser errors`);
     }
     catch(error) {
         releaseFirstPage();
-        throw new Error(`${error.message}\n${serverLog}`);
+        throw new Error(`${label}: ${error.message}\nFeed responses: ${feedResponses.join(', ')}\nPage errors: ${pageErrors.join(' | ')}\n${serverLog}`);
     }
     finally {
+        releaseRefresh();
         await context.close();
     }
 }
@@ -96,12 +112,14 @@ async function verifyRetryRecovery(browserType, contextOptions, label) {
     const context = await browserType.newContext(contextOptions);
     const page = await context.newPage();
     let firstPageRequests = 0;
+    const firstPageUrls = [];
 
     await page.route('**/api/timeline/feed?**', async route => {
         const params = new URL(route.request().url()).searchParams;
         if((params.get('filter[type]') || params.get('type')) === 'for_you'
             && (params.get('filter[page]') || params.get('page')) === '1') {
             firstPageRequests++;
+            firstPageUrls.push(route.request().url());
             if(firstPageRequests <= 3) {
                 await route.fulfill({ status: 503, json: { message: 'Fixture transient feed failure' } });
                 return;
@@ -112,12 +130,20 @@ async function verifyRetryRecovery(browserType, contextOptions, label) {
 
     try {
         await page.goto(`${origin}/__ad-builder/start?entry=home-feed-startup`, { waitUntil: 'domcontentloaded' });
-        await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible({ timeout: 20000 });
-        assert.equal(firstPageRequests, 3, `${label}: automatic retries stay bounded`);
+        const retry = page.getByRole('button', { name: 'Retry' });
+        await expect(retry, `${label}: Retry appears after automatic attempts are exhausted`).toBeVisible({ timeout: 20000 });
+        await page.evaluate(() => {
+            window.dispatchEvent(new Event('focus'));
+            window.dispatchEvent(new Event('online'));
+        });
+        assert.equal(firstPageRequests, 3, `${label}: automatic retries stay bounded (${firstPageUrls.join(' | ')})`);
 
-        await page.getByRole('button', { name: 'Retry' }).click();
-        await expect(page.getByText('Home feed startup fixture 1', { exact: true })).toBeVisible({ timeout: 20000 });
+        await retry.click();
+        await expect(page.getByText('Home feed startup fixture 1', { exact: true }).first()).toBeVisible({ timeout: 20000 });
         assert.equal(firstPageRequests, 4, `${label}: manual recovery succeeds with one new request`);
+    }
+    catch(error) {
+        throw new Error(`${label}: ${firstPageRequests} first-page requests (${firstPageUrls.join(' | ')})\n${error.message}`, { cause: error });
     }
     finally {
         await context.close();

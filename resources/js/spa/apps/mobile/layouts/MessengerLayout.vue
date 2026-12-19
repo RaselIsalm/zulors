@@ -11,20 +11,18 @@
 
 		<ReportModal></ReportModal>
 
-		<LightboxPlayer></LightboxPlayer>
+		<LightboxPlayer v-if="lightboxStore.albumData"></LightboxPlayer>
 
 		<ChatMediaViewer :register-back="registerNativeBackHandler"></ChatMediaViewer>
 
-		<CallOverlay v-bind:callStore="callStore"></CallOverlay>
 	</template>
 </template>
 
 <script>
-	import { defineComponent, onErrorCaptured, onMounted, onUnmounted, ref, watch } from 'vue';
+	import { defineComponent, defineAsyncComponent, onErrorCaptured, onMounted, onUnmounted, ref, watch } from 'vue';
 	import { useRoute, useRouter } from 'vue-router';
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
 	import { useInboxStore } from '@M/store/chats/inbox.store.js';
-	import { useCallStore } from '@M/store/calls/call.store.js';
 	import useToastNotificationStore from '@M/store/toast/toast.store.js';
 	import { colibriSounds } from '@/kernel/services/sounds/index.js';
 	import { routeRealtimeNotification } from '@/kernel/services/realtime/notification-router.js';
@@ -34,17 +32,15 @@
 	import ConfirmationModal from '@M/components/general/modals/prompt/ConfirmationModal.vue';
 
 	import ReportModal from '@M/components/reports/ReportModal.vue';
-	import LightboxPlayer from '@M/components/lightbox/LightboxPlayer.vue';
+	import { useLightboxStore } from '@M/store/lightbox/lightbox.store.js';
 	import ChatMediaViewer from '@/kernel/vue/components/chat/ChatMediaViewer.vue';
 	import { registerNativeBackHandler } from '@M/core/services/native-back/index.js';
-	import CallOverlay from '@/kernel/vue/components/calls/CallOverlay.vue';
 	import MessengerRenderError from '@/kernel/vue/components/chat/MessengerRenderError.vue';
 
 	export default defineComponent({
 		setup: function() {
 			const authStore = useAuthStore();
 			const inboxStore = useInboxStore();
-			const callStore = useCallStore();
 			const toastStore = useToastNotificationStore();
 			const route = useRoute();
 			const router = useRouter();
@@ -108,8 +104,12 @@
 			};
 
 			const syncMessengerInbox = (event) => {
+				if(event?.type === 'call.notification') {
+					return;
+				}
+
 				routeRealtimeNotification(event, {
-					callStore,
+					callStore: null,
 					inboxStore,
 					toastStore,
 					sounds: colibriSounds,
@@ -119,37 +119,6 @@
 				});
 			};
 
-			const syncCallFromRoute = () => {
-				callStore.bootstrapFromRouteOrCurrentCall({
-					chatId: getActiveChatId(),
-					callUuid: route.query.call || null,
-					action: route.query.action || null,
-					intent: route.query.intent || null
-				}).catch(() => {});
-			};
-
-			const reconcileVisibleCall = () => {
-				if(! callStore.isVisible) {
-					return;
-				}
-
-				callStore.reconcileActiveCall({
-					setupIfNeeded: true
-				}).catch(() => {});
-			};
-
-			const handleWSStatus = (event) => {
-				if(event?.detail?.connected) {
-					reconcileVisibleCall();
-				}
-			};
-
-			const handleVisibilityChange = () => {
-				if(document.visibilityState === 'visible') {
-					reconcileVisibleCall();
-				}
-			};
-
 			onMounted(() => {
 				if(window.ColibriBRD && authStore.userData) {
 					ColibriBRD.private(getAuthChannel()).notification(syncMessengerInbox);
@@ -157,34 +126,22 @@
 				}
 
 				syncActiveChatFromRoute();
-				syncCallFromRoute();
-				window.addEventListener('colibri:ws-status', handleWSStatus);
-				window.addEventListener('focus', reconcileVisibleCall);
-				window.addEventListener('zulors:app-resume', reconcileVisibleCall);
-				document.addEventListener('visibilitychange', handleVisibilityChange);
 			});
 
 			onUnmounted(() => {
 				if(isListening && window.ColibriBRD && authStore.userData) {
 					ColibriBRD.private(getAuthChannel()).stopListeningForNotification(syncMessengerInbox);
 				}
-
-				window.removeEventListener('colibri:ws-status', handleWSStatus);
-				window.removeEventListener('focus', reconcileVisibleCall);
-				window.removeEventListener('zulors:app-resume', reconcileVisibleCall);
-				document.removeEventListener('visibilitychange', handleVisibilityChange);
 				inboxStore.setActiveChatId(null);
 			});
 
 			watch(() => route.fullPath, () => {
 				syncActiveChatFromRoute();
-				syncCallFromRoute();
-				reconcileVisibleCall();
 			});
 
 			return {
+				lightboxStore: useLightboxStore(),
 				registerNativeBackHandler,
-				callStore: callStore,
 				renderFailed: renderFailed,
 				renderGeneration: renderGeneration,
 				retryMessengerView: retryMessengerView,
@@ -194,9 +151,8 @@
 		components: {
 			ConfirmationModal: ConfirmationModal,
 			ReportModal: ReportModal,
-			LightboxPlayer: LightboxPlayer,
+			LightboxPlayer: defineAsyncComponent(() => import('@M/components/lightbox/LightboxPlayer.vue')),
 			ChatMediaViewer: ChatMediaViewer,
-			CallOverlay: CallOverlay,
 			MessengerRenderError: MessengerRenderError
 		}
 	});

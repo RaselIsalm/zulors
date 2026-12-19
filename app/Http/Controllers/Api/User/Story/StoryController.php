@@ -273,9 +273,13 @@ class StoryController extends Controller
                 data_forget($frameMeta, 'story_music.baked_into_media');
             }
 
+            $canonicalPlaybackPolicy = app(\App\Services\Media\CanonicalVideoPlaybackPolicy::class);
+            $videoPlaybackReady = $isVideo && $canonicalPlaybackPolicy->isReady($storyMedia);
+            $requiresCanonicalPlayback = $isVideo && ! $videoPlaybackReady;
+
             $updateData = [
                 'content' => e($request->string('content')),
-                'status' => ($isVideo && ! $isUploadedR2Video) ? StoryStatus::PROCESSING : StoryStatus::ACTIVE,
+                'status' => $isVideo && ! $videoPlaybackReady ? StoryStatus::PROCESSING : StoryStatus::ACTIVE,
                 'created_at' => $publishedAt,
                 'expires_at' => $expiresAt,
                 'meta' => $frameMeta,
@@ -310,6 +314,10 @@ class StoryController extends Controller
                         'instant_publish' => false,
                         'processing_dispatch_source' => 'story_controller',
                     ]);
+                }
+
+                if($requiresCanonicalPlayback) {
+                    $metadata['playback_readiness'] = \App\Services\Media\CanonicalVideoPlaybackPolicy::MODE;
                 }
 
                 $storyMedia->status = $isUploadedR2Video ? MediaStatus::PROCESSED : MediaStatus::PROCESSING;

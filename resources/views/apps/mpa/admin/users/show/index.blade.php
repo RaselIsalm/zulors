@@ -149,7 +149,7 @@
 				</form>
 			</div>
 		</div>
-		@if($userData->canUseAutoTestReactions())
+		@if(! app()->environment('staging') && $userData->canUseAutoTestReactions())
 			<div class="mb-8 rounded-3xl border border-bord-pr bg-bg-pr p-5 sm:p-6">
 				<form action="{{ route('admin.users.auto-test-reactions.update', $userData->id) }}" method="POST" class="grid gap-4 lg:grid-cols-[minmax(0,280px)_auto] lg:items-end">
 					@csrf

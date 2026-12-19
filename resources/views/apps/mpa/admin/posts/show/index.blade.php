@@ -63,6 +63,9 @@
 		<div class="mb-4">
 			<x-entity.title title="{{ __('admin/posts.about_post') }}" caption="{{ $postData->created_at->getFormatted() }}"></x-entity.title>
 		</div>
+		@if(\App\Services\TestContent\StagingPostTestReactions::canManage(me()))
+			@include('admin::posts.show.parts.test-reactions')
+		@endif
 		<div class="mb-6">
 			<x-counter.counter>
 				<x-counter.counter-item counterValue="{{ $postData->comments_count }}" captionText="{{ __('labels.comments') }}"></x-counter.counter-item>

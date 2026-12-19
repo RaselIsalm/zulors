@@ -102,6 +102,8 @@
 
             let updateIntervalId = null;
             let realtimeChannel = null;
+            let searchTimeout = null;
+            let searchGeneration = 0;
 			const { postDeleter } = useDeletePost();
 
             const explorePostsStore = useExplorePostsStore();
@@ -212,16 +214,15 @@
                 }
             });
 
-			const applyFilters = async () => {
+			const applyFilters = async (generation) => {
 				explorePostsStore.filter.page = 1;
 				explorePostsStore.update = [];
 				explorePostsStore.startFeedSession(isSearchActive.value ? 'search' : 'refresh');
 				state.noMoreContent = false;
 				state.isSearchLoading = ! explorePostsStore.hydrateCachedFirstPage(postSearchQuery.value);
 
-				explorePostsStore.fetchPosts().finally(() => {
-					state.isSearchLoading = false;
-				});
+				await explorePostsStore.fetchPosts().catch(() => {});
+				if (generation === searchGeneration) state.isSearchLoading = false;
 			};
 
             onMounted(async() => {
@@ -253,14 +254,20 @@
             });
 
 			watch(postSearchQuery, () => {
+				const generation = ++searchGeneration;
+				explorePostsStore.startFeedSession('search');
 				explorePostsStore.filter.query = postSearchQuery.value;
 
-				debounce(async () => {
-					await applyFilters();
+				clearTimeout(searchTimeout);
+				searchTimeout = setTimeout(() => {
+					void applyFilters(generation);
 				}, 500);
 			});
 
             onUnmounted(() => {
+                ++searchGeneration;
+                clearTimeout(searchTimeout);
+                explorePostsStore.cancelSearchRequest();
                 if(updateIntervalId) {
                     clearInterval(updateIntervalId);
                 }

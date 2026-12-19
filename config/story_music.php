@@ -6,6 +6,10 @@ return [
     'signed_url_minutes' => (int) env('STORY_MUSIC_SIGNED_URL_MINUTES', 30),
     'max_per_page' => (int) env('STORY_MUSIC_MAX_PER_PAGE', 50),
 
+    'catalog' => [
+        'audd_token' => env('STORY_MUSIC_AUDD_TOKEN'),
+    ],
+
     'original_audio' => [
         'enabled' => env('STORY_MUSIC_ORIGINAL_AUDIO_ENABLED', true),
         'require_consent' => env('STORY_MUSIC_ORIGINAL_AUDIO_REQUIRE_CONSENT', false),

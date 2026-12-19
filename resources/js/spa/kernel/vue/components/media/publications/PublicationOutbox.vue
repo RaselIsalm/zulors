@@ -46,6 +46,7 @@ const visibleRows = computed(() => publicationRows.value.filter(row => row.statu
 const title = row => ({ post: 'Post', story: 'Story', chat: 'Message' })[kindOf(row)] || 'Media';
 const statusLabel = row => {
     const kind = kindOf(row);
+    if (row.status === 'uploading' && row.upload_stage === 'verifying') return 'Verifying upload';
     return ({
         preparing: itemType(row) === 'image' ? 'Preparing photo' : 'Preparing video',
         queued: kind === 'story' ? 'Starting story upload' : 'Queued',

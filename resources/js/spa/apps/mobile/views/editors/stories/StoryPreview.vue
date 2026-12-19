@@ -132,7 +132,7 @@
 			const isUploading = computed(() => storiesEditorStore.isUploading);
 			const isPublishing = computed(() => storiesEditorStore.isPublishing);
 			const uploadProgress = computed(() => storiesEditorStore.uploadProgress);
-			const publishLabel = computed(() => isPublishing.value ? 'Publishing story' : 'Uploading media');
+			const publishLabel = computed(() => isUploading.value ? 'Uploading media' : 'Publishing story');
 			const selectedMusicTrack = computed(() => storiesEditorStore.selectedMusicTrack);
 			const musicIsBaked = computed(() => Boolean(storiesEditorStore.creativeMusicBaked && selectedMusicTrack.value?.id));
 

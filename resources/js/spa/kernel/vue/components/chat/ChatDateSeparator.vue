@@ -1,6 +1,6 @@
 <template>
     <div class="chat-date-separator" aria-live="polite">
-        <span>{{ label }}</span>
+        <span class="chat-date-separator__label">{{ label }}</span>
     </div>
 </template>
 
@@ -31,10 +31,20 @@
         min-height: 2rem;
         padding: 0.75rem 1rem;
         color: var(--color-lab-sc, #6b7280);
-        font-size: var(--font-cap-l, 0.6875rem);
-        font-weight: 600;
-        letter-spacing: 0.06em;
-        line-height: 1;
+        font-size: var(--text-cap-l, 0.75rem);
+        line-height: 1.25;
+    }
+
+    .chat-date-separator__label {
+        display: inline-flex;
+        min-height: 1.75rem;
+        align-items: center;
+        padding: 0.375rem 0.75rem;
+        border: 1px solid var(--color-bord-pr, rgba(127, 127, 127, 0.18));
+        border-radius: 9999px;
+        background: var(--color-fill-fv, rgba(116, 116, 128, 0.04));
+        font-weight: 500;
+        letter-spacing: 0.04em;
         text-transform: uppercase;
     }
 </style>

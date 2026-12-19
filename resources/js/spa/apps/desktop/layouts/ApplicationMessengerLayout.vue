@@ -17,7 +17,6 @@
 
 		<ChatMediaViewer></ChatMediaViewer>
 
-		<CallOverlay v-bind:callStore="callStore"></CallOverlay>
 	</template>
 </template>
 
@@ -27,7 +26,6 @@
 	import { useAuthStore } from '@D/store/auth/auth.store.js';
 	import { useInboxStore } from '@D/store/chats/inbox.store.js';
 	import { useChatStore } from '@D/store/chats/chat.store.js';
-	import { useCallStore } from '@D/store/calls/call.store.js';
 	import useToastNotificationStore from '@D/store/toast/toast.store.js';
 	import { colibriSounds } from '@/kernel/services/sounds/index.js';
 	import { routeRealtimeNotification } from '@/kernel/services/realtime/notification-router.js';
@@ -40,7 +38,6 @@
 	import AccountSwitcherModal from '@D/components/accounts/AccountSwitcherModal.vue';
     import LightboxPlayer from '@D/components/lightbox/LightboxPlayer.vue';
     import ChatMediaViewer from '@/kernel/vue/components/chat/ChatMediaViewer.vue';
-    import CallOverlay from '@/kernel/vue/components/calls/CallOverlay.vue';
 	import MessengerRenderError from '@/kernel/vue/components/chat/MessengerRenderError.vue';
 
 	export default defineComponent({
@@ -48,7 +45,6 @@
 			const authStore = useAuthStore();
 			const inboxStore = useInboxStore();
 			const chatStore = useChatStore();
-			const callStore = useCallStore();
 			const toastStore = useToastNotificationStore();
 			const route = useRoute();
 			const router = useRouter();
@@ -118,8 +114,12 @@
 			};
 
 			const syncMessengerInbox = (event) => {
+				if(event?.type === 'call.notification') {
+					return;
+				}
+
 				routeRealtimeNotification(event, {
-					callStore,
+					callStore: null,
 					inboxStore,
 					toastStore,
 					sounds: colibriSounds,
@@ -127,25 +127,6 @@
 					activeChatId: getActiveChatId(),
 					getChatToastText,
 				});
-			};
-
-			const syncCallFromRoute = () => {
-				callStore.bootstrapFromRouteOrCurrentCall({
-					chatId: getActiveChatId(),
-					callUuid: route.query.call || null,
-					action: route.query.action || null,
-					intent: route.query.intent || null
-				}).catch(() => {});
-			};
-
-			const reconcileVisibleCall = () => {
-				if(! callStore.isVisible) {
-					return;
-				}
-
-				callStore.reconcileActiveCall({
-					setupIfNeeded: true
-				}).catch(() => {});
 			};
 
 			const attachRealtimeListener = () => {
@@ -184,19 +165,16 @@
 				if(event.detail.connected) {
 					attachRealtimeListener();
 					refreshUnreadState(150);
-					reconcileVisibleCall();
 				}
 			};
 
 			const handleFocus = () => {
 				refreshUnreadState(150);
-				reconcileVisibleCall();
 			};
 
 			const handleVisibilityChange = () => {
 				if(document.visibilityState === 'visible') {
 					refreshUnreadState(150);
-					reconcileVisibleCall();
 				}
 			};
 
@@ -207,7 +185,6 @@
 
 				attachRealtimeListener();
 				syncActiveChatFromRoute();
-				syncCallFromRoute();
 				window.addEventListener('colibri:ws-status', handleWSStatus);
 				window.addEventListener('focus', handleFocus);
 				document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -227,11 +204,9 @@
 
 			watch(() => route.fullPath, () => {
 				syncActiveChatFromRoute();
-				syncCallFromRoute();
 			});
 
 			return {
-				callStore: callStore,
 				renderFailed: renderFailed,
 				renderGeneration: renderGeneration,
 				retryMessengerView: retryMessengerView,
@@ -245,7 +220,6 @@
 			ToastNotification: ToastNotification,
             LightboxPlayer: LightboxPlayer,
             ChatMediaViewer: ChatMediaViewer,
-            CallOverlay: CallOverlay,
 			MessengerRenderError: MessengerRenderError,
 		}
 	});

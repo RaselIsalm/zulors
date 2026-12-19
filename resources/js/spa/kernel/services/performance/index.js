@@ -8,6 +8,7 @@ const ALLOWED_METRICS = new Set([
     'api_duration',
     'startup_shell',
     'startup_visual',
+    'notification_target_ready',
     'home_feed_ready',
     'home_feed_first_post',
     'home_feed_initial_failure',
@@ -35,6 +36,10 @@ const ALLOWED_METRICS = new Set([
     'long_task',
     'media_first_frame',
     'upload_start',
+    'upload_resume_api',
+    'upload_verification',
+    'call_answer_media_path_ready',
+    'call_transport_recovery',
     'media_play_request',
     'media_stall',
     'media_stall_duration',
@@ -175,6 +180,14 @@ function queueMetric(metric, value, details = {}) {
 
     if (context.low_ram !== null) {
         event.low_ram = context.low_ram;
+    }
+
+    const buildVersion = String(window.__zulorsBoot?.buildVersion || '');
+    if (/^[a-zA-Z0-9._-]{1,32}$/.test(buildVersion)) event.build_version = buildVersion;
+    if (['hit', 'miss'].includes(details.cache_status)) event.cache_status = details.cache_status;
+    for (const [name, max] of [['status', 599], ['response_bytes', 100000000], ['db_ms', 600000]]) {
+        const value = details[name];
+        if (Number.isFinite(value) && value >= 0 && value <= max) event[name] = value;
     }
 
     const launchContext = details.launch_context || context.launch_context;
@@ -467,14 +480,19 @@ function parseServerTimingDuration(headers) {
     return durations.length ? Math.max(...durations.map(({ duration }) => duration)) : 0;
 }
 
-function reportApiDuration(config, startedAt, headers = null) {
+function reportApiDuration(config, startedAt, headers = null, status) {
     const duration = performance.now() - Number(startedAt || performance.now());
     const serverDuration = parseServerTimingDuration(headers);
+    const header = (name) => headers?.get?.(name) ?? headers?.[name];
+    const dbDuration = String(header('server-timing') ?? '').match(/(?:^|,)\s*db;dur=([\d.]+)/i);
 
     if (!String(config?.url || '').includes('/performance/events')) {
         queueMetric('api_duration', duration, {
             category: getApiCategory(config),
-            server_ms: serverDuration
+            server_ms: serverDuration,
+            status,
+            db_ms: dbDuration ? Number(dbDuration[1]) : undefined,
+            response_bytes: header('x-zulors-response-bytes') === undefined ? undefined : Number(header('x-zulors-response-bytes')),
         });
     }
 

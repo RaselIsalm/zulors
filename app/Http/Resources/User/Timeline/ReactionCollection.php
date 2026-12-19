@@ -16,6 +16,7 @@
 namespace App\Http\Resources\User\Timeline;
 
 use App\Models\Post;
+use App\Services\TestContent\StagingPostTestReactions;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\ResourceCollection;
 
@@ -83,6 +84,16 @@ class ReactionCollection extends ResourceCollection
                 'has_reacted' => false,
                 'test_total' => $testCount,
             ]);
+        }
+
+        if (StagingPostTestReactions::enabled()) {
+            $reactions = $reactions->map(function (array $reaction): array {
+                if ($reaction['test_total'] > 0) {
+                    $reaction['show_test_reaction_label'] = false;
+                }
+
+                return $reaction;
+            });
         }
 
         return $reactions->values()->all();

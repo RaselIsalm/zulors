@@ -60,6 +60,7 @@ public class ZulorsTelecomConnection extends Connection {
     @Override
     public void onDisconnect() {
         if (answered) {
+            ZulorsCallSessionManager.getInstance(appContext).endCallFromTelecom(callId);
             markDisconnectedFromApp(DisconnectCause.LOCAL);
         }
         else {

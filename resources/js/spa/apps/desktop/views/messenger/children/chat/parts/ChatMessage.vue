@@ -2,17 +2,17 @@
 	<div data-testid="chat-message" v-on:dblclick.stop="replyToMessage" v-bind:title="$t('chat.double_click_to_reply')" class="group px-4 sm:px-6" v-bind:class="[displayMessageControls ? 'bg-brand-900/5' : 'focus-within:bg-fill-fv', isCompacted ? 'py-0.5' : 'py-1.5']" v-on:contextmenu.prevent="toggleMainDropdown">
 		<div class="flex items-end gap-2" v-bind:class="[isSender ? 'justify-end' : 'justify-start']">
 			<div v-if="! isSender" class="shrink-0 w-small-avatar">
-				<AvatarSmall v-if="! isCompacted" v-bind:avatarSrc="messageUser.avatar_url"></AvatarSmall>
+				<AvatarSmall v-if="! isCompacted" class="chat-message-avatar" v-bind:avatarSrc="messageUser.avatar_url"></AvatarSmall>
 			</div>
 
 			<div class="min-w-0 flex flex-col" v-bind:class="[isSender ? 'items-end' : 'items-start', hasMedia || hasLinkSnapshot || isLocationMessage ? 'max-w-[78%] xl:max-w-xl' : 'max-w-[78%] xl:max-w-lg']">
 				<div v-if="! isSender && ! isCompacted" class="leading-none mb-1 px-1">
-					<strong class="text-par-n font-semibold" v-bind:style="{ color: messageColor }">
+					<strong class="text-par-m font-medium" v-bind:style="{ color: messageColor }">
 						{{ messageUser.name }} <VerificationBadge v-if="messageUser.verified" size="xs"></VerificationBadge>
 					</strong>
 				</div>
 
-				<div class="overflow-hidden" v-bind:class="[isMediaOnlyMessage ? 'rounded-2xl bg-transparent p-0' : 'rounded-2xl', !isMediaOnlyMessage && isSender ? 'bg-brand-900 text-white rounded-br-md' : '', !isMediaOnlyMessage && !isSender ? 'bg-fill-qt border border-bord-pr rounded-bl-md' : '', isMediaOnlyMessage ? 'p-0' : (hasMedia || hasLinkSnapshot || isLocationMessage ? 'p-1' : 'px-3 py-2')]">
+				<div class="overflow-hidden" v-bind:class="[isMediaOnlyMessage ? 'rounded-xl bg-transparent p-0' : 'rounded-xl border border-bord-pr', !isMediaOnlyMessage && isSender ? 'bg-brand-900 text-white rounded-br-md' : '', !isMediaOnlyMessage && !isSender ? 'bg-fill-qt rounded-bl-md' : '', isMediaOnlyMessage ? 'p-0' : (hasMedia || hasLinkSnapshot || isLocationMessage ? 'p-1' : 'px-3 py-2')]">
 					<div v-if="messageData.meta?.forwarded_from?.user" class="mb-1 px-1 text-cap-m font-medium" v-bind:class="[isSender ? 'text-white/75' : 'text-lab-sc']">
 						{{ $t('chat.forwarded_from', { name: messageData.meta.forwarded_from.user.name }) }}
 					</div>
@@ -32,7 +32,7 @@
 						<TextTranslateButton v-on:click="cancelTranslation" v-bind:buttonText="$t('labels.show_untranslated')"></TextTranslateButton>
 					</div>
 
-					<div v-if="isNotDeleted && messageContent && ! isLocationMessage" class="text-par-l markdown-text leading-snug font-medium break-words" v-bind:class="[isSender ? 'text-white' : 'text-lab-pr2']" v-html="$mdInline(messageContent)"></div>
+					<div v-if="isNotDeleted && messageContent && ! isLocationMessage" class="text-par-m markdown-text leading-relaxed font-normal break-words" v-bind:class="[isSender ? 'text-white' : 'text-lab-pr2']" v-html="$mdInline(messageContent)"></div>
 					<div v-else-if="! isNotDeleted" class="flex">
 						<p class="text-par-m leading-snug" v-bind:class="[isSender ? 'text-white opacity-80' : 'text-lab-sc']">
 							{{ $t('chat.message_is_deleted') }}
@@ -60,7 +60,7 @@
 
 					<template v-else-if="hasLinkSnapshot && isNotDeleted">
 						<div class="mt-1 w-full min-w-64 max-w-md">
-							<LinkSnapshot v-bind:linkSnapshot="messageData.relations.link_snapshot"></LinkSnapshot>
+						<LinkSnapshot class="chat-message-link-snapshot" v-bind:linkSnapshot="messageData.relations.link_snapshot"></LinkSnapshot>
 						</div>
 					</template>
 
@@ -110,20 +110,20 @@
 				</div>
 
 				<div class="block mt-1" v-if="isNotDeleted && hasReactions">
-					<ReactionsViewer v-on:add="addReaction" v-bind:reactions="messageData.relations.reactions"></ReactionsViewer>
+					<ReactionsViewer class="chat-message-reactions" v-on:add="addReaction" v-bind:reactions="messageData.relations.reactions"></ReactionsViewer>
 				</div>
 
 				<div v-if="isSender" class="flex items-center gap-1 mt-0.5 px-1 justify-end">
-					<span v-if="isSender && isPendingOutgoingMessage" class="size-icon-x-small text-lab-sc" v-bind:aria-label="isQueuedOutgoingMessage ? $t('chat.queued_for_send') : $t('chat.sending_message')">
+					<span v-if="isSender && isPendingOutgoingMessage" class="size-4 text-lab-sc" v-bind:aria-label="isQueuedOutgoingMessage ? $t('chat.queued_for_send') : $t('chat.sending_message')">
 						<SvgIcon type="line" v-bind:name="isQueuedOutgoingMessage ? 'clock' : 'message-check'"></SvgIcon>
 					</span>
-					<span v-else-if="isSender && isMessageSeen" class="size-icon-x-small text-brand-900">
+					<span v-else-if="isSender && isMessageSeen" class="size-4 text-brand-900">
 						<SvgIcon type="line" name="message-double-check"></SvgIcon>
 					</span>
-					<span v-else-if="isSender && isMessageDelivered" class="size-icon-x-small text-lab-sc">
+					<span v-else-if="isSender && isMessageDelivered" class="size-4 text-lab-sc">
 						<SvgIcon type="line" name="message-double-check"></SvgIcon>
 					</span>
-								<span v-else-if="isSender" class="size-icon-x-small text-lab-sc">
+								<span v-else-if="isSender" class="size-4 text-lab-sc">
 									<SvgIcon type="line" name="message-check"></SvgIcon>
 								</span>
 				</div>
@@ -420,3 +420,38 @@
 		}
 	});
 </script>
+
+<style scoped>
+	.chat-message-avatar :deep(img) {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+
+	.chat-message-link-snapshot {
+		border-color: var(--color-bord-pr, rgba(127, 127, 127, 0.18));
+		border-radius: 0.75rem;
+	}
+
+	.chat-message-reactions :deep(button) {
+		gap: 0.25rem;
+		min-height: 1.75rem;
+		margin-right: 0.375rem;
+		margin-bottom: 0.375rem;
+		padding: 0.25rem 0.5rem;
+		border: 1px solid var(--color-bord-pr, rgba(127, 127, 127, 0.18));
+		font-size: var(--text-par-s, 0.8125rem);
+		font-weight: 400;
+	}
+
+	.chat-message-reactions :deep(img) {
+		width: 1.25rem;
+		height: 1.25rem;
+	}
+
+	.chat-message-reactions :deep(span) {
+		margin: 0;
+		font-family: var(--font-sans, inherit);
+		font-size: var(--text-par-s, 0.8125rem);
+	}
+</style>

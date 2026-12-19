@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
-import { readLocalFirstSnapshot, writeLocalFirstSnapshot } from '@/kernel/services/cache/index.js';
+import { evictViewerAppCaches, readLocalFirstSnapshot, writeLocalFirstSnapshot } from '@/kernel/services/cache/index.js';
 import {
     evictViewerFeedSnapshots,
     feedSnapshotMaxAgeMs,
@@ -65,9 +65,13 @@ const useAppStore = defineStore('app', {
             const cachedUser = this.appData?.auth?.user;
             const userData = boot?.serverAuthenticated
                 ? boot.serverAuthUser ?? (String(cachedUser?.id) === String(boot.serverAuthUserId) ? cachedUser : null)
-                : cachedUser;
+                : (boot?.serverAuthenticated === false ? null : cachedUser);
             const matchesCache = userData && String(cachedUser?.id) === String(userData.id);
-            if(cachedUser && !matchesCache) this.appData = null;
+            if(cachedUser && !matchesCache) {
+                this.appData = null;
+                evictViewerAppCaches(cachedUser.id);
+                evictViewerFeedSnapshots(`user:${cachedUser.id}`).catch(() => {});
+            }
             const hasUsableHomeFeed = matchesCache && this.appDataCachedAt && ((Date.now() - this.appDataCachedAt) <= bootstrapCacheMaxAge);
 
             if(userData) {

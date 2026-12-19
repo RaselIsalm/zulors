@@ -3,12 +3,12 @@
 		<div class="flex-1 group">
 			<div class="flex gap-2.5 items-end" v-bind:class="{ 'flex-row-reverse': isSender }">
 				<div v-if="! isSender" class="shrink-0" v-bind:class="{ 'opacity-0 pointer-events-none': isCompacted }">
-					<Avatar2ExtraSmall v-bind:avatarSrc="messageUser.avatar_url"></Avatar2ExtraSmall>
+					<Avatar2ExtraSmall class="chat-message-avatar" v-bind:avatarSrc="messageUser.avatar_url"></Avatar2ExtraSmall>
 				</div>
 				<div class="overflow-hidden">
 					<div class="flex" v-bind:class="{ 'flex-row-reverse': isSender }">
 						<div class="overflow-hidden flex-1 w-fit min-w-3/12"
-						v-bind:class="[isMediaOnlyMessage ? 'rounded-2xl bg-transparent p-0' : 'rounded-xl p-1', !isMediaOnlyMessage && isSender ? 'bg-brand-900 text-white rounded-br-md' : '', !isMediaOnlyMessage && !isSender ? 'bg-fill-qt border border-bord-pr rounded-bl-md' : '', hasMedia || hasLinkSnapshot || isLocationMessage ? 'max-w-[78vw] sm:max-w-96' : 'max-w-[78vw] sm:max-w-80']">
+						v-bind:class="[isMediaOnlyMessage ? 'rounded-xl bg-transparent p-0' : 'rounded-xl border border-bord-pr', !isMediaOnlyMessage && isSender ? 'bg-brand-900 text-white rounded-br-md' : '', !isMediaOnlyMessage && !isSender ? 'bg-fill-qt rounded-bl-md' : '', isMediaOnlyMessage ? 'p-0' : (hasMedia || hasLinkSnapshot || isLocationMessage ? 'p-1' : 'p-2'), hasMedia || hasLinkSnapshot || isLocationMessage ? 'max-w-[78vw] sm:max-w-96' : 'max-w-[78vw] sm:max-w-80']">
 
 							<AdMessageCard v-if="isNotDeleted && messageData.relations?.ad_context"
                                 :card="messageData.relations.ad_context" class="my-1" />
@@ -20,7 +20,7 @@
 							</template>
 							<template v-else-if="hasLinkSnapshot && isNotDeleted">
 								<div class="w-full mb-1">
-									<LinkSnapshot v-bind:linkSnapshot="messageData.relations.link_snapshot"></LinkSnapshot>
+									<LinkSnapshot class="chat-message-link-snapshot" v-bind:linkSnapshot="messageData.relations.link_snapshot"></LinkSnapshot>
 								</div>
 							</template>
 
@@ -88,7 +88,7 @@
 								<p v-if="messageData.meta?.forwarded_from?.user" class="mb-1 text-cap-m font-medium" v-bind:class="[isSender ? 'text-white/75' : 'text-lab-sc']">
 									{{ $t('chat.forwarded_from', { name: messageData.meta.forwarded_from.user.name }) }}
 								</p>
-								<p class="text-par-l break-words" v-bind:class="[isSender ? 'text-white' : 'text-lab-pr']">
+								<p class="text-par-m leading-relaxed font-normal break-words" v-bind:class="[isSender ? 'text-white' : 'text-lab-pr']">
 									<template v-if="isNotDeleted && messageData.content && ! isLocationMessage">
 										<span v-html="$mdInline(messageData.content)"></span>
 									</template>
@@ -120,7 +120,7 @@
 			<div class="block mt-1" v-if="isNotDeleted && hasReactions">
 				<div class="flex" v-bind:class="[isSender ? 'flex-row-reverse' : '']">
 					<div class="ml-2x-small-avatar pl-2.5">
-						<ReactionsViewer v-on:add="addReaction" v-bind:reactions="messageData.relations.reactions"></ReactionsViewer>
+						<ReactionsViewer class="chat-message-reactions" v-on:add="addReaction" v-bind:reactions="messageData.relations.reactions"></ReactionsViewer>
 					</div>
 				</div>
 			</div>
@@ -347,3 +347,38 @@
 		}
 	});
 </script>
+
+<style scoped>
+	.chat-message-avatar :deep(img) {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+
+	.chat-message-link-snapshot {
+		border-color: var(--color-bord-pr, rgba(127, 127, 127, 0.18));
+		border-radius: 0.75rem;
+	}
+
+	.chat-message-reactions :deep(button) {
+		gap: 0.25rem;
+		min-height: 1.75rem;
+		margin-right: 0.375rem;
+		margin-bottom: 0.375rem;
+		padding: 0.25rem 0.5rem;
+		border: 1px solid var(--color-bord-pr, rgba(127, 127, 127, 0.18));
+		font-size: var(--text-par-s, 0.8125rem);
+		font-weight: 400;
+	}
+
+	.chat-message-reactions :deep(img) {
+		width: 1.25rem;
+		height: 1.25rem;
+	}
+
+	.chat-message-reactions :deep(span) {
+		margin: 0;
+		font-family: var(--font-sans, inherit);
+		font-size: var(--text-par-s, 0.8125rem);
+	}
+</style>

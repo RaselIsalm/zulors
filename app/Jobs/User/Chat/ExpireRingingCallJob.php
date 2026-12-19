@@ -20,18 +20,30 @@ class ExpireRingingCallJob implements ShouldQueue
     public function handle(CallLifecycleService $calls): void
     {
         $callSession = CallSession::query()
-            ->with(['chat', 'initiator', 'receiver'])
             ->where('call_uuid', $this->callUuid)
             ->first();
 
-        if(empty($callSession)
-            || $callSession->status !== CallStatus::RINGING
-            || ($callSession->expires_at && now()->lt($callSession->expires_at))) {
+        if(empty($callSession)) {
             return;
         }
 
-        $calls->finalize($callSession, CallStatus::MISSED, 'no_answer', $callSession->initiator_id);
-        $callSession = $callSession->fresh(['chat', 'initiator', 'receiver']);
+        $callSession = $calls->finalizeWhen($callSession, function (CallSession $locked) {
+            if($locked->status !== CallStatus::RINGING
+                || ! $locked->expires_at
+                || now()->lt($locked->expires_at)) {
+                return null;
+            }
+
+            return [
+                'status' => CallStatus::MISSED,
+                'reason' => 'no_answer',
+                'actor_user_id' => $locked->initiator_id,
+            ];
+        });
+
+        if(empty($callSession)) {
+            return;
+        }
 
         try {
             event(new CallSessionEvent('call.ended', $callSession, [

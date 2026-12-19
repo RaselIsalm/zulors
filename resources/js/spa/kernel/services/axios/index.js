@@ -119,11 +119,13 @@ AxiosAuth.interceptors.request.use((config) => {
 });
 
 AxiosAuth.interceptors.response.use((response) => {
-    reportApiDuration(response.config, response.config?.__zulorsPerformanceStartedAt, response.headers);
+    reportApiDuration(response.config, response.config?.__zulorsPerformanceStartedAt, response.headers, response.status);
 
     return response;
 }, (error) => {
-    reportApiDuration(error.config, error.config?.__zulorsPerformanceStartedAt, error.response?.headers);
+    if (error.code !== 'ERR_CANCELED') {
+        reportApiDuration(error.config, error.config?.__zulorsPerformanceStartedAt, error.response?.headers, error.response?.status ?? 0);
+    }
 
     return Promise.reject(error);
 });

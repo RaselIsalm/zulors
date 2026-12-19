@@ -9,7 +9,9 @@ use App\Enums\Chat\MessageType;
 use App\Enums\User\UserRole;
 use App\Enums\User\UserStatus;
 use App\Enums\User\UserType;
+use App\Events\User\Chat\CallSessionEvent;
 use App\Jobs\User\Chat\ExpireRingingCallJob;
+use App\Jobs\User\Chat\SendCallCancelPushNotificationJob;
 use App\Models\Block;
 use App\Models\CallSession;
 use App\Models\Chat;
@@ -18,11 +20,13 @@ use App\Notifications\User\Call\CancelCallNotification;
 use App\Notifications\User\Call\IncomingCallNotification;
 use App\Notifications\User\Call\MissedCallNotification;
 use App\Services\Calls\CallLifecycleService;
+use App\Services\Calls\CallPushNotificationService;
 use App\Services\Calls\StaleCallCleanupService;
 use App\Services\Notifications\PushNotificationPayloadFactory;
 use App\Services\Notifications\NotificationActionTokenService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
@@ -316,6 +320,27 @@ class AudioCallsTest extends TestCase
         Notification::assertSentTo($receiver, MissedCallNotification::class);
     }
 
+    public function test_stale_cleanup_cancels_the_ring_and_notifies_a_missed_call(): void
+    {
+        config(['notifications.push.enabled' => true]);
+        Notification::fake();
+
+        [$caller, $receiver, $chat] = $this->createDirectChat();
+        $call = $this->createRingingCall($caller, $receiver, $chat, [
+            'expires_at' => now()->subSecond(),
+        ]);
+
+        $cleaned = app(StaleCallCleanupService::class)->cleanup([$receiver->id]);
+
+        $this->assertSame(1, $cleaned);
+        $this->assertDatabaseHas('call_sessions', [
+            'id' => $call->id,
+            'status' => CallStatus::MISSED->value,
+        ]);
+        Notification::assertSentTo($receiver, CancelCallNotification::class);
+        Notification::assertSentTo($receiver, MissedCallNotification::class);
+    }
+
     public function test_android_call_push_payload_contains_short_action_token(): void
     {
         [$caller, $receiver, $chat] = $this->createDirectChat();
@@ -433,6 +458,60 @@ class AudioCallsTest extends TestCase
             ->assertJsonPath('data.call.status', 'ended');
 
         Notification::assertSentTo($receiver, CancelCallNotification::class);
+    }
+
+    public function test_ending_call_broadcasts_terminal_state_before_cancelling_push(): void
+    {
+        [$caller, $receiver, $chat] = $this->createDirectChat();
+        $call = $this->createRingingCall($caller, $receiver, $chat);
+        $sequence = [];
+
+        Event::listen(CallSessionEvent::class, function () use (&$sequence) {
+            $sequence[] = 'realtime';
+        });
+
+        $this->mock(CallPushNotificationService::class, function ($mock) use (&$sequence) {
+            $mock->shouldReceive('cancelIncomingNotification')
+                ->once()
+                ->andReturnUsing(function () use (&$sequence) {
+                    $sequence[] = 'push';
+                });
+        });
+
+        Sanctum::actingAs($caller);
+
+        $this->postJson("/api/messenger/calls/{$call->call_uuid}/end", [
+            'reason' => 'canceled',
+        ])->assertOk()
+            ->assertJsonPath('data.call.status', 'ended');
+
+        $this->assertSame(['realtime', 'push'], $sequence);
+    }
+
+    public function test_ending_call_queues_notification_cleanup_after_realtime_state(): void
+    {
+        Config::set('notifications.push.enabled', true);
+        Queue::fake();
+
+        [$caller, $receiver, $chat] = $this->createDirectChat();
+        $call = $this->createRingingCall($caller, $receiver, $chat);
+        $events = [];
+
+        Event::listen(CallSessionEvent::class, function (CallSessionEvent $event) use (&$events) {
+            $events[] = $event->broadcastAs();
+        });
+
+        Sanctum::actingAs($caller);
+
+        $this->postJson("/api/messenger/calls/{$call->call_uuid}/end", [
+            'reason' => 'canceled',
+        ])->assertOk()
+            ->assertJsonPath('data.call.status', 'ended');
+
+        $this->assertSame(['call.ended'], $events);
+        Queue::assertPushed(SendCallCancelPushNotificationJob::class, function ($job) use ($call) {
+            return $job->callUuid() === $call->call_uuid;
+        });
     }
 
     public function test_authenticated_user_receives_short_lived_turn_ice_servers(): void
@@ -617,6 +696,118 @@ class AudioCallsTest extends TestCase
 
         $this->assertSame(CallStatus::CONNECTING, $participant->status);
         $this->assertEmpty(data_get($participant->metadata, 'media_connected_at'));
+    }
+
+    public function test_call_signal_cannot_mark_a_ringing_call_connected_before_answer(): void
+    {
+        [$caller, $receiver, $chat] = $this->createDirectChat();
+        $call = $this->createRingingCall($caller, $receiver, $chat);
+
+        Sanctum::actingAs($caller);
+
+        $this->postJson("/api/messenger/calls/{$call->call_uuid}/signal", [
+            'signal_type' => 'connected',
+            'signal' => ['provider' => 'webrtc'],
+        ])->assertConflict();
+
+        $this->assertDatabaseHas('call_sessions', [
+            'id' => $call->id,
+            'status' => CallStatus::RINGING->value,
+            'answered_at' => null,
+            'connected_at' => null,
+        ]);
+    }
+
+    public function test_webrtc_call_connects_only_after_both_peers_report_transport_connected(): void
+    {
+        [$caller, $receiver, $chat] = $this->createDirectChat();
+        $call = $this->createRingingCall($caller, $receiver, $chat, [
+            'status' => CallStatus::CONNECTING,
+            'answered_at' => now(),
+            'metadata' => ['media' => ['provider' => 'webrtc']],
+        ]);
+
+        Sanctum::actingAs($caller);
+        $this->postJson("/api/messenger/calls/{$call->call_uuid}/signal", [
+            'signal_type' => 'connected',
+            'signal' => [],
+        ])->assertOk()->assertJsonPath('data.call.status', 'connecting');
+
+        Sanctum::actingAs($receiver);
+        $this->postJson("/api/messenger/calls/{$call->call_uuid}/signal", [
+            'signal_type' => 'connected',
+            'signal' => [],
+        ])->assertOk()->assertJsonPath('data.call.status', 'connected');
+
+        $this->assertNotNull($call->fresh()->connected_at);
+    }
+
+    public function test_call_signal_cannot_change_the_server_selected_media_provider(): void
+    {
+        [$caller, $receiver, $chat] = $this->createDirectChat();
+        $call = $this->createRingingCall($caller, $receiver, $chat, [
+            'status' => CallStatus::CONNECTING,
+            'answered_at' => now(),
+            'metadata' => ['media' => ['provider' => 'agora']],
+        ]);
+
+        Sanctum::actingAs($caller);
+        $this->postJson("/api/messenger/calls/{$call->call_uuid}/signal", [
+            'signal_type' => 'ready',
+            'signal' => ['provider' => 'webrtc'],
+        ])->assertConflict();
+
+        $this->assertSame('agora', data_get($call->fresh()->metadata, 'media.provider'));
+    }
+
+    public function test_push_answer_of_expired_call_marks_it_missed_instead_of_accepting(): void
+    {
+        [$caller, $receiver, $chat] = $this->createDirectChat();
+        $call = $this->createRingingCall($caller, $receiver, $chat, [
+            'expires_at' => now()->subSecond(),
+        ]);
+        $token = app(NotificationActionTokenService::class)->make(
+            userId: $receiver->id,
+            chatUuid: $chat->chat_id,
+            actions: ['answer'],
+            callUuid: $call->call_uuid
+        );
+
+        $this->postJson('/api/push-actions/answer-call', ['token' => $token])
+            ->assertOk()
+            ->assertJsonPath('data.call.status', 'missed');
+
+        $this->assertDatabaseHas('call_sessions', [
+            'id' => $call->id,
+            'status' => CallStatus::MISSED->value,
+            'answered_at' => null,
+        ]);
+    }
+
+    public function test_stale_push_decline_cannot_end_an_already_connected_call(): void
+    {
+        [$caller, $receiver, $chat] = $this->createDirectChat();
+        $call = $this->createRingingCall($caller, $receiver, $chat, [
+            'status' => CallStatus::CONNECTED,
+            'answered_at' => now()->subSeconds(10),
+            'connected_at' => now()->subSeconds(8),
+        ]);
+        $token = app(NotificationActionTokenService::class)->make(
+            userId: $receiver->id,
+            chatUuid: $chat->chat_id,
+            actions: ['decline'],
+            callUuid: $call->call_uuid
+        );
+
+        $this->postJson('/api/push-actions/decline-call', ['token' => $token])
+            ->assertOk()
+            ->assertJsonPath('data.call.status', 'connected');
+
+        $this->assertDatabaseHas('call_sessions', [
+            'id' => $call->id,
+            'status' => CallStatus::CONNECTED->value,
+            'ended_at' => null,
+        ]);
     }
 
     public function test_answered_call_uses_webrtc_fallback_when_agora_is_not_configured(): void

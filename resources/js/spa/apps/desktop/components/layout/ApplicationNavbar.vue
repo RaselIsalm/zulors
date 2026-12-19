@@ -101,7 +101,6 @@
     import { defineComponent, computed, defineAsyncComponent, onMounted, onUnmounted } from 'vue';
     import { useRoute } from 'vue-router';
     import { useAuthStore } from '@D/store/auth/auth.store.js';
-    import { useTimelineStore } from '@D/store/timeline/timeline.store.js';
     import { useNotificationsStore } from '@D/store/notifications/notifications.store.js';
     import { useInboxStore } from '@D/store/chats/inbox.store.js';
     import useToastNotificationStore from '@D/store/toast/toast.store.js';
@@ -117,7 +116,6 @@
         setup: function() {
             const route = useRoute();
             const authStore = useAuthStore();
-            const timelineStore = useTimelineStore();
             const notificationsStore = useNotificationsStore();
             const inboxStore = useInboxStore();
             const toastStore = useToastNotificationStore();
@@ -211,39 +209,8 @@
                 }
             };
 
-            const handleFocus = () => {
-                refreshUnreadState(150);
-
-                if(route.name === 'home_index') {
-                    timelineStore.refreshOnAppVisible({
-                        refreshReason: 'open'
-                    });
-                }
-            };
-
-            const handleVisibilityChange = () => {
-                if(document.visibilityState === 'visible') {
-                    refreshUnreadState(150);
-
-                    if(route.name === 'home_index') {
-                        timelineStore.refreshOnAppVisible({
-                            refreshReason: 'open'
-                        });
-                    }
-                }
-                else if(route.name === 'home_index') {
-                    timelineStore.prefetchOpenFeed({
-                        refreshReason: 'open'
-                    });
-                }
-            };
-
-            const handlePageHide = () => {
-                if(route.name === 'home_index') {
-                    timelineStore.prefetchOpenFeed({
-                        refreshReason: 'open'
-                    });
-                }
+            const refreshOnResume = () => {
+                if(!document.hidden) refreshUnreadState(150);
             };
 
             const warmPrimaryNavigation = () => {
@@ -278,18 +245,16 @@
                 notificationsStore.fetchUnreadCount();
                 inboxStore.fetchUnreadCount();
                 window.addEventListener('colibri:ws-status', handleWSStatus);
-                window.addEventListener('focus', handleFocus);
-                window.addEventListener('pagehide', handlePageHide);
-                document.addEventListener('visibilitychange', handleVisibilityChange);
+                window.addEventListener('focus', refreshOnResume);
+                document.addEventListener('visibilitychange', refreshOnResume);
                 attachRealtimeListener();
                 warmPrimaryNavigation();
             });
 
             onUnmounted(() => {
                 window.removeEventListener('colibri:ws-status', handleWSStatus);
-                window.removeEventListener('focus', handleFocus);
-                window.removeEventListener('pagehide', handlePageHide);
-                document.removeEventListener('visibilitychange', handleVisibilityChange);
+                window.removeEventListener('focus', refreshOnResume);
+                document.removeEventListener('visibilitychange', refreshOnResume);
 
                 if(unreadRefreshTimer) {
                     window.clearTimeout(unreadRefreshTimer);

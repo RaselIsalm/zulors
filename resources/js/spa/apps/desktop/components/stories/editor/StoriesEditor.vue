@@ -154,6 +154,10 @@
 							</div>
 							<PublicationAudience v-if="isLocalPublication" class="px-4" />
 							<StoryPrivacyInfo v-else></StoryPrivacyInfo>
+							<div v-if="uploadError" class="flex items-center justify-between gap-3 px-4 py-3 text-sm text-red-700" role="alert">
+								<span>{{ uploadError }}</span>
+								<button type="button" class="underline" v-on:click="retryUpload">Retry upload</button>
+							</div>
 						</div>
 						<div class="border-t border-t-bord-pr flex justify-center py-4">
 							<PrimaryTextButton v-bind:disabled="! isFormValid" v-bind:loading="state.isSubmitting" v-bind:buttonText="$t('story.editor.publish_story')" type="submit"></PrimaryTextButton>
@@ -183,9 +187,9 @@
 	import PublicationAudience from '@/kernel/vue/components/media/publications/PublicationAudience.vue';
 	import { useStoriesEditorStore } from '@D/store/stories/editor.store.js';
 	import { useStoriesEditorStore as useCreativeStoriesEditorStore } from '@M/store/stories/editor.store.js';
-	import { publicationManager } from '@/kernel/services/media/publications/index.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { getStoryVideoClipCandidate, storyClipUploadOptions, STORY_VIDEO_CLIP_SECONDS } from '@/kernel/services/media/story-video-clip.js';
+	import { publicationMediaType } from '@/kernel/services/media/publications/selection.js';
 	import { elementImageDimensions, elementVideoDimensions, shouldUseStoryBlurBackdrop, storyMediaObjectFitClass } from '@/kernel/services/media/story-media-presentation.js';
 
 	import PrimaryTextButton from '@D/components/inter-ui/buttons/PrimaryTextButton.vue';
@@ -376,18 +380,36 @@
 					return;
 				}
 
-				const clipCandidate = await getStoryVideoClipCandidate(file);
-				if(file instanceof Blob && (file.type.startsWith('image/') || file.type.startsWith('video/'))) {
-					creativeStoriesEditorStore.startCreativeDraft(file, clipCandidate);
-					return;
-				}
+				try {
+					if(storiesEditorStore.isUploading) {
+						throw new Error('Wait for the current story upload to finish before choosing another file.');
+					}
+					if(storiesEditorStore.storyMedia?.upload_created) {
+						const selectedMusicTrack = storiesEditorStore.selectedMusicTrack;
+						await storiesEditorStore.deleteMedia();
+						storiesEditorStore.setSelectedMusicTrack(selectedMusicTrack);
+					}
+					const clipCandidate = await getStoryVideoClipCandidate(file);
+					if(file instanceof Blob && ['image', 'video'].includes(publicationMediaType(file))) {
+						creativeStoriesEditorStore.startCreativeDraft(file, clipCandidate);
+						storiesEditorStore.setLocalMediaPreview(file);
+						await uploadSelectedMedia(file, {
+							...storyClipUploadOptions(clipCandidate),
+							skip_publication_manager: true,
+						});
+						return;
+					}
 
-				await uploadSelectedMedia(file, storyClipUploadOptions(clipCandidate));
+					await uploadSelectedMedia(file, { ...storyClipUploadOptions(clipCandidate), skip_publication_manager: true });
+				} catch(error) {
+					toastError(error.message);
+				}
 			};
 
 			return {
 				state: state,
 				isLocalPublication: computed(() => Boolean(storiesEditorStore.publicationSelection)),
+				uploadError: computed(() => storiesEditorStore.uploadError),
 				storyMediaVideoPreview: storyMediaVideoPreview,
 				storyMediaBackdropVideo: storyMediaBackdropVideo,
 				storyMedia: storyMedia,
@@ -453,6 +475,17 @@
 					try {
 						storiesEditorStore.storyImageTransform = imageTransform.value;
 						state.isSubmitting = true;
+						const creativeDraft = creativeStoriesEditorStore.creativeDraft;
+						if(creativeDraft?.edited) {
+							const selectedMusicTrack = storiesEditorStore.selectedMusicTrack;
+							if(storiesEditorStore.storyMedia?.upload_created) await storiesEditorStore.deleteMedia();
+							storiesEditorStore.setSelectedMusicTrack(selectedMusicTrack);
+							await storiesEditorStore.uploadMedia(creativeDraft.file, {
+								...(creativeDraft.legacyUploadOptions || {}),
+								...(creativeDraft.exportMetadata || {}),
+								skip_publication_manager: true,
+							});
+						}
 						const result = await storiesEditorStore.publishStory();
 						state.isSubmitting = false;
 
@@ -465,6 +498,13 @@
 						toastError(e.message);
 					}
 				},
+					retryUpload: () => {
+						const draft = creativeStoriesEditorStore.creativeDraft;
+						return storiesEditorStore.retryUpload(draft?.file, {
+							...(draft?.legacyUploadOptions || {}),
+							...(draft?.exportMetadata || {}),
+						}).catch((error) => toastError(error.message));
+					},
 				deleteStoryMedia: async () => {
 					try {
 						await storiesEditorStore.deleteMedia();
@@ -485,11 +525,7 @@
 					stopMusicPreview();
 				},
 				selectStoryMedia: async () => {
-					try {
-						const files = await publicationManager.pick('story', 'media');
-						if (files === null) stroyMediaFileInput.value.click();
-						else if (files[0]) await handleMediaUpload(files[0]);
-					} catch (error) { toastError(error.message); }
+					stroyMediaFileInput.value?.click();
 				},
 				handleMediaUpload: handleMediaUpload,
 				handleMediaSelect: async (event) => {

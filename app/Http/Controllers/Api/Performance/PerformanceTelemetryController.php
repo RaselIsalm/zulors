@@ -17,6 +17,7 @@ class PerformanceTelemetryController extends Controller
         'api_duration',
         'startup_shell',
         'startup_visual',
+        'notification_target_ready',
         'home_feed_ready',
         'home_feed_first_post',
         'home_feed_initial_failure',
@@ -44,6 +45,10 @@ class PerformanceTelemetryController extends Controller
         'long_task',
         'media_first_frame',
         'upload_start',
+        'upload_resume_api',
+        'upload_verification',
+        'call_answer_media_path_ready',
+        'call_transport_recovery',
         'media_play_request',
         'media_stall',
         'media_stall_duration',
@@ -86,6 +91,11 @@ class PerformanceTelemetryController extends Controller
             'events.*.device_memory' => ['nullable', 'string', 'in:1,2,4,8p,unknown'],
             'events.*.network' => ['nullable', 'string', 'in:offline,slow-2g,2g,3g,4g,unknown'],
             'events.*.server_ms' => ['nullable', 'numeric', 'min:0', 'max:600000'],
+            'events.*.db_ms' => ['nullable', 'numeric', 'min:0', 'max:600000'],
+            'events.*.status' => ['nullable', 'integer', 'min:0', 'max:599'],
+            'events.*.response_bytes' => ['nullable', 'integer', 'min:0', 'max:100000000'],
+            'events.*.build_version' => ['nullable', 'string', 'regex:/^[a-zA-Z0-9._-]{1,32}$/'],
+            'events.*.cache_status' => ['nullable', 'string', 'in:hit,miss'],
             'events.*.rendition' => ['nullable', 'string', 'in:hls,mp4,direct,240p,360p,480p,720p,1080p'],
         ]);
 
@@ -104,6 +114,11 @@ class PerformanceTelemetryController extends Controller
                 'device_memory' => $event['device_memory'] ?? null,
                 'network' => $event['network'] ?? null,
                 'server_ms' => isset($event['server_ms']) ? round((float) $event['server_ms'], 3) : null,
+                'db_ms' => isset($event['db_ms']) ? round((float) $event['db_ms'], 3) : null,
+                'status' => isset($event['status']) ? (int) $event['status'] : null,
+                'response_bytes' => isset($event['response_bytes']) ? (int) $event['response_bytes'] : null,
+                'build_version' => $event['build_version'] ?? null,
+                'cache_status' => $event['cache_status'] ?? null,
                 'rendition' => $event['rendition'] ?? null,
             ], static fn ($value) => $value !== null);
         }, $validated['events']);

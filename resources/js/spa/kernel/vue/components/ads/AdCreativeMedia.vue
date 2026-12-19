@@ -23,9 +23,10 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, defineAsyncComponent, ref } from 'vue';
 import AdImageViewer from './AdImageViewer.vue';
-import AdMediaSequence from './AdMediaSequence.vue';
+
+const AdMediaSequence = defineAsyncComponent(() => import('./AdMediaSequence.vue'));
 
 const props = defineProps({
     items: { type: Array, required: true },

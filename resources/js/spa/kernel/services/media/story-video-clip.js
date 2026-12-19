@@ -1,5 +1,3 @@
-import { readVideoFileMetadata } from '@/kernel/services/media/video-metadata.js';
-
 export const STORY_VIDEO_CLIP_SECONDS = 60;
 
 export const isStoryVideoFile = (file) => {
@@ -11,7 +9,9 @@ export const getStoryVideoClipCandidate = async (file) => {
         return null;
     }
 
-    const metadata = file.native_file_id ? { duration_seconds: file.duration_seconds } : await readVideoFileMetadata(file);
+	// Do not probe/decode a selected video before opening the editor. The server
+	// validates the uploaded source and corrects the final clip duration.
+	const metadata = { duration_seconds: Number(file?.duration_seconds || 0) };
     const durationSeconds = Math.max(0, Number(metadata.duration_seconds || 0));
 
     if(durationSeconds <= STORY_VIDEO_CLIP_SECONDS) {

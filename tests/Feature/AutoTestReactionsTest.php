@@ -9,8 +9,10 @@ use App\Enums\User\UserRole;
 use App\Enums\User\UserStatus;
 use App\Events\User\Timeline\PostUpdatedEvent;
 use App\Http\Resources\User\Timeline\ReactionCollection;
+use App\Jobs\User\Timeline\ApplyStagingPostTestReactions;
 use App\Jobs\User\Timeline\PublishAutoTestReactions;
 use App\Models\Post;
+use App\Models\PostTestReactionRequest;
 use App\Models\User;
 use App\Services\TestContent\BulkTestAccountEngagementPublisher;
 use Illuminate\Console\Scheduling\Schedule;
@@ -185,9 +187,141 @@ class AutoTestReactionsTest extends TestCase
         $this->assertSame(AutoTestReactionStatus::COMPLETED, $post->refresh()->auto_test_reactions_status);
     }
 
+    public function test_staging_owner_can_top_up_an_existing_post_without_duplicating_test_or_manual_reactions(): void
+    {
+        Queue::fake();
+        Event::fake([PostUpdatedEvent::class]);
+        $owner = $this->createUser('owner', 'owner@example.com', UserRole::ROOT, 4000);
+        $author = $this->createUser('author', 'author@mail.test');
+        $assigned = $this->createUser('assigned', 'assigned@mail.test');
+        $manual = $this->createUser('manual', 'manual@mail.test');
+        $eligible = $this->createUser('eligible', 'eligible@mail.test');
+        $this->createUser('blocked', 'blocked@mail.test')->update(['status' => UserStatus::BLOCKED]);
+        $post = $this->createPost($author);
+        $post->update(['auto_test_reaction_users' => ['1f389' => [$assigned->id, $manual->id]]]);
+        $post->reactions()->create(['unified_id' => '1f525', 'users' => [$manual->id], 'reactions_count' => 1]);
+
+        $this->app['env'] = 'staging';
+        config(['post.reactions.staging_test_reactions_enabled' => true]);
+        $this->withStagingCsrfToken();
+        $url = route('admin.posts.test-reactions.store', $post->id);
+        $this->actingAs($owner)->getJson($url)->assertOk()->assertJsonPath('current_total', 1);
+        $this->withoutVite()->get(route('admin.posts.show', $post->id))->assertOk()->assertSee('Add test reactions');
+        $this->postJson($url, ['target' => 0])->assertUnprocessable();
+        $this->postJson($url, ['target' => 1])->assertAccepted()->assertJsonPath('run.status', 'pending');
+        $this->postJson($url, ['target' => 1])->assertAccepted();
+        $this->postJson($url, ['target' => 4000])->assertConflict();
+        Queue::assertPushedTimes(ApplyStagingPostTestReactions::class, 1);
+
+        $attempt = PostTestReactionRequest::findOrFail($post->id)->attempt;
+        $firstJob = new ApplyStagingPostTestReactions($post->id, $attempt);
+        $publisher = app(BulkTestAccountEngagementPublisher::class);
+        $firstJob->handle($publisher);
+        $this->getJson($url)->assertOk()->assertJsonPath('run.added', 0)->assertJsonPath('run.total', 1);
+
+        $this->postJson($url, ['target' => 4000])->assertAccepted();
+        $attempt = PostTestReactionRequest::findOrFail($post->id)->attempt;
+        $job = new ApplyStagingPostTestReactions($post->id, $attempt);
+        $firstJob->handle($publisher);
+        $firstJob->failed();
+        $this->getJson($url)->assertOk()->assertJsonPath('run.status', 'pending');
+        $job->handle($publisher);
+        $job->handle($publisher);
+        $this->getJson($url)->assertOk()->assertJsonPath('run.status', 'completed')
+            ->assertJsonPath('run.added', 1)->assertJsonPath('run.total', 2)->assertJsonPath('current_total', 2);
+        $this->assertEqualsCanonicalizing([$assigned->id, $manual->id, $eligible->id], array_merge(...array_values($post->refresh()->auto_test_reaction_users)));
+        $this->assertSame([$manual->id], $post->reactions()->firstOrFail()->users);
+        Event::assertDispatchedTimes(PostUpdatedEvent::class, 1);
+
+        $this->postJson($url, ['target' => 1])->assertAccepted();
+        $attempt = PostTestReactionRequest::findOrFail($post->id)->attempt;
+        (new ApplyStagingPostTestReactions($post->id, $attempt))->handle($publisher);
+        $this->getJson($url)->assertOk()->assertJsonPath('run.added', 0)->assertJsonPath('run.total', 2);
+    }
+
+    public function test_staging_routes_and_worker_require_an_active_root_and_do_not_run_in_production(): void
+    {
+        Queue::fake();
+        $owner = $this->createUser('owner', 'owner@example.com', UserRole::ROOT, 3);
+        $admin = $this->createUser('admin', 'admin@example.com', UserRole::ADMIN);
+        $this->createUser('pool', 'pool@mail.test');
+        config(['post.reactions.staging_test_reactions_enabled' => true]);
+        $this->app['env'] = 'staging';
+        $this->withStagingCsrfToken();
+        $post = $this->createPost($owner);
+        $draft = $this->createPost($owner, status: PostStatus::DRAFT);
+        Queue::assertNothingPushed();
+        $this->assertNull($post->auto_test_reactions_status);
+        $url = route('admin.posts.test-reactions.store', $post->id);
+
+        $this->actingAs($admin)->getJson($url)->assertForbidden();
+        $this->postJson($url, ['target' => 1])->assertForbidden();
+        $this->withoutVite()->get(route('admin.posts.show', $post->id))->assertOk()->assertDontSee('Add test reactions');
+        $owner->update(['status' => UserStatus::BLOCKED]);
+        $this->actingAs($owner)->postJson($url, ['target' => 1])->assertForbidden();
+        $owner->update(['status' => UserStatus::ACTIVE]);
+        $this->actingAs($owner)->postJson(route('admin.posts.test-reactions.store', $draft->id), ['target' => 1])->assertNotFound();
+
+        config(['post.reactions.staging_test_reactions_enabled' => false]);
+        $this->postJson($url, ['target' => 1])->assertNotFound();
+        config(['post.reactions.staging_test_reactions_enabled' => true]);
+        $this->postJson($url, ['target' => 1])->assertAccepted();
+        $attempt = PostTestReactionRequest::findOrFail($post->id)->attempt;
+        $job = new ApplyStagingPostTestReactions($post->id, $attempt);
+        $publisher = app(BulkTestAccountEngagementPublisher::class);
+
+        $this->app['env'] = 'production';
+        $this->getJson($url)->assertNotFound();
+        $this->postJson($url, ['target' => 1])->assertNotFound();
+        $job->handle($publisher);
+        $this->assertNull($post->refresh()->auto_test_reaction_users);
+
+        $this->app['env'] = 'staging';
+        $owner->update(['role' => UserRole::ADMIN]);
+        $job->handle($publisher);
+        $this->assertSame(AutoTestReactionStatus::CANCELLED, PostTestReactionRequest::findOrFail($post->id)->status);
+        $this->assertNull($post->refresh()->auto_test_reaction_users);
+    }
+
+    public function test_staging_suppresses_only_the_label_and_recovers_pending_requests(): void
+    {
+        Queue::fake();
+        $owner = $this->createUser('owner', 'owner@example.com', UserRole::ROOT);
+        $account = $this->createUser('pool', 'pool@mail.test');
+        $post = $this->createPost($owner);
+        $post->update(['auto_test_reaction_users' => ['1f389' => [$account->id]]]);
+
+        config(['post.reactions.staging_test_reactions_enabled' => true]);
+        $this->app['env'] = 'production';
+        $this->assertArrayNotHasKey('show_test_reaction_label', $this->reactionsFor($post)[0]);
+        $this->app['env'] = 'staging';
+        $this->withStagingCsrfToken();
+        $reaction = $this->reactionsFor($post)[0];
+        $this->assertFalse($reaction['show_test_reaction_label']);
+        $this->assertSame(1, $reaction['test_total']);
+
+        $this->actingAs($owner)->postJson(route('admin.posts.test-reactions.store', $post->id), ['target' => 2])->assertAccepted();
+        $request = PostTestReactionRequest::findOrFail($post->id);
+        $request->update(['updated_at' => now()->subMinutes(6)]);
+        Queue::fake();
+        $recovery = collect(app(Schedule::class)->events())->first(
+            fn ($event) => $event->getSummaryForDisplay() === 'staging-post-test-reaction-recovery'
+        );
+        $this->assertNotNull($recovery);
+        $this->assertTrue($recovery->filtersPass(app()));
+        $recovery->run(app());
+        Queue::assertPushed(ApplyStagingPostTestReactions::class, fn ($job) => $job->attempt === $request->attempt);
+    }
+
     private function runJob(Post $post): void
     {
         (new PublishAutoTestReactions($post->id))->handle(app(BulkTestAccountEngagementPublisher::class));
+    }
+
+    private function withStagingCsrfToken(): void
+    {
+        $token = 'test-reactions-csrf-token';
+        $this->withSession(['_token' => $token])->withHeader('X-CSRF-TOKEN', $token);
     }
 
     private function reactionsFor(Post $post): array

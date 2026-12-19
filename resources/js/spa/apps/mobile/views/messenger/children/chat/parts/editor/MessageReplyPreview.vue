@@ -12,7 +12,7 @@
 				</h5>
                 <template v-if="messageData.relations?.link_snapshot">
                     <div class="mt-2 max-w-full">
-                        <LinkSnapshot v-bind:linkSnapshot="messageData.relations.link_snapshot"></LinkSnapshot>
+                        <LinkSnapshot class="chat-message-link-snapshot" v-bind:linkSnapshot="messageData.relations.link_snapshot"></LinkSnapshot>
                     </div>
                 </template>
                 <template v-else>
@@ -35,7 +35,7 @@
                 <template v-else-if="messageData.type === 'audio'">
                     <div class="mt-2 flex items-center gap-2">
                         <div class="shrink-0">
-                            <AvatarExtraSmall v-bind:avatarSrc="messageData.relations.user.avatar_url"></AvatarExtraSmall>
+							<AvatarExtraSmall class="chat-message-reply-avatar" v-bind:avatarSrc="messageData.relations.user.avatar_url"></AvatarExtraSmall>
                         </div>
                         <p class="text-par-s truncate text-lab-sc max-w-content">
                             {{ $t('labels.audio_message') }}
@@ -93,3 +93,16 @@
 		}
 	});
 </script>
+
+<style scoped>
+	.chat-message-reply-avatar :deep(img) {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+
+	.chat-message-link-snapshot {
+		border-color: var(--color-bord-pr, rgba(127, 127, 127, 0.18));
+		border-radius: 0.75rem;
+	}
+</style>
