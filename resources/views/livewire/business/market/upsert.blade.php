@@ -344,12 +344,11 @@
                 <div class="business-form-actions mb-6">
                     <x-ui.buttons.pill size="sm" wire:loading.attr="disabled" type="submit" btnText="{{ route_is('business.market.create') ? __('business/market.form.create_button') : __('business/market.form.save_button') }}"></x-ui.buttons.pill>
 
-                    <a href="{{ route('business.market.index') }}" wire:click.prevent="cancelForm">
-                        <x-ui.buttons.pill
-                            variant="danger"
-                            size="sm"
+                    <x-ui.buttons.pill
+                        wire:click="cancelForm"
+                        variant="danger"
+                        size="sm"
                         btnText="{{ __('business/market.form.cancel_button') }}"></x-ui.buttons.pill>
-                    </a>
                 </div>
                 <div class="text-cap-l text-lab-sc">
                     <p class="mb-4">
