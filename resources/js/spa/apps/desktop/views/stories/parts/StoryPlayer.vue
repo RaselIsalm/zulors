@@ -295,7 +295,9 @@
             };
 
             const isProcessingFrame = (frameItem) => {
-                return frameItem?.status === 'processing' || frameItem?.media?.status === 'processing';
+                return frameItem?.status === 'processing'
+                    || frameItem?.media?.status === 'processing'
+                    || frameItem?.media?.metadata?.playback_state === 'processing';
             };
 
             const processingFrameProgress = (frameItem) => {

@@ -3,6 +3,7 @@
 namespace App\Services\Media;
 
 use App\Models\Media;
+use App\Models\StoryFrame;
 
 /**
  * Gradually switches post videos from raw-upload playback to verified MP4
@@ -37,7 +38,11 @@ final class CanonicalVideoPlaybackPolicy
 
     public function requiredFor(Media $media): bool
     {
-        return data_get($media->metadata, 'playback_readiness') === self::MODE
+        return ($media->type->isVideo()
+                && $media->mediaable_type === StoryFrame::class
+                && (data_get($media->metadata, 'playback_readiness') === self::MODE
+                    || data_get($media->metadata, 'playback_state') === 'processing'))
+            || data_get($media->metadata, 'playback_readiness') === self::MODE
             || ((bool) config('media.video_playback.canonical_ready_globally', false)
                 && data_get($media->metadata, 'provider') === 'r2'
                 && data_get($media->metadata, 'upload_state') === 'uploaded');

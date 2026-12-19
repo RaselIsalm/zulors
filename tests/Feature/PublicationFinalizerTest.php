@@ -277,14 +277,14 @@ class PublicationFinalizerTest extends TestCase
         $this->assertNull(Auth::user());
     }
 
-    public function test_story_lifetime_begins_at_finalization_and_keeps_clip_and_poster(): void
+    public function test_story_lifetime_begins_at_finalization_and_keeps_clip_and_poster_while_video_processes(): void
     {
         $this->freezeTime();
         $publication = $this->publication($this->user(), 'story', ['video'], ['clip_start_seconds' => 12, 'clip_duration_seconds' => 8]);
         $publication->update(['created_at' => now()->subHours(30)]);
         $published = $this->finalize($publication);
         $frame = StoryFrame::with(['story', 'media'])->findOrFail($published->result['id']);
-        $this->assertSame(StoryStatus::ACTIVE, $frame->status);
+        $this->assertSame(StoryStatus::PROCESSING, $frame->status);
         $this->assertSame(StoryPrivacy::ALL, $frame->privacy);
         $this->assertSame(now()->toDateTimeString(), $frame->getRawOriginal('created_at'));
         $this->assertSame(now()->addHours((int) config('story.expire_after_hours', 24))->toDateTimeString(), $frame->getRawOriginal('expires_at'));
@@ -294,6 +294,8 @@ class PublicationFinalizerTest extends TestCase
         $this->assertSame('ready/poster.webp', $frame->media->first()->thumbnail_path);
         $this->assertSame('public', $frame->media->first()->thumbnail_disk);
         $this->assertSame(321, (int) $frame->media->first()->thumbnail_size);
+        $this->assertNull($frame->media->first()->source_url);
+        $this->assertSame('canonical_mp4', data_get($frame->media->first()->metadata, 'playback_readiness'));
         $this->finalize($publication);
         $this->assertSame(1, StoryFrame::count());
     }

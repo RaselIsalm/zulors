@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { publicationManager } from '@/kernel/services/media/publications/index.js';
-import { isPublicationMedia, publicationMediaType, selectPublicationMedia, releasePublicationSelection } from '@/kernel/services/media/publications/selection.js';
+import { publicationMediaType, releasePublicationSelection } from '@/kernel/services/media/publications/selection.js';
 import { directVideoUpload } from '@/kernel/services/media/r2-direct-video-upload.js';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import { useStoriesStore } from '@M/store/stories/stories.store.js';
@@ -14,7 +14,9 @@ const IMGLY_CESDK_LICENSE = String(import.meta.env.VITE_IMGLY_CESDK_LICENSE_KEY 
 function isLocalEditableMedia(file) {
 	const mime = file?.type || file?.mime || '';
 
-	return file instanceof Blob && ! file.native_file_id && (mime.startsWith('image/') || mime.startsWith('video/')) && ! /\.gif$/i.test(file?.name || '');
+	return file instanceof Blob && ! file.native_file_id
+		&& (publicationMediaType(file) === 'image' || publicationMediaType(file) === 'video' || mime.startsWith('image/') || mime.startsWith('video/'))
+		&& ! /\.gif$/i.test(file?.name || '');
 }
 
 function storyClipOptionsFromCandidate(clipCandidate = null) {
@@ -33,6 +35,7 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 		return {
 			discardUploadedMedia: false,
 			isUploading: false,
+			uploadError: null,
 			uploadProgress: 0,
 			videoClipCandidate: null,
 			storyMedia: null,
@@ -55,7 +58,8 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 	},
 	getters: {
 		isFormValid: (state) => {
-			return Boolean(state.storyMedia || state.creativeDraft?.file) && !state.isUploading && !state.isPublishing;
+			return Boolean(state.storyMedia?.upload_complete || (state.creativeDraft?.file && !state.storyMedia))
+				&& !state.isUploading && !state.isPublishing;
 		},
 		previewMedia: (state) => {
 			if(state.storyMedia) return state.storyMedia;
@@ -90,6 +94,22 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 		releaseMediaPreview: function() {
 			if(this.storyMediaObjectUrl) URL.revokeObjectURL(this.storyMediaObjectUrl);
 			this.storyMediaObjectUrl = null;
+		},
+		setLocalMediaPreview: function(file) {
+			if(!file || !(file instanceof Blob)) return;
+			if(this.storyMediaObjectUrl) URL.revokeObjectURL(this.storyMediaObjectUrl);
+			this.storyMediaObjectUrl = URL.createObjectURL(file);
+			this.uploadError = null;
+			this.storyMedia = {
+				type: publicationMediaType(file) === 'video' ? 'video' : 'image',
+				mime: file.type || 'application/octet-stream',
+				name: file.name || 'story-media',
+				source_url: this.storyMediaObjectUrl,
+				preview_url: this.storyMediaObjectUrl,
+				is_local_preview: true,
+				upload_complete: false,
+				upload_created: false,
+			};
 		},
 		releaseCreativeDraft: function() {
 			new Set([
@@ -155,6 +175,7 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 			this.creativeMusicBaked = false;
 			this.discardUploadedMedia = false;
 			this.isUploading = false;
+			this.uploadError = null;
 			this.isPublishing = false;
 			this.uploadProgress = 0;
 			this.storyMedia = null;
@@ -310,30 +331,15 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 			this.isPublishing = true;
 
 			try {
-				if(this.creativeDraft?.file && ! this.storyMedia) {
-					const canQueueOriginal = ! this.creativeDraft.edited
-						&& ! this.selectedMusicTrack?.id
-						&& typeof indexedDB !== 'undefined'
-						&& await publicationManager.enabled('story');
-
-					if(canQueueOriginal) {
-						const selection = await selectPublicationMedia(this.creativeDraft.file, publicationManager.account);
-						this.publicationSelection = selection;
-						this.publicationOptions = {
-							...(this.creativeDraft.legacyUploadOptions || {}),
-							...(this.creativeDraft.exportMetadata || {}),
-						};
-						this.releaseMediaPreview();
-						this.storyMediaObjectUrl = selection.preview_url;
-						this.storyMedia = selection;
-					}
-					else {
-						await this.uploadMedia(this.creativeDraft.file, {
-							...(this.creativeDraft.legacyUploadOptions || {}),
-							...(this.creativeDraft.exportMetadata || {}),
-							skip_publication_manager: true,
-						});
-					}
+				if(this.creativeDraft?.file && (!this.storyMedia?.upload_complete || this.creativeDraft.edited)) {
+					const selectedMusicTrack = this.selectedMusicTrack;
+					if(this.storyMedia?.upload_created) await this.deleteMedia();
+					this.selectedMusicTrack = selectedMusicTrack;
+					await this.uploadMedia(this.creativeDraft.file, {
+						...(this.creativeDraft.legacyUploadOptions || {}),
+						...(this.creativeDraft.exportMetadata || {}),
+						skip_publication_manager: true,
+					});
 				}
 
 				const musicPayload = storyMusicPublishPayload(this.selectedMusicTrack, {
@@ -369,28 +375,20 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 			}
 		},
 		uploadMedia: async function(mediaFile, options = {}) {
-			const { skip_publication_manager: skipPublicationManager, ...mediaOptions } = options;
+			const mediaOptions = { ...options };
+			delete mediaOptions.skip_publication_manager;
 			const uploadOptions = storyMusicUploadOptions(mediaFile, mediaOptions);
-
-			if (! skipPublicationManager && isPublicationMedia(mediaFile)) {
-				this.isUploading = true;
+			this.uploadError = null;
+			if(this.storyMedia?.upload_created && !this.storyMedia?.upload_complete) {
 				try {
-					if (await publicationManager.enabled('story')) {
-						const selection = await selectPublicationMedia(mediaFile, publicationManager.account);
-						if (this.discardUploadedMedia) {
-							releasePublicationSelection(selection);
-							this.discardUploadedMedia = false;
-							return;
-						}
-						this.releaseMediaPreview();
-						this.publicationSelection = selection;
-						this.publicationOptions = uploadOptions;
-						this.storyMediaObjectUrl = selection.preview_url;
-						this.storyMedia = selection;
-						return;
-					}
-				} finally { this.isUploading = false; }
+					await colibriAPI().storyEditor().delete('media/delete');
+					this.storyMedia.upload_created = false;
+				} catch(error) {
+					this.uploadError = error.response?.data?.message || error.message || 'Unable to restart the story upload.';
+					throw error;
+				}
 			}
+			if(mediaFile instanceof Blob && !this.storyMedia?.upload_complete) this.setLocalMediaPreview(mediaFile);
 			if(publicationMediaType(mediaFile) === 'video' || mediaFile?.type?.startsWith('video/')) {
 				this.isUploading = true;
 				let uploadCreated = false;
@@ -403,10 +401,11 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 						onProgress: progress => { this.uploadProgress = progress; },
 						onCreated: upload => {
 							uploadCreated = true;
-							this.releaseMediaPreview();
-							this.storyMediaObjectUrl = URL.createObjectURL(mediaFile);
+							this.storyMediaObjectUrl = this.storyMediaObjectUrl || URL.createObjectURL(mediaFile);
 							this.storyMedia = {
 								...upload,
+								upload_created: true,
+								upload_complete: false,
 								source_url: upload.source_url || upload.preview_url || this.storyMediaObjectUrl,
 								preview_url: upload.preview_url || upload.source_url || this.storyMediaObjectUrl,
 								is_local_preview: ! (upload.source_url || upload.preview_url),
@@ -414,10 +413,11 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 						},
 					});
 					if(media) {
-						this.releaseMediaPreview();
-						this.storyMediaObjectUrl = URL.createObjectURL(mediaFile);
+						this.storyMediaObjectUrl = this.storyMediaObjectUrl || URL.createObjectURL(mediaFile);
 						this.storyMedia = {
 							...media,
+							upload_created: true,
+							upload_complete: true,
 							source_url: media.source_url || media.preview_url || this.storyMediaObjectUrl,
 							preview_url: media.preview_url || media.source_url || this.storyMediaObjectUrl,
 							is_local_preview: ! (media.source_url || media.preview_url),
@@ -431,7 +431,21 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 					throw new Error('Direct video upload is unavailable. Please try again when storage upload is available.');
 				}
 				catch(error) {
-					if(uploadCreated) await this.deleteMedia().catch(() => {});
+					if(uploadCreated) {
+						const previewUrl = this.storyMediaObjectUrl || URL.createObjectURL(mediaFile);
+						this.storyMediaObjectUrl = previewUrl;
+						this.storyMedia = {
+							...this.storyMedia,
+							source_url: previewUrl,
+							preview_url: previewUrl,
+							is_local_preview: true,
+							upload_created: true,
+							upload_complete: false,
+						};
+					} else {
+						this.setLocalMediaPreview(mediaFile);
+					}
+					this.uploadError = error.message || 'Story video upload failed.';
 					throw error;
 				}
 				finally {
@@ -459,10 +473,11 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 					const media = response.data?.data;
 					if(! media) throw new Error('The story image upload returned no media.');
 
-					this.releaseMediaPreview();
-					this.storyMediaObjectUrl = URL.createObjectURL(mediaFile);
+					this.storyMediaObjectUrl = this.storyMediaObjectUrl || URL.createObjectURL(mediaFile);
 					this.storyMedia = {
 						...media,
+						upload_created: true,
+						upload_complete: true,
 						source_url: media.source_url || this.storyMediaObjectUrl,
 						preview_url: media.preview_url || media.source_url || this.storyMediaObjectUrl,
 						is_local_preview: ! (media.source_url || media.preview_url),
@@ -471,6 +486,20 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 					return media;
 				}
 				catch(error) {
+					const previewUrl = this.storyMediaObjectUrl || URL.createObjectURL(mediaFile);
+					this.storyMediaObjectUrl = previewUrl;
+					this.storyMedia = {
+						...this.storyMedia,
+						type: 'image',
+						mime: mediaFile.type || 'application/octet-stream',
+						name: mediaFile.name || 'story-media',
+						source_url: previewUrl,
+						preview_url: previewUrl,
+						is_local_preview: true,
+						upload_created: true,
+						upload_complete: false,
+					};
+					this.uploadError = error.response?.data?.message || error.message || 'Story image upload failed.';
 					if(error.response) throw new Error(error.response.data.message || 'Story image upload failed.');
 					throw error;
 				}
@@ -481,6 +510,14 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 			}
 			throw new Error('This story attachment type is unsupported. Choose a photo or video for direct R2 upload.');
 		},
+		retryUpload: async function() {
+			if(!this.creativeDraft?.file) throw new Error('Select the media again to retry this upload.');
+			return this.uploadMedia(this.creativeDraft.file, {
+				...(this.creativeDraft.legacyUploadOptions || {}),
+				...(this.creativeDraft.exportMetadata || {}),
+				skip_publication_manager: true,
+			});
+		},
 		deleteMedia: async function() {
 			if (this.publicationSelection) {
 				this.releaseMediaPreview();
@@ -490,15 +527,17 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 				this.clearSelectedMusicTrack();
 				return;
 			}
+			const shouldDeleteServerMedia = Boolean(this.storyMedia?.upload_created);
+			if(shouldDeleteServerMedia) {
+				await colibriAPI().storyEditor().delete('media/delete').catch((error) => {
+					if(error.response) throw new Error(error.response.data.message || 'Unable to remove the story media.');
+					throw error;
+				});
+			}
+
 			this.releaseMediaPreview();
 			this.storyMedia = null;
 			this.clearSelectedMusicTrack();
-
-			await colibriAPI().storyEditor().delete('media/delete').catch((error) => {;
-				if(error.response) {
-					throw new Error(error.response.data.message);
-				}
-			});
 		}
 	}
 });

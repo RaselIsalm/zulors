@@ -54,6 +54,9 @@ class StoryVideoPipelineTest extends TestCase
         (new ProcessStoryVideo($frame))->handle();
         $this->assertOptimizedVideo($media, $original);
         $this->assertSame(['width' => 320, 'height' => 180], data_get($media->refresh()->metadata, 'dimensions'));
+        $this->assertSame('mp4', data_get($media->refresh()->metadata, 'container'));
+        $this->assertSame('h264', data_get($media->refresh()->metadata, 'video_codec'));
+        $this->assertTrue(app(\App\Services\Media\CanonicalVideoPlaybackPolicy::class)->isReady($media->refresh()));
         $thumbnailInfo = getimagesize(\Illuminate\Support\Facades\Storage::disk('r2_final')->path($media->thumbnail_path));
         $this->assertSame([320, 180], [$thumbnailInfo[0], $thumbnailInfo[1]]);
         $this->assertSame(StoryStatus::ACTIVE, $frame->refresh()->status);
@@ -75,7 +78,7 @@ class StoryVideoPipelineTest extends TestCase
         $this->assertDatabaseCount('media', 0);
     }
 
-    public function test_story_publish_makes_uploaded_r2_video_active_and_dispatches_background_processing(): void
+    public function test_story_publish_keeps_uploaded_r2_video_private_until_verified_processing_finishes(): void
     {
         Queue::fake();
 
@@ -139,7 +142,7 @@ class StoryVideoPipelineTest extends TestCase
         $frame->refresh();
         $media = $frame->media()->firstOrFail();
 
-        $this->assertSame(StoryStatus::ACTIVE, $frame->status);
+        $this->assertSame(StoryStatus::PROCESSING, $frame->status);
         $this->assertSame(MediaStatus::PROCESSED, $media->status);
         $this->assertSame('queued', data_get($media->metadata, 'processing_state'));
         $this->assertSame(1, data_get($media->metadata, 'processing_progress'));
@@ -151,7 +154,7 @@ class StoryVideoPipelineTest extends TestCase
         Queue::assertPushed(ProcessStoryVideo::class);
     }
 
-    public function test_story_direct_upload_publishes_immediately_and_queues_background_video_processing(): void
+    public function test_story_direct_upload_stays_processing_and_hides_raw_video_until_verified_mp4_is_ready(): void
     {
         Queue::fake();
         \Illuminate\Support\Facades\Storage::fake('r2_temp');
@@ -182,7 +185,8 @@ class StoryVideoPipelineTest extends TestCase
         ])->assertOk()
             ->assertJsonPath('data.metadata.upload_state', 'uploaded')
             ->assertJsonPath('data.metadata.processing_state', 'queued');
-        $this->assertNotNull($completed->json('data.source_url'));
+        $this->assertNull($completed->json('data.source_url'));
+        $this->assertFalse($completed->json('data.playback_ready'));
         Queue::assertNothingPushed();
         $this->postJson('/api/story/editor/create', ['content' => 'Ready to process'])
             ->assertOk()
@@ -198,11 +202,13 @@ class StoryVideoPipelineTest extends TestCase
 
         $viewerPayload = $this->getJson("/api/stories/stories/{$story->story_uuid}")
             ->assertOk()
-            ->assertJsonPath('data.0.relations.frames.0.status', StoryStatus::ACTIVE->value)
+            ->assertJsonPath('data.0.relations.frames.0.status', StoryStatus::PROCESSING->value)
             ->assertJsonPath('data.0.relations.frames.0.media.status', MediaStatus::PROCESSED->value)
             ->json('data.0.relations.frames.0');
 
-        $this->assertNotNull($viewerPayload['media']['source_url']);
+        $this->assertNull($viewerPayload['media']['source_url']);
+        $this->assertFalse($viewerPayload['media']['playback_ready']);
+        $this->assertSame('processing', data_get($viewerPayload, 'media.metadata.playback_state'));
         $this->assertSame('queued', data_get($viewerPayload, 'media.metadata.background_processing_state'));
         $this->assertFalse(data_get($viewerPayload, 'media.metadata.instant_publish'));
     }

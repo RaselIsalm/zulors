@@ -81,8 +81,9 @@ class ProcessStoryVideo implements ShouldQueue
 
             $videoOldAbsLocalPath = storage_local_path($videoTempOldPath);
             $videoNewAbsLocalPath = storage_local_path($videoTempNewPath);
-            $clipStartSeconds = $this->clipStartSeconds();
-            $clipDurationSeconds = $this->clipDurationSeconds();
+            $sourceDurationSeconds = max(1, (int) ceil((float) $videoUploadService->getVideoDuration($videoTempOldPath)));
+            $clipStartSeconds = min($this->clipStartSeconds(), max(0, $sourceDurationSeconds - 1));
+            $clipDurationSeconds = $this->clipDurationSeconds($sourceDurationSeconds, $clipStartSeconds);
 
             $ffmpeg = $videoUploadService->getFFMpeg();
             $format = MediaEncodingProfile::x264(
@@ -109,6 +110,7 @@ class ProcessStoryVideo implements ShouldQueue
             $video->filters()->custom($this->storyVideoScaleFilter());
 
             $video->save($format, $videoNewAbsLocalPath);
+            $canonicalPlaybackMetadata = $videoUploadService->validateCanonicalStoryMp4($videoTempNewPath);
             $this->updateProcessingProgress($frameMedia, 92, 'uploading');
 
             if(! $this->storyFrameStillExists($frameMedia)) {
@@ -135,10 +137,16 @@ class ProcessStoryVideo implements ShouldQueue
                 $metadata = $frameMedia->metadata ?? [];
                 $originalStorage = $this->preserveOriginalSource($frameMedia, $oldDisk, $oldPath, $oldSize);
                 $metadata = array_merge($metadata, $this->presentationMetadata($processedDimensions), [
+                    ...$canonicalPlaybackMetadata,
                     'provider' => in_array(data_get($metadata, 'provider'), ['r2_temp', 'r2_direct'], true) ? 'r2' : data_get($metadata, 'provider'),
                     'processing_progress' => 100,
                     'processing_state' => 'processed',
+                    'processing_mode' => 'optimized_mp4',
                     'playback_state' => 'ready',
+                    'duration_seconds' => $clipDurationSeconds,
+                    'original_duration_seconds' => $sourceDurationSeconds,
+                    'clip_start_seconds' => $clipStartSeconds,
+                    'clip_end_seconds' => $clipStartSeconds + $clipDurationSeconds,
                     'processing_updated_at' => now()->toIso8601String(),
                     'processing_error' => null,
                     'processed_at' => now()->toIso8601String(),
@@ -162,6 +170,12 @@ class ProcessStoryVideo implements ShouldQueue
                 IngestR2VideoToCloudflareStream::dispatch((int) $frameMedia->id);
 
                 $this->frameData->duration_seconds = $clipDurationSeconds;
+                $frameMeta = $this->frameData->meta ?? [];
+                data_set($frameMeta, 'video.duration_seconds', $clipDurationSeconds);
+                data_set($frameMeta, 'video.original_duration_seconds', $sourceDurationSeconds);
+                data_set($frameMeta, 'video.clip_start_seconds', $clipStartSeconds);
+                data_set($frameMeta, 'video.clip_end_seconds', $clipStartSeconds + $clipDurationSeconds);
+                $this->frameData->meta = $frameMeta;
                 $this->frameData->status = StoryStatus::ACTIVE;
 
                 $this->frameData->save();
@@ -223,12 +237,14 @@ class ProcessStoryVideo implements ShouldQueue
         return max(0, (int) data_get($this->frameData->meta, 'video.clip_start_seconds', 0));
     }
 
-    private function clipDurationSeconds(): int
+    private function clipDurationSeconds(int $sourceDurationSeconds, int $clipStartSeconds): int
     {
         $configuredClipSize = max(1, (int) config('story.video_clip_size'));
         $storedDuration = (int) data_get($this->frameData->meta, 'video.duration_seconds', $this->frameData->duration_seconds);
+        $requestedDuration = $storedDuration > 0 ? $storedDuration : $configuredClipSize;
+        $availableDuration = max(1, $sourceDurationSeconds - $clipStartSeconds);
 
-        return max(1, min($configuredClipSize, $storedDuration ?: $configuredClipSize));
+        return max(1, min($configuredClipSize, $requestedDuration, $availableDuration));
     }
 
     private function prepareLocalSourceVideo($frameMedia, VideoUploadService $videoUploadService): string
@@ -345,7 +361,7 @@ class ProcessStoryVideo implements ShouldQueue
         if($state === 'failed') {
             $metadata['playback_state'] = 'failed';
             if($this->isInstantR2MediaAwaitingOptimization($frameMedia)) {
-                $metadata['processing_error'] = 'Background story video optimization failed. Raw playback remains available.';
+                $metadata['processing_error'] = 'Background story video optimization failed. The story remains unavailable until it is retried.';
             }
             else {
                 $metadata['processing_error'] = 'Story video processing failed.';

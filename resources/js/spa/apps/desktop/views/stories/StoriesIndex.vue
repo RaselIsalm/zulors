@@ -84,7 +84,9 @@
 
             const storyHasProcessingFrames = (storyItem) => {
                 return storyItem?.relations?.frames?.some((frameItem) => {
-                    const isProcessing = frameItem.status === 'processing' || frameItem.media?.status === 'processing';
+                    const isProcessing = frameItem.status === 'processing'
+                        || frameItem.media?.status === 'processing'
+                        || frameItem.media?.metadata?.playback_state === 'processing';
 
                     return isProcessing && ! ['failed', 'ready'].includes(frameItem.progress?.stage);
                 });

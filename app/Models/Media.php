@@ -63,6 +63,13 @@ class Media extends Model
             return $this->source_path;
         }
 
+        $canonicalPlaybackPolicy = app(\App\Services\Media\CanonicalVideoPlaybackPolicy::class);
+        if ($this->type->isVideo()
+            && $canonicalPlaybackPolicy->requiredFor($this)
+            && ! $canonicalPlaybackPolicy->isReady($this)) {
+            return null;
+        }
+
         if ($this->type->isVideo()
             && data_get($this->metadata, 'stream.state') === 'ready'
             && filled(data_get($this->metadata, 'playback.stream_hls'))
@@ -82,13 +89,6 @@ class Media extends Model
             return route('downloads.document.index', ['mediaId' => $this->id]);
         }
         else if($this->type->isAudio() || $this->type->isVideo()) {
-            $canonicalPlaybackPolicy = app(\App\Services\Media\CanonicalVideoPlaybackPolicy::class);
-            if ($this->type->isVideo()
-                && $canonicalPlaybackPolicy->requiredFor($this)
-                && ! $canonicalPlaybackPolicy->isReady($this)) {
-                return null;
-            }
-
             // A completed direct R2 upload is already a valid playback asset.
             // Do not make the feed wait for optional HLS/transcoding jobs.
             if ($this->type->isVideo() && $this->isCanonicalR2Source()) {

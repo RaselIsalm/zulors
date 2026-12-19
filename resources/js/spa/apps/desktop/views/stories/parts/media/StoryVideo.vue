@@ -23,6 +23,7 @@
             v-on:loadedmetadata="handleLoadedMetadata"
             v-on:loadeddata="onLoaded"
             v-on:error="onMediaError"
+            v-on:stalled="onMediaStalled"
             class="story-media-foreground"
             webkit-playsinline
             playsinline
@@ -39,6 +40,7 @@
     import { createAdaptiveVideoPlaybackController } from '@/kernel/services/media/adaptive-video/playback.js';
     import { buildAdaptiveVideoSource, getDirectPlaybackFallback } from '@/kernel/services/media/adaptive-video/index.js';
     import { revealAfterDecodedFrame } from '@/kernel/services/media/visual-frame.js';
+    import { storyVideoHlsUrl, storyVideoPlaybackUrl } from '@/kernel/services/media/story-video-readiness.js';
     import StoryMediaLoader from '@D/views/stories/parts/media/StoryMediaLoader.vue';
 
     export default defineComponent({
@@ -60,33 +62,65 @@
             const loadedDimensions = ref({});
             let playbackController = null;
             let cancelVisualFrameReveal = () => {};
+            let firstFrameTimer = null;
             let storyPlayEmitted = false;
             const mediaItem = computed(() => {
                 return frameData.value.media || {};
             });
             const mediaSourceUrl = computed(() => {
-                return mediaItem.value.source_url || mediaItem.value.preview_url || '';
+                return storyVideoPlaybackUrl(mediaItem.value);
             });
             const hlsUrl = computed(() => {
-                const playback = mediaItem.value.metadata?.playback || {};
-                return playback.hls_state === 'ready' ? String(playback.hls || '') : '';
+                return storyVideoHlsUrl(mediaItem.value);
             });
             const previewUrl = computed(() => mediaItem.value.lqip_base64 || mediaItem.value.thumbnail_url || '');
             const errorMessage = computed(() => mediaSourceUrl.value
                 ? 'This video could not be played.'
                 : 'This video is still being prepared.');
 
-            watch(mediaSourceUrl, (url) => {
+            watch(mediaSourceUrl, (url, previousUrl) => {
                 sourceSwitching.value = Boolean(storyVideo.value || previewUrl.value);
                 if (!url) {
                     isLoading.value = false;
                     hasError.value = true;
+            } else if(previousUrl !== url) {
+                    isLoading.value = true;
+                    hasError.value = false;
+                    hasVisualFrame.value = false;
+                if(storyVideo.value) {
+                    nextTick(() => {
+                        if(storyVideo.value && !hlsUrl.value) storyVideo.value.load();
+                        armFirstFrameTimer();
+                    });
+                }
                 }
             }, { immediate: true });
 
             watch(hlsUrl, () => {
                 sourceSwitching.value = Boolean(storyVideo.value || previewUrl.value);
+                if(storyVideo.value && hlsUrl.value) {
+                    nextTick(() => attachAdaptiveSource());
+                }
             });
+
+            const clearFirstFrameTimer = () => {
+                if(firstFrameTimer) {
+                    clearTimeout(firstFrameTimer);
+                    firstFrameTimer = null;
+                }
+            };
+
+            const armFirstFrameTimer = () => {
+                if(firstFrameTimer || hasVisualFrame.value || !mediaSourceUrl.value) return;
+                firstFrameTimer = setTimeout(() => {
+                    firstFrameTimer = null;
+                    if(!hasVisualFrame.value) {
+                        isLoading.value = false;
+                        sourceSwitching.value = false;
+                        hasError.value = true;
+                    }
+                }, 15000);
+            };
             
             onMounted(() => {
                 storyVideo.value.muted = Boolean(playerState.isMuted);
@@ -106,6 +140,7 @@
                 window.addEventListener('zulors:app-resume', handleAppResume);
 
                 attachAdaptiveSource();
+                armFirstFrameTimer();
             });
 
             onBeforeUnmount(() => {
@@ -116,6 +151,7 @@
                 playbackController?.destroy();
                 playbackController = null;
                 cancelVisualFrameReveal();
+                clearFirstFrameTimer();
             });
 
             const attachAdaptiveSource = () => {
@@ -126,6 +162,7 @@
                 playbackController?.destroy();
                 playbackController = createAdaptiveVideoPlaybackController(storyVideo.value, {
                     onFatalError: () => {
+                        clearFirstFrameTimer();
                         isLoading.value = false;
                         hasError.value = true;
                     }
@@ -177,6 +214,7 @@
                             return;
                         }
                         if(error?.name !== 'AbortError') {
+                            clearFirstFrameTimer();
                             isLoading.value = false;
                             hasError.value = true;
                         }
@@ -185,12 +223,14 @@
             }
 
             const revealForegroundFrame = () => {
+                armFirstFrameTimer();
                 cancelVisualFrameReveal();
                 cancelVisualFrameReveal = revealAfterDecodedFrame(storyVideo.value, () => {
                     hasVisualFrame.value = true;
                     isLoading.value = false;
                     sourceSwitching.value = false;
                     hasError.value = false;
+                    clearFirstFrameTimer();
                     if(! storyPlayEmitted) {
                         storyPlayEmitted = true;
                         colibriEventBus.emit('story:play');
@@ -226,12 +266,17 @@
                     revealForegroundFrame();
                     playVideo(storyVideo.value);
                 },
+                onMediaStalled: () => {
+                    armFirstFrameTimer();
+                },
                 onMediaError: () => {
+                    clearFirstFrameTimer();
                     isLoading.value = false;
                     sourceSwitching.value = false;
                     hasError.value = true;
                 },
                 retryMedia: () => {
+                    clearFirstFrameTimer();
                     hasError.value = false;
                     isLoading.value = true;
                     hasVisualFrame.value = false;
@@ -253,6 +298,7 @@
                         else {
                             storyVideo.value.load();
                         }
+                        armFirstFrameTimer();
                     });
                 }
             }

@@ -742,6 +742,7 @@ class StoryMediaController extends Controller
 
     private function buildStoryVideoPreviewPayload(Media $storyMedia, array $clipData): array
     {
+        $playbackPolicy = app(\App\Services\Media\CanonicalVideoPlaybackPolicy::class);
         $playbackUrl = $this->storyMediaCanPreviewOriginal($storyMedia)
             ? $this->storyMediaPlaybackUrl($storyMedia)
             : null;
@@ -751,6 +752,7 @@ class StoryMediaController extends Controller
             'status' => $storyMedia->status->value,
             'type' => 'video',
             'source_url' => $playbackUrl,
+            'playback_ready' => $playbackPolicy->isReady($storyMedia) && filled($playbackUrl),
             'preview_url' => $playbackUrl,
             'thumbnail_url' => filled($storyMedia->thumbnail_path) ? storage_url($storyMedia->thumbnail_path, $storyMedia->thumbnail_disk) : null,
             'poster_url' => filled($storyMedia->thumbnail_path) ? storage_url($storyMedia->thumbnail_path, $storyMedia->thumbnail_disk) : null,
@@ -784,6 +786,11 @@ class StoryMediaController extends Controller
 
     private function storyMediaCanPreviewOriginal(Media $storyMedia): bool
     {
+        $playbackPolicy = app(\App\Services\Media\CanonicalVideoPlaybackPolicy::class);
+        if($playbackPolicy->requiredFor($storyMedia)) {
+            return $playbackPolicy->isReady($storyMedia);
+        }
+
         if($storyMedia->hasCanonicalDirectPlayback()) {
             return true;
         }

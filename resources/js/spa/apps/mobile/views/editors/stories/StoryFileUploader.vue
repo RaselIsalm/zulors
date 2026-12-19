@@ -14,9 +14,9 @@
 <script>
 	import { defineComponent, ref, computed, onMounted, onUnmounted } from 'vue';
 	import { useRouter } from 'vue-router';
-	import { publicationManager } from '@/kernel/services/media/publications/index.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { getStoryVideoClipCandidate, storyClipUploadOptions } from '@/kernel/services/media/story-video-clip.js';
+	import { publicationMediaType } from '@/kernel/services/media/publications/selection.js';
 
 	import { useStoriesEditorStore } from '@M/store/stories/editor.store.js';
 
@@ -32,16 +32,25 @@
 				}
 
 				try {
+					if(storiesEditorStore.isUploading) {
+						throw new Error('Wait for the current story upload to finish before choosing another file.');
+					}
+					const selectedMusicTrack = storiesEditorStore.selectedMusicTrack;
+					if(storiesEditorStore.storyMedia?.upload_created) {
+						await storiesEditorStore.deleteMedia();
+					}
 					const clipCandidate = await getStoryVideoClipCandidate(file);
-					const usesCreativeEditor = storiesEditorStore.startCreativeDraft(file, clipCandidate);
+					if(file instanceof Blob && ['image', 'video'].includes(publicationMediaType(file))) {
+						storiesEditorStore.startCreativeDraft(file, clipCandidate);
+					}
+					if(selectedMusicTrack) storiesEditorStore.setSelectedMusicTrack(selectedMusicTrack);
+					storiesEditorStore.setLocalMediaPreview(file);
 
 					router.push({ name: 'story_editor' });
-
-					if(usesCreativeEditor) {
-						return;
-					}
-
-					await storiesEditorStore.uploadMedia(file, storyClipUploadOptions(clipCandidate));
+					storiesEditorStore.uploadMedia(file, {
+						...storyClipUploadOptions(clipCandidate),
+						skip_publication_manager: true,
+					}).catch((error) => toastError(error.message));
 				} catch (e) {
 					toastError(e.message);
 
@@ -54,11 +63,7 @@
 			}
 
 			const selectStoryMedia = async () => {
-				try {
-					const files = await publicationManager.pick('story', 'media');
-					if (files === null) stroyMediaFileInput.value.click();
-					else if (files[0]) await handleMediaUpload(files[0]);
-				} catch (error) { toastError(error.message); }
+				stroyMediaFileInput.value?.click();
 			}
 
 			onMounted(() => {

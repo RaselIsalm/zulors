@@ -85,6 +85,30 @@ class VideoUploadService extends AbstractUploadService
         }
     }
 
+    public function validateCanonicalStoryMp4(string $localPath): array
+    {
+        $this->validateVideoSource($localPath);
+
+        $absolutePath = storage_local_path($localPath);
+        $probe = $this->getFFProbe();
+        $formatName = strtolower((string) $probe->format($absolutePath)->get('format_name', ''));
+        $videoStream = $probe->streams($absolutePath)->videos()->first();
+        $audioStream = $probe->streams($absolutePath)->audios()->first();
+        $videoCodec = strtolower((string) $videoStream?->get('codec_name', ''));
+        $audioCodec = strtolower((string) $audioStream?->get('codec_name', ''));
+
+        if(! preg_match('/(?:^|,)mp4(?:,|$)/', $formatName) || $videoCodec !== 'h264'
+            || ($audioStream && $audioCodec !== 'aac')) {
+            throw new Exception('The processed Story video is not a compatible H.264/AAC MP4.');
+        }
+
+        return [
+            'container' => 'mp4',
+            'video_codec' => $videoCodec,
+            'audio_codec' => $audioStream ? $audioCodec : null,
+        ];
+    }
+
     public function getFFProbe()
     {
         return $this->ffmpegService->getFFProbe();

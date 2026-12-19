@@ -614,7 +614,7 @@ class MediaPublicationApiTest extends TestCase
         $this->assertDatabaseCount('media', 1);
     }
 
-    public function test_story_video_completion_publishes_immediately_for_android_native_path(): void
+    public function test_story_video_completion_waits_for_verified_mp4_before_playback(): void
     {
         $this->actingAs($this->createUser());
         $publication = $this->createPublication($this->payload('story', 'video'));
@@ -631,12 +631,13 @@ class MediaPublicationApiTest extends TestCase
         $frame = \App\Models\StoryFrame::with('media')->firstOrFail();
         $media = $frame->media->first();
 
-        $this->assertSame('active', $frame->status->value);
+        $this->assertSame('processing', $frame->status->value);
         $this->assertSame('processed', $media->status->value);
-        $this->assertNotNull($media->source_url);
+        $this->assertNull($media->source_url);
         $this->assertTrue($media->hasCanonicalDirectPlayback());
         $this->assertSame('queued', data_get($media->metadata, 'background_processing_state'));
         $this->assertSame('processing', data_get($media->metadata, 'playback_state'));
+        $this->assertSame('canonical_mp4', data_get($media->metadata, 'playback_readiness'));
         $this->assertSame('original_direct', data_get($media->metadata, 'processing_mode'));
         $this->assertDatabaseCount('stories', 1);
         $this->assertDatabaseCount('story_frames', 1);

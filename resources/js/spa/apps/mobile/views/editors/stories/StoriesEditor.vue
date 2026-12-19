@@ -31,7 +31,7 @@
 				</div>
 			</div>
 
-			<template v-if="isUploading">
+			<template v-if="isUploading && !storyMedia">
 				<div class="absolute inset-0 flex items-center justify-center px-8">
 					<div class="w-full max-w-xs rounded-2xl border border-white/15 bg-black/35 p-5 backdrop-blur-md">
 						<div class="bg-white/20 h-1.5 rounded-full overflow-hidden">
@@ -46,6 +46,9 @@
 
 			<template v-else-if="storyMedia">
 				<div class="absolute inset-0">
+					<div v-if="isUploading" class="absolute left-4 right-4 z-40 h-1 overflow-hidden rounded-full bg-white/30" style="top: calc(var(--mobile-safe-top, 0px) + 3.5rem);">
+						<div class="h-full bg-green-400 transition-width" v-bind:style="{ width: uploadProgress + '%' }"></div>
+					</div>
 					<div class="story-media-stage">
 						<template v-if="isVideo">
 							<video
@@ -133,6 +136,10 @@
 				</div>
 
 				<div class="absolute bottom-0 left-0 right-0 z-30 px-4 pt-16 from-black/80 via-black/55 to-transparent bg-gradient-to-t" style="padding-bottom: calc(var(--mobile-safe-bottom, 0px) + 1rem);">
+					<div v-if="uploadError" class="mb-2 flex items-center justify-between gap-3 rounded-xl bg-red-950/80 px-3 py-2 text-sm text-white" role="alert">
+						<span class="min-w-0">{{ uploadError }}</span>
+						<button type="button" class="shrink-0 underline" v-on:click="retryUpload">Retry</button>
+					</div>
 					<textarea
 						v-on:input="textInputHandler"
 						v-model="storyData.content"
@@ -383,6 +390,7 @@
 			return {
 				state: state,
 				isLocalPublication: computed(() => Boolean(storiesEditorStore.publicationSelection)),
+				uploadError: computed(() => storiesEditorStore.uploadError),
 				storyMediaVideoPreview: storyMediaVideoPreview,
 				storyMediaBackdropVideo: storyMediaBackdropVideo,
 				storyMedia: storyMedia,
@@ -407,6 +415,7 @@
 				uploadProgress: computed(() => {
 					return storiesEditorStore.uploadProgress;
 				}),
+				retryUpload: () => storiesEditorStore.retryUpload().catch((error) => toastError(error.message)),
 				storyPreviewFitClass: computed(() => {
 					return storyMediaObjectFitClass(storyMedia.value || {}, previewLoadedDimensions.value);
 				}),
