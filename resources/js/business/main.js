@@ -855,6 +855,13 @@ function showCampaignNavigationError(adBuilder, message = '') {
 }
 
 function businessFormHasUnsavedChanges() {
+	// Marketplace drafts upload media immediately. Leaving the editor must never
+	// trigger the generic business unsaved-changes prompt because the draft and
+	// its uploaded media are already managed by the Marketplace form.
+	const marketplaceEditor = /^\/business\/market\/(?:create|\d+\/edit)\/?$/.test(activeBusinessPagePathname)
+		|| /^\/business\/market\/(?:create|\d+\/edit)\/?$/.test(window.location.pathname);
+	if (marketplaceEditor) return false;
+
 	const adBuilder = document.querySelector('[data-ad-builder]');
 	if (adBuilder) return adBuilder.dataset.adDirty === 'true';
 	if(!isBusinessUnsavedFormPath(activeBusinessPagePathname) || !businessFormBaselineReady) return false;

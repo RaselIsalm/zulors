@@ -130,10 +130,10 @@
             <label class="mb-1 font-normal block text-lab-pr3 text-par-s">
                 {{ __('business/market.form.photos') }} *
             </label>
-            <div class="mb-2" x-data="{ previews: [], uploadError: false, async chooseFiles(fileList) { const files = Array.from(fileList); this.previews = files.map((file) => URL.createObjectURL(file)); this.uploadError = false; this.$refs.input.value = ''; for (let offset = 0; offset < files.length; offset += 4) { const batch = files.slice(offset, offset + 4); try { await new Promise((resolve, reject) => $wire.uploadMultiple('images', batch, resolve, reject)); } catch (error) { this.uploadError = true; break; } } this.previews.forEach((url) => URL.revokeObjectURL(url)); this.previews = []; } }">
+            <div class="mb-2" x-data="{ previews: [], uploadError: false, uploading: false, async chooseFiles(fileList) { const files = Array.from(fileList); if (!files.length || this.uploading) return; this.previews.forEach((url) => URL.revokeObjectURL(url)); this.previews = files.map((file) => URL.createObjectURL(file)); this.uploadError = false; this.uploading = true; this.$refs.input.value = ''; try { await new Promise((resolve, reject) => $wire.uploadMultiple('images', files, resolve, reject)); await $wire.$refresh(); this.previews.forEach((url) => URL.revokeObjectURL(url)); this.previews = []; } catch (error) { this.uploadError = true; } finally { this.uploading = false; } } }">
                 <div class="grid grid-cols-4 gap-2 business-media-grid">
                     <div class="aspect-square">
-                        <button x-on:click="$refs.input.click()" type="button" class="border-2 cursor-pointer border-fill-pr border-dashed size-full rounded-md px-4 text-brand-900 transition-all ease-linear hover:border-brand-900">
+                        <button x-on:click="$refs.input.click()" x-bind:disabled="uploading" type="button" class="border-2 cursor-pointer border-fill-pr border-dashed size-full rounded-md px-4 text-brand-900 transition-all ease-linear hover:border-brand-900">
                             <span class="flex flex-col items-center justify-center size-full">
                                 <span class="size-6 mb-2">
                                     <x-ui-icon name="plus" type="solid"></x-ui-icon>
