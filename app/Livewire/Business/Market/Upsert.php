@@ -587,10 +587,17 @@ class Upsert extends Component
 
     public function cancelForm()
     {
-        if ($this->upsertType === 'create' && (int) session('market.create_draft_id') === (int) $this->productData->id) {
-            (new DeleteProductAction($this->productData))->execute();
-            session()->forget('market.create_draft_id');
-        } elseif ($this->upsertType !== 'create') {
+        abort_unless((int) $this->productData->user_id === (int) me()->id, 403);
+
+        if ($this->upsertType === 'create') {
+            $draft = me()->products()->whereKey($this->productData->id)->where('status', ProductStatus::DRAFT)->first();
+            if ($draft) {
+                (new DeleteProductAction($draft))->execute();
+            }
+            if ((int) session('market.create_draft_id') === (int) $this->productData->id) {
+                session()->forget('market.create_draft_id');
+            }
+        } else {
             $persistedMediaIds = $this->productData->media()->pluck('id')->all();
             foreach (array_diff($persistedMediaIds, $this->originalProductMediaIds) as $mediaId) {
                 $media = $this->productData->media()->find($mediaId);

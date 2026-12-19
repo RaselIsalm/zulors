@@ -145,6 +145,24 @@ class MarketplaceJobsFlowTest extends TestCase
         $this->assertDatabaseMissing('products', ['id' => $draft->id]);
     }
 
+    public function test_marketplace_cancel_removes_resumed_owned_draft_without_session_marker(): void
+    {
+        $owner = $this->createUser(username: 'market-resumed-draft', email: 'market-resumed-draft@example.com', country: 'BD');
+        $category = $this->createCategory(CategoryType::PRODUCT, 'Resumed draft');
+        $draft = $this->createProduct($owner, $category);
+        $draft->update(['status' => ProductStatus::DRAFT]);
+        $published = $this->createProduct($owner, $category);
+        session()->forget('market.create_draft_id');
+
+        Livewire::actingAs($owner)
+            ->test(ProductUpsert::class, ['productData' => $draft, 'upsertType' => 'create'])
+            ->call('cancelForm')
+            ->assertRedirect(route('business.market.index'));
+
+        $this->assertDatabaseMissing('products', ['id' => $draft->id]);
+        $this->assertDatabaseHas('products', ['id' => $published->id, 'status' => ProductStatus::ACTIVE->value]);
+    }
+
     public function test_marketplace_accepts_more_than_five_product_images(): void
     {
         $owner = $this->createUser(username: 'market-many-images', email: 'market-many-images@example.com', country: 'BD');
