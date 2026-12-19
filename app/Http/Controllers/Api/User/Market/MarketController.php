@@ -129,7 +129,7 @@ class MarketController extends Controller
 
     public function getProductData(Request $request, $productId)
     {
-        $productData = Product::active()->withRelations()->findByHashId($productId);
+        $productData = Product::active()->withRelations()->whereHashId($productId)->first();
 
 	        if($productData) {
 	            $isOwnerOrRoot = (me()->isRoot() || me()->id === $productData->user_id);

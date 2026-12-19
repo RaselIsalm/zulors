@@ -59,6 +59,18 @@ class MarketplaceDetailCampaignTest extends TestCase
         ]);
     }
 
+    public function test_marketplace_detail_rejects_missing_and_unlistable_products(): void
+    {
+        config()->set('ads.campaign_marketplace_detail_placement', true);
+        $this->withoutMiddleware()->getJson('/api/ads/marketplace-detail/not-a-real-product')->assertNotFound();
+
+        $owner = $this->createUser('detail-unlistable-owner');
+        $product = $this->createProduct($owner, $this->createCategory('Furniture'));
+        $product->update(['stock_quantity' => 0]);
+        $this->getJson('/api/ads/marketplace-detail/'.$product->hash_id)->assertNotFound();
+        $this->assertDatabaseCount('ad_deliveries', 0);
+    }
+
     public function test_marketplace_detail_campaign_api_returns_empty_when_placement_is_disabled(): void
     {
         config()->set('ads.campaign_marketplace_detail_placement', false);
