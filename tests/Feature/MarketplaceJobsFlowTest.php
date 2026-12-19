@@ -173,12 +173,14 @@ class MarketplaceJobsFlowTest extends TestCase
         $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/Z5gAAAAASUVORK5CYII=');
         $files = array_map(fn ($number) => UploadedFile::fake()->createWithContent("item-{$number}.png", $png), range(1, 7));
 
-        Livewire::actingAs($owner)
+        $component = Livewire::actingAs($owner)
             ->test(ProductUpsert::class, ['productData' => $draft, 'upsertType' => 'create'])
             ->set('images', $files)
             ->assertHasNoErrors();
 
         $this->assertSame(7, $draft->media()->count());
+        $this->assertCount(7, $component->get('productMedia'));
+        $this->assertSame($draft->media()->orderBy('order')->pluck('id')->all(), $component->get('productMedia')->pluck('id')->all());
     }
 
     public function test_marketplace_product_can_be_published_with_structured_bangladesh_location(): void

@@ -38,7 +38,7 @@ class ProductResource extends JsonResource
             'preview_image_url' => $this->preview_image_url,
             'relations' => [
                 'merchant' => [],
-                'media' => $this->media->map(function($mediaItem) {
+                'media' => $this->media->sortBy(['order', 'id'])->values()->map(function($mediaItem) {
                     return MediaResource::make($mediaItem);
                 })
             ],
