@@ -51,7 +51,7 @@ class AdController extends Controller
             return $this->responseSuccess(['data' => []]);
         }
 
-        $product = Product::listable()->with(['category', 'division', 'district', 'location'])->findByHashId($productId);
+        $product = Product::listable()->with(['category', 'division', 'district', 'location'])->whereHashId($productId)->first();
         abort_unless($product, 404);
 
         $categoryLabels = collect($product->category?->localization ?? [])
