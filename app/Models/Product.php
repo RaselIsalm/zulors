@@ -291,7 +291,7 @@ class Product extends Model
 			return asset(config('marketplace.product.default_preview'));
 		}
 
-		return $media->first()->source_url;
+		return $media->sortBy(['order', 'id'])->first()->source_url;
 	}
 
 	public function getUrlAttribute()

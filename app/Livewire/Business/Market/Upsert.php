@@ -121,7 +121,7 @@ class Upsert extends Component
         $this->syncLocationAddress();
 
         $this->conditions = $this->getProductTypeConditions();
-        $this->productMedia = $this->productData->media;
+        $this->refreshProductMedia();
         $this->originalProductMediaIds = $this->productMedia->pluck('id')->map(fn ($id) => (int) $id)->all();
 
         if(empty($this->formData['category_id'])) {
@@ -418,6 +418,13 @@ class Upsert extends Component
         }
 
         $this->images = [];
+        $this->refreshProductMedia();
+    }
+
+    private function refreshProductMedia(): void
+    {
+        $this->productMedia = $this->productData->media()->orderBy('order')->orderBy('id')->get();
+        $this->productData->setRelation('media', $this->productMedia);
     }
 
     public function setProductImageOrder(array $mediaIds): void
@@ -433,7 +440,7 @@ class Upsert extends Component
             $this->productData->media()->whereKey($mediaId)->update(['order' => $order]);
         }
 
-        $this->productMedia = $this->productData->media()->orderBy('order')->get();
+        $this->refreshProductMedia();
     }
 
     public function render()
@@ -608,13 +615,13 @@ class Upsert extends Component
 
     public function deleteProductImage(int $mediaId)
     {
-        $productMediaItem = $this->productMedia->find($mediaId);
+        $productMediaItem = $this->productData->media()->find($mediaId);
 
         if($productMediaItem) {
             try {
                 (new DeleteMediaAction($productMediaItem))->execute();
 
-                $this->productMedia = $this->productData->media;
+                $this->refreshProductMedia();
             }
 
             catch (Throwable $th) {
@@ -640,7 +647,7 @@ class Upsert extends Component
             $item->update(['order' => $order]);
         }
 
-        $this->productMedia = $this->productData->media()->orderBy('order')->get();
+        $this->refreshProductMedia();
     }
 
     private function uploadProductImage($image)
@@ -681,7 +688,6 @@ class Upsert extends Component
                         'metadata' => []
                     ]);
 
-                    $this->productMedia = $this->productData->media;
                 }
         }
 
