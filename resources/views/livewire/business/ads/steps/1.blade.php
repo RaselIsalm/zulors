@@ -36,12 +36,14 @@
     <legend class="ad-field-label"><x-ads.icon name="grid-01" type="line" />{{ __('business/ads.form.placements') }} *</legend>
     <div class="ad-options ad-placement-options">
         @foreach(\App\Services\Ad\AdDeliveryService::placements() as $placement)
-            @php($icon = ['feed' => 'file-02', 'reels' => 'film-02', 'sidebar' => 'layout-alt-02', 'stories' => 'film-02', 'marketplace' => 'shopping-bag-03', 'jobs' => 'briefcase-01'][$placement])
+            @php($icon = ['feed' => 'file-02', 'reels' => 'film-02', 'sidebar' => 'layout-alt-02', 'stories' => 'film-02', 'marketplace' => 'shopping-bag-03', 'marketplace_detail' => 'shopping-bag-03', 'jobs' => 'briefcase-01'][$placement])
             <label class="ad-choice">
                 <x-ads.icon :name="$icon" type="line" class="ad-choice-icon" />
                 <span class="ad-choice-text">
                     <span class="ad-placement-title" id="ad-placement-{{ $placement }}-title">{{ __('business/ads.form.' . $placement) }}</span>
-                    @if(in_array($placement, ['marketplace', 'jobs'], true))
+                    @if($placement === 'marketplace_detail')
+                        <small id="ad-placement-{{ $placement }}-help">{{ __('Shown below eligible Marketplace product descriptions.') }}</small>
+                    @elseif(in_array($placement, ['marketplace', 'jobs'], true))
                         <small id="ad-placement-{{ $placement }}-help">{{ __('Requires an active Zulors listing URL in Content & CTA.') }}</small>
                     @elseif($placement !== 'stories')
                         <small id="ad-placement-{{ $placement }}-help" x-text="placementReady(@js($placement)) ? @js(__('Ready')) : @js(__('Needs a ready creative'))"></small>

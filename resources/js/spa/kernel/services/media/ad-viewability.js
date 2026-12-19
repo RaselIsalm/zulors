@@ -28,7 +28,8 @@ export function useAdViewability(root, ad, placement, active = () => true) {
             const creative = element.querySelector('[data-ad-creative-id]');
             const media = sequence ? sequence.querySelector('video') || sequence.querySelector('img:not([aria-hidden="true"])')
                 : creative?.querySelector('img:not([aria-hidden="true"])') || creative
-                || (legacyVideo ? element.querySelector('video') : null) || element.querySelector('[data-ad-gallery]') || element;
+                || (legacyVideo ? element.querySelector('video') : null) || element.querySelector('[data-ad-gallery]')
+                || (placement === 'marketplace_detail' ? null : element);
             if (!media) {
                 reset();
                 return;

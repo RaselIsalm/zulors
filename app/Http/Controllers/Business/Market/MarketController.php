@@ -71,7 +71,10 @@ class MarketController extends Controller
         $productData = me()->products()->where('id', $productId)->with([
             'category',
             'media',
-            'user'
+            'user',
+            'division',
+            'district',
+            'location',
         ])->firstOrFail();
 
         return view('business::market.show.index', [
@@ -89,7 +92,10 @@ class MarketController extends Controller
                 'status' => ProductStatus::DRAFT
             ]);
 
-            return me()->products()->where('status', ProductStatus::DRAFT)->first();
+            $productData = me()->products()->where('status', ProductStatus::DRAFT)->latest('id')->first();
+            session(['market.create_draft_id' => $productData->id]);
+
+            return $productData;
         }
 
         else {

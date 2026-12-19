@@ -4,12 +4,14 @@ namespace App\Http\Controllers\Api\Ad;
 
 use App\Enums\Ad\AdEventType;
 use App\Models\Ad;
+use App\Models\Product;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Ad\AdResource;
 use App\Services\Ad\TargetedAdService;
 use App\Services\Ad\AdDestinationResolver;
 use App\Services\Ad\AdDeliveryService;
+use App\Services\Ad\AdMessenger;
 use App\Traits\Http\Api\SupportsApiResponses;
 
 class AdController extends Controller
@@ -37,6 +39,65 @@ class AdController extends Controller
         ]);
     }
 
+    public function marketplaceDetail(
+        string $productId,
+        Request $request,
+        TargetedAdService $targetedAdService,
+        AdDeliveryService $deliveries,
+        AdDestinationResolver $destinationResolver,
+    ) {
+        $data = $request->validate(['limit' => ['sometimes', 'integer', 'min:1', 'max:4']]);
+        if (! config('ads.campaign_marketplace_detail_placement')) {
+            return $this->responseSuccess(['data' => []]);
+        }
+
+        $product = Product::listable()->with(['category', 'division', 'district', 'location'])->findByHashId($productId);
+        abort_unless($product, 404);
+
+        $categoryLabels = collect($product->category?->localization ?? [])
+            ->filter(fn ($label) => is_string($label) && trim($label) !== '')
+            ->values()->all();
+        $locationLabels = collect([
+            $product->area,
+            $product->city,
+            $product->location?->name_en,
+            $product->location?->name_bn,
+            $product->district?->name_en,
+            $product->district?->name_bn,
+            $product->division?->name_en,
+            $product->division?->name_bn,
+            $product->country_code,
+        ])->filter(fn ($label) => is_string($label) && trim($label) !== '')->values()->all();
+        $contextTopics = array_values(array_unique([
+            ...$categoryLabels,
+            ...$locationLabels,
+            ...\App\Services\Ad\AdInterestCatalog::matchText(implode(' ', [...$categoryLabels, ...$locationLabels])),
+        ]));
+
+        $request->query->set('placement', 'marketplace_detail');
+        $request->query->set('context_topics', $contextTopics);
+        $limit = (int) ($data['limit'] ?? 4);
+        $selected = [];
+        $excluded = [];
+
+        foreach ([true, false] as $contextOnly) {
+            while (count($selected) < $limit) {
+                $ad = $targetedAdService->selectForRequest($request, $excluded, $contextOnly);
+                if (! $ad) break;
+                $excluded[] = $ad->id;
+
+                $hasDestination = filled($destinationResolver->resolve($ad))
+                    || ($ad->destination_type === AdMessenger::DESTINATION && AdMessenger::enabled());
+                if (! $hasDestination || ! $deliveries->attach($ad, $request)) continue;
+
+                $selected[] = $ad;
+            }
+            if (count($selected) >= $limit) break;
+        }
+
+        return $this->responseSuccess(['data' => AdResource::collection(collect($selected))]);
+    }
+
     public function viewable(string $deliveryId, Request $request, AdDeliveryService $deliveries)
     {
         $delivery = \App\Models\AdDelivery::query()->where('delivery_id', $deliveryId)->firstOrFail();
@@ -55,7 +116,13 @@ class AdController extends Controller
         ]]);
     }
 
-    public function click(int $adId, Request $request, TargetedAdService $targetedAdService, AdDestinationResolver $destinationResolver)
+    public function click(
+        int $adId,
+        Request $request,
+        TargetedAdService $targetedAdService,
+        AdDestinationResolver $destinationResolver,
+        AdDeliveryService $deliveries,
+    )
     {
         $adData = Ad::published()->approved()->with(['media', 'reelsMedia', 'sourcePost.media', 'user'])->findOrFail($adId);
 
@@ -64,6 +131,19 @@ class AdController extends Controller
             ? $request->query('placement')
             : 'sidebar';
         abort_unless($adData->isSourceAvailableForPlacement($placement), 404);
+
+        if ($placement === 'marketplace_detail') {
+            abort_unless(config('ads.campaign_marketplace_detail_placement'), 404);
+            $deliveryId = $request->validate(['delivery_id' => ['required', 'uuid']])['delivery_id'];
+            $delivery = \App\Models\AdDelivery::query()
+                ->where('ad_id', $adData->id)
+                ->where('placement', $placement)
+                ->where('delivery_id', $deliveryId)
+                ->firstOrFail();
+            abort_unless(hash_equals($delivery->viewer_key, $targetedAdService->fingerprint($request, $request->user())), 404);
+            abort_unless($deliveries->isEligibleNow($adData, $placement), 404);
+        }
+
         abort_if(blank($destination = $destinationResolver->resolve($adData)), 404);
         if ($adData->promoted_product_id && $request->filled('delivery_id')) {
             $destination = url()->query($destination, ['ad_delivery' => $request->string('delivery_id')->toString()]);

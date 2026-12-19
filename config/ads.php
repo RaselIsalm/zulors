@@ -25,6 +25,7 @@ return [
         'minimum_daily' => 4,
     ],
     'campaign_marketplace_placement' => env('ADS_CAMPAIGN_MARKETPLACE_PLACEMENT', false),
+    'campaign_marketplace_detail_placement' => env('ADS_CAMPAIGN_MARKETPLACE_DETAIL_PLACEMENT', false),
     'campaign_jobs_placement' => env('ADS_CAMPAIGN_JOBS_PLACEMENT', false),
 	'messenger_enabled' => env('ADS_MESSENGER_ENABLED', false),
 	'name' => env('ADS_NAME', 'ZulorsAds'),

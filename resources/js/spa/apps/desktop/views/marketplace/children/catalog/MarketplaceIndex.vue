@@ -81,7 +81,7 @@
                     </template>
                     <template v-else>
                         <template v-if="products.length">
-                            <AdListingSlot v-if="products.length >= 6" placement="marketplace" :context="selectedCategory?.name" />
+                            <AdListingSlot v-if="products.length >= 6" placement="marketplace" :context="selectedCategory?.name" :filter="filter" />
                             <div class="columns-1 sm:columns-2 xl:columns-3 px-4 gap-4">
                                 <RouterLink
                                     class="mb-4 block break-inside-avoid"
@@ -233,8 +233,13 @@
                 return marketStore.activeFiltersCount;
             });
 
+            const hasLocationFilter = computed(() => {
+                return Boolean(filter.value.country_code || filter.value.city || filter.value.division_code || filter.value.district_code || filter.value.upazila_code || filter.value.area);
+            });
+
             return {
                 activeFiltersCount: activeFiltersCount,
+                hasLocationFilter: hasLocationFilter,
                 searchQuery: searchQuery,
                 state: state,
                 filter: filter,

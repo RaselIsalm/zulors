@@ -9,6 +9,7 @@ const useMarketStore = defineStore('marketplace', {
 			filter: {},
 			product: null,
 			productCache: {},
+            productRequestGeneration: 0,
 			metadata: {},
 			bookmarkedProducts: [],
         };
@@ -29,7 +30,11 @@ const useMarketStore = defineStore('marketplace', {
 				count++;
 			}
 
-			if(this.filter.price.from || this.filter.price.to) {
+			if(this.filter.country_code || this.filter.city || this.filter.division_code || this.filter.district_code || this.filter.upazila_code || this.filter.area) {
+				count++;
+			}
+
+			if(this.filter.price?.from || this.filter.price?.to) {
 				count++;
 			}
 
@@ -45,7 +50,7 @@ const useMarketStore = defineStore('marketplace', {
 				count++;
 			}
 
-			let currencies = Object.keys(this.filter.currencies).find((key) => {
+			let currencies = Object.keys(this.filter.currencies || {}).find((key) => {
 				return this.filter.currencies[key] === true;
 			});
 
@@ -53,7 +58,7 @@ const useMarketStore = defineStore('marketplace', {
 				count++;
 			}
 
-			let conditions = Object.keys(this.filter.conditions).find((key) => {
+			let conditions = Object.keys(this.filter.conditions || {}).find((key) => {
 				return this.filter.conditions[key] === true;
 			});
 
@@ -61,7 +66,7 @@ const useMarketStore = defineStore('marketplace', {
 				count++;
 			}
 
-			let types = Object.keys(this.filter.types).find((key) => {
+			let types = Object.keys(this.filter.types || {}).find((key) => {
 				return this.filter.types[key] === true;
 			});
 
@@ -75,7 +80,8 @@ const useMarketStore = defineStore('marketplace', {
     actions: {
 		getLastProductId: function() {
 			if(this.products.length) {
-				return this.products[this.products.length -1].id;
+				const lastProduct = this.products[this.products.length -1];
+				return lastProduct.cursor || lastProduct.id;
 			}
 
 			return null;
@@ -86,10 +92,11 @@ const useMarketStore = defineStore('marketplace', {
 			}).sendTo('products');
 		},
 		fetchProducts: async function() {
+			const generation = ++this.productRequestGeneration;
 			await this.makeLoadRequest().then((response) => {
-				this.products = response.data.data;
-			}).catch((error) => {
-				this.products = [];
+				if (generation === this.productRequestGeneration) this.products = response.data.data;
+			}).catch(() => {
+				if (generation === this.productRequestGeneration) this.products = [];
 			});
 		},
 		fetchBookmarkedProducts: async function() {
@@ -100,8 +107,11 @@ const useMarketStore = defineStore('marketplace', {
 			});
 		},
 		loadMoreProducts: async function() {
+			const generation = this.productRequestGeneration;
 			return await this.makeLoadRequest().then((response) => {
-				let products = response.data.data;
+				if (generation !== this.productRequestGeneration) return false;
+				const existing = new Set(this.products.map(product => product.id));
+				let products = response.data.data.filter(product => !existing.has(product.id));
 				
 				if (products.length) {
 					this.products = this.products.concat(products);
@@ -178,6 +188,10 @@ const useMarketStore = defineStore('marketplace', {
 			return {
 				query: '',
 				category_id: null,
+				division_code: null,
+				district_code: null,
+				upazila_code: null,
+				area: '',
 				price: {
 					from: '',
 					to: ''

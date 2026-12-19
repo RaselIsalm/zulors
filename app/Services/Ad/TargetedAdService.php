@@ -3,6 +3,7 @@
 namespace App\Services\Ad;
 
 use App\Models\Ad;
+use App\Models\Product;
 use App\Models\AdDelivery;
 use App\Models\AdEvent;
 use App\Models\AdImpression;
@@ -30,7 +31,7 @@ class TargetedAdService
         private BangladeshAdBudget $bangladesh,
     ) {}
 
-    public function selectForRequest(Request $request): ?Ad
+    public function selectForRequest(Request $request, array $excludedAdIds = [], bool $contextOnly = false): ?Ad
     {
         $viewer = $request->user() ?: auth()->user();
         $placement = $this->placement($request);
@@ -38,14 +39,14 @@ class TargetedAdService
         $request->attributes->set('ad_relevance_arm', $mode);
         AdDeliveryDiagnostics::record($request, $placement, 'slot_requested');
         $started = hrtime(true);
-        $winner = $this->selectCandidate($request, $mode === 'pilot');
+        $winner = $this->selectCandidate($request, $mode === 'pilot', $excludedAdIds, $contextOnly);
         $selectionMs = (hrtime(true) - $started) / 1e6;
         AdDeliveryDiagnostics::record($request, $placement, $winner ? 'selected' : 'empty',
             $winner?->id, ['selection_ms' => round($selectionMs, 2)]);
         if ($mode === 'shadow') {
             $started = hrtime(true);
             try {
-                $challenger = $this->selectCandidate($request, true);
+                $challenger = $this->selectCandidate($request, true, $excludedAdIds, $contextOnly);
                 AdDeliveryDiagnostics::record($request, $placement, 'shadow', $challenger?->id, [
                     'winner_changed' => $winner?->id !== $challenger?->id,
                     'selection_ms' => round((hrtime(true) - $started) / 1e6, 2),
@@ -58,7 +59,7 @@ class TargetedAdService
         return $winner;
     }
 
-    private function selectCandidate(Request $request, bool $relevance): ?Ad
+    private function selectCandidate(Request $request, bool $relevance, array $excludedAdIds = [], bool $contextOnly = false): ?Ad
     {
         $started = hrtime(true);
         $user = $request->user() ?: auth()->user();
@@ -78,6 +79,10 @@ class TargetedAdService
             })->filter()->unique()->values()->all();
 
         $candidateQuery = Ad::query()->where('campaign_status', CampaignStatus::ACTIVE)
+            ->when($placement === 'marketplace_detail', fn ($query) => $query
+                ->where('status', \App\Enums\Ad\AdStatus::PUBLISHED)
+                ->where('approval', AdApproval::APPROVED))
+            ->when($excludedAdIds !== [], fn ($query) => $query->whereNotIn('ads.id', $excludedAdIds))
             ->when(! $relevance, fn ($query) => $query->withCount([
                 'events as completed_views' => fn ($query) => $query->where('event_type', AdEventType::COMPLETED_VIEW->value),
                 'events as negative_feedback' => fn ($query) => $query->whereIn('event_type', [AdEventType::HIDE->value, AdEventType::REPORT->value]),
@@ -174,7 +179,8 @@ class TargetedAdService
                     'reelsMedia:id,type,status',
                     'sourcePost:id,type,status',
                     'sourcePost.media:id,mediaable_type,mediaable_id,type,status,order',
-                    'promotedProduct:id,user_id,status,approval,stock_quantity',
+                    'promotedProduct:id,user_id,status,approval,stock_quantity,title,description,address,country_code,city,division_code,district_code,upazila_code,area,area_normalized,postal_code,category_id',
+                    'promotedProduct.category:id,localization',
                     'promotedProduct.media:id,mediaable_type,mediaable_id,status',
                 ]);
                 $beforeSchedule = $page->count();
@@ -182,6 +188,14 @@ class TargetedAdService
                 $scheduleBlocked += $beforeSchedule - $page->count();
                 $beforeCreative = $page->count();
                 $page = $page->filter(fn (Ad $ad) => $ad->isSourceAvailableForPlacement($placement));
+                if ($placement === 'marketplace' && $this->hasMarketplaceProductFilter($request)) {
+                    $beforeLocation = $page->count();
+                    $page = $page->filter(fn (Ad $ad) => $this->marketplaceProductMatches($ad, $request));
+                    $audienceBlocked += $beforeLocation - $page->count();
+                }
+                if ($contextOnly && $placement === 'marketplace_detail') {
+                    $page = $page->filter(fn (Ad $ad) => $this->matchesCampaignContext($ad, $context));
+                }
                 $creativeBlocked += $beforeCreative - $page->count();
                 if ($relevance) {
                     $beforeBudget = $page->count();
@@ -481,6 +495,64 @@ class TargetedAdService
         return hash('sha256', 'guest|' . substr($stable, 0, 200));
     }
 
+    private function hasMarketplaceProductFilter(Request $request): bool
+    {
+        return $request->filled('query') || $request->filled('country_code') || $request->filled('city')
+            || $request->filled('division_code') || $request->filled('district_code')
+            || $request->filled('upazila_code') || $request->filled('area');
+    }
+
+    private function marketplaceProductMatches(Ad $ad, Request $request): bool
+    {
+        $product = $ad->promotedProduct ?: app(CampaignListingDestination::class)
+            ->find('marketplace', $ad->target_url, (int) $ad->user_id);
+
+        if (! $product instanceof Product) {
+            return false;
+        }
+
+        $search = $request->filled('query')
+            ? app(\App\Services\Marketplace\MarketplaceLocationService::class)->parseProductQuery($request->string('query')->toString())
+            : ['query' => '', 'location' => [], 'country_code' => null];
+        if (($search['location_conflict'] ?? false)
+            || ($search['country_code'] && $request->filled('country_code') && $search['country_code'] !== $request->input('country_code'))) {
+            return false;
+        }
+        $countryCode = $request->input('country_code') ?: $search['country_code'];
+
+        foreach ([
+            'country_code' => $countryCode,
+            'city' => $request->input('city'),
+            'division_code' => $request->input('division_code') ?: ($search['location']['division'] ?? null),
+            'district_code' => $request->input('district_code') ?: ($search['location']['district'] ?? null),
+            'upazila_code' => $request->input('upazila_code') ?: ($search['location']['upazila'] ?? null),
+        ] as $field => $expected) {
+            if ($expected && ($field === 'city'
+                ? mb_strtolower(trim((string) $product->{$field})) !== mb_strtolower(trim((string) $expected))
+                : (string) $product->{$field} !== (string) $expected)) {
+                return false;
+            }
+        }
+
+        if ($request->filled('area')
+            && \App\Services\Marketplace\MarketplaceLocationService::normalize($product->area) !==
+                \App\Services\Marketplace\MarketplaceLocationService::normalize($request->string('area')->toString())) {
+            return false;
+        }
+
+        foreach (preg_split('/\s+/u', trim($search['query'])) ?: [] as $word) {
+            $fields = [$product->title, $product->description, $product->address, $product->city, $product->area, $product->postal_code];
+            if ($product->category) {
+                $fields = [...$fields, ...array_values($product->category->localization ?? [])];
+            }
+            if (! collect($fields)->filter()->contains(fn ($field) => str_contains(mb_strtolower((string) $field), mb_strtolower($word)))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private function eligibleSlot(Ad $ad, string $placement): bool
     {
         return in_array($placement, AdDeliveryService::placements(), true)
@@ -522,6 +594,17 @@ class TargetedAdService
         }
 
         return $topics->values()->all();
+    }
+
+    private function matchesCampaignContext(Ad $ad, array $context): bool
+    {
+        if ($context === []) return false;
+
+        $targetCategory = config('ads.campaign_topic_matching')
+            ? AdInterestCatalog::matchText((string) $ad->target_category)
+            : array_filter([$this->topicPolicy->normalizeAllowed((string) $ad->target_category)]);
+
+        return array_intersect($context, [...$this->targetTopics($ad), ...$targetCategory]) !== [];
     }
 
     private function scoreAd(Ad $ad, array $userScores, array $context, bool $control, int $dailySpent): float

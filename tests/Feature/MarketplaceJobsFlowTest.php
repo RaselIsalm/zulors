@@ -18,11 +18,16 @@ use App\Enums\Product\ProductApproval;
 use App\Enums\Job\JobStatus;
 use App\Enums\Job\JobApproval;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use App\Notifications\User\Job\JobApprovedNotification;
 use App\Notifications\User\Job\JobRejectedNotification;
 use App\Services\Currency\Fiat\FiatCurrencyService;
+use App\Services\Filesystem\RoundRobin\RoundRobinService;
+use App\Services\Filesystem\Upload\ImageUploadService;
+use Livewire\Livewire;
+use App\Livewire\Business\Market\Upsert as ProductUpsert;
 
 class MarketplaceJobsFlowTest extends TestCase
 {
@@ -122,6 +127,228 @@ class MarketplaceJobsFlowTest extends TestCase
             'status' => ProductStatus::DRAFT->value,
             'currency' => 'BDT',
         ]);
+    }
+
+    public function test_business_market_create_cancel_removes_its_draft(): void
+    {
+        $owner = $this->createUser(username: 'market-cancel-owner', email: 'market-cancel-owner@example.com', country: 'BD');
+        $category = $this->createCategory(CategoryType::PRODUCT, 'Cancel test items');
+        $draft = $this->createProduct($owner, $category);
+        $draft->update(['status' => ProductStatus::DRAFT]);
+        session(['market.create_draft_id' => $draft->id]);
+
+        Livewire::actingAs($owner)
+            ->test(ProductUpsert::class, ['productData' => $draft, 'upsertType' => 'create'])
+            ->call('cancelForm')
+            ->assertRedirect(route('business.market.index'));
+
+        $this->assertDatabaseMissing('products', ['id' => $draft->id]);
+    }
+
+    public function test_marketplace_accepts_more_than_five_product_images(): void
+    {
+        $owner = $this->createUser(username: 'market-many-images', email: 'market-many-images@example.com', country: 'BD');
+        $category = $this->createCategory(CategoryType::PRODUCT, 'Multiple image items');
+        $draft = $this->createProduct($owner, $category);
+        $draft->update(['status' => ProductStatus::DRAFT]);
+
+        $uploadService = \Mockery::mock(ImageUploadService::class);
+        $uploadService->shouldReceive('load')->times(7)->andReturnSelf();
+        $uploadService->shouldReceive('setNamespace')->times(7)->andReturnSelf();
+        $uploadService->shouldReceive('setStorageDisk')->times(7)->andReturnSelf();
+        $uploadService->shouldReceive('watermark')->times(7)->andReturnSelf();
+        $uploadService->shouldReceive('crop')->times(7)->andReturnSelf();
+        $uploadService->shouldReceive('compress')->times(7)->andReturnSelf();
+        $uploadService->shouldReceive('upload')->times(7)->andReturn([
+            'image_path' => 'products/test-image.webp',
+            'disk' => 'public',
+            'image_size' => 10,
+        ]);
+        $this->instance(ImageUploadService::class, $uploadService);
+
+        $roundRobin = \Mockery::mock(RoundRobinService::class);
+        $roundRobin->shouldReceive('getNextDisk')->times(7)->andReturn('public');
+        $this->instance(RoundRobinService::class, $roundRobin);
+
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/Z5gAAAAASUVORK5CYII=');
+        $files = array_map(fn ($number) => UploadedFile::fake()->createWithContent("item-{$number}.png", $png), range(1, 7));
+
+        Livewire::actingAs($owner)
+            ->test(ProductUpsert::class, ['productData' => $draft, 'upsertType' => 'create'])
+            ->set('images', $files)
+            ->assertHasNoErrors();
+
+        $this->assertSame(7, $draft->media()->count());
+    }
+
+    public function test_marketplace_product_can_be_published_with_structured_bangladesh_location(): void
+    {
+        $owner = $this->createUser(username: 'market-location-owner', email: 'market-location-owner@example.com', country: 'BD');
+        $category = $this->createCategory(CategoryType::PRODUCT, 'Structured location items');
+        $draft = $this->createProduct($owner, $category);
+        $draft->update(['status' => ProductStatus::DRAFT]);
+        $draft->media()->create([
+            'source_path' => 'products/test.webp',
+            'disk' => 'public',
+            'type' => \App\Enums\Media\MediaType::IMAGE,
+            'status' => \App\Enums\Media\MediaStatus::PROCESSED,
+            'extension' => 'webp',
+            'mime' => 'image/webp',
+            'size' => 10,
+            'order' => 0,
+            'metadata' => [],
+        ]);
+
+        Livewire::actingAs($owner)
+            ->test(ProductUpsert::class, ['productData' => $draft, 'upsertType' => 'create'])
+            ->set('formData.title', 'Halishahar phone')
+            ->set('formData.description', 'A phone listed in Halishahar')
+            ->set('formData.country_code', 'BD')
+            ->set('formData.division_code', 'BD20')
+            ->set('formData.district_code', 'BD2015')
+            ->set('formData.upazila_code', null)
+            ->set('formData.area', 'Halishahar')
+            ->set('formData.currency', 'BDT')
+            ->call('submitForm')
+            ->assertRedirect(route('business.market.index'))
+            ->assertHasNoErrors();
+
+        $this->assertDatabaseHas('products', [
+            'id' => $draft->id,
+            'status' => ProductStatus::ACTIVE->value,
+            'country_code' => 'BD',
+            'division_code' => 'BD20',
+            'district_code' => 'BD2015',
+            'area' => 'Halishahar',
+            'area_normalized' => 'halishahar',
+            'currency' => 'BDT',
+            'address' => 'Halishahar, Chattogram, Bangladesh',
+        ]);
+        $this->assertTrue($draft->fresh()->addressIncludesStructuredLocation());
+
+        $details = $this->actingAs($owner)->get(route('business.market.show', $draft->id))->assertOk();
+        $this->assertSame(1, substr_count($details->getContent(), 'Halishahar, Chattogram, Bangladesh'));
+    }
+
+    public function test_marketplace_product_can_be_published_with_a_foreign_country_and_city(): void
+    {
+        $owner = $this->createUser(username: 'market-international-owner', email: 'market-international-owner@example.com', country: 'US');
+        $category = $this->createCategory(CategoryType::PRODUCT, 'International location items');
+        $draft = $this->createProduct($owner, $category);
+        $draft->update(['status' => ProductStatus::DRAFT, 'country_code' => 'US']);
+        $draft->media()->create([
+            'source_path' => 'products/test.webp',
+            'disk' => 'public',
+            'type' => \App\Enums\Media\MediaType::IMAGE,
+            'status' => \App\Enums\Media\MediaStatus::PROCESSED,
+            'extension' => 'webp',
+            'mime' => 'image/webp',
+            'size' => 10,
+            'order' => 0,
+            'metadata' => [],
+        ]);
+
+        Livewire::actingAs($owner)
+            ->test(ProductUpsert::class, ['productData' => $draft, 'upsertType' => 'create'])
+            ->set('formData.country_code', 'US')
+            ->set('formData.city', 'New York')
+            ->set('formData.currency', 'USD')
+            ->call('submitForm')
+            ->assertRedirect(route('business.market.index'))
+            ->assertHasNoErrors();
+
+        $this->assertDatabaseHas('products', [
+            'id' => $draft->id,
+            'country_code' => 'US',
+            'city' => 'New York',
+            'division_code' => null,
+            'district_code' => null,
+            'currency' => 'USD',
+            'address' => 'New York, United States',
+        ]);
+    }
+
+    public function test_marketplace_currency_and_country_selection_stay_synchronized(): void
+    {
+        $owner = $this->createUser(username: 'market-currency-location', email: 'market-currency-location@example.com', country: 'US');
+        $category = $this->createCategory(CategoryType::PRODUCT, 'Currency location items');
+        $draft = $this->createProduct($owner, $category);
+        $draft->update([
+            'status' => ProductStatus::DRAFT,
+            'country_code' => 'US',
+            'currency' => 'BDT',
+            'city' => 'New York',
+            'area' => 'Midtown',
+            'address' => '123 Example Street',
+        ]);
+
+        $component = Livewire::actingAs($owner)
+            ->test(ProductUpsert::class, ['productData' => $draft, 'upsertType' => 'create'])
+            ->assertSet('formData.country_code', 'BD')
+            ->assertSet('formData.city', null)
+            ->assertSet('formData.area', '')
+            ->assertSet('formData.address', '')
+            ->assertSet('shouldDetectLocation', true);
+
+        $component->set('formData.currency', 'INR')
+            ->assertSet('formData.country_code', 'IN');
+
+        $component->set('formData.country_code', 'BD')
+            ->assertSet('formData.currency', 'BDT');
+    }
+
+    public function test_marketplace_address_auto_formats_the_selected_location_fields(): void
+    {
+        $owner = $this->createUser(username: 'market-address-format', email: 'market-address-format@example.com', country: 'BD');
+        $category = $this->createCategory(CategoryType::PRODUCT, 'Formatted address items');
+        $draft = $this->createProduct($owner, $category);
+        $draft->update(['status' => ProductStatus::DRAFT, 'country_code' => 'BD', 'currency' => 'BDT', 'address' => null]);
+
+        Livewire::actingAs($owner)
+            ->test(ProductUpsert::class, ['productData' => $draft, 'upsertType' => 'create'])
+            ->set('formData.division_code', 'BD20')
+            ->set('formData.district_code', 'BD2015')
+            ->set('formData.upazila_code', 'BD20150061')
+            ->set('formData.area', 'Halishahar')
+            ->set('formData.postal_code', '4209')
+            ->assertSet('formData.address', 'Halishahar, Patiya, Chattogram, 4209, Bangladesh')
+            ->set('formData.area', 'Agrabad')
+            ->assertSet('formData.address', 'Agrabad, Patiya, Chattogram, 4209, Bangladesh');
+    }
+
+    public function test_detected_device_location_fills_marketplace_location_fields(): void
+    {
+        $owner = $this->createUser(username: 'market-auto-location', email: 'market-auto-location@example.com', country: 'US');
+        $category = $this->createCategory(CategoryType::PRODUCT, 'Auto location items');
+        $draft = $this->createProduct($owner, $category);
+        $draft->update(['status' => ProductStatus::DRAFT, 'country_code' => 'US', 'currency' => 'USD', 'address' => null]);
+
+        Livewire::actingAs($owner)
+            ->test(ProductUpsert::class, ['productData' => $draft, 'upsertType' => 'create'])
+            ->call('applyDetectedLocation', [
+                'country_code' => 'BD',
+                'principal_subdivision' => 'Chittagong Division',
+                'city' => 'Chittagong',
+                'locality' => 'Patiya',
+                'postcode' => '4370',
+                'administrative' => [
+                    ['name' => 'Chittagong Division', 'level' => 4],
+                    ['name' => 'Chittagong District', 'level' => 6],
+                    ['name' => 'Patiya Upazila', 'level' => 8],
+                ],
+                'informative' => [
+                    ['name' => 'Halishahar', 'description' => 'neighbourhood in Chattogram, Bangladesh'],
+                ],
+            ])
+            ->assertSet('formData.country_code', 'BD')
+            ->assertSet('formData.currency', 'BDT')
+            ->assertSet('formData.division_code', 'BD20')
+            ->assertSet('formData.district_code', 'BD2015')
+            ->assertSet('formData.upazila_code', 'BD20150061')
+            ->assertSet('formData.area', 'Halishahar')
+            ->assertSet('formData.city', 'Chittagong')
+            ->assertSet('formData.postal_code', '4370')
+            ->assertSet('formData.address', 'Halishahar, Patiya, Chattogram, 4370, Bangladesh');
     }
 
     public function test_business_jobs_create_initializes_a_draft_job_with_currency(): void

@@ -48,6 +48,9 @@
 			<p v-if="productData.address" class="mt-1 text-par-s text-lab-sc">
 				{{ $t('labels.address') }}: {{ productData.address }}
 			</p>
+			<p v-if="productData.location" class="mt-1 text-par-s text-lab-sc">
+				{{ $t('market.location.title') }}: {{ [productData.location.area, productData.location.city, productData.location.upazila, productData.location.district, productData.location.division, productData.location.country].filter(Boolean).join(', ') }}
+			</p>
 
 			<div class="mt-4 flex gap-3">
 				<div v-if="canAskSeller" class="flex-1">
@@ -66,6 +69,7 @@
 				<p class="text-par-m text-lab-pr2 leading-relaxed break-words" v-html="$mdInline(productData.description || '')"></p>
 			</div>
 		</div>
+		<MarketplaceDetailCampaigns v-if="productData.hash_id" :product-id="productData.hash_id" />
 	</div>
 
 	<Teleport v-if="state.chatMenu.status && productData" to="body">
@@ -83,6 +87,7 @@
 	import { useLightboxStore } from '@M/store/lightbox/lightbox.store.js';
 	import { useMenu } from '@/kernel/vue/composables/menu/index.js';
 	import MediaImageGallery from '@/kernel/vue/components/media/image/MediaImageGallery.vue';
+	import MarketplaceDetailCampaigns from '@/kernel/vue/components/ads/MarketplaceDetailCampaigns.vue';
 
 	import Toolbar from '@M/components/layout/Toolbar.vue';
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
@@ -182,6 +187,7 @@
 			PrimaryIconButton: PrimaryIconButton,
 			PrimaryPillButton: PrimaryPillButton,
 			MediaImageGallery: MediaImageGallery,
+			MarketplaceDetailCampaigns: MarketplaceDetailCampaigns,
 			ChatLauncher: defineAsyncComponent(() => {
 				return import('@M/components/inter-ui/chat/ChatLauncher.vue');
 			})

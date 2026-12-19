@@ -18,6 +18,7 @@ namespace App\Http\Controllers\Api\User\Market;
 use App\Enums\Ad\AdEventType;
 use App\Models\Product;
 use App\Models\Category;
+use App\Models\MarketplaceLocation;
 use Illuminate\Http\Request;
 use App\Enums\Product\ProductType;
 use App\Http\Controllers\Controller;
@@ -28,6 +29,7 @@ use App\Services\Currency\Fiat\FiatCurrencyService;
 use App\Http\Resources\User\Market\ProductCollection;
 use App\Http\Resources\User\Market\CategoryCollection;
 use App\Traits\Http\Controllers\Api\User\Market\ValidatesProductFilters;
+use App\Services\Marketplace\MarketplaceLocationService;
 
 class MarketController extends Controller
 {
@@ -37,11 +39,92 @@ class MarketController extends Controller
     {
         $filterOption = $this->getValidatedFilters($request);
 
-        $products = Product::listable()->filter($filterOption)->withRelations()->latest('id')->take(12)->get();
+        if (filled($filterOption['query'] ?? null)) {
+            $search = app(MarketplaceLocationService::class)->parseProductQuery($filterOption['query']);
+            $filterOption['query'] = $search['query'];
+            $filterOption['search_location'] = $search['location'];
+            $filterOption['location_conflict'] = $search['location_conflict'];
+
+            if ($search['country_code'] && empty($filterOption['country_code'])) {
+                $filterOption['country_code'] = $search['country_code'];
+            } elseif ($search['country_code'] && $filterOption['country_code'] !== $search['country_code']) {
+                $filterOption['location_conflict'] = true;
+            }
+
+            foreach (['division', 'district', 'upazila'] as $level) {
+                $key = $level === 'upazila' ? 'upazila_code' : $level.'_code';
+                $searchedCode = $search['location'][$level] ?? null;
+
+                if ($searchedCode && empty($filterOption[$key])) {
+                    $filterOption[$key] = $searchedCode;
+                } elseif ($searchedCode && $filterOption[$key] !== $searchedCode) {
+                    $filterOption['location_conflict'] = true;
+                }
+            }
+        }
+
+        $searchTerm = trim((string) ($filterOption['query'] ?? ''));
+        $cursor = $filterOption['cursor'] ?? null;
+        unset($filterOption['cursor']);
+        $productsQuery = Product::listable()->filter($filterOption)->withRelations();
+        if ($searchTerm !== '') {
+            [$rankSql, $rankBindings] = $this->productSearchRank($searchTerm);
+            if ($cursor !== null && preg_match('/^(\d+):(\d+)$/', (string) $cursor, $matches)) {
+                $rank = (int) $matches[1];
+                $id = (int) $matches[2];
+                $productsQuery->where(function ($query) use ($rankSql, $rankBindings, $rank, $id) {
+                    $query->whereRaw("({$rankSql}) > ? OR (({$rankSql}) = ? AND products.id < ?)", [
+                        ...$rankBindings, $rank, ...$rankBindings, $rank, $id,
+                    ]);
+                });
+            } elseif (is_numeric($cursor)) {
+                // Accept legacy id cursors while clients transition to ranked cursors.
+                $productsQuery->where('products.id', '<', (int) $cursor);
+            }
+            $productsQuery->orderByRaw($rankSql, $rankBindings)->orderByDesc('products.id');
+        } else {
+            if (is_numeric($cursor)) $productsQuery->where('products.id', '<', (int) $cursor);
+            $productsQuery->latest('products.id');
+        }
+
+        $products = $productsQuery->take(12)->get();
+        foreach ($products as $product) {
+            $rankValue = $searchTerm === '' ? null : $this->productSearchRankValue($product, $searchTerm);
+            $product->setAttribute('marketplace_cursor', $searchTerm === '' ? (string) $product->id : $rankValue.':'.$product->id);
+        }
         
         return $this->responseSuccess([
             'data' => ProductCollection::make($products)
         ]);
+    }
+
+    private function productSearchRank(string $term): array
+    {
+        $term = mb_strtolower($term);
+        $contains = '%'.$term.'%';
+
+        return [
+            'CASE WHEN LOWER(products.title) = ? THEN 0 WHEN LOWER(products.title) LIKE ? THEN 1 WHEN LOWER(products.title) LIKE ? THEN 2 WHEN LOWER(products.description) LIKE ? THEN 3 WHEN LOWER(products.area) LIKE ? OR LOWER(products.city) LIKE ? THEN 4 ELSE 5 END',
+            [$term, $term.'%', $contains, $contains, $contains, $contains],
+        ];
+    }
+
+    private function productSearchRankValue(Product $product, string $term): int
+    {
+        $term = mb_strtolower($term);
+        $title = mb_strtolower($product->title ?? '');
+        $description = mb_strtolower($product->description ?? '');
+        $area = mb_strtolower($product->area ?? '');
+        $city = mb_strtolower($product->city ?? '');
+
+        return match (true) {
+            $title === $term => 0,
+            str_starts_with($title, $term) => 1,
+            str_contains($title, $term) => 2,
+            str_contains($description, $term) => 3,
+            str_contains($area, $term), str_contains($city, $term) => 4,
+            default => 5,
+        };
     }
 
     public function getProductData(Request $request, $productId)
@@ -93,6 +176,58 @@ class MarketController extends Controller
 
         return $this->responseSuccess([
             'data' => CategoryCollection::make($categories)
+        ]);
+    }
+
+    public function getLocations(Request $request, MarketplaceLocationService $locations)
+    {
+        $data = $request->validate([
+            'type' => ['required', 'in:country,division,district,upazila'],
+            'parent_code' => ['nullable', 'string', 'max:16'],
+        ]);
+
+        if ($data['type'] === 'country') {
+            return $this->responseSuccess(['data' => $locations->countryOptions()]);
+        }
+
+        $expectedParent = match ($data['type']) {
+            'division' => null,
+            'district' => 'division',
+            'upazila' => 'district',
+        };
+
+        if ($expectedParent && empty($data['parent_code'])) {
+            return $this->responseSuccess(['data' => []]);
+        }
+
+        if ($expectedParent && ! MarketplaceLocation::query()->where('code', $data['parent_code'])->where('type', $expectedParent)->exists()) {
+            return $this->responseSuccess(['data' => []]);
+        }
+
+        return $this->responseSuccess([
+            'data' => $locations->options($data['type'], $data['parent_code'] ?? null),
+        ]);
+    }
+
+    public function getAreaSuggestions(Request $request, MarketplaceLocationService $locations)
+    {
+        $data = $request->validate([
+            'district_code' => ['required', 'string', 'max:16', 'exists:marketplace_locations,code'],
+            'upazila_code' => ['nullable', 'string', 'max:16', 'exists:marketplace_locations,code'],
+            'query' => ['required', 'string', 'min:2', 'max:120'],
+        ]);
+
+        abort_unless(MarketplaceLocation::query()->where('code', $data['district_code'])->where('type', 'district')->exists(), 422);
+        if (! empty($data['upazila_code'])) {
+            abort_unless(MarketplaceLocation::query()
+                ->where('code', $data['upazila_code'])
+                ->where('type', 'upazila')
+                ->where('parent_code', $data['district_code'])
+                ->exists(), 422);
+        }
+
+        return $this->responseSuccess([
+            'data' => $locations->suggestions($data['district_code'], $data['upazila_code'] ?? null, $data['query']),
         ]);
     }
 

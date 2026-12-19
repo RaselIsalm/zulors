@@ -15,6 +15,7 @@
 					v-bind:productData="productData"></ProductOverviewCard>
 					<Border></Border>
 					<ProductDescriptionCard v-bind:productData="productData"></ProductDescriptionCard>
+					<MarketplaceDetailCampaigns v-if="productData.hash_id" :product-id="productData.hash_id" />
 				</template>
 			</TimelineContainer>
 		</template>
@@ -50,6 +51,7 @@
     import AdGridItem from '@D/components/ads/AdGridItem.vue';
 	import ProductOverviewCard from '@D/views/marketplace/children/product/parts/ProductOverviewCard.vue';
 	import ProductDescriptionCard from '@D/views/marketplace/children/product/parts/ProductDescriptionCard.vue';
+	import MarketplaceDetailCampaigns from '@/kernel/vue/components/ads/MarketplaceDetailCampaigns.vue';
 	import ProductOverviewSkeleton from '@D/views/marketplace/children/product/parts/skeletons/ProductOverviewSkeleton.vue';
 
 	export default defineComponent({
@@ -101,6 +103,7 @@
 			AdGridItem: AdGridItem,
 			ProductOverviewCard: ProductOverviewCard,
 			ProductDescriptionCard: ProductDescriptionCard,
+			MarketplaceDetailCampaigns: MarketplaceDetailCampaigns,
 			ProductOverviewSkeleton: ProductOverviewSkeleton,
 			ChatLauncher: defineAsyncComponent(function() {
                 return import('@D/components/inter-ui/chat/ChatLauncher.vue');

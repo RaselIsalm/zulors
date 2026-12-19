@@ -43,6 +43,7 @@ use App\Http\Resources\User\Timeline\ReactionCollection;
 use App\Http\Resources\User\User\UserPreviewResource;
 use App\Models\Chat;
 use App\Services\Ad\AdMessenger;
+use App\Services\Ad\AdDeliveryService;
 use App\Services\Ad\TargetedAdService;
 use App\Models\ChatInvite;
 use App\Models\HiddenChat;
@@ -764,10 +765,16 @@ class ChatController extends Controller
 
     }
 
-    public function launchAdChat(int $adId, Request $request, AdMessenger $messenger, TargetedAdService $ads)
+    public function launchAdChat(
+        int $adId,
+        Request $request,
+        AdMessenger $messenger,
+        TargetedAdService $ads,
+        AdDeliveryService $deliveries,
+    )
     {
         $data = $request->validate([
-            'placement' => ['required', 'in:feed,reels,sidebar'],
+            'placement' => ['required', Rule::in(AdDeliveryService::placements())],
             'delivery_id' => ['nullable', 'uuid'],
             'refresh_chat_id' => ['required_with:refresh_context', 'nullable', 'uuid'],
             'refresh_context' => ['nullable', 'string', 'max:3000'],
@@ -776,6 +783,15 @@ class ChatController extends Controller
         $viewerId = (int) me()->id;
         $placement = $data['placement'];
         $request->query->set('placement', $placement);
+        if ($placement === 'marketplace_detail') {
+            $delivery = \App\Models\AdDelivery::query()->where([
+                'ad_id' => $adId,
+                'placement' => $placement,
+                'delivery_id' => $data['delivery_id'] ?? null,
+            ])->firstOrFail();
+            $campaign = \App\Models\Ad::query()->published()->approved()->with(['media', 'sourcePost.media', 'user'])->findOrFail($adId);
+            abort_unless($deliveries->isEligibleNow($campaign, $placement), 404);
+        }
         $refresh = isset($data['refresh_context'])
             ? $messenger->readContext($data['refresh_context'], $viewerId, $data['refresh_chat_id'])
             : null;

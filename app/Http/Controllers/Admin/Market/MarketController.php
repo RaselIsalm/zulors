@@ -42,7 +42,7 @@ class MarketController extends Controller
 
     public function show(int $productId)
     {
-        $productData = Product::active()->with(['user', 'category'])->findOrFail($productId);
+        $productData = Product::active()->with(['user', 'category', 'division', 'district', 'location'])->findOrFail($productId);
 
         return view('admin::market.show.index', [
             'productData' => $productData

@@ -3,7 +3,7 @@
         <button type="button" class="inline-flex size-8 items-center justify-center rounded-full opacity-80 hover:opacity-100" aria-label="Ad options" v-on:click="open = !open">
             <span aria-hidden="true" class="text-xl leading-none">⋯</span>
         </button>
-        <div v-if="open" v-bind:class="placement === 'feed' ? 'right-0 top-full mt-2' : 'bottom-full left-0 mb-2'" class="absolute z-50 w-56 rounded-xl border border-white/15 bg-[#171a22] p-2 text-left text-sm text-white shadow-2xl">
+        <div v-if="open" v-bind:class="['feed', 'marketplace_detail'].includes(placement) ? 'right-0 top-full mt-2' : 'bottom-full left-0 mb-2'" class="absolute z-50 w-56 rounded-xl border border-white/15 bg-[#171a22] p-2 text-left text-sm text-white shadow-2xl">
             <button type="button" class="w-full rounded-lg px-3 py-2 text-left hover:bg-white/10" v-on:click="showReason = !showReason">Why this ad?</button>
             <p v-if="showReason" class="px-3 pb-2 text-xs leading-5 text-white/70">{{ reasonText }}</p>
             <button type="button" class="w-full rounded-lg px-3 py-2 text-left hover:bg-white/10 disabled:opacity-50" v-bind:disabled="hiding" v-on:click="hideAd">Hide ad</button>
