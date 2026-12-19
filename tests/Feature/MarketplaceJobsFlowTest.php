@@ -163,6 +163,31 @@ class MarketplaceJobsFlowTest extends TestCase
         $this->assertDatabaseHas('products', ['id' => $published->id, 'status' => ProductStatus::ACTIVE->value]);
     }
 
+    public function test_marketplace_upload_throttle_is_independent_of_catalog_api_requests(): void
+    {
+        $user = new User();
+        $user->id = random_int(100000000, 999999999);
+        $request = \Illuminate\Http\Request::create('/api/marketplace/products', 'POST');
+        $request->setUserResolver(fn () => $user);
+        $throttle = app(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+        $next = fn () => response('ok');
+
+        for ($index = 0; $index < 60; $index++) {
+            $throttle->handle($request, $next, 180, 1);
+        }
+
+        $middleware = \Livewire\Features\SupportFileUploads\FileUploadConfiguration::middleware();
+        [$attempts, $minutes, $prefix] = explode(',', substr($middleware, strlen('throttle:')));
+        $this->assertSame('60', $attempts);
+        $this->assertNotEmpty($prefix);
+        for ($index = 0; $index < 60; $index++) {
+            $this->assertSame(200, $throttle->handle($request, $next, (int) $attempts, (int) $minutes, $prefix)->getStatusCode());
+        }
+
+        $this->expectException(\Illuminate\Http\Exceptions\ThrottleRequestsException::class);
+        $throttle->handle($request, $next, (int) $attempts, (int) $minutes, $prefix);
+    }
+
     public function test_marketplace_accepts_more_than_five_product_images(): void
     {
         $owner = $this->createUser(username: 'market-many-images', email: 'market-many-images@example.com', country: 'BD');

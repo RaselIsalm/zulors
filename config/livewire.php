@@ -133,7 +133,8 @@ return [
         // Ad videos use this shared temporary gate, followed by the builder's video-specific rules.
         'rules' => ['required', 'file', 'max:' . max(12288, (int) env('ADS_VIDEO_MAX_KB', 51200))],
         'directory' => null,                                  // Example: 'tmp'                     | Default: 'livewire-tmp'
-        'middleware' => null,                                 // Example: 'throttle:5,1'            | Default: 'throttle:60,1'
+        // Keep temporary uploads bounded independently of the authenticated API request quota.
+        'middleware' => 'throttle:60,1,livewire-upload:',
         'preview_mimes' => [                                  // Supported file types for temporary pre-signed file URLs...
             'png', 'gif', 'bmp', 'svg', 'wav', 'mp4', 'webm',
             'mov', 'avi', 'wmv', 'mp3', 'm4a',
