@@ -64,6 +64,10 @@ export function canPrefetchBusinessPage(path) {
 		return false;
 	}
 
+	// These create routes initialize persistent drafts on GET. Prefetching them
+	// can create a fresh draft immediately after a user cancels the current one.
+	if(/^\/business\/(?:market|jobs)\/create\/?$/.test(url.pathname)) return false;
+
 	if(url.pathname === '/business/ads' || url.pathname === '/business/ads/') return true;
 	if(url.pathname === '/business/ads/create') return !url.searchParams.has('draft_session');
 	if(url.pathname.startsWith('/business/ads/')) return false;
