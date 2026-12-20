@@ -163,6 +163,31 @@ export async function materializePublicationFile(file, mime = '') {
     }
 }
 
+// The story editor needs a real File for its creative draft and existing
+// direct upload flow. Read the native picker copy instead of a provider URI
+// whose WebView permission may expire after the picker closes.
+export async function materializeNativePreviewFile(selection, origin = globalThis.location?.origin) {
+    const url = new URL(selection.preview_url);
+    if (!selection.native_file_id || url.origin !== origin || url.pathname !== `/__zulors_native_media__/${selection.native_file_id}` || url.search || url.hash) {
+        throw new Error('Unable to open the selected media. Select it again.');
+    }
+
+    const response = await fetch(url.href, { cache: 'no-store', redirect: 'error' });
+    const mime = publicationMediaMime(selection);
+    if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== mime) {
+        throw new Error('Unable to read the selected media. Select it again.');
+    }
+
+    const bytes = await response.blob();
+    if (bytes.size !== Number(selection.size) || !bytes.size) {
+        throw new Error('The selected media is incomplete. Select it again.');
+    }
+
+    const file = new File([bytes], selection.name || 'story-media', { type: mime });
+    if (selection.duration_seconds) file.duration_seconds = selection.duration_seconds;
+    return file;
+}
+
 export async function selectPublicationMedia(file, account = null, options = {}) {
     const expectedType = options?.expectedType || null;
     const type = assertPublicationMediaType(file, expectedType);

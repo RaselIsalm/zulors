@@ -423,9 +423,9 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 								...upload,
 								upload_created: true,
 								upload_complete: false,
-								source_url: upload.source_url || upload.preview_url || this.storyMediaObjectUrl,
-								preview_url: upload.preview_url || upload.source_url || this.storyMediaObjectUrl,
-								is_local_preview: ! (upload.source_url || upload.preview_url),
+								source_url: this.storyMediaObjectUrl,
+								preview_url: this.storyMediaObjectUrl,
+								is_local_preview: true,
 							};
 						},
 					});
@@ -435,9 +435,9 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 							...media,
 							upload_created: true,
 							upload_complete: true,
-							source_url: media.source_url || media.preview_url || this.storyMediaObjectUrl,
-							preview_url: media.preview_url || media.source_url || this.storyMediaObjectUrl,
-							is_local_preview: ! (media.source_url || media.preview_url),
+							source_url: this.storyMediaObjectUrl,
+							preview_url: this.storyMediaObjectUrl,
+							is_local_preview: true,
 						};
 						if(this.discardUploadedMedia) {
 							this.discardUploadedMedia = false;
@@ -495,9 +495,9 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 						...media,
 						upload_created: true,
 						upload_complete: true,
-						source_url: media.source_url || this.storyMediaObjectUrl,
-						preview_url: media.preview_url || media.source_url || this.storyMediaObjectUrl,
-						is_local_preview: ! (media.source_url || media.preview_url),
+						source_url: this.storyMediaObjectUrl,
+						preview_url: this.storyMediaObjectUrl,
+						is_local_preview: true,
 					};
 
 					return media;

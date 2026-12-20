@@ -24,3 +24,9 @@ test('Story upload errors identify the failed create, transfer, or finalization 
 	assert.match(directUpload, /stage = 'finalizing the video upload'/);
 	assert.match(directUpload, /Story upload failed while \$\{stage\} \(\$\{detail\}\)/);
 });
+
+test('the Android story uses the native picker and keeps the selected local preview during transfer', () => {
+	assert.match(uploader, /publicationManager\.pick\('story', 'media'\)/);
+	assert.match(uploader, /handleMediaUpload\(await materializeNativePreviewFile\(files\[0\]\)\)/);
+	assert.match(store, /onCreated: upload => \{[\s\S]*?source_url: this\.storyMediaObjectUrl,[\s\S]*?preview_url: this\.storyMediaObjectUrl,[\s\S]*?is_local_preview: true/);
+});
