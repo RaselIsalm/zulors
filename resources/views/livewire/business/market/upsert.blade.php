@@ -1,5 +1,5 @@
 <div>
-    <form wire:submit.prevent="submitForm" enctype="multipart/form-data">
+    <form x-data="marketplaceImages(@js(url('/business/market/'.$productData->id.'/images')))" x-on:submit.prevent.stop="save($wire)" enctype="multipart/form-data">
         @csrf
         <x-accordion.form title="{{ __('business/market.form.base_info') }}">
             <div class="mb-6">
@@ -130,49 +130,43 @@
             <label class="mb-1 font-normal block text-lab-pr3 text-par-s">
                 {{ __('business/market.form.photos') }} *
             </label>
-            <div class="mb-2" x-data="{ previews: [], uploadQueue: [], uploadError: false, uploading: false, chooseFiles(fileList) { const entries = Array.from(fileList).map((file) => ({ file, url: URL.createObjectURL(file) })); if (!entries.length) return; this.uploadQueue.push(...entries); this.previews.push(...entries.map(({ url }) => url)); this.uploadError = false; this.$refs.input.value = ''; this.processUploadQueue(); }, async processUploadQueue() { if (this.uploading || !this.uploadQueue.length) return; this.uploading = true; const batch = this.uploadQueue.splice(0); try { await new Promise((resolve, reject) => $wire.uploadMultiple('images', batch.map(({ file }) => file), resolve, reject)); await $wire.$refresh(); batch.forEach(({ url }) => { URL.revokeObjectURL(url); this.previews = this.previews.filter((preview) => preview !== url); }); } catch (error) { this.uploadError = true; } finally { this.uploading = false; if (this.uploadQueue.length) this.processUploadQueue(); } } }">
+            <div class="mb-2" wire:ignore>
                 <div class="grid grid-cols-4 gap-2 business-media-grid">
                     <div class="aspect-square">
-                        <button x-on:click="$refs.input.click()" x-bind:disabled="uploading" type="button" class="border-2 cursor-pointer border-fill-pr border-dashed size-full rounded-md px-4 text-brand-900 transition-all ease-linear hover:border-brand-900">
+                        <button x-on:click="$refs.input.click()" x-bind:disabled="initializing || !token || saving || cancelling || saveRequested" type="button" class="border-2 cursor-pointer border-fill-pr border-dashed size-full rounded-md px-4 text-brand-900 transition-all ease-linear hover:border-brand-900">
                             <span class="flex flex-col items-center justify-center size-full">
-                                <span class="size-6 mb-2">
-                                    <x-ui-icon name="plus" type="solid"></x-ui-icon>
-                                </span>
-                                <span class="text-cap-s text-center leading-none ml-1 font-medium">
-                                    {{ __('business/market.form.photos_placeholder') }}
-                                </span>
+                                <span class="size-6 mb-2"><x-ui-icon name="plus" type="solid"></x-ui-icon></span>
+                                <span class="text-cap-s text-center leading-none ml-1 font-medium">{{ __('business/market.form.photos_placeholder') }}</span>
                             </span>
                         </button>
-                        <input x-ref="input" x-on:change="chooseFiles($event.target.files)" type="file" class="hidden" accept="image/jpeg,image/png,image/webp,image/gif" multiple>
+                        <input x-ref="input" x-on:change="chooseFiles($event.target.files)" type="file" class="hidden" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif" multiple>
                     </div>
-
-                    <template x-for="(preview, index) in previews" x-bind:key="`${preview}-${index}`">
-                        <div class="aspect-square border border-bord-pr rounded-md overflow-hidden">
-                            <img class="size-full object-cover" x-bind:src="preview" alt="Selected product image preview">
+                    <template x-for="(item, index) in items" x-bind:key="item.key">
+                        <div class="relative aspect-square border border-bord-pr rounded-md overflow-hidden cursor-pointer smoothing group" x-bind:data-image-state="item.state">
+                            <img x-show="item.preview || item.url" class="size-full object-cover" x-bind:src="item.preview || item.url || null" alt="Image">
+                            <div class="absolute visible sm:invisible inset-0 flex-center gap-1 bg-black/40 z-10 sm:group-hover:visible sm:group-focus-within:visible smoothing">
+                                <button x-show="index > 0" type="button" x-on:click="move(item, -1)" class="rounded-full bg-bg-pr p-1.5 text-lab-pr" aria-label="Move image earlier"><x-ui-icon name="arrow-left" type="line"></x-ui-icon></button>
+                                <x-trash-btn x-on:click="remove(item)" aria-label="Remove image"></x-trash-btn>
+                                <button x-show="index < items.length - 1" type="button" x-on:click="move(item, 1)" class="rounded-full bg-bg-pr p-1.5 text-lab-pr" aria-label="Move image later"><x-ui-icon name="arrow-right" type="line"></x-ui-icon></button>
+                            </div>
+                            <div x-show="item.state !== 'ready'" class="absolute inset-x-0 bottom-0 bg-bg-pr/90 px-1 py-1 z-20 text-center">
+                                <button x-show="item.state === 'failed' && item.file && item.retryable" x-on:click="retry(item)" type="button" class="text-brand-900 text-cap-s underline" aria-label="Retry image upload">Retry</button>
+                                <span x-show="item.state !== 'failed'" class="text-cap-s text-lab-pr" x-text="item.state === 'uploading' ? item.progress + '%' : item.state === 'processing' ? 'Processing…' : item.state === 'preparing' ? 'Preparing…' : 'Queued'"></span>
+                                <span x-show="item.state === 'failed' && (!item.file || !item.retryable)" class="text-cap-s text-red-900">Failed</span>
+                                <progress x-show="item.state === 'uploading'" class="block w-full h-1" max="100" x-bind:value="item.progress"></progress>
+                            </div>
                         </div>
                     </template>
-
-                    @if($productMedia->isNotEmpty())
-                        @foreach($productMedia as $mediaItem)
-                            <div class="relative aspect-square border border-bord-pr rounded-md overflow-hidden cursor-pointer smoothing group">
-                                <div class="absolute visible sm:invisible inset-0 flex-center gap-2 bg-black/40 z-10 sm:group-hover:visible smoothing">
-                                    @if(! $loop->first)
-                                        <button type="button" wire:click="moveProductImage({{ $mediaItem->id }}, 'left')" class="rounded-full bg-bg-pr p-2 text-lab-pr" aria-label="Move image earlier"><x-ui-icon name="arrow-left" type="line"></x-ui-icon></button>
-                                    @endif
-                                    <x-trash-btn wire:click="deleteProductImage({{ $mediaItem->id }})"></x-trash-btn>
-                                    @if(! $loop->last)
-                                        <button type="button" wire:click="moveProductImage({{ $mediaItem->id }}, 'right')" class="rounded-full bg-bg-pr p-2 text-lab-pr" aria-label="Move image later"><x-ui-icon name="arrow-right" type="line"></x-ui-icon></button>
-                                    @endif
-                                </div>
-                                <img class="size-full object-cover" src="{{ $mediaItem->source_url }}" alt="Image">
-                            </div>
-                        @endforeach
-                    @endif
                 </div>
-                <p x-show="uploadError" class="mt-2 text-cap-l text-red-600" role="alert">{{ __('business/market.validation.image.upload_failed') }}</p>
+                <p x-show="initializing" class="mt-2 text-cap-l text-lab-sc" role="status">Loading photos…</p>
+                <p x-show="saveRequested" class="mt-2 text-cap-l text-lab-sc" role="status">{{ __('business/market.form.uploading_images') }}</p>
+                <p x-show="error" x-text="error" class="mt-2 text-cap-l text-red-600" role="alert"></p>
+                <button x-show="!token && !initializing" x-on:click="init()" type="button" class="text-brand-900 text-cap-l underline">Retry loading photos</button>
+                <template x-for="item in items.filter(photo => photo.message)" x-bind:key="item.key + '-error'">
+                    <p x-text="item.message" class="mt-1 text-cap-l text-red-600" role="alert"></p>
+                </template>
             </div>
             <div class="mb-6">
-                <p wire:loading wire:target="images" class="mb-2 text-cap-l text-lab-sc">{{ __('business/market.form.uploading_images') }}</p>
                 <p class="text-cap-l text-lab-sc">
                     {!! __('business/market.form.photos_helper', ['width' => config('marketplace.product.image_width'), 'height' => config('marketplace.product.image_height')]) !!}
                 </p>
@@ -342,10 +336,10 @@
             </div>
             <div class="block">
                 <div class="business-form-actions mb-6">
-                    <x-ui.buttons.pill size="sm" wire:loading.attr="disabled" type="submit" btnText="{{ route_is('business.market.create') ? __('business/market.form.create_button') : __('business/market.form.save_button') }}"></x-ui.buttons.pill>
+                    <x-ui.buttons.pill size="sm" x-bind:disabled="initializing || !token || saving || cancelling || saveRequested" wire:loading.attr="disabled" wire:target="submitForm" type="submit" btnText="{{ route_is('business.market.create') ? __('business/market.form.create_button') : __('business/market.form.save_button') }}"></x-ui.buttons.pill>
 
                     <x-ui.buttons.pill
-                        wire:click="cancelForm"
+                        x-on:click="cancel($wire)" x-bind:disabled="saving || cancelling"
                         variant="danger"
                         size="sm"
                         btnText="{{ __('business/market.form.cancel_button') }}"></x-ui.buttons.pill>

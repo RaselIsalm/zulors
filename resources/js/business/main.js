@@ -5,6 +5,7 @@ import '../alpinejs/confirm.modal.js';
 import '../alpinejs/components/code.js';
 import './ad-post-picker.js';
 import './ad-builder.js';
+import './marketplace-images.js';
 import './campaign-creatives.js';
 import './campaign-media-library.js';
 import './ad-preview.js';

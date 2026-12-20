@@ -8,6 +8,9 @@ use App\Models\Product;
 use Livewire\Component;
 use App\Models\Category;
 use App\Models\MarketplaceLocation;
+use App\Models\MarketplaceImageEditor;
+use App\Services\Marketplace\MarketplaceImageService;
+use Illuminate\Support\Facades\DB;
 use App\Constants\Filesystem;
 use App\Support\Views\Flash;
 use App\Enums\Media\MediaType;
@@ -409,6 +412,7 @@ class Upsert extends Component
 
     public function updatedImages()
     {
+        $this->assertLegacyDraftImageAccess();
         $this->resetValidation('image');
         $this->resetValidation('images');
         $selectedImages = is_array($this->images) ? $this->images : [];
@@ -429,6 +433,7 @@ class Upsert extends Component
 
     public function setProductImageOrder(array $mediaIds): void
     {
+        $this->assertLegacyDraftImageAccess();
         $expectedIds = $this->productData->media()->pluck('id')->sort()->values()->all();
         $submittedIds = collect($mediaIds)->map(fn ($id) => (int) $id)->sort()->values()->all();
 
@@ -496,9 +501,17 @@ class Upsert extends Component
         return $rules;
     }
 
-    public function submitForm()
+    public function submitForm(?string $imageEditorToken = null, array $imageKeys = [])
     {
-        if ($this->productMedia->isEmpty()) {
+        abort_unless((int) $this->productData->user_id === (int) me()->id, 403);
+        if ($imageEditorToken !== null) {
+            Validator::make(['keys' => $imageKeys], ['keys' => ['required', 'array', 'min:1'], 'keys.*' => ['required', 'string', 'max:48', 'distinct']])->validate();
+        }
+        if ($imageEditorToken === null && MarketplaceImageEditor::query()->where('product_id', $this->productData->id)->where('state', 'open')->exists()) {
+            $this->addError('images', __('Reload the image gallery before saving.'));
+            return;
+        }
+        if ($imageEditorToken === null && $this->productMedia->isEmpty()) {
             $this->addError('images', __('business/market.validation.image.required'));
             return;
         }
@@ -576,7 +589,11 @@ class Upsert extends Component
             $upsertData['approval'] = ProductApproval::PENDING;
         }
 
-        $this->productData->update($upsertData);
+        if ($imageEditorToken !== null) {
+            app(MarketplaceImageService::class)->commit($this->productData, $imageEditorToken, $imageKeys, $upsertData, $this->upsertType === 'create');
+        } else {
+            $this->productData->update($upsertData);
+        }
 
         if (session('market.create_draft_id') === $this->productData->id) {
             session()->forget('market.create_draft_id');
@@ -585,28 +602,33 @@ class Upsert extends Component
         return redirect()->route('business.market.index')->with('flashMessage', (new Flash(content: __('business/flash.market.product_submitted')))->get());
     }
 
-    public function cancelForm()
+    public function cancelForm(?string $imageEditorToken = null)
     {
         abort_unless((int) $this->productData->user_id === (int) me()->id, 403);
-
-        if ($this->upsertType === 'create') {
-            $draft = me()->products()->whereKey($this->productData->id)->where('status', ProductStatus::DRAFT)->first();
-            if ($draft) {
-                (new DeleteProductAction($draft))->execute();
-            }
-            if ((int) session('market.create_draft_id') === (int) $this->productData->id) {
-                session()->forget('market.create_draft_id');
-            }
-        } else {
-            $persistedMediaIds = $this->productData->media()->pluck('id')->all();
-            foreach (array_diff($persistedMediaIds, $this->originalProductMediaIds) as $mediaId) {
-                $media = $this->productData->media()->find($mediaId);
-                if ($media) {
-                    (new DeleteMediaAction($media))->execute();
+        if ($imageEditorToken !== null) {
+            DB::transaction(function () use ($imageEditorToken) {
+                $product = me()->products()->lockForUpdate()->findOrFail($this->productData->id);
+                $service = app(MarketplaceImageService::class);
+                $editor = $service->editor($product, $imageEditorToken);
+                if ($editor->state !== 'open') {
+                    return;
                 }
-            }
+                $service->discard($editor);
+                if ($this->upsertType === 'create' && $product->status === ProductStatus::DRAFT) {
+                    (new DeleteProductAction($product))->execute();
+                }
+            });
+        } else if ($this->upsertType === 'create') {
+            DB::transaction(function () {
+                $draft = me()->products()->whereKey($this->productData->id)->where('status', ProductStatus::DRAFT)->lockForUpdate()->first();
+                if ($draft) {
+                    (new DeleteProductAction($draft))->execute();
+                }
+            });
         }
-
+        if ((int) session('market.create_draft_id') === (int) $this->productData->id) {
+            session()->forget('market.create_draft_id');
+        }
         return redirect()->route('business.market.index');
     }
 
@@ -622,6 +644,7 @@ class Upsert extends Component
 
     public function deleteProductImage(int $mediaId)
     {
+        $this->assertLegacyDraftImageAccess();
         $productMediaItem = $this->productData->media()->find($mediaId);
 
         if($productMediaItem) {
@@ -639,6 +662,7 @@ class Upsert extends Component
 
     public function moveProductImage(int $mediaId, string $direction): void
     {
+        $this->assertLegacyDraftImageAccess();
         $media = $this->productMedia->values();
         $index = $media->search(fn ($item) => (int) $item->id === $mediaId);
         $targetIndex = $direction === 'left' ? $index - 1 : $index + 1;
@@ -655,6 +679,15 @@ class Upsert extends Component
         }
 
         $this->refreshProductMedia();
+    }
+
+    private function assertLegacyDraftImageAccess(): void
+    {
+        abort_unless((int) $this->productData->user_id === (int) me()->id, 403);
+        if ($this->productData->fresh()?->status !== ProductStatus::DRAFT
+            || MarketplaceImageEditor::query()->where('product_id', $this->productData->id)->where('state', 'open')->exists()) {
+            throw ValidationException::withMessages(['images' => __('Reload the image gallery before modifying photos.')]);
+        }
     }
 
     private function uploadProductImage($image)
