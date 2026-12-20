@@ -90,22 +90,32 @@ class CreatorMonetizationController extends Controller
     {
         $data = $request->validate([
             'creator_id' => ['required', 'integer', 'exists:users,id'],
-            'amount' => ['required', 'numeric', 'not_in:0'],
+            'amount' => ['required', 'numeric', 'decimal:0,2', 'between:-100000000,100000000', 'not_in:0'],
             'reason' => ['required', 'string', 'min:10', 'max:4000'],
-            'idempotency_key' => ['required', 'string', 'max:160'],
+            'idempotency_key' => ['required', 'string', 'max:140'],
         ]);
         $creator = \App\Models\User::findOrFail($data['creator_id']);
         $amountCents = (int) round((float) $data['amount'] * 100);
         $direction = $amountCents > 0 ? TransactionDirection::INCOMING : TransactionDirection::OUTGOING;
         $amountCents = abs($amountCents);
-        app(WalletPostingService::class)->post($creator, $amountCents, $direction, TransactionType::ADJUSTMENT,
-            ['source' => ['name' => 'Creator Earnings Adjustment'], 'reason' => $data['reason'], 'admin_id' => $request->user()->id],
-            'creator-adjustment:'.$data['idempotency_key'], $creator->wallet->currency);
-        DB::table('creator_earning_adjustments')->insertOrIgnore([
-            'creator_id' => $creator->id, 'amount_cents' => $direction->isIncoming() ? $amountCents : -$amountCents,
-            'currency' => $creator->wallet->currency, 'reason' => $data['reason'], 'created_by' => $request->user()->id,
-            'idempotency_key' => $data['idempotency_key'], 'created_at' => now(), 'updated_at' => now(),
-        ]);
+        DB::transaction(function () use ($creator, $amountCents, $direction, $data, $request): void {
+            $wallet = \App\Models\Wallet::query()->where('user_id', $creator->id)->lockForUpdate()->firstOrFail();
+            $signedAmount = $direction->isIncoming() ? $amountCents : -$amountCents;
+            $existing = DB::table('creator_earning_adjustments')->where('idempotency_key', $data['idempotency_key'])->first();
+            if ($existing && ((int) $existing->creator_id !== (int) $creator->id
+                || (int) $existing->amount_cents !== $signedAmount || $existing->reason !== $data['reason']
+                || $existing->currency !== $wallet->currency)) {
+                throw ValidationException::withMessages(['idempotency_key' => 'This adjustment key was already used with different details.']);
+            }
+            app(WalletPostingService::class)->postLocked($wallet, $amountCents, $direction, TransactionType::ADJUSTMENT,
+                ['source' => ['name' => 'Creator Earnings Adjustment'], 'reason' => $data['reason'], 'admin_id' => $request->user()->id],
+                'creator-adjustment:'.$data['idempotency_key'], $wallet->currency);
+            DB::table('creator_earning_adjustments')->insertOrIgnore([
+                'creator_id' => $creator->id, 'amount_cents' => $signedAmount,
+                'currency' => $wallet->currency, 'reason' => $data['reason'], 'created_by' => $request->user()->id,
+                'idempotency_key' => $data['idempotency_key'], 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }, 3);
         return back()->with('status', 'Creator earnings adjustment posted.');
     }
 }

@@ -244,6 +244,42 @@ class CreatorMonetizationTest extends TestCase
         $this->assertDatabaseHas('creator_post_interactions', ['post_id' => $post->id, 'interaction_type' => 'share', 'source' => 'profile']);
     }
 
+    public function test_admin_adjustment_and_audit_commit_once_and_conflicting_retries_fail(): void
+    {
+        $creator = $this->createUser('adjustment-creator');
+        $admin = $this->createUser('adjustment-admin');
+        $admin->update(['role' => UserRole::ADMIN]);
+        Wallet::query()->create(['user_id' => $creator->id, 'balance' => 10, 'currency' => 'USD', 'wallet_number' => 'ZLR-ADJUSTMENT']);
+        $controller = app(\App\Http\Controllers\Admin\Creator\CreatorMonetizationController::class);
+        $data = ['creator_id' => $creator->id, 'amount' => '2.50', 'reason' => 'Correct a verified earnings amount', 'idempotency_key' => 'test-adjustment-one'];
+        $request = \Illuminate\Http\Request::create('/adjustments', 'POST', $data);
+        $request->setUserResolver(fn () => $admin);
+        $controller->adjustEarnings($request);
+        $controller->adjustEarnings($request);
+        $this->assertSame(12.5, (float) $creator->wallet->fresh()->balance->getAmount());
+        $this->assertDatabaseCount('creator_earning_adjustments', 1);
+        $this->assertDatabaseCount('wallet_transactions', 1);
+
+        $conflict = \Illuminate\Http\Request::create('/adjustments', 'POST', array_replace($data, ['amount' => '3.00']));
+        $conflict->setUserResolver(fn () => $admin);
+        try {
+            $controller->adjustEarnings($conflict);
+            $this->fail('Conflicting adjustments must be rejected.');
+        } catch (ValidationException) {
+            $this->assertSame(12.5, (float) $creator->wallet->fresh()->balance->getAmount());
+            $this->assertDatabaseCount('creator_earning_adjustments', 1);
+        }
+        $overdraft = \Illuminate\Http\Request::create('/adjustments', 'POST', array_replace($data, ['amount' => '-20.00', 'idempotency_key' => 'overdraft']));
+        $overdraft->setUserResolver(fn () => $admin);
+        try {
+            $controller->adjustEarnings($overdraft);
+            $this->fail('An adjustment cannot overdraw a wallet.');
+        } catch (ValidationException) {
+            $this->assertDatabaseCount('creator_earning_adjustments', 1);
+            $this->assertSame(12.5, (float) $creator->wallet->fresh()->balance->getAmount());
+        }
+    }
+
     public function test_existing_cashout_enforces_minimum_and_repeated_request_is_idempotent(): void
     {
         $creator = $this->createUser('cashout-creator');

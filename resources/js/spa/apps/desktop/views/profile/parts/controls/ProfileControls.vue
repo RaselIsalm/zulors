@@ -34,7 +34,7 @@
 						<DropdownMenuItem iconName="info-circle" v-bind:textLabel="$t('dd.user.about')"></DropdownMenuItem>
 					</RouterLink>
 					<RouterLink v-if="profileData.meta.is_owner && showCreatorEntry" to="/creator">
-						<DropdownMenuItem iconName="chart-01" v-bind:textLabel="$t(creatorEntryLabel)"></DropdownMenuItem>
+						<DropdownMenuItem iconName="bar-chart-12" v-bind:textLabel="$t(creatorEntryLabel)"></DropdownMenuItem>
 					</RouterLink>
 
 					<template v-if="permissions.can_block">

@@ -51,7 +51,7 @@
 				<template v-if="profileData.meta.is_owner">
 					<ActionSheetItem v-on:click="state.editProfileMenu.open" iconName="pencil-02" v-bind:textLabel="$t('labels.edit_profile')"></ActionSheetItem>
 					<RouterLink v-if="showCreatorEntry" to="/creator">
-						<ActionSheetItem iconName="chart-01" v-bind:textLabel="$t(creatorEntryLabel)"></ActionSheetItem>
+						<ActionSheetItem iconName="bar-chart-12" v-bind:textLabel="$t(creatorEntryLabel)"></ActionSheetItem>
 					</RouterLink>
 
 					<a v-if="$config('features.business_accounts.enabled')" v-bind:href="$getRoute('business_dashboard_index')">

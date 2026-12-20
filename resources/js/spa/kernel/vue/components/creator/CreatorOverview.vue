@@ -25,18 +25,18 @@
             </nav>
 
             <section v-if="tab === 'home' || tab === 'analytics'" class="space-y-4">
-                <div class="flex items-center justify-between">
+                <div class="flex flex-wrap items-center justify-between gap-3">
                     <h2 class="text-title-3 font-semibold">{{ tab === 'home' ? $t('creator.overview') : $t('creator.analytics') }}</h2>
                     <div class="flex gap-1 rounded-full bg-fill-qt p-1">
-                        <button v-for="range in [30, 14, 7]" :key="range" type="button" class="rounded-full px-3 py-2 text-par-s" :class="days === range ? 'bg-bg-pr font-medium text-lab-pr shadow-sm' : 'text-lab-sc'" @click="load(range)">{{ range }} {{ $t('creator.days') }}</button>
+                        <button v-for="range in [30, 14, 7]" :key="range" type="button" class="min-h-11 whitespace-nowrap rounded-full px-3 py-2 text-par-s" :class="days === range ? 'bg-bg-pr font-medium text-lab-pr shadow-sm' : 'text-lab-sc'" @click="load(range)">{{ range }} {{ $t('creator.days') }}</button>
                     </div>
                 </div>
                 <div class="grid grid-cols-2 gap-3 lg:grid-cols-3">
                     <MetricCard :label="$t('creator.views')" :value="summary.views" icon="eye" />
                     <MetricCard :label="$t('creator.viewers')" :value="summary.viewers" icon="users-01" />
-                    <MetricCard :label="$t('creator.engagement')" :value="summary.engagement" icon="heart" />
-                    <MetricCard :label="$t('creator.followers')" :value="summary.followers" icon="user-02" />
-                    <MetricCard :label="$t('creator.qualified_views')" :value="summary.qualified_views" icon="check-circle" />
+                    <MetricCard :label="$t('creator.engagement')" :value="summary.engagement" icon="heart-rounded" />
+                    <MetricCard :label="$t('creator.followers')" :value="summary.followers" icon="user-01" />
+                    <MetricCard :label="$t('creator.qualified_views')" :value="summary.qualified_views" icon="check-verified-02" />
                     <MetricCard :label="$t('creator.this_month_estimate')" :value="money(summary.estimated_earnings_cents)" icon="coins-stacked-01" />
                 </div>
                 <section class="rounded-xl border border-bord-pr bg-bg-pr p-4">
@@ -98,10 +98,10 @@
             <section v-if="tab === 'monetize'" class="space-y-4">
                 <h2 class="text-title-3 font-semibold">{{ $t('creator.monetize') }}</h2>
                 <div class="grid gap-3 sm:grid-cols-2">
-                    <MetricCard :label="$t('creator.qualified_views')" :value="summary.qualified_views" icon="check-circle" />
+                    <MetricCard :label="$t('creator.qualified_views')" :value="summary.qualified_views" icon="check-verified-02" />
                     <MetricCard :label="$t('creator.this_month_estimate')" :value="money(summary.estimated_earnings_cents)" icon="coins-stacked-01" />
-                    <MetricCard :label="$t('creator.wallet_balance')" :value="walletMoney" icon="wallet-03" />
-                    <MetricCard :label="$t('creator.settled_earnings')" :value="money(summary.settled_earnings_cents)" icon="credit-card-02" />
+                    <MetricCard :label="$t('creator.wallet_balance')" :value="walletMoney" icon="wallet-02" />
+                    <MetricCard :label="$t('creator.settled_earnings')" :value="money(summary.settled_earnings_cents)" icon="credit-card-up" />
                 </div>
                 <WalletButton :label="$t('creator.open_wallet')" @click="router.push('/wallet')" />
                 <WalletButton class="ml-2" :label="$t('creator.withdraw')" secondary @click="openWithdraw" />
@@ -118,7 +118,7 @@
             </section>
         </template>
 
-        <WalletDialog v-if="insights" :title="$t('creator.post_insights')" icon="chart-01" @close="insights = null">
+        <WalletDialog v-if="insights" :title="$t('creator.post_insights')" icon="bar-chart-12" @close="insights = null">
                 <div class="mt-4 flex gap-3">
                     <img v-if="insights.preview_url" :src="insights.preview_url" alt="" class="size-20 rounded-lg object-cover">
                     <div><p class="line-clamp-2 text-par-m">{{ insights.caption || insights.type }}</p><p v-if="insights.published_at" class="mt-1 text-par-s text-lab-sc">{{ new Date(insights.published_at).toLocaleString() }}</p></div>
@@ -127,24 +127,24 @@
                     <MetricCard v-if="insights.reach !== undefined" :label="$t('creator.reach')" :value="insights.reach" icon="users-01" />
                     <MetricCard :label="$t('creator.views')" :value="insights.views" icon="eye" />
                     <MetricCard :label="$t('creator.viewers')" :value="insights.viewers" icon="users-01" />
-                    <MetricCard :label="$t('creator.qualified_views')" :value="insights.qualified_views" icon="check-circle" />
+                    <MetricCard :label="$t('creator.qualified_views')" :value="insights.qualified_views" icon="check-verified-02" />
                     <MetricCard :label="$t('creator.estimated_earnings')" :value="money(insights.earnings_cents)" icon="coins-stacked-01" />
-                    <MetricCard :label="$t('creator.engagement')" :value="insights.engagement" icon="heart" />
-                    <MetricCard :label="$t('creator.shares')" :value="insights.shares" icon="share-01" />
+                    <MetricCard :label="$t('creator.engagement')" :value="insights.engagement" icon="heart-rounded" />
+                    <MetricCard :label="$t('creator.shares')" :value="insights.shares" icon="share-06" />
                     <MetricCard :label="$t('creator.comments')" :value="insights.comments" icon="message-circle-02" />
                     <MetricCard v-if="insights.saves !== undefined" :label="$t('creator.saves')" :value="insights.saves" icon="bookmark" />
                 </div>
                 <div v-if="insights.traffic?.length" class="mt-4"><h3 class="text-par-l font-semibold">{{ $t('creator.traffic') }}</h3><p v-for="source in insights.traffic" :key="source.source" class="mt-2 text-par-m text-lab-sc">{{ source.source }} · {{ source.views }} {{ $t('creator.views').toLowerCase() }}</p></div>
                 <div v-if="insights.share_sources?.length" class="mt-4"><h3 class="text-par-l font-semibold">{{ $t('creator.share_sources') }}</h3><p v-for="source in insights.share_sources" :key="source.source" class="mt-2 text-par-m text-lab-sc">{{ source.source }} · {{ source.shares }} {{ $t('creator.shares').toLowerCase() }}</p></div>
                 <div v-if="insights.audience" class="mt-4 grid grid-cols-2 gap-3">
-                    <MetricCard :label="$t('creator.followers_audience')" :value="insights.audience.followers" icon="user-02" />
+                    <MetricCard :label="$t('creator.followers_audience')" :value="insights.audience.followers" icon="user-01" />
                     <MetricCard :label="$t('creator.non_followers_audience')" :value="insights.audience.non_followers" icon="users-01" />
                 </div>
                 <div v-if="insights.video_metrics" class="mt-4 grid grid-cols-2 gap-3">
                     <MetricCard :label="$t('creator.three_second_views')" :value="insights.video_metrics.three_second_views" icon="play" />
                     <MetricCard :label="$t('creator.average_watch_time')" :value="`${insights.video_metrics.average_watch_time_seconds}s`" icon="clock-check" />
-                    <MetricCard :label="$t('creator.completions')" :value="insights.video_metrics.completions" icon="check-circle" />
-                    <MetricCard :label="$t('creator.completion_rate')" :value="`${Math.round(insights.video_metrics.completion_rate * 100)}%`" icon="check-circle" />
+                    <MetricCard :label="$t('creator.completions')" :value="insights.video_metrics.completions" icon="check-verified-02" />
+                    <MetricCard :label="$t('creator.completion_rate')" :value="`${Math.round(insights.video_metrics.completion_rate * 100)}%`" icon="check-verified-02" />
                 </div>
                 <div v-if="insights.demographics" class="mt-4"><h3 class="text-par-l font-semibold">{{ $t('creator.demographics') }}</h3><p class="mt-2 text-par-s text-lab-sc">{{ demographicText(insights.demographics) }}</p></div>
                 <div class="mt-4"><h3 class="text-par-l font-semibold">{{ $t('creator.reactions') }}</h3><p class="mt-2 text-par-m text-lab-sc">{{ insights.reactions?.map((reaction) => `${reactionEmoji(reaction.id)} ${reaction.count}`).join(' · ') || $t('creator.no_reactions') }}</p></div>
@@ -159,6 +159,7 @@ import { useRouter } from 'vue-router';
 import ApexCharts from 'apexcharts';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
+import { UIIconsMap } from '@/assets/icons/index.js';
 import WalletButton from '@/kernel/vue/components/wallet/WalletButton.vue';
 import WalletDialog from '@/kernel/vue/components/wallet/WalletDialog.vue';
 
@@ -169,10 +170,10 @@ const MetricCard = defineComponent({
     setup(props) {
         return () => h('article', { class: 'min-w-0 rounded-xl border border-bord-pr bg-bg-pr p-3 sm:p-4' }, [
             h('div', { class: 'flex items-center gap-2 text-par-s text-lab-sc' }, [
-                h(SvgIcon, { name: props.icon, type: 'line', classes: 'size-4 shrink-0' }),
-                h('span', { class: 'truncate' }, props.label),
+                h(SvgIcon, { name: props.icon, type: UIIconsMap.line[props.icon] ? 'line' : 'solid', classes: 'size-4 shrink-0' }),
+                h('span', { class: 'min-w-0 wrap-anywhere' }, props.label),
             ]),
-            h('p', { class: 'mt-2 truncate text-title-3 font-semibold tabular-nums text-lab-pr' }, String(props.value ?? 0)),
+            h('p', { class: 'mt-2 wrap-anywhere text-title-3 font-semibold tabular-nums text-lab-pr' }, String(props.value ?? 0)),
         ]);
     },
 });
@@ -191,6 +192,7 @@ const error = ref('');
 const insights = ref(null);
 const chartNode = ref(null);
 let apexChart = null;
+let apexChartNode = null;
 const approved = computed(() => eligibility.value.application?.status === 'approved');
 const progress = computed(() => Math.min(100, eligibility.value.followers / Math.max(1, eligibility.value.minimum_followers) * 100));
 const summary = computed(() => dashboard.value.summary || {});
@@ -235,6 +237,11 @@ const themeColor = (className) => {
 
 const renderChart = async () => {
     await nextTick();
+    if(apexChart && apexChartNode !== chartNode.value) {
+        apexChart.destroy();
+        apexChart = null;
+        apexChartNode = null;
+    }
     if(! chartNode.value || ! chart.value.length) return;
     const options = {
         chart: { type: 'area', height: 190, toolbar: { show: false }, zoom: { enabled: false }, fontFamily: 'inherit', foreColor: themeColor('text-lab-sc'), background: 'transparent' },
@@ -253,6 +260,7 @@ const renderChart = async () => {
         return;
     }
     apexChart = new ApexCharts(chartNode.value, options);
+    apexChartNode = chartNode.value;
     await apexChart.render();
 };
 
@@ -338,7 +346,7 @@ onMounted(async () => {
     }
 });
 
-watch(tab, () => renderChart());
+watch([tab, loading], () => renderChart());
 watch([tab, contentFilter, contentSort, days], () => {
     if(tab.value === 'content') loadLibrary(1);
 });

@@ -40,12 +40,6 @@ class CreatorPostAnalyticsService
     {
         $query = $this->viewsQuery($creatorId, $start, $postId);
 
-        $threeSecondSessions = DB::table('feed_events')->where('post_id', $postId)
-            ->where('created_at', '>=', $start)
-            ->whereIn('event_type', ['video_play', 'video_watch', 'video_complete', 'video_skip', 'video_loop'])
-            ->selectRaw('user_id, COALESCE(session_id, CAST(id AS CHAR)) as playback_session, SUM(watch_time_seconds) as watched')
-            ->groupBy('user_id', 'playback_session')->having('watched', '>=', 3)->get();
-
         return [
             'views' => (clone $query)->count(),
             'viewers' => (clone $query)->whereNotNull('user_id')->distinct()->count('user_id'),
@@ -125,21 +119,19 @@ class CreatorPostAnalyticsService
 
     public function videoMetrics(int $postId, CarbonInterface $start): array
     {
-        $events = FeedEvent::query()->where('post_id', $postId)->where('created_at', '>=', $start)
-            ->whereIn('event_type', ['video_play', 'video_watch', 'video_complete', 'video_skip', 'video_loop']);
-        $watch = (float) (clone $events)->sum('watch_time_seconds');
-        $plays = (int) (clone $events)->whereIn('event_type', ['video_play', 'video_watch'])->count();
-        $completions = (int) (clone $events)->where('event_type', 'video_complete')->count();
-        $threeSecondSessions = DB::table('feed_events')->where('post_id', $postId)
+        $sessions = DB::table('feed_events')->where('post_id', $postId)
             ->where('created_at', '>=', $start)
             ->whereIn('event_type', ['video_play', 'video_watch', 'video_complete', 'video_skip', 'video_loop'])
-            ->selectRaw('user_id, COALESCE(session_id, CAST(id AS CHAR)) as playback_session, SUM(watch_time_seconds) as watched')
-            ->groupBy('user_id', 'playback_session')->having('watched', '>=', 3)->get();
+            ->selectRaw("user_id, COALESCE(session_id, CAST(id AS CHAR)) as playback_session, SUM(watch_time_seconds) as watched, MAX(CASE WHEN event_type = 'video_complete' THEN 1 ELSE 0 END) as completed")
+            ->groupBy('user_id', 'playback_session')->get();
+        $watch = (float) $sessions->sum('watched');
+        $plays = $sessions->count();
+        $completions = (int) $sessions->sum('completed');
 
         return [
             'watch_time_seconds' => round($watch, 3),
             'average_watch_time_seconds' => $plays > 0 ? round($watch / $plays, 3) : 0,
-            'three_second_views' => $threeSecondSessions->pluck('user_id')->filter()->unique()->count(),
+            'three_second_views' => $sessions->where('watched', '>=', 3)->count(),
             'completions' => $completions,
             'completion_rate' => $plays > 0 ? round($completions / $plays, 4) : 0,
         ];
