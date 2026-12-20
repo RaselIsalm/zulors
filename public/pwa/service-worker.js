@@ -27,6 +27,10 @@ const sameOrigin = (url) => {
     return url.origin === self.location.origin;
 };
 
+const isNativeMediaPreview = (url) => {
+    return sameOrigin(url) && url.pathname.startsWith('/__zulors_native_media__/');
+};
+
 const normalizeAssetUrl = (assetPath) => {
     if(! assetPath) {
         return null;
@@ -169,6 +173,7 @@ const normalizeCachePriorityUrl = (value) => {
         const url = new URL(String(value || ''), self.location.origin);
         if(! ['http:', 'https:'].includes(url.protocol)
             || !trustedMediaOrigins.has(url.origin)
+            || isNativeMediaPreview(url)
             || url.username || url.password) {
             return null;
         }
@@ -691,7 +696,9 @@ self.addEventListener('fetch', (event) => {
 
     const url = new URL(request.url);
 
-    if(isApiRequest(url)) {
+    // These URLs resolve exclusively through Android's private WebView file
+    // loader. A worker fetch sends them to the website instead of that loader.
+    if(isApiRequest(url) || isNativeMediaPreview(url)) {
         return;
     }
 
