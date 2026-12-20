@@ -144,6 +144,9 @@ jobs:
       - name: Run JavaScript unit checks
         run: npm run test:ws
 
+      - name: Check mobile Creator profile menu
+        run: npx vitest run --config tests/vue/creator.config.mjs
+
       - name: Laravel boot check
         run: php artisan about
 

@@ -137,6 +137,8 @@
 			}, { immediate: true });
 
 			return {
+				showCreatorEntry: showCreatorEntry,
+				creatorEntryLabel: creatorEntryLabel,
 				permissions: permissions,
 				state: state,
 				profileData: profileData,
