@@ -96,14 +96,15 @@ class Upsert extends Component
 
     public function submitForm()
     {
-        $this->jobData = me()->jobListings()->findOrFail($this->jobData->getKey());
+        $job = me()->jobListings()->findOrFail($this->jobData->getKey());
 
         // Normalize whitespace before validation so an empty address produces a
         // clear field error instead of reaching the persistence layer.
-        $location = trim((string) ($this->formData['location'] ?? ''));
-        $this->formData['location'] = $location;
+        if (is_string($this->formData['location'] ?? null)) {
+            $this->formData['location'] = trim($this->formData['location']);
+        }
 
-        if ($this->upsertType === 'create' && $this->jobData->status !== JobStatus::DRAFT) {
+        if ($this->upsertType === 'create' && $job->status !== JobStatus::DRAFT) {
             return redirect()->route('business.jobs.index');
         }
 
@@ -142,12 +143,16 @@ class Upsert extends Component
             // If the job is rejected, set it to pending.
             // This is to allow the user to update the job and resubmit it for approval.
 
-            if($this->jobData->approval?->isRejected()) {
+            if($job->approval?->isRejected()) {
                 $upsertData['approval'] = JobApproval::PENDING;
             }
         }
 
-        $this->jobData->update($upsertData);
+        // Update only the submitted fields. The hydrated model's custom date
+        // casts can otherwise write an ISO timestamp back into MySQL created_at.
+        me()->jobListings()->whereKey($job->getKey())
+            ->when($this->upsertType === 'create', fn ($query) => $query->where('status', JobStatus::DRAFT))
+            ->update($upsertData);
         
         return redirect()->route('business.jobs.index');
     }

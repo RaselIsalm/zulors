@@ -5,12 +5,14 @@
     'placeholder' => '',
     'options' => [],
     'errorKey' => null,
+    'native' => false,
 ])
 @php($hasError = $errors->has($errorKey ?? $name))
+@php($inputId = $attributes->get('id') ?: 'input-' . str_replace('.', '-', $name))
 
 <div class="block">
     @if ($hasLabel)
-        <x-form.label>
+        <x-form.label :for="$native ? $inputId : null">
             {{ $labelText }}
             @if (!empty($labelTextBrackets))
                 <span class="text-lab-sc">({{ $labelTextBrackets }})</span>
@@ -27,6 +29,17 @@
         </div>
     @endif
     <div class="relative">
+        @if($native)
+            <select name="{{ $name }}" {{ $attributes->merge(['id' => $inputId]) }}
+                aria-invalid="{{ $hasError ? 'true' : 'false' }}"
+                @if($hasError) aria-describedby="{{ $inputId }}-error" @endif
+                class="block w-full h-12 rounded-xl bg-input-pr px-4 text-par-m text-lab-pr border-2 {{ $hasError ? 'border-red-900' : 'border-transparent' }}">
+                <option value="">{{ $placeholder }}</option>
+                @foreach($options as $option)
+                    <option value="{{ $option['key'] }}">{{ $option['value'] }}</option>
+                @endforeach
+            </select>
+        @else
         <div x-data="{
                 isOpen: false,
                 selected: @entangle($attributes->wire('model')),
@@ -59,11 +72,12 @@
                 </div>
             @endif
         </div>
+        @endif
     </div>
 
     @if($errors->has($errorKey ?? $name))
         @error($errorKey ?? $name)
-            <div class="mt-2">
+            <div class="mt-2" @if($native) id="{{ $inputId }}-error" role="alert" @endif>
                 <x-form.valerr>
                     {{ $message }}
                 </x-form.valerr>

@@ -564,14 +564,18 @@ class MarketplaceJobsFlowTest extends TestCase
         $owner = $this->createUser(username: 'approved-job-owner', email: 'approved-job-owner@example.com');
         $category = $this->createCategory(CategoryType::JOB, 'Engineering');
         $draft = $owner->jobListings()->create(['currency' => 'BDT', 'status' => JobStatus::DRAFT]);
+        $createdAt = $draft->fresh()->getRawOriginal('created_at');
 
-        Livewire::actingAs($owner)->test(JobUpsert::class, ['jobData' => $draft->fresh(), 'upsertType' => 'create'])
+        $component = Livewire::actingAs($owner)->test(JobUpsert::class, ['jobData' => $draft->fresh(), 'upsertType' => 'create'])
             ->set('formData.title', 'Software engineer')
             ->set('formData.overview', 'Build and maintain our application')
             ->set('formData.description', 'We are looking for a software engineer to join our team.')
-            ->set('formData.category_id', $category->id)
             ->set('formData.income', '2500')
             ->set('formData.location', 'Dhaka, Bangladesh')
+            ->call('submitForm')
+            ->assertHasErrors(['formData.category_id' => 'required']);
+
+        $component->set('formData.category_id', (string) $category->id)
             ->call('submitForm')
             ->assertHasNoErrors()
             ->assertRedirect(route('business.jobs.index'));
@@ -582,6 +586,7 @@ class MarketplaceJobsFlowTest extends TestCase
             'approval' => JobApproval::APPROVED->value,
             'location' => 'Dhaka, Bangladesh',
             'is_remote' => false,
+            'created_at' => $createdAt,
         ]);
 
         $viewer = $this->createUser(username: 'approved-job-viewer', email: 'approved-job-viewer@example.com');
