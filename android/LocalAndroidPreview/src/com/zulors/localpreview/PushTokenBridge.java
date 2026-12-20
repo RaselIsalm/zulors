@@ -85,14 +85,24 @@ public final class PushTokenBridge {
     }
 
     public static void syncLatestToken(Context context) {
-        WebView view = activeWebView.get();
-        if (view != null) {
-            view.post(() -> syncLatestToken(context, view));
-        }
+        MAIN.post(() -> {
+            WebView view = activeWebView.get();
+            if (view != null) {
+                syncLatestToken(context, view);
+            } else {
+                // Firebase can rotate a token while the Activity is not running.
+                // Persisted cookies still identify the session at the fixed app origin.
+                synchronized (SYNC_LOCK) { retryCount = 0; }
+                attemptSync(context.getApplicationContext(), null, false);
+            }
+        });
     }
 
     public static void syncLatestToken(Context context, WebView webView) {
-        if (webView == null) return;
+        if (webView == null) {
+            syncLatestToken(context);
+            return;
+        }
         activeWebView = new WeakReference<>(webView);
         synchronized (SYNC_LOCK) {
             retryCount = 0;
@@ -101,14 +111,18 @@ public final class PushTokenBridge {
     }
 
     private static void attemptSync(Context context, WebView webView, boolean retry) {
-        if (!BuildConfig.ENABLE_FIREBASE_MESSAGING || !isTrustedWebUrl(webView.getUrl())) return;
+        String sessionUrl = webView == null ? BuildConfig.APP_URL : webView.getUrl();
+        if (!BuildConfig.ENABLE_FIREBASE_MESSAGING || !isTrustedWebUrl(sessionUrl)) return;
         SharedPreferences preferences = prefs(context);
         String token = preferences.getString(KEY_TOKEN, null);
         if (isBlank(token)) return;
 
         long now = System.currentTimeMillis();
         synchronized (SYNC_LOCK) {
-            if (syncInFlight) return;
+            if (syncInFlight) {
+                scheduleRetry(context);
+                return;
+            }
             if (!retry && now - preferences.getLong(KEY_LAST_ATTEMPT_MS, 0) < RETRY_INTERVAL_MS) {
                 scheduleRetry(context);
                 return;
@@ -116,7 +130,7 @@ public final class PushTokenBridge {
             syncInFlight = true;
         }
         preferences.edit().putLong(KEY_LAST_ATTEMPT_MS, now).apply();
-        String cookies = CookieManager.getInstance().getCookie(webView.getUrl());
+        String cookies = CookieManager.getInstance().getCookie(sessionUrl);
         if (isBlank(cookies)) {
             synchronized (SYNC_LOCK) { syncInFlight = false; }
             Log.i(TAG, "Push token sync waiting for WebView session.");
@@ -132,8 +146,8 @@ public final class PushTokenBridge {
             if (success) {
                 synchronized (SYNC_LOCK) {
                     retryCount = 0;
-                    if (retryTask != null) MAIN.removeCallbacks(retryTask);
-                    retryTask = null;
+                    // Keep any pending lifecycle/token-refresh attempt: its session
+                    // or token may be newer than the request that just succeeded.
                 }
             } else {
                 scheduleRetry(context);
@@ -236,8 +250,7 @@ public final class PushTokenBridge {
             long delay = delays[retryCount++];
             retryTask = () -> {
                 synchronized (SYNC_LOCK) { retryTask = null; }
-                WebView view = activeWebView.get();
-                if (view != null) attemptSync(context.getApplicationContext(), view, true);
+                attemptSync(context.getApplicationContext(), activeWebView.get(), true);
             };
             MAIN.postDelayed(retryTask, delay);
         }

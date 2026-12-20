@@ -1,6 +1,12 @@
 package com.zulors.app;
 
 import android.content.Context;
+import android.os.Looper;
+import android.webkit.CookieManager;
+import org.robolectric.Shadows;
+import org.robolectric.util.ReflectionHelpers;
+import java.lang.ref.WeakReference;
+import java.time.Duration;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -41,6 +47,25 @@ public class PushTokenBridgeTest {
             assertFalse(PushTokenBridge.postToken(context, "test-token", "session=abc", new FakeConnection(status)));
             assertNull(context.getSharedPreferences("zulors_push", Context.MODE_PRIVATE).getString("sync_signature", null));
         }
+    }
+
+    @Test public void backgroundTokenRefreshRetriesWithoutAnActivityWhenCookiesAreNotReady() {
+        org.junit.Assume.assumeTrue(BuildConfig.ENABLE_FIREBASE_MESSAGING);
+        CookieManager.getInstance().removeAllCookies(null);
+        ReflectionHelpers.setStaticField(PushTokenBridge.class, "activeWebView", new WeakReference<>(null));
+        ReflectionHelpers.setStaticField(PushTokenBridge.class, "retryTask", null);
+        ReflectionHelpers.setStaticField(PushTokenBridge.class, "retryCount", 0);
+        ReflectionHelpers.setStaticField(PushTokenBridge.class, "syncInFlight", false);
+        PushTokenBridge.saveToken(context, "background-test-token");
+        PushTokenBridge.syncLatestToken(context);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(1, (int) ReflectionHelpers.getStaticField(PushTokenBridge.class, "retryCount"));
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5));
+        assertEquals(2, (int) ReflectionHelpers.getStaticField(PushTokenBridge.class, "retryCount"));
+        assertNull(context.getSharedPreferences("zulors_push", Context.MODE_PRIVATE).getString("sync_signature", null));
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(45));
+        assertEquals(3, (int) ReflectionHelpers.getStaticField(PushTokenBridge.class, "retryCount"));
+        assertNull(ReflectionHelpers.getStaticField(PushTokenBridge.class, "retryTask"));
     }
 
     private static class FakeConnection extends HttpURLConnection {
