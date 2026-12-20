@@ -166,6 +166,7 @@ class StoryVideoPipelineTest extends TestCase
         $created = $this->postJson('/api/story/editor/media/video/direct/create', [
             'name' => 'sample.mp4', 'size' => 1024, 'duration_seconds' => 10,
             'mime' => 'video/mp4', 'extension' => 'mp4',
+            'story_music_category' => 'reel',
         ])->assertOk()->assertJsonPath('data.direct_upload', true);
         $this->assertNull($created->json('data.source_url'));
         $this->assertNull($created->json('data.preview_url'));
