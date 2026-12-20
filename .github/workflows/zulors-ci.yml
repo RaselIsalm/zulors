@@ -150,6 +150,20 @@ jobs:
       - name: Install Chromium for browser checks
         run: npx playwright install --with-deps chromium
 
+      - name: Check Creator dashboard responsive layouts
+        env:
+          CREATOR_SCREENSHOT_DIR: ${{ runner.temp }}/creator-screenshots
+        run: node tests/browser/creator-ui.mjs
+
+      - name: Save Creator dashboard screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: creator-dashboard-screenshots
+          path: ${{ runner.temp }}/creator-screenshots
+          if-no-files-found: ignore
+          retention-days: 7
+
       # PHP 8.3's built-in server crashes when opening the campaign fixture on
       # the runner. Keep the preceding PHP checks on the minimum supported version.
       - name: Setup PHP 8.5 for the campaign browser fixture
