@@ -610,10 +610,12 @@ class Upsert extends Component
                 $product = me()->products()->lockForUpdate()->findOrFail($this->productData->id);
                 $service = app(MarketplaceImageService::class);
                 $editor = $service->editor($product, $imageEditorToken);
-                if ($editor->state !== 'open') {
-                    return;
+                if ($editor->state === 'open') {
+                    $service->discard($editor);
                 }
-                $service->discard($editor);
+
+                // Cancellation can be retried after the editor was already
+                // marked closed. Still remove an unsubmitted create draft.
                 if ($this->upsertType === 'create' && $product->status === ProductStatus::DRAFT) {
                     (new DeleteProductAction($product))->execute();
                 }

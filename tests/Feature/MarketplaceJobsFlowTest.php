@@ -26,6 +26,7 @@ use App\Notifications\User\Job\JobRejectedNotification;
 use App\Services\Currency\Fiat\FiatCurrencyService;
 use App\Services\Filesystem\RoundRobin\RoundRobinService;
 use App\Services\Filesystem\Upload\ImageUploadService;
+use App\Services\Marketplace\MarketplaceImageService;
 use Livewire\Livewire;
 use App\Livewire\Business\Market\Upsert as ProductUpsert;
 use App\Livewire\Business\Jobs\Upsert as JobUpsert;
@@ -162,6 +163,40 @@ class MarketplaceJobsFlowTest extends TestCase
 
         $this->assertDatabaseMissing('products', ['id' => $draft->id]);
         $this->assertDatabaseHas('products', ['id' => $published->id, 'status' => ProductStatus::ACTIVE->value]);
+    }
+
+    public function test_marketplace_cancel_with_image_editor_token_removes_draft_and_cancels_editor(): void
+    {
+        $owner = $this->createUser(username: 'market-editor-cancel', email: 'market-editor-cancel@example.com', country: 'BD');
+        $category = $this->createCategory(CategoryType::PRODUCT, 'Image editor cancel');
+        $draft = $this->createProduct($owner, $category);
+        $draft->update(['status' => ProductStatus::DRAFT]);
+        $editor = app(MarketplaceImageService::class)->open($draft);
+
+        Livewire::actingAs($owner)
+            ->test(ProductUpsert::class, ['productData' => $draft, 'upsertType' => 'create'])
+            ->call('cancelForm', $editor->token)
+            ->assertRedirect(route('business.market.index'));
+
+        $this->assertDatabaseMissing('products', ['id' => $draft->id]);
+        $this->assertDatabaseHas('marketplace_image_editors', ['id' => $editor->id, 'state' => 'cancelled']);
+    }
+
+    public function test_marketplace_cancel_retries_draft_cleanup_after_editor_already_closed(): void
+    {
+        $owner = $this->createUser(username: 'market-editor-cancel-retry', email: 'market-editor-cancel-retry@example.com', country: 'BD');
+        $category = $this->createCategory(CategoryType::PRODUCT, 'Image editor cancel retry');
+        $draft = $this->createProduct($owner, $category);
+        $draft->update(['status' => ProductStatus::DRAFT]);
+        $editor = app(MarketplaceImageService::class)->open($draft);
+        app(MarketplaceImageService::class)->discard($editor);
+
+        Livewire::actingAs($owner)
+            ->test(ProductUpsert::class, ['productData' => $draft, 'upsertType' => 'create'])
+            ->call('cancelForm', $editor->token)
+            ->assertRedirect(route('business.market.index'));
+
+        $this->assertDatabaseMissing('products', ['id' => $draft->id]);
     }
 
     public function test_marketplace_upload_throttle_is_independent_of_catalog_api_requests(): void
