@@ -30,6 +30,7 @@ use App\Events\User\Chat\MessageMediaReadyEvent;
 use App\Events\User\Chat\MessageReadEvent;
 use App\Events\User\Chat\MessageReceivedEvent;
 use App\Events\User\Chat\MessageReactionsUpdatedEvent;
+use App\Jobs\User\Chat\SendChatPushNotificationJob;
 use App\Jobs\User\Chat\ProcessChatVideo;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\User\Chat\ChatCollection;
@@ -250,7 +251,17 @@ class ChatController extends Controller
 
         $otherParticipants->each(function ($participantData) use ($messageData) {
             try {
-                $participantData->user->notify(new MessageReceivedNotification($messageData));
+                $recipient = $participantData->user;
+
+                if(! $recipient) {
+                    return;
+                }
+
+                // Keep realtime delivery immediate. FCM is handled by a queued job so
+                // Firebase latency cannot hold the message request open.
+                $recipient->notify(new MessageReceivedNotification($messageData, false));
+                SendChatPushNotificationJob::dispatch($messageData->id, (int) $recipient->id)
+                    ->afterCommit();
             } catch (Throwable $th) {
                 logger()->warning('Chat message notification dispatch failed.', [
                     'message_id' => $messageData->id,
@@ -1081,34 +1092,42 @@ class ChatController extends Controller
                             'last_read_at',
                         ])->get()->toArray();
 
-                    // TODO: Add deleted user support.
+                    $blockedAny = $interlocutorData ? $this->isBlockedAny($interlocutorData) : false;
+                    $blockedByViewer = $interlocutorData
+                        ? (new BlockService(me(), $interlocutorData))->isBlocked()
+                        : false;
 
-                    $blockedAny = $this->isBlockedAny($interlocutorData);
-                    $blockedByViewer = (new BlockService(me(), $interlocutorData))->isBlocked();
+                    $chatInfo['chat_info']['id'] = $interlocutorData?->id;
+                    $chatInfo['chat_info']['name'] = $interlocutorData?->name ?? __('Deleted user');
+                    $chatInfo['chat_info']['username'] = $interlocutorData?->username;
+                    $chatInfo['chat_info']['avatar_url'] = ($blockedAny || ! $interlocutorData)
+                        ? asset(config('user.avatar'))
+                        : $interlocutorData->avatar_url;
+                    $chatInfo['chat_info']['description'] = ($blockedAny || ! $interlocutorData)
+                        ? null
+                        : $interlocutorData->bio;
+                    $chatInfo['chat_info']['verified'] = $interlocutorData?->isVerified() ?? false;
 
-                    $chatInfo['chat_info']['id'] = $interlocutorData->id;
-                    $chatInfo['chat_info']['name'] = $interlocutorData->name;
-                    $chatInfo['chat_info']['username'] = $interlocutorData->username;
-                    $chatInfo['chat_info']['avatar_url'] = ($blockedAny) ? asset(config('user.avatar')) : $interlocutorData->avatar_url;
-                    $chatInfo['chat_info']['description'] = ($blockedAny) ? null : $interlocutorData->bio;
-                    $chatInfo['chat_info']['verified'] = $interlocutorData->isVerified();
-
-                    $chatInfo['chat_info']['followers_count'] = ($blockedAny) ? null : [
+                    $chatInfo['chat_info']['followers_count'] = ($blockedAny || ! $interlocutorData) ? null : [
                         'raw' => $interlocutorData->followers_count,
                         'formatted' => Num::abbreviate($interlocutorData->followers_count)
                     ];
 
-                    $chatInfo['chat_info']['last_active'] = ($blockedAny) ? null : [
+                    $chatInfo['chat_info']['last_active'] = ($blockedAny || ! $interlocutorData) ? null : [
                         'raw' => $interlocutorData->getLastActive()->getTimestamp(),
                         'formatted' => $interlocutorData->getLastActive()->getCalendar()
                     ];
 
-                    $chatInfo['chat_info']['presence'] = ($blockedAny) ? null : $this->getUserPresencePayload($interlocutorData);
+                    $chatInfo['chat_info']['presence'] = ($blockedAny || ! $interlocutorData)
+                        ? null
+                        : $this->getUserPresencePayload($interlocutorData);
 
                     $chatInfo['chat_info']['meta'] = [
                         'relationship' => [
                             Relationship::FOLLOW_GROUP => [
-                                Relationship::FOLLOWED_BY => ($blockedAny) ? false : (new FollowService($interlocutorData, me()))->isFollowing(),
+                                Relationship::FOLLOWED_BY => ($blockedAny || ! $interlocutorData)
+                                    ? false
+                                    : (new FollowService($interlocutorData, me()))->isFollowing(),
                             ],
                             Relationship::BLOCK_GROUP => [
                                 Relationship::BLOCKING => $blockedAny,

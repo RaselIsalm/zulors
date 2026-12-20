@@ -7,6 +7,7 @@ use App\Enums\Chat\MessageType;
 use App\Events\User\Chat\CallSessionEvent;
 use App\Events\User\Chat\MessageReadEvent;
 use App\Events\User\Chat\MessageReceivedEvent;
+use App\Jobs\User\Chat\SendChatPushNotificationJob;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\User\Chat\CallSessionResource;
 use App\Http\Resources\User\Chat\MessageResource;
@@ -78,7 +79,13 @@ class PushActionController extends Controller
             ->get()
             ->each(function ($recipient) use ($message) {
                 try {
-                    $recipient->user?->notify(new MessageReceivedNotification($message));
+                    if(! $recipient->user) {
+                        return;
+                    }
+
+                    $recipient->user->notify(new MessageReceivedNotification($message, false));
+                    SendChatPushNotificationJob::dispatch($message->id, (int) $recipient->user_id)
+                        ->afterCommit();
                 }
                 catch(Throwable $exception) {
                     logger()->warning('Chat reply notification dispatch failed.', [

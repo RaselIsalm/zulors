@@ -17,7 +17,10 @@ class MessageReceivedNotification extends Notification
 {
     public $notificationType = Notifications::CHAT_MESSAGE_RECEIVED;
 
-    public function __construct(private ?Message $messageData = null) {}
+    public function __construct(
+        private ?Message $messageData = null,
+        private bool $includePush = true,
+    ) {}
 
     public function broadcastType(): string
     {
@@ -26,7 +29,8 @@ class MessageReceivedNotification extends Notification
 
     public function via(object $notifiable): array
     {
-        if($this->messageData
+        if($this->includePush
+            && $this->messageData
             && $notifiable->pushNotificationSettings?->direct_messages
             && ! $this->isMutedFor($notifiable)
             && config('notifications.push.enabled')) {
@@ -34,6 +38,31 @@ class MessageReceivedNotification extends Notification
         }
 
         return ['broadcast'];
+    }
+
+    public function pushSkipReason(object $notifiable): ?string
+    {
+        if(! $this->includePush) {
+            return 'push_deferred';
+        }
+
+        if(! $this->messageData) {
+            return 'message_missing';
+        }
+
+        if(! config('notifications.push.enabled')) {
+            return 'push_disabled';
+        }
+
+        if(! $notifiable->pushNotificationSettings?->direct_messages) {
+            return 'notification_setting_disabled';
+        }
+
+        if($this->isMutedFor($notifiable)) {
+            return 'chat_muted';
+        }
+
+        return null;
     }
 
     public function toBroadcast(): BroadcastMessage

@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
 import android.webkit.CookieManager;
@@ -34,7 +36,9 @@ public final class PushTokenBridge {
     private static final String KEY_TOKEN = "fcm_token";
     private static final String KEY_SYNC_SIGNATURE = "sync_signature";
     private static final String KEY_LAST_ATTEMPT_MS = "last_attempt_ms";
-    private static final long RETRY_INTERVAL_MS = 15000;
+    private static final String KEY_RETRY_COUNT = "retry_count";
+    private static final long RETRY_INTERVAL_MS = 5000;
+    private static final int MAX_RETRY_COUNT = 3;
     private static final Object SYNC_LOCK = new Object();
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     private static boolean syncInFlight = false;
@@ -115,6 +119,7 @@ public final class PushTokenBridge {
             synchronized (SYNC_LOCK) {
                 syncInFlight = false;
             }
+            scheduleRetry(context, webView);
             return;
         }
 
@@ -123,7 +128,9 @@ public final class PushTokenBridge {
                 @Override
                 public void run() {
                     try {
-                        postToken(context, token, cookieHeader);
+                        if (!postToken(context, token, cookieHeader)) {
+                            scheduleRetry(context, webView);
+                        }
                     }
                     finally {
                         synchronized (SYNC_LOCK) {
@@ -141,7 +148,7 @@ public final class PushTokenBridge {
             "var signature=" + jsString(syncSignature) + ";" +
             "var csrfMatch=document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/);" +
             "var csrf=csrfMatch?decodeURIComponent(csrfMatch[1]):'';" +
-            "if(!csrf){return;}" +
+            "if(!csrf){return 'fail';}" +
             "fetch('/api/settings/devices/push-token',{" +
                 "method:'POST'," +
                 "credentials:'same-origin'," +
@@ -159,21 +166,31 @@ public final class PushTokenBridge {
                     "device_name:" + jsString(deviceName()) + "," +
                     "app_version:" + jsString(BuildConfig.VERSION_NAME) +
                 "})" +
-            "}).then(function(response){" +
-                "if(response.ok&&window.localStorage){window.localStorage.setItem('zulors_push_sync_signature',signature);}" +
-            "}).catch(function(){});" +
-        "}catch(error){}})();";
+            "}).then(function(response){return response.ok?'ok':'fail';}).catch(function(){return 'fail';});" +
+        "}catch(error){return 'fail';}})();";
 
         webView.post(new Runnable() {
             @Override
             public void run() {
                 try {
-                    webView.evaluateJavascript(script, null);
-                    if (prefs.getString(KEY_SYNC_SIGNATURE, null) == null) {
-                        prefs.edit().putString(KEY_SYNC_SIGNATURE, syncSignature).apply();
-                    }
+                    webView.evaluateJavascript(script, value -> {
+                        boolean synced = "true".equals(value) || "\"ok\"".equals(value);
+
+                        if (synced) {
+                            markSyncSuccess(prefs, syncSignature);
+                        }
+                        else {
+                            scheduleRetry(context, webView);
+                        }
+
+                        synchronized (SYNC_LOCK) {
+                            syncInFlight = false;
+                        }
+                    });
                 }
-                finally {
+                catch (Exception exception) {
+                    Log.w(TAG, "FCM token sync script failed: " + exception.getClass().getName());
+                    scheduleRetry(context, webView);
                     synchronized (SYNC_LOCK) {
                         syncInFlight = false;
                     }
@@ -247,6 +264,7 @@ public final class PushTokenBridge {
 
             if (responseCode >= 200 && responseCode < 300) {
                 Log.i(TAG, "FCM token synced.");
+                markSyncSuccess(prefs(context), sha256(token + "|" + BuildConfig.VERSION_NAME));
                 return true;
             }
 
@@ -262,6 +280,29 @@ public final class PushTokenBridge {
         }
 
         return false;
+    }
+
+    private static void scheduleRetry(Context context, WebView webView) {
+        if (webView == null) {
+            return;
+        }
+
+        SharedPreferences prefs = prefs(context.getApplicationContext());
+        int retryCount = prefs.getInt(KEY_RETRY_COUNT, 0);
+        if (retryCount >= MAX_RETRY_COUNT) {
+            return;
+        }
+
+        long delayMs = retryCount == 0 ? 5000L : (retryCount == 1 ? 15000L : 30000L);
+        prefs.edit().putInt(KEY_RETRY_COUNT, retryCount + 1).apply();
+        new Handler(Looper.getMainLooper()).postDelayed(() -> syncLatestToken(context, webView), delayMs);
+    }
+
+    private static void markSyncSuccess(SharedPreferences prefs, String signature) {
+        prefs.edit()
+            .putString(KEY_SYNC_SIGNATURE, signature)
+            .putInt(KEY_RETRY_COUNT, 0)
+            .apply();
     }
 
     private static String apiUrl(String path) {

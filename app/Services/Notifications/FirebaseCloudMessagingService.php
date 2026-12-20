@@ -22,15 +22,77 @@ class FirebaseCloudMessagingService
             return;
         }
 
-        $user->pushTokens()
+        $tokens = $user->pushTokens()
             ->active()
             ->where('provider', 'fcm')
-            ->each(function (UserPushToken $pushToken) use ($message) {
-                $this->sendToToken($pushToken, $message);
-            });
+            ->get();
+
+        if($tokens->isEmpty()) {
+            Log::info('Push delivery skipped: no active FCM token.', [
+                'user_id' => $user->id,
+                'notification_type' => data_get($message, 'data.type'),
+                'reason' => 'no_active_token',
+            ]);
+
+            return;
+        }
+
+        $accepted = 0;
+        foreach($tokens as $pushToken) {
+            if($this->sendToToken($pushToken, $message)) {
+                $accepted++;
+            }
+        }
+
+        Log::info('Push delivery completed.', [
+            'user_id' => $user->id,
+            'notification_type' => data_get($message, 'data.type'),
+            'token_count' => $tokens->count(),
+            'accepted_count' => $accepted,
+        ]);
     }
 
-    public function sendToToken(UserPushToken $pushToken, array $message): bool
+    /**
+     * Deliver a push and surface transient Firebase failures to a queue worker.
+     * Invalid tokens are revoked and do not cause the whole job to retry.
+     */
+    public function sendToUserOrFail(User $user, array $message): void
+    {
+        if(! config('notifications.push.enabled')) {
+            return;
+        }
+
+        $tokens = $user->pushTokens()
+            ->active()
+            ->where('provider', 'fcm')
+            ->get();
+
+        if($tokens->isEmpty()) {
+            Log::info('Push delivery skipped: no active FCM token.', [
+                'user_id' => $user->id,
+                'notification_type' => data_get($message, 'data.type'),
+                'reason' => 'no_active_token',
+            ]);
+
+            return;
+        }
+
+        $accepted = 0;
+        foreach($tokens as $pushToken) {
+            if($this->sendToToken($pushToken, $message, true)) {
+                $accepted++;
+            }
+        }
+
+        Log::info('Push delivery completed.', [
+            'user_id' => $user->id,
+            'notification_type' => data_get($message, 'data.type'),
+            'token_count' => $tokens->count(),
+            'accepted_count' => $accepted,
+        ]);
+    }
+
+    public function sendToToken(UserPushToken $pushToken, array $message, bool $throwOnTransientFailure = false): bool
     {
         try {
             $projectId = $this->projectId();
@@ -52,7 +114,9 @@ class FirebaseCloudMessagingService
                 return true;
             }
 
-            if($this->isInvalidTokenResponse($response->json())) {
+            $invalidToken = $this->isInvalidTokenResponse($response->json());
+
+            if($invalidToken) {
                 $pushToken->forceFill([
                     'revoked_at' => now(),
                 ])->save();
@@ -63,11 +127,19 @@ class FirebaseCloudMessagingService
                 'token_id' => $pushToken->id,
                 'firebase_status' => $response->json('error.status'),
             ]);
+
+            if($throwOnTransientFailure && ! $invalidToken) {
+                throw new RuntimeException('Firebase push notification failed with HTTP ' . $response->status() . '.');
+            }
         }
         catch(\Throwable $exception) {
             Log::error('Firebase push notification error: ' . $exception->getMessage(), [
                 'token_id' => $pushToken->id,
             ]);
+
+            if($throwOnTransientFailure) {
+                throw $exception;
+            }
         }
 
         return false;
