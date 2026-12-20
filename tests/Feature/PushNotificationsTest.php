@@ -7,6 +7,7 @@ use App\Enums\Chat\ChatType;
 use App\Enums\User\UserRole;
 use App\Enums\User\UserStatus;
 use App\Enums\User\UserType;
+use App\Events\User\Chat\MessageReceivedEvent;
 use App\Models\Chat;
 use App\Models\Message;
 use App\Models\User;
@@ -21,8 +22,10 @@ use App\Services\Notifications\PushNotificationPayloadFactory;
 use Illuminate\Console\Command;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification as NotificationFacade;
 use Illuminate\Support\Str;
 use Illuminate\Notifications\Notification;
 use Laravel\Sanctum\Sanctum;
@@ -368,6 +371,24 @@ class PushNotificationsTest extends TestCase
             Message::query()->latest('id')->value('id'),
             $chat->participants()->where('user_id', $recipient->id)->value('last_read_message_id')
         );
+    }
+
+    public function test_reply_push_still_notifies_the_recipient_when_realtime_delivery_fails(): void
+    {
+        [$sender, $recipient, $chat] = $this->createDirectChat();
+        NotificationFacade::fake();
+        Event::listen(MessageReceivedEvent::class, function () {
+            throw new \RuntimeException('Realtime transport unavailable');
+        });
+
+        $token = app(NotificationActionTokenService::class)->make($sender->id, $chat->chat_id, ['reply']);
+
+        $this->postJson('/api/push-actions/reply', [
+            'token' => $token,
+            'content' => 'Reply despite realtime failure',
+        ])->assertOk();
+
+        NotificationFacade::assertSentToTimes($recipient, MessageReceivedNotification::class, 1);
     }
 
     public function test_signed_push_read_and_mute_actions_update_chat_state(): void

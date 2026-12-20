@@ -64,18 +64,30 @@ class PushActionController extends Controller
 
         try {
             event(new MessageReceivedEvent($message));
-
-            $chat->participants()
-                ->whereNot('user_id', $user->id)
-                ->with('user')
-                ->get()
-                ->each(function ($participant) use ($message) {
-                    $participant->user?->notify(new MessageReceivedNotification($message));
-                });
         }
         catch(Throwable $exception) {
-            // Notification shade replies should never fail because realtime delivery is temporarily unavailable.
+            logger()->warning('Chat reply realtime dispatch failed.', [
+                'message_id' => $message->id,
+                'exception' => $exception::class,
+            ]);
         }
+
+        $chat->participants()
+            ->whereNot('user_id', $user->id)
+            ->with('user')
+            ->get()
+            ->each(function ($recipient) use ($message) {
+                try {
+                    $recipient->user?->notify(new MessageReceivedNotification($message));
+                }
+                catch(Throwable $exception) {
+                    logger()->warning('Chat reply notification dispatch failed.', [
+                        'message_id' => $message->id,
+                        'recipient_id' => $recipient->user_id,
+                        'exception' => $exception::class,
+                    ]);
+                }
+            });
 
         $chat->update([
             'last_activity' => now(),
