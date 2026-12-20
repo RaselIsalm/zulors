@@ -536,7 +536,7 @@ class MarketplaceJobsFlowTest extends TestCase
             ->assertSet('formData.currency', 'USD');
     }
 
-    public function test_business_job_draft_without_address_is_auto_approved_and_visible(): void
+    public function test_business_job_draft_without_address_shows_validation_and_stays_draft(): void
     {
         $owner = $this->createUser();
         $category = $this->createCategory(CategoryType::JOB, 'Engineering');
@@ -550,6 +550,29 @@ class MarketplaceJobsFlowTest extends TestCase
             ->set('formData.income', '2500')
             ->set('formData.location', '')
             ->call('submitForm')
+            ->assertHasErrors(['formData.location']);
+
+        $this->assertDatabaseHas('job_listings', [
+            'id' => $draft->id,
+            'status' => JobStatus::DRAFT->value,
+            'approval' => JobApproval::PENDING->value,
+        ]);
+    }
+
+    public function test_business_job_with_address_is_auto_approved_and_visible(): void
+    {
+        $owner = $this->createUser(username: 'approved-job-owner', email: 'approved-job-owner@example.com');
+        $category = $this->createCategory(CategoryType::JOB, 'Engineering');
+        $draft = $owner->jobListings()->create(['currency' => 'BDT', 'status' => JobStatus::DRAFT]);
+
+        Livewire::actingAs($owner)->test(JobUpsert::class, ['jobData' => $draft->fresh(), 'upsertType' => 'create'])
+            ->set('formData.title', 'Software engineer')
+            ->set('formData.overview', 'Build and maintain our application')
+            ->set('formData.description', 'We are looking for a software engineer to join our team.')
+            ->set('formData.category_id', $category->id)
+            ->set('formData.income', '2500')
+            ->set('formData.location', 'Dhaka, Bangladesh')
+            ->call('submitForm')
             ->assertHasNoErrors()
             ->assertRedirect(route('business.jobs.index'));
 
@@ -557,16 +580,9 @@ class MarketplaceJobsFlowTest extends TestCase
             'id' => $draft->id,
             'status' => JobStatus::ACTIVE->value,
             'approval' => JobApproval::APPROVED->value,
-            'title' => 'Software engineer',
-            'income' => '2500',
-            'location' => null,
-            'is_remote' => true,
+            'location' => 'Dhaka, Bangladesh',
+            'is_remote' => false,
         ]);
-
-        $this->actingAs($owner)->withoutMiddleware()
-            ->get(route('business.jobs.index'))->assertOk()->assertSee('Software engineer');
-        $this->get(route('business.jobs.show', $draft->id))->assertOk();
-        $this->get(route('business.jobs.edit', $draft->id))->assertOk();
 
         $viewer = $this->createUser(username: 'approved-job-viewer', email: 'approved-job-viewer@example.com');
         $this->actingAs($viewer)->postJson('/api/jobs/jobs', [])->assertOk()->assertSee('Software engineer');

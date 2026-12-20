@@ -129,9 +129,10 @@
             </div>
             <div class="mb-10">
                 <x-form.text-input
-                    labelText="{{ __('business/jobs.form.address') }}"
+                    labelText="{{ __('business/jobs.form.address') }} *"
                     wire:model="formData.location"
                     name="formData.location"
+                    required
                 placeholder="{{ __('business/jobs.form.address_placeholder') }}">
 
                     <x-slot:feedbackInfo>

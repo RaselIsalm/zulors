@@ -80,7 +80,7 @@ class Upsert extends Component
             ],
             'formData.category_id' => ['required', 'integer', Rule::in(array_column($categories, 'key'))],
             'formData.currency' => ['required', 'string', Rule::in(array_column($currencies, 'key'))],
-            'formData.location' => ['nullable', 'string', XRule::join('max', config('jobs.job.validation.address.max'))],
+            'formData.location' => ['required', 'string', 'min:2', XRule::join('max', config('jobs.job.validation.address.max'))],
             'formData.income' => ['required', 'numeric', 'min:0.1', function ($attribute, $value, $fail) {
                 if (! is_numeric($value) || ! is_finite((float) $value)) {
                     $fail(__('validation.numeric', ['attribute' => __('business/jobs.form.income')]));
@@ -98,10 +98,10 @@ class Upsert extends Component
     {
         $this->jobData = me()->jobListings()->findOrFail($this->jobData->getKey());
 
-        // Empty optional inputs may arrive as either an empty string or null.
-        // Store a single null representation and keep remote listings valid.
+        // Normalize whitespace before validation so an empty address produces a
+        // clear field error instead of reaching the persistence layer.
         $location = trim((string) ($this->formData['location'] ?? ''));
-        $this->formData['location'] = $location !== '' ? $location : null;
+        $this->formData['location'] = $location;
 
         if ($this->upsertType === 'create' && $this->jobData->status !== JobStatus::DRAFT) {
             return redirect()->route('business.jobs.index');
@@ -127,7 +127,7 @@ class Upsert extends Component
             'currency' => $this->formData['currency'],
             'category_id' => $this->formData['category_id'],
             'location' => $this->formData['location'],
-            'is_remote' => $this->formData['location'] === null,
+            'is_remote' => false,
             'is_urgent' => ($this->formData['is_urgent'] == 'yes') ? true : false,
             'type' => JobType::from($this->formData['type']),
             'is_start_income' => ($this->formData['is_start_income'] == 'yes') ? true : false,
