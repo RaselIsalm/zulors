@@ -100,7 +100,6 @@ class MessageReceivedNotification extends Notification
                 'notification_id' => $chatUuid && $this->messageData?->id
                     ? "chat:{$chatUuid}:{$this->messageData->id}"
                     : null,
-                'collapse_key' => $chatUuid ? "chat:{$chatUuid}" : null,
                 'sender_id' => $sender?->id,
                 'sender_name' => $sender?->name,
                 'sender_username' => $sender?->username,

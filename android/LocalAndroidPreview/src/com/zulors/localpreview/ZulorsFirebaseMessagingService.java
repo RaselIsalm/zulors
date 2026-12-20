@@ -645,9 +645,16 @@ public class ZulorsFirebaseMessagingService extends FirebaseMessagingService {
         return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
     }
 
-    private int buildNotificationId(Map<String, String> data, boolean messageNotification) {
+    static int buildNotificationId(Map<String, String> data, boolean messageNotification) {
         if (!isBlank(data.get("call_id"))) {
             return 400000000 + Math.abs(data.get("call_id").hashCode() % 100000000);
+        }
+
+        // Each message gets its own notification row so a new message in an
+        // existing conversation still alerts. Notifications remain grouped by
+        // chat through GROUP_MESSAGES and the conversation shortcut.
+        if (messageNotification && !isBlank(data.get("message_id"))) {
+            return 300000000 + Math.abs(data.get("message_id").hashCode() % 100000000);
         }
 
         if (messageNotification && !isBlank(data.get("chat_id"))) {
@@ -684,7 +691,7 @@ public class ZulorsFirebaseMessagingService extends FirebaseMessagingService {
         return "";
     }
 
-    private boolean isBlank(String value) {
+    private static boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();
     }
 }

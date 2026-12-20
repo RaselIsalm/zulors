@@ -129,6 +129,39 @@ public class UploadStoreTest {
         assertEquals("published", store.get(owner, uid).getString("status"));
     }
 
+    @Test public void publishedMediaUsesServerUrlAfterLocalPreviewFileIsReleased() throws Exception {
+        JSONObject item = file(), input = descriptor(item); String uid = input.getString("client_uid");
+        store.enqueue(owner, input);
+        String sourceUrl = "https://media.zulors.com/uploads/photo.png";
+        JSONObject remoteItem = new JSONObject().put("client_uid", item.getString("client_uid"))
+            .put("type", "image").put("source_url", sourceUrl);
+        JSONObject remote = new JSONObject().put("id", "server-id").put("status", "published")
+            .put("items", new JSONArray().put(remoteItem));
+
+        store.server(owner, uid, remote);
+
+        JSONObject publishedItem = store.get(owner, uid).getJSONObject("snapshot").getJSONArray("items").getJSONObject(0);
+        assertEquals(sourceUrl, publishedItem.getString("source_url"));
+        assertFalse(publishedItem.has("preview_url"));
+        assertFalse(publishedItem.has("native_file_id"));
+        assertFalse(store.path(item.getString("native_file_id")).exists());
+    }
+
+    @Test public void pendingPublicationKeepsNativePreviewUntilServerFinishes() throws Exception {
+        JSONObject item = file(), input = descriptor(item); String uid = input.getString("client_uid");
+        store.enqueue(owner, input);
+        JSONObject remoteItem = new JSONObject().put("client_uid", item.getString("client_uid")).put("type", "image");
+        JSONObject remote = new JSONObject().put("id", "server-id").put("status", "processing")
+            .put("items", new JSONArray().put(remoteItem));
+
+        store.server(owner, uid, remote);
+
+        JSONObject processingItem = store.get(owner, uid).getJSONObject("snapshot").getJSONArray("items").getJSONObject(0);
+        assertEquals(item.getString("preview_url"), processingItem.getString("preview_url"));
+        assertEquals(item.getString("native_file_id"), processingItem.getString("native_file_id"));
+        assertTrue(store.path(item.getString("native_file_id")).exists());
+    }
+
     @Test public void serverExpiryRetainsFilesAndRestartAtomicallyMovesOwnership() throws Exception {
         JSONObject item = file(), input = descriptor(item); String uid = input.getString("client_uid"); store.enqueue(owner, input);
         JSONObject remote = new JSONObject(input.toString()).put("id", "expired-id").put("status", "cancelled").put("error", "Upload expired. Start a new publication.");
@@ -169,5 +202,26 @@ public class UploadStoreTest {
         try (java.io.InputStream bytes = response.getData()) { assertEquals(2, bytes.read()); assertEquals(3, bytes.read()); assertEquals(4, bytes.read()); assertEquals(-1, bytes.read()); }
         assertEquals(404, UploadFiles.preview(store, "another-user", BuildConfig.APP_URL, request).getStatusCode());
         assertEquals(404, UploadFiles.preview(store, owner, "https://evil.test/", request).getStatusCode());
+    }
+
+    @Test public void imagePreviewStreamsFullFileForOrdinaryWebViewGet() throws Exception {
+        JSONObject item = file(); Uri uri = Uri.parse(item.getString("preview_url"));
+        WebResourceRequest request = new WebResourceRequest() {
+            public Uri getUrl() { return uri; }
+            public boolean isForMainFrame() { return false; }
+            public boolean isRedirect() { return false; }
+            public boolean hasGesture() { return false; }
+            public String getMethod() { return "GET"; }
+            public Map<String, String> getRequestHeaders() { return Collections.emptyMap(); }
+        };
+
+        WebResourceResponse response = UploadFiles.preview(store, owner, BuildConfig.APP_URL, request);
+
+        assertEquals(200, response.getStatusCode());
+        assertEquals("image/png", response.getMimeType());
+        assertEquals("8", response.getResponseHeaders().get("Content-Length"));
+        try (java.io.InputStream bytes = response.getData()) {
+            assertArrayEquals(new byte[] {0, 1, 2, 3, 4, 5, 6, 7}, bytes.readAllBytes());
+        }
     }
 }
