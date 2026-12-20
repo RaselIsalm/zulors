@@ -16,19 +16,19 @@
 
         <div class="chat-composer-shell">
             <div class="chat-composer-pill">
-                <div class="relative shrink-0">
+                <div class="relative shrink-0 self-end">
                     <PrimaryIconButton v-on:click.stop="openCamera" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line" iconSize="icon-normal"></PrimaryIconButton>
                 </div>
 
                 <div class="min-w-0 flex-1">
-                    <textarea ref="messageContentField" class="chat-composer-field"
+                    <textarea ref="messageContentField" rows="1" class="chat-composer-field"
                         v-model.trim="messageContent"
                         v-on:input="messageInputHandler"
                     v-bind:placeholder="inputPlaceholder"></textarea>
                 </div>
 
                 <div class="shrink-0 self-end">
-                    <div class="inline-flex items-center gap-0.5">
+                    <div class="inline-flex shrink-0 items-end gap-0.5">
                         <PrimaryIconButton v-if="hasTyped" :disabled="state.isSubmitting" v-on:click="submitForm" iconName="send-03" iconSize="icon-normal" buttonColor="text-brand-900"></PrimaryIconButton>
                         <template v-else>
                             <PrimaryIconButton iconName="microphone-01" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="state.audioRecorder.open = true"></PrimaryIconButton>
@@ -93,7 +93,7 @@
         gap: 0.125rem;
         padding: 0.25rem;
         border: 1px solid var(--color-bord-pr, rgba(127, 127, 127, 0.18));
-        border-radius: 9999px;
+        border-radius: 1.5rem;
         background: var(--color-fill-qt, #f3f4f6);
     }
 
@@ -102,11 +102,12 @@
     }
 
     .chat-composer-field {
+        display: block;
         width: 100%;
         min-width: 0;
         height: 40px;
         min-height: 40px;
-        max-height: 112px;
+        max-height: 132px;
         resize: none;
         border: 0;
         border-radius: 0;
@@ -114,21 +115,20 @@
         color: var(--color-lab-pr, #111827);
         font-size: var(--text-par-m, 0.9375rem);
         line-height: 1.4;
-        padding: 0.65rem 0.5rem;
+        padding: 0.5rem;
         overflow-x: hidden;
         overflow-y: hidden;
         overflow-wrap: anywhere;
         word-break: break-word;
         outline: none;
         box-sizing: border-box;
-        transition: height 140ms ease-out;
         -webkit-appearance: none;
         appearance: none;
-        scrollbar-width: none;
+        scrollbar-width: thin;
     }
 
-    .chat-composer-field::-webkit-scrollbar {
-        display: none;
+    .chat-composer-pill :deep(button) {
+        flex-shrink: 0;
     }
 
     .chat-composer-field::placeholder {
@@ -149,7 +149,7 @@
 	import { createChatClientUid } from '@/kernel/helpers/chat/client-uid.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
     import { inferAudioExtension } from '@/kernel/helpers/media/audio/index.js';
-    import { resizeChatComposer } from '@/kernel/vue/composables/chat-composer/index.js';
+    import { resizeChatComposer, useChatComposerSizing } from '@/kernel/vue/composables/chat-composer/index.js';
 
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
 	import ToastNotification from '@M/components/notifications/toast/ToastNotification.vue';
@@ -163,6 +163,7 @@
 		setup: function (props, context) {
 			const chatStore = useChatStore();
 			const messageContentField = ref(null);
+            useChatComposerSizing(messageContentField);
             const messageImageFileInput = ref(null);
             const messageVideoFileInput = ref(null);
             const messageDocumentFileInput = ref(null);

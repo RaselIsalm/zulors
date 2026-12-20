@@ -1,7 +1,7 @@
 <template>
     <CameraCapture :open="state.camera.open" @confirm="confirmCameraCapture" @cancel="closeCamera" @fallback="chooseFromGallery" />
     <PublicationSelection :items="selectedPublicationMedia" :disabled="state.isSubmitting" @remove="removePublicationMedia" />
-	<div class="bg-bg-pr px-6" v-bind:class="[(isReplaying || state.videoRecorder.open || state.audioRecorder.open) ? 'border-t border-t-bord-card' : '']">
+	<div class="min-w-0 shrink-0 bg-bg-pr px-6" v-bind:class="[(isReplaying || state.videoRecorder.open || state.audioRecorder.open) ? 'border-t border-t-bord-card' : '']">
         <template v-if="state.videoRecorder.open">
             <VideoRecordPreview></VideoRecordPreview>
         </template>
@@ -9,12 +9,12 @@
             <AudioRecorder v-on:cancel="state.audioRecorder.open = false" v-on:sendAudio="sendAudio"></AudioRecorder>
         </template>
         <template v-else>
-            <div class="py-4">
+            <div class="min-w-0 py-4">
                 <div v-if="isReplaying" class="mb-3">
                     <MessageReplyPreview v-on:cancel="cancelMessageReply" v-bind:key="repliedMessage.id" v-bind:messageData="repliedMessage"></MessageReplyPreview>
                 </div>
-                <div class="relative leading-none">
-                    <div class="absolute left-3 top-3">
+                <div class="chat-composer-pill relative flex min-w-0 items-end gap-3 border border-bord-pr bg-fill-qt rounded-3xl leading-none">
+                    <div class="shrink-0 self-end py-2">
                         <div class="relative">
                             <IconButton class="chat-composer-icon" v-on:click.stop="toggleQuickEmoji" v-bind:disabled="state.isSubmitting" iconName="face-smile" iconType="line"></IconButton>
                             <ChatQuickEmojiPicker
@@ -26,14 +26,14 @@
                         </div>
                     </div>
 
-                    <textarea ref="messageInputField" class="chat-composer-field resize-none pl-11 pr-48 pt-2.5 pb-2 leading-normal text-lab-pr font-normal text-par-m border border-bord-pr bg-fill-qt w-full rounded-3xl outline-hidden focus:border-brand-900 placeholder:text-par-m placeholder:text-lab-sc placeholder:font-normal"
+                    <textarea ref="messageInputField" rows="1" class="chat-composer-field min-w-0 flex-1 resize-none py-2 leading-normal text-lab-pr font-normal text-par-m bg-transparent outline-hidden placeholder:text-par-m placeholder:text-lab-sc placeholder:font-normal"
                         v-on:input.trim="messageInputHandler"
                         v-on:keydown.enter="submitForm"
                         v-model.trim="inputMessageText"
                     v-bind:placeholder="isReplaying ? $t('chat.write_reply') : $t('chat.write_message')"></textarea>
 
-                    <div class="absolute right-4 top-3">
-                        <div class="flex gap-4">
+                    <div class="shrink-0 self-end py-2">
+                        <div class="flex shrink-0 items-end gap-4">
                             <IconButton v-if="hasTyped" class="chat-composer-icon" :disabled="state.isSubmitting" v-on:click="submitForm" iconName="send-03" iconType="solid"></IconButton>
                             <template v-else>
                                 <IconButton class="chat-composer-icon" v-on:click.stop="openCamera" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line"></IconButton>
@@ -76,17 +76,35 @@
 </template>
 
 <style scoped>
+    .chat-composer-pill {
+        padding: 0 0.75rem;
+    }
+
+    .chat-composer-pill:focus-within {
+        border-color: var(--color-brand-900);
+    }
+
+    .chat-composer-pill :deep(button) {
+        flex-shrink: 0;
+    }
+
+    .chat-composer-field::placeholder {
+        white-space: nowrap;
+    }
+
 	.chat-composer-field {
 		box-sizing: border-box;
 		min-width: 0;
 		min-height: 40px;
 		height: 40px;
-		max-height: 112px;
+		max-height: 132px;
 		overflow-x: hidden;
 		overflow-y: hidden;
 		overflow-wrap: anywhere;
 		word-break: break-word;
-		transition: height 140ms ease-out;
+		display: block;
+		border: 0;
+		scrollbar-width: thin;
 	}
 
 	.chat-composer-icon :deep(svg) {
@@ -106,7 +124,7 @@
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { colibriSounds } from '@/kernel/services/sounds/index.js';
 	import { createChatClientUid } from '@/kernel/helpers/chat/client-uid.js';
-	import { resizeChatComposer } from '@/kernel/vue/composables/chat-composer/index.js';
+	import { resizeChatComposer, useChatComposerSizing } from '@/kernel/vue/composables/chat-composer/index.js';
 
 	import MessageReplyPreview from '@D/views/messenger/children/chat/parts/form/MessageReplyPreview.vue';
     import IconButton from '@D/views/messenger/children/chat/parts/ui/IconButton.vue';
@@ -120,6 +138,7 @@
 			const repliedMessage = ref(null);
 			const chatStore = useChatStore();
 			const messageInputField = ref(null);
+            useChatComposerSizing(messageInputField);
             const messageImageFileInput = ref(null);
             const messageVideoFileInput = ref(null);
             const messageDocumentFileInput = ref(null);
