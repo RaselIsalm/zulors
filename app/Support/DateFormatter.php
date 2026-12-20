@@ -57,6 +57,11 @@ class DateFormatter
 		return $this->carbon->toJSON();
 	}
 
+	public function toDateTimeString(): string
+	{
+		return $this->carbon->copy()->setTimezone(config('app.timezone'))->toDateTimeString();
+	}
+
 	public function isGt(Carbon $timeObject)
 	{
 		return $this->carbon->gt($timeObject);

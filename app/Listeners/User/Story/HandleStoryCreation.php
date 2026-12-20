@@ -18,8 +18,8 @@ class HandleStoryCreation
             'frame_id' => $event->frameData->id,
             'type' => $event->frameData->type->value,
             'caption' => $event->frameData->content,
-            'published_at' => $event->frameData->created_at?->getTimestamp() ? date('Y-m-d H:i:s', $event->frameData->created_at->getTimestamp()) : now(),
-            'expires_at' => $event->frameData->expires_at?->getTimestamp() ? date('Y-m-d H:i:s', $event->frameData->expires_at->getTimestamp()) : null,
+            'published_at' => $event->frameData->created_at?->toDateTimeString() ?? now(),
+            'expires_at' => $event->frameData->expires_at?->toDateTimeString(),
             'created_at' => now(),
             'updated_at' => now(),
         ]);
