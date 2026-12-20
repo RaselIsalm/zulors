@@ -26,16 +26,14 @@ class MessageReceivedNotification extends Notification
 
     public function via(object $notifiable): array
     {
-        $channels = ['broadcast'];
-
         if($this->messageData
             && $notifiable->pushNotificationSettings?->direct_messages
             && ! $this->isMutedFor($notifiable)
             && config('notifications.push.enabled')) {
-            array_push($channels, WebPushChannel::class);
+            return [WebPushChannel::class, 'broadcast'];
         }
 
-        return $channels;
+        return ['broadcast'];
     }
 
     public function toBroadcast(): BroadcastMessage

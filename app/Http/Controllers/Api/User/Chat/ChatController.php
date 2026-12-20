@@ -235,22 +235,32 @@ class ChatController extends Controller
             && ! $messageData->media->status->isProcessed();
     }
 
-    private function notifyChatParticipants(Message $messageData, $otherParticipants): void
+    private function notifyChatParticipants(Message $messageData, $otherParticipants, ?string $clientUid = null): void
     {
         try {
-            event(new MessageReceivedEvent($messageData));
-
-            $otherParticipants->each(function ($participantData) use ($messageData) {
-                $participantData->user->notify(new MessageReceivedNotification($messageData));
-            });
+            event(new MessageReceivedEvent($messageData, $clientUid));
         } catch (Throwable $th) {
-            logger()->warning('Chat message notification dispatch failed.', [
+            logger()->warning('Chat message realtime dispatch failed.', [
                 'message_id' => $messageData->id,
                 'chat_id' => $messageData->chat_id,
                 'exception' => $th::class,
                 'message' => $th->getMessage(),
             ]);
         }
+
+        $otherParticipants->each(function ($participantData) use ($messageData) {
+            try {
+                $participantData->user->notify(new MessageReceivedNotification($messageData));
+            } catch (Throwable $th) {
+                logger()->warning('Chat message notification dispatch failed.', [
+                    'message_id' => $messageData->id,
+                    'chat_id' => $messageData->chat_id,
+                    'recipient_id' => $participantData->user_id,
+                    'exception' => $th::class,
+                    'message' => $th->getMessage(),
+                ]);
+            }
+        });
     }
 
     private function touchChatAfterMessage(Chat $chatData): void
@@ -1253,20 +1263,7 @@ class ChatController extends Controller
                     $messageData->setAttribute('client_uid', $clientUid);
                 }
 
-                try {
-                    event(new MessageReceivedEvent($messageData, $clientUid));
-
-                    $otherParticipants->each(function ($participantData) use ($messageData) {
-                        $participantData->user->notify(new MessageReceivedNotification($messageData));
-                    });
-                } catch (Throwable $th) {
-                    logger()->warning('Chat message notification dispatch failed.', [
-                        'message_id' => $messageData->id,
-                        'chat_id' => $messageData->chat_id,
-                        'exception' => $th::class,
-                        'message' => $th->getMessage(),
-                    ]);
-                }
+                $this->notifyChatParticipants($messageData, $otherParticipants, $clientUid);
 
                 $chatData->update([
                     'last_activity' => now()
@@ -1828,25 +1825,11 @@ class ChatController extends Controller
             ]);
         }
 
-        try {
-            event(new MessageReceivedEvent($messageData, $clientUid ?: null));
-
-            $messageData->chat->participants()
-                ->whereNot('user_id', me()->id)
-                ->with('user')
-                ->get()
-                ->each(function ($participantData) use ($messageData) {
-                    $participantData->user->notify(new MessageReceivedNotification($messageData));
-                });
-        }
-        catch (Throwable $th) {
-            logger()->warning('Chat media notification dispatch failed.', [
-                'message_id' => $messageData->id,
-                'chat_id' => $messageData->chat_id,
-                'exception' => $th::class,
-                'message' => $th->getMessage(),
-            ]);
-        }
+        $this->notifyChatParticipants(
+            $messageData,
+            $messageData->chat->participants()->whereNot('user_id', me()->id)->with('user')->get(),
+            $clientUid ?: null
+        );
 
         return $this->responseSuccess([
             'data' => [
@@ -2164,11 +2147,10 @@ class ChatController extends Controller
 
                 $messageData = $this->loadMessageRealtimeRelations($messageData);
 
-                try {
-                    event(new MessageReceivedEvent($messageData));
-                } catch (Throwable $th) {
-                    // Pass
-                }
+                $this->notifyChatParticipants(
+                    $messageData,
+                    $chatData->participants()->whereNot('user_id', me()->id)->with('user')->get()
+                );
 
                 return $this->responseSuccess([
                     'data' => MessageResource::make($messageData)

@@ -434,6 +434,42 @@ class PushNotificationsTest extends TestCase
         $this->assertNotEmpty($payload['data']['action_token']);
     }
 
+    public function test_marketplace_and_job_launcher_messages_send_fcm_push_to_recipient(): void
+    {
+        Cache::flush();
+        Http::fake([
+            'oauth2.googleapis.com/token' => Http::response(['access_token' => 'firebase-access-token']),
+            'fcm.googleapis.com/*' => Http::response(['name' => 'projects/zulors/messages/launcher-message']),
+        ]);
+
+        [$sender, $recipient, $chat] = $this->createDirectChat();
+        $this->createPushSettings($recipient);
+        $this->createPushToken($recipient, 'launcher-recipient-fcm-token');
+        $this->configureFirebaseCredentials();
+        Sanctum::actingAs($sender);
+
+        foreach (['product', 'job'] as $resourceType) {
+            $this->postJson('/api/messenger/chats/launcher-send', [
+                'chat_id' => $chat->chat_id,
+                'content' => "Hello from {$resourceType}",
+                'payload' => ['type' => $resourceType, 'id' => 999999999],
+            ])->assertOk()->assertJsonPath('status', 'success');
+        }
+
+        $this->assertSame(2, $chat->messages()->count());
+
+        foreach (['product', 'job'] as $resourceType) {
+            Http::assertSent(function ($request) use ($resourceType, $chat) {
+                return $request->url() === 'https://fcm.googleapis.com/v1/projects/zulors/messages:send'
+                    && $request['message']['token'] === 'launcher-recipient-fcm-token'
+                    && $request['message']['data']['channel_id'] === 'zulors_messages'
+                    && $request['message']['data']['chat_id'] === $chat->chat_id
+                    && $request['message']['data']['body'] === "Hello from {$resourceType}"
+                    && $request['message']['android']['priority'] === 'high';
+            });
+        }
+    }
+
     public function test_media_message_push_payload_has_canonical_type_and_preview_label(): void
     {
         [$sender, $recipient, $chat] = $this->createDirectChat();
