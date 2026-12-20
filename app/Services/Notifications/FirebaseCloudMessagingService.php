@@ -52,46 +52,6 @@ class FirebaseCloudMessagingService
         ]);
     }
 
-    /**
-     * Deliver a push and surface transient Firebase failures to a queue worker.
-     * Invalid tokens are revoked and do not cause the whole job to retry.
-     */
-    public function sendToUserOrFail(User $user, array $message): void
-    {
-        if(! config('notifications.push.enabled')) {
-            return;
-        }
-
-        $tokens = $user->pushTokens()
-            ->active()
-            ->where('provider', 'fcm')
-            ->get();
-
-        if($tokens->isEmpty()) {
-            Log::info('Push delivery skipped: no active FCM token.', [
-                'user_id' => $user->id,
-                'notification_type' => data_get($message, 'data.type'),
-                'reason' => 'no_active_token',
-            ]);
-
-            return;
-        }
-
-        $accepted = 0;
-        foreach($tokens as $pushToken) {
-            if($this->sendToToken($pushToken, $message, true)) {
-                $accepted++;
-            }
-        }
-
-        Log::info('Push delivery completed.', [
-            'user_id' => $user->id,
-            'notification_type' => data_get($message, 'data.type'),
-            'token_count' => $tokens->count(),
-            'accepted_count' => $accepted,
-        ]);
-    }
-
     public function sendToToken(UserPushToken $pushToken, array $message, bool $throwOnTransientFailure = false): bool
     {
         try {
@@ -111,6 +71,12 @@ class FirebaseCloudMessagingService
                     'last_used_at' => now(),
                 ])->save();
 
+                Log::info('Firebase push accepted.', [
+                    'token_id' => $pushToken->id,
+                    'user_id' => $pushToken->user_id,
+                    'message_id' => data_get($message, 'data.message_id'),
+                ]);
+
                 return true;
             }
 
@@ -126,9 +92,10 @@ class FirebaseCloudMessagingService
                 'status' => $response->status(),
                 'token_id' => $pushToken->id,
                 'firebase_status' => $response->json('error.status'),
+                'reason' => $invalidToken ? 'invalid_token_revoked' : 'firebase_rejected',
             ]);
 
-            if($throwOnTransientFailure && ! $invalidToken) {
+            if($throwOnTransientFailure && ! $invalidToken && ($response->status() === 429 || $response->serverError())) {
                 throw new RuntimeException('Firebase push notification failed with HTTP ' . $response->status() . '.');
             }
         }
@@ -216,10 +183,22 @@ class FirebaseCloudMessagingService
 
     private function isInvalidTokenResponse(?array $payload): bool
     {
-        $status = data_get($payload, 'error.status');
-        $message = data_get($payload, 'error.message', '');
+        $details = (array) data_get($payload, 'error.details', []);
+        foreach($details as $detail) {
+            if(data_get($detail, '@type') === 'type.googleapis.com/google.firebase.fcm.v1.FcmError'
+                && data_get($detail, 'errorCode') === 'UNREGISTERED') {
+                return true;
+            }
+        }
 
-        return in_array($status, ['INVALID_ARGUMENT', 'NOT_FOUND', 'UNREGISTERED'], true)
-            || Str::contains($message, ['registration token is not a valid', 'Requested entity was not found']);
+        $status = data_get($payload, 'error.status');
+        $message = (string) data_get($payload, 'error.message', '');
+
+        return $status === 'UNREGISTERED'
+            || Str::contains(Str::lower($message), [
+                'registration token is not a valid',
+                'requested entity was not found',
+                'registration-token-not-registered',
+            ]);
     }
 }

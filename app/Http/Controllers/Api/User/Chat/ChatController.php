@@ -250,25 +250,26 @@ class ChatController extends Controller
         }
 
         $otherParticipants->each(function ($participantData) use ($messageData) {
+            $recipient = $participantData->user;
+            if(! $recipient) return;
+
             try {
-                $recipient = $participantData->user;
-
-                if(! $recipient) {
-                    return;
-                }
-
-                // Keep realtime delivery immediate. FCM is handled by a queued job so
-                // Firebase latency cannot hold the message request open.
                 $recipient->notify(new MessageReceivedNotification($messageData, false));
+            } catch (Throwable $th) {
+                logger()->warning('Chat notification broadcast failed.', [
+                    'message_id' => $messageData->id, 'recipient_id' => $recipient->id,
+                    'exception' => $th::class,
+                ]);
+            }
+
+            // Push dispatch is independent of both realtime transports.
+            try {
                 SendChatPushNotificationJob::dispatch($messageData->id, (int) $recipient->id)
                     ->afterCommit();
             } catch (Throwable $th) {
-                logger()->warning('Chat message notification dispatch failed.', [
-                    'message_id' => $messageData->id,
-                    'chat_id' => $messageData->chat_id,
-                    'recipient_id' => $participantData->user_id,
+                logger()->warning('Chat push job dispatch failed.', [
+                    'message_id' => $messageData->id, 'recipient_id' => $recipient->id,
                     'exception' => $th::class,
-                    'message' => $th->getMessage(),
                 ]);
             }
         });
@@ -736,6 +737,7 @@ class ChatController extends Controller
 
     public function createChat(Request $request)
     {
+        $startedAt = microtime(true);
         $userId = $request->integer('user_id');
 
         $userData = User::active()->excludeSelf()->find($userId);
@@ -748,6 +750,11 @@ class ChatController extends Controller
         }
         else {
             $chatData = $this->initiateChat($userId)->load(['interlocutor.user', 'group', 'lastMessage']);
+            logger()->info('Profile chat opened.', [
+                'user_id' => me()->id, 'recipient_id' => $userId,
+                'chat_id' => $chatData->id,
+                'duration_ms' => round((microtime(true) - $startedAt) * 1000, 1),
+            ]);
 
             return $this->responseSuccess([
                 'data' => [

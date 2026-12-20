@@ -517,6 +517,56 @@ class PushNotificationsTest extends TestCase
         $this->assertSame('Voice message', $payload['body']);
     }
 
+    public function test_transient_firebase_failure_is_retryable_without_revoking_the_token(): void
+    {
+        Cache::flush();
+        Http::fake([
+            'oauth2.googleapis.com/token' => Http::response(['access_token' => 'test-access-token']),
+            'fcm.googleapis.com/*' => Http::response(['error' => ['status' => 'UNAVAILABLE']], 503),
+        ]);
+        $this->configureFirebaseCredentials();
+        $token = $this->createPushToken($this->createUser('transient-user'), 'transient-token');
+        try {
+            app(FirebaseCloudMessagingService::class)->sendToToken($token, ['data' => ['body' => 'Test']], true);
+            $this->fail('503 should propagate to the queue worker.');
+        } catch(\RuntimeException $exception) {
+            $this->assertStringContainsString('503', $exception->getMessage());
+        }
+        $this->assertNull($token->fresh()->revoked_at);
+    }
+
+    public function test_invalid_payload_does_not_revoke_a_valid_device_token(): void
+    {
+        Cache::flush();
+        Http::fake([
+            'oauth2.googleapis.com/token' => Http::response(['access_token' => 'test-access-token']),
+            'fcm.googleapis.com/*' => Http::response(['error' => ['status' => 'INVALID_ARGUMENT', 'message' => 'Invalid payload field']], 400),
+        ]);
+        $this->configureFirebaseCredentials();
+        $token = $this->createPushToken($this->createUser('payload-user'), 'payload-token');
+        $this->assertFalse(app(FirebaseCloudMessagingService::class)->sendToToken($token, ['data' => []], true));
+        $this->assertNull($token->fresh()->revoked_at);
+    }
+
+    public function test_new_token_replaces_stale_token_on_same_device_and_moves_between_accounts(): void
+    {
+        $first = $this->createUser('device-first');
+        $second = $this->createUser('device-second');
+        Sanctum::actingAs($first);
+        foreach(['old-token', 'new-token'] as $token) {
+            $this->postJson('/api/settings/devices/push-token', [
+                'token' => $token, 'platform' => 'android', 'device_id' => 'one-device',
+            ])->assertOk();
+        }
+        $this->assertNotNull(UserPushToken::where('token_hash', hash('sha256', 'old-token'))->first()->revoked_at);
+        Sanctum::actingAs($second);
+        $this->postJson('/api/settings/devices/push-token', [
+            'token' => 'new-token', 'platform' => 'android', 'device_id' => 'one-device',
+        ])->assertOk();
+        $this->assertSame(0, $first->pushTokens()->active()->count());
+        $this->assertSame(1, $second->pushTokens()->active()->count());
+    }
+
     private function configureFirebaseCredentials(): void
     {
         $key = openssl_pkey_new([

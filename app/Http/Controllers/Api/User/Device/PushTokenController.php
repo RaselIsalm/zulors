@@ -7,6 +7,7 @@ use App\Models\UserPushToken;
 use App\Traits\Http\Api\SupportsApiResponses;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Facades\DB;
 
 class PushTokenController extends Controller
 {
@@ -30,18 +31,42 @@ class PushTokenController extends Controller
         $token = trim($request->string('token')->toString());
         $tokenHash = hash('sha256', $token);
 
-        $pushToken = UserPushToken::query()->updateOrCreate([
-            'token_hash' => $tokenHash,
-        ], [
+        $pushToken = DB::transaction(function () use ($request, $token, $tokenHash) {
+            $pushToken = UserPushToken::query()->updateOrCreate([
+                'token_hash' => $tokenHash,
+            ], [
+                'user_id' => me()->id,
+                'provider' => $request->string('provider', 'fcm')->toString(),
+                'platform' => $request->string('platform', 'android')->toString(),
+                'token' => $token,
+                'device_id' => $request->input('device_id'),
+                'device_name' => $request->input('device_name'),
+                'app_version' => $request->input('app_version'),
+                'last_used_at' => now(),
+                'revoked_at' => null,
+            ]);
+
+            if(filled($pushToken->device_id)) {
+                me()->pushTokens()->active()
+                    ->where('provider', $pushToken->provider)
+                    ->where('platform', $pushToken->platform)
+                    ->where('device_id', $pushToken->device_id)
+                    ->whereKeyNot($pushToken->id)
+                    ->update(['revoked_at' => now()]);
+            }
+
+            return $pushToken;
+        });
+
+        if($request->hasSession()) {
+            $request->session()->put('push_token_hash', $tokenHash);
+        }
+
+        logger()->info('Push token registered.', [
             'user_id' => me()->id,
-            'provider' => $request->string('provider', 'fcm')->toString(),
-            'platform' => $request->string('platform', 'android')->toString(),
-            'token' => $token,
-            'device_id' => $request->input('device_id'),
-            'device_name' => $request->input('device_name'),
-            'app_version' => $request->input('app_version'),
-            'last_used_at' => now(),
-            'revoked_at' => null,
+            'token_id' => $pushToken->id,
+            'platform' => $pushToken->platform,
+            'app_version' => $pushToken->app_version,
         ]);
 
         return $this->responseSuccess([

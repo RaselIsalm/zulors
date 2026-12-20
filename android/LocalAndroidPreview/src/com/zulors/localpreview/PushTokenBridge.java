@@ -26,6 +26,7 @@ import java.net.URL;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.lang.ref.WeakReference;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -36,12 +37,15 @@ public final class PushTokenBridge {
     private static final String KEY_TOKEN = "fcm_token";
     private static final String KEY_SYNC_SIGNATURE = "sync_signature";
     private static final String KEY_LAST_ATTEMPT_MS = "last_attempt_ms";
-    private static final String KEY_RETRY_COUNT = "retry_count";
     private static final long RETRY_INTERVAL_MS = 5000;
     private static final int MAX_RETRY_COUNT = 3;
     private static final Object SYNC_LOCK = new Object();
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     private static boolean syncInFlight = false;
+    private static WeakReference<WebView> activeWebView = new WeakReference<>(null);
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static Runnable retryTask;
+    private static int retryCount;
 
     private PushTokenBridge() {
     }
@@ -75,126 +79,64 @@ public final class PushTokenBridge {
         }
 
         prefs(context).edit().putString(KEY_TOKEN, token.trim()).apply();
+        synchronized (SYNC_LOCK) {
+            retryCount = 0;
+        }
     }
 
     public static void syncLatestToken(Context context) {
-        // WebView session cookies are HttpOnly, so token registration is done from the page context.
+        WebView view = activeWebView.get();
+        if (view != null) {
+            view.post(() -> syncLatestToken(context, view));
+        }
     }
 
     public static void syncLatestToken(Context context, WebView webView) {
-        if (!BuildConfig.ENABLE_FIREBASE_MESSAGING) {
-            return;
+        if (webView == null) return;
+        activeWebView = new WeakReference<>(webView);
+        synchronized (SYNC_LOCK) {
+            retryCount = 0;
         }
+        attemptSync(context.getApplicationContext(), webView, false);
+    }
 
-        if (webView == null || !isTrustedWebUrl(webView.getUrl())) {
-            return;
-        }
-
-        final SharedPreferences prefs = prefs(context.getApplicationContext());
-        final String token = prefs.getString(KEY_TOKEN, null);
-
-        if (isBlank(token)) {
-            return;
-        }
+    private static void attemptSync(Context context, WebView webView, boolean retry) {
+        if (!BuildConfig.ENABLE_FIREBASE_MESSAGING || !isTrustedWebUrl(webView.getUrl())) return;
+        SharedPreferences preferences = prefs(context);
+        String token = preferences.getString(KEY_TOKEN, null);
+        if (isBlank(token)) return;
 
         long now = System.currentTimeMillis();
-
-        if ((now - prefs.getLong(KEY_LAST_ATTEMPT_MS, 0)) < RETRY_INTERVAL_MS) {
-            return;
-        }
-
         synchronized (SYNC_LOCK) {
-            if (syncInFlight) {
+            if (syncInFlight) return;
+            if (!retry && now - preferences.getLong(KEY_LAST_ATTEMPT_MS, 0) < RETRY_INTERVAL_MS) {
+                scheduleRetry(context);
                 return;
             }
-
             syncInFlight = true;
         }
-
-        prefs.edit().putLong(KEY_LAST_ATTEMPT_MS, now).apply();
-
-        final String cookieHeader = CookieManager.getInstance().getCookie(webView.getUrl());
-        if (isBlank(cookieHeader)) {
-            Log.w(TAG, "Push token sync postponed: authenticated WebView cookies are not available yet.");
-            synchronized (SYNC_LOCK) {
-                syncInFlight = false;
-            }
-            scheduleRetry(context, webView);
+        preferences.edit().putLong(KEY_LAST_ATTEMPT_MS, now).apply();
+        String cookies = CookieManager.getInstance().getCookie(webView.getUrl());
+        if (isBlank(cookies)) {
+            synchronized (SYNC_LOCK) { syncInFlight = false; }
+            Log.i(TAG, "Push token sync waiting for WebView session.");
+            scheduleRetry(context);
             return;
         }
 
-        if (!cookieHeader.contains("XSRF-TOKEN=")) {
-            EXECUTOR.execute(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        if (!postToken(context, token, cookieHeader)) {
-                            scheduleRetry(context, webView);
-                        }
-                    }
-                    finally {
-                        synchronized (SYNC_LOCK) {
-                            syncInFlight = false;
-                        }
-                    }
+        // HttpOnly session cookies are read from CookieManager and sent only to the
+        // configured trusted origin. Success is recorded after an actual HTTP 2xx.
+        EXECUTOR.execute(() -> {
+            boolean success = postToken(context, token, cookies);
+            synchronized (SYNC_LOCK) { syncInFlight = false; }
+            if (success) {
+                synchronized (SYNC_LOCK) {
+                    retryCount = 0;
+                    if (retryTask != null) MAIN.removeCallbacks(retryTask);
+                    retryTask = null;
                 }
-            });
-            return;
-        }
-
-        final String syncSignature = sha256(token + "|" + BuildConfig.VERSION_NAME);
-        final String script = "(function(){try{" +
-            "var token=" + jsString(token) + ";" +
-            "var signature=" + jsString(syncSignature) + ";" +
-            "var csrfMatch=document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/);" +
-            "var csrf=csrfMatch?decodeURIComponent(csrfMatch[1]):'';" +
-            "if(!csrf){return 'fail';}" +
-            "fetch('/api/settings/devices/push-token',{" +
-                "method:'POST'," +
-                "credentials:'same-origin'," +
-                "headers:{" +
-                    "'Accept':'application/json'," +
-                    "'Content-Type':'application/json'," +
-                    "'X-Requested-With':'XMLHttpRequest'," +
-                    "'X-XSRF-TOKEN':csrf" +
-                "}," +
-                "body:JSON.stringify({" +
-                    "token:token," +
-                    "provider:'fcm'," +
-                    "platform:'android'," +
-                    "device_id:" + jsString(deviceId(context)) + "," +
-                    "device_name:" + jsString(deviceName()) + "," +
-                    "app_version:" + jsString(BuildConfig.VERSION_NAME) +
-                "})" +
-            "}).then(function(response){return response.ok?'ok':'fail';}).catch(function(){return 'fail';});" +
-        "}catch(error){return 'fail';}})();";
-
-        webView.post(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    webView.evaluateJavascript(script, value -> {
-                        boolean synced = "true".equals(value) || "\"ok\"".equals(value);
-
-                        if (synced) {
-                            markSyncSuccess(prefs, syncSignature);
-                        }
-                        else {
-                            scheduleRetry(context, webView);
-                        }
-
-                        synchronized (SYNC_LOCK) {
-                            syncInFlight = false;
-                        }
-                    });
-                }
-                catch (Exception exception) {
-                    Log.w(TAG, "FCM token sync script failed: " + exception.getClass().getName());
-                    scheduleRetry(context, webView);
-                    synchronized (SYNC_LOCK) {
-                        syncInFlight = false;
-                    }
-                }
+            } else {
+                scheduleRetry(context);
             }
         });
     }
@@ -218,16 +160,19 @@ public final class PushTokenBridge {
         }
     }
 
-    private static String jsString(String value) {
-        return JSONObject.quote(value == null ? "" : value);
-    }
-
     private static boolean postToken(Context context, String token, String cookies) {
-        HttpURLConnection connection = null;
-
         try {
             URL url = new URL(apiUrl("/api/settings/devices/push-token"));
-            connection = (HttpURLConnection) url.openConnection();
+            return postToken(context, token, cookies, (HttpURLConnection) url.openConnection());
+        } catch (Exception exception) {
+            Log.w(TAG, "FCM token sync connection failed: " + exception.getClass().getName());
+            return false;
+        }
+    }
+
+    static boolean postToken(Context context, String token, String cookies, HttpURLConnection connection) {
+        try {
+            connection.setInstanceFollowRedirects(false);
             connection.setRequestMethod("POST");
             connection.setConnectTimeout(10000);
             connection.setReadTimeout(10000);
@@ -235,6 +180,8 @@ public final class PushTokenBridge {
             connection.setRequestProperty("Accept", "application/json");
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             connection.setRequestProperty("X-Requested-With", "XMLHttpRequest");
+            connection.setRequestProperty("Origin", apiUrl(""));
+            connection.setRequestProperty("Referer", apiUrl("/"));
             connection.setRequestProperty("User-Agent", BuildConfig.USER_AGENT_SUFFIX);
             connection.setRequestProperty("Cookie", cookies);
 
@@ -282,27 +229,22 @@ public final class PushTokenBridge {
         return false;
     }
 
-    private static void scheduleRetry(Context context, WebView webView) {
-        if (webView == null) {
-            return;
+    private static void scheduleRetry(Context context) {
+        synchronized (SYNC_LOCK) {
+            if (retryTask != null || retryCount >= MAX_RETRY_COUNT) return;
+            long[] delays = {5000L, 15000L, 30000L};
+            long delay = delays[retryCount++];
+            retryTask = () -> {
+                synchronized (SYNC_LOCK) { retryTask = null; }
+                WebView view = activeWebView.get();
+                if (view != null) attemptSync(context.getApplicationContext(), view, true);
+            };
+            MAIN.postDelayed(retryTask, delay);
         }
-
-        SharedPreferences prefs = prefs(context.getApplicationContext());
-        int retryCount = prefs.getInt(KEY_RETRY_COUNT, 0);
-        if (retryCount >= MAX_RETRY_COUNT) {
-            return;
-        }
-
-        long delayMs = retryCount == 0 ? 5000L : (retryCount == 1 ? 15000L : 30000L);
-        prefs.edit().putInt(KEY_RETRY_COUNT, retryCount + 1).apply();
-        new Handler(Looper.getMainLooper()).postDelayed(() -> syncLatestToken(context, webView), delayMs);
     }
 
-    private static void markSyncSuccess(SharedPreferences prefs, String signature) {
-        prefs.edit()
-            .putString(KEY_SYNC_SIGNATURE, signature)
-            .putInt(KEY_RETRY_COUNT, 0)
-            .apply();
+    private static void markSyncSuccess(SharedPreferences preferences, String signature) {
+        preferences.edit().putString(KEY_SYNC_SIGNATURE, signature).apply();
     }
 
     private static String apiUrl(String path) {

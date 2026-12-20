@@ -41,35 +41,25 @@
 					return 'grid-cols-1';
 				}),
 				sendMessage: async () => {
-					if(state.sendingMessage) {
-						return false;
-					}
-
-					state.sendingMessage = true;
-
-					await colibriAPI().messenger().with({
-						user_id: profileData.value.id
-					}).sendTo('chats/create').then((response) => {
-						let chatData = response.data.data;
-
-						if(chatData.chat) {
-							chatStore.primeChatDataFromInbox(chatData.chat);
-						}
-
-						router.push({
-							name: 'messenger_chat',
-							params: {
-								chat_id: chatData.chat_id
-							}
-						});
-					}).catch((error) => {
-						if(error.response) {
-							toastError(error.response.data.message);
-						}
-					}).finally(() => {
-						state.sendingMessage = false;
-					});
-				},
+                    if(state.sendingMessage) return false;
+                    state.sendingMessage = true;
+                    const controller = new AbortController();
+                    const timeout = setTimeout(() => controller.abort(), 15000);
+                    try {
+                        const response = await colibriAPI().messenger()
+                            .withSignal(controller.signal)
+                            .with({ user_id: profileData.value.id }).sendTo('chats/create');
+                        const chatData = response.data.data;
+                        if(! chatData?.chat_id) throw new Error('Unable to open this chat. Please try again.');
+                        if(chatData.chat) chatStore.primeChatDataFromInbox(chatData.chat);
+                        await router.push({ name: 'messenger_chat', params: { chat_id: chatData.chat_id } });
+                    } catch(error) {
+                        toastError(error.response?.data?.message || 'Unable to open this chat. Please try again.');
+                    } finally {
+                        clearTimeout(timeout);
+                        state.sendingMessage = false;
+                    }
+                },
 			}
 		},
 		components: {

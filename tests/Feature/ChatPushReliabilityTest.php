@@ -66,6 +66,106 @@ class ChatPushReliabilityTest extends TestCase
             ->assertJsonPath('data.chat_info.id', null);
     }
 
+    public function test_successful_devices_are_not_sent_again_when_another_device_retries(): void
+    {
+        [$sender, $recipient, $chat] = $this->createDirectChat();
+        $this->createPushSettings($recipient);
+        config(['notifications.push.enabled' => true]);
+        \Illuminate\Support\Facades\Cache::flush();
+        $message = $chat->messages()->create([
+            'chat_uuid' => $chat->chat_id, 'user_id' => $sender->id,
+            'participant_id' => $chat->participants()->where('user_id', $sender->id)->value('id'),
+            'content' => 'Retry exactly the failed device', 'text_language' => 'en',
+        ]);
+        foreach(['first', 'second'] as $device) {
+            $recipient->pushTokens()->create([
+                'token' => $device, 'token_hash' => hash('sha256', $device),
+                'provider' => 'fcm', 'platform' => 'android',
+            ]);
+        }
+        $calls = [];
+        $service = \Mockery::mock(\App\Services\Notifications\FirebaseCloudMessagingService::class);
+        $service->shouldReceive('sendToToken')->andReturnUsing(function ($token) use (&$calls) {
+            $calls[] = $token->token;
+            if($token->token === 'second' && count($calls) === 2) {
+                throw new \RuntimeException('Temporary Firebase outage');
+            }
+            return true;
+        });
+        $job = new SendChatPushNotificationJob($message->id, $recipient->id);
+        $payloads = app(\App\Services\Notifications\PushNotificationPayloadFactory::class);
+        try {
+            $job->handle($service, $payloads);
+            $this->fail('A temporary outage must cause a retry.');
+        } catch(\RuntimeException $exception) {
+            $this->assertSame('Temporary Firebase outage', $exception->getMessage());
+        }
+        $job->handle($service, $payloads);
+        $job->handle($service, $payloads);
+        $this->assertSame(['first', 'second', 'second'], $calls);
+    }
+
+    public function test_push_job_respects_muted_chat_and_disabled_settings(): void
+    {
+        [$sender, $recipient, $chat] = $this->createDirectChat();
+        $this->createPushSettings($recipient);
+        config(['notifications.push.enabled' => true]);
+        $message = $chat->messages()->create([
+            'chat_uuid' => $chat->chat_id, 'user_id' => $sender->id,
+            'participant_id' => $chat->participants()->where('user_id', $sender->id)->value('id'),
+            'content' => 'Private message', 'text_language' => 'en',
+        ]);
+        $service = \Mockery::mock(\App\Services\Notifications\FirebaseCloudMessagingService::class);
+        $service->shouldNotReceive('sendToToken');
+        $recipient->pushNotificationSettings()->update(['direct_messages' => false]);
+        $job = new SendChatPushNotificationJob($message->id, $recipient->id);
+        $payloads = app(\App\Services\Notifications\PushNotificationPayloadFactory::class);
+        $job->handle($service, $payloads);
+        $recipient->pushNotificationSettings()->update(['direct_messages' => true]);
+        $chat->participants()->where('user_id', $recipient->id)->update(['notifications_muted_until' => now()->addHour()]);
+        $job->handle($service, $payloads);
+        $this->addToAssertionCount(1);
+    }
+
+    public function test_profile_chat_create_reuses_the_existing_thread(): void
+    {
+        [$sender, $recipient, $chat] = $this->createDirectChat();
+        Sanctum::actingAs($sender);
+        $this->postJson('/api/messenger/chats/create', ['user_id' => $recipient->id])
+            ->assertOk()->assertJsonPath('data.chat_id', $chat->chat_id);
+        $this->postJson('/api/messenger/chats/create', ['user_id' => $recipient->id])
+            ->assertOk()->assertJsonPath('data.chat_id', $chat->chat_id);
+        $this->assertSame(1, Chat::count());
+    }
+
+    public function test_logout_revokes_only_the_device_registered_to_this_session(): void
+    {
+        [$sender] = $this->createDirectChat();
+        foreach(['current-device', 'other-device'] as $value) {
+            $sender->pushTokens()->create([
+                'token' => $value, 'token_hash' => hash('sha256', $value),
+                'platform' => 'android', 'provider' => 'fcm',
+            ]);
+        }
+        $this->actingAs($sender, 'web')
+            ->withSession(['push_token_hash' => hash('sha256', 'current-device')])
+            ->postJson('/api/auth/logout')->assertOk();
+        $this->assertNotNull($sender->pushTokens()->where('token_hash', hash('sha256', 'current-device'))->first()->revoked_at);
+        $this->assertNull($sender->pushTokens()->where('token_hash', hash('sha256', 'other-device'))->first()->revoked_at);
+    }
+
+    public function test_push_is_still_queued_when_notification_broadcast_fails(): void
+    {
+        [$sender, $recipient, $chat] = $this->createDirectChat();
+        Sanctum::actingAs($sender);
+        Queue::fake();
+        Notification::shouldReceive('send')->andThrow(new \RuntimeException('Broadcast is offline'));
+        $this->postJson('/api/messenger/send', [
+            'chat_id' => $chat->chat_id, 'content' => 'Queue independently',
+        ])->assertOk();
+        Queue::assertPushed(SendChatPushNotificationJob::class, 1);
+    }
+
     private function createDirectChat(): array
     {
         $sender = $this->createUser('push-sender-' . Str::random(6));

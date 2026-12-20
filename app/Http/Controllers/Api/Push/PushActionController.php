@@ -83,7 +83,13 @@ class PushActionController extends Controller
                         return;
                     }
 
-                    $recipient->user->notify(new MessageReceivedNotification($message, false));
+                    try {
+                        $recipient->user->notify(new MessageReceivedNotification($message, false));
+                    } catch(Throwable $exception) {
+                        logger()->warning('Chat reply notification broadcast failed.', [
+                            'message_id' => $message->id, 'exception' => $exception::class,
+                        ]);
+                    }
                     SendChatPushNotificationJob::dispatch($message->id, (int) $recipient->user_id)
                         ->afterCommit();
                 }
