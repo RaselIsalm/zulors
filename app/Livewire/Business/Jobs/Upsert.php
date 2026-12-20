@@ -9,6 +9,7 @@ use App\Enums\Job\JobType;
 use App\Models\JobListing;
 use App\Enums\Job\JobStatus;
 use App\Enums\Job\JobApproval;
+use Livewire\Attributes\Locked;
 use Illuminate\Validation\Rule;
 use App\Services\Currency\Fiat\FiatCurrencyService;
 
@@ -17,12 +18,15 @@ class Upsert extends Component
     public array $jobTypes;
     public array $currencies;
     public array $categories;
+    #[Locked]
     public string $upsertType;
     public JobListing $jobData;
     public $formData = [];
 
     public function mount()
     {
+        abort_unless($this->jobData->user_id === me()->id, 403);
+
         $fiatCurrencyService = app(FiatCurrencyService::class);
 
         $this->jobTypes = JobType::types();
@@ -49,6 +53,9 @@ class Upsert extends Component
 
     public function getRules()
     {
+        $categories = Category::getJobCategories();
+        $currencies = app(FiatCurrencyService::class)->getPairedCurrencies()->toArray();
+
         $rules = [
             'formData.title' => [
                 'required',
@@ -65,11 +72,15 @@ class Upsert extends Component
                 'string',
                 XRule::join('max', config('jobs.job.validation.desc.max')),
             ],
-            'formData.category_id' => ['required', 'integer', Rule::in(array_column($this->categories, 'key'))],
-            'formData.currency' => ['required', 'string', Rule::in(array_column($this->currencies, 'key'))],
+            'formData.category_id' => ['required', 'integer', Rule::in(array_column($categories, 'key'))],
+            'formData.currency' => ['required', 'string', Rule::in(array_column($currencies, 'key'))],
             'formData.location' => ['nullable', 'string', XRule::join('max', config('jobs.job.validation.address.max'))],
-            'formData.income' => ['required', 'numeric', 'min:0.1'],
-            'formData.type' => ['required', 'string', Rule::in(array_column($this->jobTypes, 'key'))],
+            'formData.income' => ['required', 'numeric', 'min:0.1', function ($attribute, $value, $fail) {
+                if (! is_numeric($value) || ! is_finite((float) $value)) {
+                    $fail(__('validation.numeric', ['attribute' => __('business/jobs.form.income')]));
+                }
+            }],
+            'formData.type' => ['required', 'string', Rule::enum(JobType::class)],
             'formData.is_start_income' => ['required', 'string', Rule::in(['yes', 'no'])],
             'formData.is_urgent' => ['required', 'string', Rule::in(['yes', 'no'])],
         ];
@@ -79,6 +90,12 @@ class Upsert extends Component
 
     public function submitForm()
     {
+        $this->jobData = me()->jobListings()->findOrFail($this->jobData->getKey());
+
+        if ($this->upsertType === 'create' && $this->jobData->status !== JobStatus::DRAFT) {
+            return redirect()->route('business.jobs.index');
+        }
+
         $this->validate(rules: $this->getRules(), attributes: [
             'formData.title' => __('business/jobs.form.title'),
             'formData.description' => __('business/jobs.form.desc'),

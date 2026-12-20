@@ -20,7 +20,7 @@ class Category extends Model
 
     public function scopeActive($query)
     {
-        return $this->where('status', CategoryStatus::ACTIVE);
+        return $query->where('status', CategoryStatus::ACTIVE);
     }
 
     public function scopeInactive($query)
@@ -43,9 +43,9 @@ class Category extends Model
         return $this->where('categorizable_type', CategoryType::PRODUCT)->whereNull('parent_id');    
     }
 
-    public function scopeJobs()
+    public function scopeJobs($query)
     {
-        return $this->where('categorizable_type', CategoryType::JOB)->whereNull('parent_id');    
+        return $query->where('categorizable_type', CategoryType::JOB)->whereNull('parent_id');
     }
 
     public function children()
@@ -105,12 +105,21 @@ class Category extends Model
         })->toArray();
     }
 
-    private function fetchName(array $localization)
+    private function fetchName(mixed $localization): string
     {
+        if (is_string($localization)) {
+            return trim($localization) !== '' ? $localization : __('labels.unknown');
+        }
+
+        if (! is_array($localization)) {
+            return __('labels.unknown');
+        }
+
+        $localization = array_filter($localization, fn ($name) => is_string($name) && trim($name) !== '');
         $locale = app()->getLocale();
         
         $name = (isset($localization[$locale])) ? $localization[$locale] : reset($localization);
 
-        return (empty($name)) ? __('labels.unknown') : $name;
+        return $name === false ? __('labels.unknown') : $name;
     }
 }

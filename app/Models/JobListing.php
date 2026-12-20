@@ -94,7 +94,11 @@ class JobListing extends Model
 
     public function getFormattedIncomeAttribute()
     {
-        return Num::currency($this->income, $this->currency);
+        if (! is_numeric($this->income) || ! is_finite((float) $this->income) || (float) $this->income <= 0) {
+            return __('labels.not_specified');
+        }
+
+        return Num::currency((float) $this->income, $this->currency);
     }
 
     public function getUrlAttribute()
