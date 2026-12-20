@@ -115,7 +115,7 @@ class MarketplaceJobsFlowTest extends TestCase
 
     public function test_business_market_create_initializes_a_draft_product_with_currency(): void
     {
-        config(['app.default_currency' => 'BDT']);
+        config(['app.default_currency' => 'USD']);
 
         $owner = $this->createUser(username: 'market-draft-owner', email: 'market-draft-owner@example.com');
 
@@ -129,6 +129,28 @@ class MarketplaceJobsFlowTest extends TestCase
             'status' => ProductStatus::DRAFT->value,
             'currency' => 'BDT',
         ]);
+    }
+
+    public function test_marketplace_create_defaults_to_bdt_and_allows_a_different_currency(): void
+    {
+        $owner = $this->createUser(
+            username: 'market-currency-default-owner',
+            email: 'market-currency-default-owner@example.com',
+            country: 'US',
+        );
+        $category = $this->createCategory(CategoryType::PRODUCT, 'Currency default items');
+        $draft = $this->createProduct($owner, $category);
+        $draft->update([
+            'status' => ProductStatus::DRAFT,
+            'currency' => 'USD',
+            'country_code' => 'US',
+        ]);
+
+        Livewire::actingAs($owner)
+            ->test(ProductUpsert::class, ['productData' => $draft->fresh(), 'upsertType' => 'create'])
+            ->assertSet('formData.currency', 'BDT')
+            ->set('formData.currency', 'USD')
+            ->assertSet('formData.currency', 'USD');
     }
 
     public function test_business_market_create_cancel_removes_its_draft(): void
@@ -267,7 +289,10 @@ class MarketplaceJobsFlowTest extends TestCase
         $owner = $this->createUser(username: 'market-location-owner', email: 'market-location-owner@example.com', country: 'BD');
         $category = $this->createCategory(CategoryType::PRODUCT, 'Structured location items');
         $draft = $this->createProduct($owner, $category);
-        $draft->update(['status' => ProductStatus::DRAFT]);
+        $draft->update([
+            'status' => ProductStatus::DRAFT,
+            'approval' => ProductApproval::PENDING,
+        ]);
         $draft->media()->create([
             'source_path' => 'products/test.webp',
             'disk' => 'public',
@@ -290,6 +315,7 @@ class MarketplaceJobsFlowTest extends TestCase
             ->set('formData.upazila_code', null)
             ->set('formData.area', 'Halishahar')
             ->set('formData.currency', 'BDT')
+            ->set('formData.price', '10000000')
             ->call('submitForm')
             ->assertRedirect(route('business.market.index'))
             ->assertHasNoErrors();
@@ -297,6 +323,8 @@ class MarketplaceJobsFlowTest extends TestCase
         $this->assertDatabaseHas('products', [
             'id' => $draft->id,
             'status' => ProductStatus::ACTIVE->value,
+            'approval' => ProductApproval::APPROVED->value,
+            'price' => '10000000',
             'country_code' => 'BD',
             'division_code' => 'BD20',
             'district_code' => 'BD2015',
@@ -309,6 +337,44 @@ class MarketplaceJobsFlowTest extends TestCase
 
         $details = $this->actingAs($owner)->get(route('business.market.show', $draft->id))->assertOk();
         $this->assertSame(1, substr_count($details->getContent(), 'Halishahar, Chattogram, Bangladesh'));
+    }
+
+    public function test_saving_an_existing_marketplace_product_automatically_approves_it(): void
+    {
+        $owner = $this->createUser(username: 'market-edit-approval-owner', email: 'market-edit-approval-owner@example.com', country: 'BD');
+        $category = $this->createCategory(CategoryType::PRODUCT, 'Auto-approved edit items');
+        $product = $this->createProduct($owner, $category, ProductApproval::PENDING);
+        $product->update([
+            'country_code' => 'BD',
+            'division_code' => 'BD20',
+            'district_code' => 'BD2015',
+            'currency' => 'BDT',
+        ]);
+        $product->media()->create([
+            'source_path' => 'products/test.webp',
+            'disk' => 'public',
+            'type' => \App\Enums\Media\MediaType::IMAGE,
+            'status' => \App\Enums\Media\MediaStatus::PROCESSED,
+            'extension' => 'webp',
+            'mime' => 'image/webp',
+            'size' => 10,
+            'order' => 0,
+            'metadata' => [],
+        ]);
+
+        Livewire::actingAs($owner)
+            ->test(ProductUpsert::class, ['productData' => $product->fresh(), 'upsertType' => 'edit'])
+            ->set('formData.title', 'Updated marketplace product')
+            ->call('submitForm')
+            ->assertRedirect(route('business.market.index'))
+            ->assertHasNoErrors();
+
+        $this->assertDatabaseHas('products', [
+            'id' => $product->id,
+            'status' => ProductStatus::ACTIVE->value,
+            'approval' => ProductApproval::APPROVED->value,
+            'title' => 'Updated marketplace product',
+        ]);
     }
 
     public function test_marketplace_product_can_be_published_with_a_foreign_country_and_city(): void

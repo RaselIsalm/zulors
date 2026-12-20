@@ -85,6 +85,10 @@
                     labelText="{{ __('business/market.form.price') }} *"
                     wire:model="formData.price"
                     name="formData.price"
+                    inputType="number"
+                    min="{{ config('marketplace.product.validation.price.min') }}"
+                    max="{{ config('marketplace.product.validation.price.max') }}"
+                    step="0.01"
                     placeholder="{{ __('business/market.form.price_placeholder') }}">
                 </x-form.text-input>
             </div>

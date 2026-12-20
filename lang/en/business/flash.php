@@ -5,7 +5,6 @@ return [
 	        'request_success' => 'Withdrawal request submitted successfully!',
 	    ],
 		'market' => [
-			'product_submitted' => 'Product submitted successfully. It will appear in Marketplace after admin approval.',
 			'product_deleted' => 'Product deleted successfully!',
 			'product_published' => 'Product published successfully!',
 			'product_unpublished' => 'Product unpublished successfully!',

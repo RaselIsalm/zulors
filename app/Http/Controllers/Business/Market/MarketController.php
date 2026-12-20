@@ -20,7 +20,6 @@ use App\Support\Views\Flash;
 use App\Enums\Product\ProductStatus;
 use App\Http\Controllers\Controller;
 use App\Actions\Product\DeleteProductAction;
-use App\Services\Currency\Fiat\FiatCurrencyService;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 
 class MarketController extends Controller
@@ -88,7 +87,7 @@ class MarketController extends Controller
     
         if(empty($productData)) {
             me()->products()->create([
-                'currency' => $this->defaultCurrency(),
+                'currency' => 'BDT',
                 'status' => ProductStatus::DRAFT
             ]);
 
@@ -101,11 +100,6 @@ class MarketController extends Controller
         else {
             return $productData;
         }
-    }
-
-    private function defaultCurrency(): string
-    {
-        return app(FiatCurrencyService::class)->getDefaultCurrencyCodeForUser(me());
     }
 
     public function unpublish($productId)

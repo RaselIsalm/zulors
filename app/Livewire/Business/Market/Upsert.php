@@ -89,8 +89,11 @@ class Upsert extends Component
             'city' => $this->productData->city,
         ];
 
-        if ($this->upsertType === 'create' && ! $this->productData->currency) {
-            $this->formData['currency'] = $fiatCurrencyService->getDefaultCurrencyCodeForUser(me());
+        if ($this->upsertType === 'create') {
+            // Marketplace listings start in Bangladesh taka regardless of the
+            // account's general currency preference. Sellers can still choose
+            // another active currency from the form.
+            $this->formData['currency'] = 'BDT';
         }
 
         // A unique currency such as BDT is a stronger country hint than a stale
@@ -575,18 +578,11 @@ class Upsert extends Component
             'postal_code' => trim((string) ($this->formData['postal_code'] ?? '')) ?: null,
             'country_code' => $this->formData['country_code'],
             'city' => MarketplaceLocationService::displayArea($this->formData['city'] ?? '') ?: null,
+            'approval' => ProductApproval::APPROVED,
         ];
 
         if($this->upsertType == 'create') {
-            // Never change status on update. Add once on create.
-            // User can change it from overview page.
-
             $upsertData['status'] = ProductStatus::ACTIVE;
-        }
-
-        else if(! $this->productData->approval->isPending()) {
-            // Updates are reviewed again so an approved listing cannot be changed after moderation.
-            $upsertData['approval'] = ProductApproval::PENDING;
         }
 
         if ($imageEditorToken !== null) {
@@ -599,7 +595,7 @@ class Upsert extends Component
             session()->forget('market.create_draft_id');
         }
 
-        return redirect()->route('business.market.index')->with('flashMessage', (new Flash(content: __('business/flash.market.product_submitted')))->get());
+        return redirect()->route('business.market.index')->with('flashMessage', (new Flash(content: __('business/flash.market.product_published')))->get());
     }
 
     public function cancelForm(?string $imageEditorToken = null)
