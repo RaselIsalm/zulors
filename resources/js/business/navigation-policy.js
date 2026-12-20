@@ -79,6 +79,12 @@ export function isBusinessUnsavedFormPath(pathname) {
 	return /^\/business\/(?:(?:market|jobs)\/(?:create|\d+\/edit)|ads\/(?:create|\d+\/edit)|wallet\/cashouts\/new|settings\/edit)\/?$/.test(pathname);
 }
 
+export function shouldConfirmBusinessFormNavigation(pathname) {
+	if(/^\/business\/jobs\/(?:create|\d+\/edit)\/?$/.test(pathname)) return false;
+
+	return isBusinessUnsavedFormPath(pathname);
+}
+
 export class BusinessPageCache {
 	constructor({
 		maxEntries = 10,

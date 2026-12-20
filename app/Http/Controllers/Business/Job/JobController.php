@@ -89,7 +89,10 @@ class JobController extends Controller
 
     private function defaultCurrency(): string
     {
-        return app(FiatCurrencyService::class)->getDefaultCurrencyCodeForUser(me());
+        $currencies = app(FiatCurrencyService::class);
+
+        return $currencies->getCurrencyCodeForCountry('BD')
+            ?? $currencies->getDefaultCurrencyCodeForUser(me());
     }
 
     public function destroy($jobId)

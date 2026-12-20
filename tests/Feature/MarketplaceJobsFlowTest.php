@@ -500,9 +500,13 @@ class MarketplaceJobsFlowTest extends TestCase
 
     public function test_business_jobs_create_initializes_a_draft_job_with_currency(): void
     {
-        config(['app.default_currency' => 'BDT']);
+        config(['app.default_currency' => 'USD']);
 
-        $owner = $this->createUser(username: 'job-draft-owner', email: 'job-draft-owner@example.com');
+        $owner = $this->createUser(
+            username: 'job-draft-owner',
+            email: 'job-draft-owner@example.com',
+            country: 'US',
+        );
 
         $this->actingAs($owner)
             ->withoutMiddleware()
@@ -516,7 +520,23 @@ class MarketplaceJobsFlowTest extends TestCase
         ]);
     }
 
-    public function test_business_job_draft_can_be_submitted_for_review(): void
+    public function test_business_job_create_defaults_to_bdt_and_allows_a_different_currency(): void
+    {
+        $owner = $this->createUser(
+            username: 'job-currency-default-owner',
+            email: 'job-currency-default-owner@example.com',
+            country: 'US',
+        );
+        $draft = $owner->jobListings()->create(['currency' => 'USD', 'status' => JobStatus::DRAFT]);
+
+        Livewire::actingAs($owner)
+            ->test(JobUpsert::class, ['jobData' => $draft->fresh(), 'upsertType' => 'create'])
+            ->assertSet('formData.currency', 'BDT')
+            ->set('formData.currency', 'USD')
+            ->assertSet('formData.currency', 'USD');
+    }
+
+    public function test_business_job_draft_without_address_is_auto_approved_and_visible(): void
     {
         $owner = $this->createUser();
         $category = $this->createCategory(CategoryType::JOB, 'Engineering');
@@ -528,6 +548,7 @@ class MarketplaceJobsFlowTest extends TestCase
             ->set('formData.description', 'We are looking for a software engineer to join our team.')
             ->set('formData.category_id', $category->id)
             ->set('formData.income', '2500')
+            ->set('formData.location', '')
             ->call('submitForm')
             ->assertHasNoErrors()
             ->assertRedirect(route('business.jobs.index'));
@@ -535,15 +556,50 @@ class MarketplaceJobsFlowTest extends TestCase
         $this->assertDatabaseHas('job_listings', [
             'id' => $draft->id,
             'status' => JobStatus::ACTIVE->value,
-            'approval' => JobApproval::PENDING->value,
+            'approval' => JobApproval::APPROVED->value,
             'title' => 'Software engineer',
             'income' => '2500',
+            'location' => null,
+            'is_remote' => true,
         ]);
 
         $this->actingAs($owner)->withoutMiddleware()
             ->get(route('business.jobs.index'))->assertOk()->assertSee('Software engineer');
         $this->get(route('business.jobs.show', $draft->id))->assertOk();
         $this->get(route('business.jobs.edit', $draft->id))->assertOk();
+
+        $viewer = $this->createUser(username: 'approved-job-viewer', email: 'approved-job-viewer@example.com');
+        $this->actingAs($viewer)->postJson('/api/jobs/jobs', [])->assertOk()->assertSee('Software engineer');
+    }
+
+    public function test_business_job_submission_saves_and_shows_a_provided_address(): void
+    {
+        $owner = $this->createUser(username: 'job-address-owner', email: 'job-address-owner@example.com');
+        $category = $this->createCategory(CategoryType::JOB, 'Office jobs');
+        $draft = $owner->jobListings()->create(['currency' => 'BDT', 'status' => JobStatus::DRAFT]);
+
+        Livewire::actingAs($owner)->test(JobUpsert::class, ['jobData' => $draft->fresh(), 'upsertType' => 'create'])
+            ->set('formData.title', 'Office coordinator')
+            ->set('formData.overview', 'Coordinate the office team')
+            ->set('formData.description', 'Support the day to day office operations.')
+            ->set('formData.category_id', $category->id)
+            ->set('formData.income', '40000')
+            ->set('formData.location', 'Dhaka, Bangladesh')
+            ->call('submitForm')
+            ->assertHasNoErrors()
+            ->assertRedirect(route('business.jobs.index'));
+
+        $this->assertDatabaseHas('job_listings', [
+            'id' => $draft->id,
+            'approval' => JobApproval::APPROVED->value,
+            'location' => 'Dhaka, Bangladesh',
+            'is_remote' => false,
+        ]);
+
+        $this->actingAs($owner)->withoutMiddleware()
+            ->get(route('business.jobs.show', $draft->id))
+            ->assertOk()
+            ->assertSee('Dhaka, Bangladesh');
     }
 
     public function test_business_new_job_page_handles_legacy_category_localization(): void

@@ -20,6 +20,7 @@ import {
 	shouldInterceptBusinessClick,
 	canPrefetchBusinessPage,
 	getCampaignEditorKind,
+	shouldConfirmBusinessFormNavigation,
 } from './navigation-policy.js';
 import { afterBusinessLivewireInitialization, hasBusinessFormChanges } from './unsaved-form.js';
 
@@ -865,7 +866,7 @@ function businessFormHasUnsavedChanges() {
 
 	const adBuilder = document.querySelector('[data-ad-builder]');
 	if (adBuilder) return adBuilder.dataset.adDirty === 'true';
-	if(!isBusinessUnsavedFormPath(activeBusinessPagePathname) || !businessFormBaselineReady) return false;
+	if(!shouldConfirmBusinessFormNavigation(activeBusinessPagePathname) || !businessFormBaselineReady) return false;
 
 	const controls = document.querySelectorAll('[data-business-refresh-region] input, [data-business-refresh-region] textarea, [data-business-refresh-region] select, [data-business-refresh-region] [contenteditable="true"]');
 	const fields = [];

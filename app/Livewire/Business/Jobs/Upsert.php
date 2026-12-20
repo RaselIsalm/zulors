@@ -40,10 +40,16 @@ class Upsert extends Component
             'category_id' => $this->jobData->category_id,
             'location' => $this->jobData->location,
             'is_urgent' => ($this->jobData->is_urgent) ? 'yes' : 'no',
-            'type' => $this->jobData->type->value,
+            'type' => ($this->jobData->type ?? JobType::VACANCY)->value,
             'is_start_income' => ($this->jobData->is_start_income) ? 'yes' : 'no',
             'income' => $this->jobData->income,
         ];
+
+        if ($this->upsertType === 'create') {
+            // New job listings start in Bangladesh taka. Employers can still
+            // choose another active currency in the form.
+            $this->formData['currency'] = app(FiatCurrencyService::class)->getCurrencyCodeForCountry('BD') ?? 'BDT';
+        }
     }
 
     public function render()
@@ -92,6 +98,11 @@ class Upsert extends Component
     {
         $this->jobData = me()->jobListings()->findOrFail($this->jobData->getKey());
 
+        // Empty optional inputs may arrive as either an empty string or null.
+        // Store a single null representation and keep remote listings valid.
+        $location = trim((string) ($this->formData['location'] ?? ''));
+        $this->formData['location'] = $location !== '' ? $location : null;
+
         if ($this->upsertType === 'create' && $this->jobData->status !== JobStatus::DRAFT) {
             return redirect()->route('business.jobs.index');
         }
@@ -116,7 +127,7 @@ class Upsert extends Component
             'currency' => $this->formData['currency'],
             'category_id' => $this->formData['category_id'],
             'location' => $this->formData['location'],
-            'is_remote' => (empty($this->formData['location'])) ? true : false,
+            'is_remote' => $this->formData['location'] === null,
             'is_urgent' => ($this->formData['is_urgent'] == 'yes') ? true : false,
             'type' => JobType::from($this->formData['type']),
             'is_start_income' => ($this->formData['is_start_income'] == 'yes') ? true : false,
@@ -124,16 +135,14 @@ class Upsert extends Component
         ];
 
         if($this->upsertType == 'create') {
-            // Never change status on update. Add once on create.
-            // User can change it from overview page.
-
             $upsertData['status'] = JobStatus::ACTIVE;
+            $upsertData['approval'] = JobApproval::APPROVED;
         } 
         else {
             // If the job is rejected, set it to pending.
             // This is to allow the user to update the job and resubmit it for approval.
 
-            if($this->jobData->approval->isRejected()) {
+            if($this->jobData->approval?->isRejected()) {
                 $upsertData['approval'] = JobApproval::PENDING;
             }
         }
