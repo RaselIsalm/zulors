@@ -62,7 +62,7 @@ class PushTokenController extends Controller
             $request->session()->put('push_token_hash', $tokenHash);
         }
 
-        logger()->info('Push token registered.', [
+        logger()->channel('push')->info('Push token registered.', [
             'user_id' => me()->id,
             'token_id' => $pushToken->id,
             'platform' => $pushToken->platform,

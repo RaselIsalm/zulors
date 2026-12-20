@@ -51,7 +51,7 @@ class SendChatPushNotificationJob implements ShouldQueue
         if(! $message || $message->is_deleted || ! $recipient
             || (int) $message->user_id === (int) $recipient->id
             || ! $message->chat?->participants()->where('user_id', $recipient->id)->exists()) {
-            Log::warning('Chat push skipped: recipient or message missing.', [
+            Log::channel('push')->warning('Chat push skipped: recipient or message missing.', [
                 'message_id' => $this->messageId,
                 'recipient_id' => $this->recipientId,
                 'reason' => 'resource_missing',
@@ -64,7 +64,7 @@ class SendChatPushNotificationJob implements ShouldQueue
         $skipReason = $notification->pushSkipReason($recipient);
 
         if($skipReason) {
-            Log::info('Chat push skipped.', [
+            Log::channel('push')->info('Chat push skipped.', [
                 'message_id' => $message->id,
                 'recipient_id' => $recipient->id,
                 'reason' => $skipReason,
@@ -75,7 +75,7 @@ class SendChatPushNotificationJob implements ShouldQueue
 
         $tokens = $recipient->pushTokens()->active()->where('provider', 'fcm')->get();
         if($tokens->isEmpty()) {
-            Log::info('Chat push skipped.', [
+            Log::channel('push')->info('Chat push skipped.', [
                 'message_id' => $message->id, 'recipient_id' => $recipient->id,
                 'reason' => 'no_active_token',
             ]);
@@ -106,14 +106,14 @@ class SendChatPushNotificationJob implements ShouldQueue
             }
         }
         if($failure) {
-            Log::warning('Chat push retry scheduled.', [
+            Log::channel('push')->warning('Chat push retry scheduled.', [
                 'message_id' => $message->id, 'recipient_id' => $recipient->id,
                 'reason' => 'transient_failure',
             ]);
             throw $failure;
         }
 
-        Log::info('Chat push job completed.', [
+        Log::channel('push')->info('Chat push job completed.', [
             'message_id' => $message->id,
             'recipient_id' => $recipient->id,
         ]);

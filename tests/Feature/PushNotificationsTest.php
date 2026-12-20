@@ -511,7 +511,7 @@ class PushNotificationsTest extends TestCase
         $payload = (new MessageReceivedNotification($message))->toPush($recipient);
 
         $this->assertSame('voice', $payload['data']['type']);
-        $this->assertSame('audio', $payload['data']['message_type']);
+        $this->assertSame('audio', $payload['data']['chat_message_type']);
         $this->assertSame('Voice message', $payload['data']['preview_label']);
         $this->assertSame('Voice message', $payload['data']['preview_text']);
         $this->assertSame('Voice message', $payload['body']);
@@ -565,6 +565,25 @@ class PushNotificationsTest extends TestCase
         ])->assertOk();
         $this->assertSame(0, $first->pushTokens()->active()->count());
         $this->assertSame(1, $second->pushTokens()->active()->count());
+    }
+
+    public function test_all_chat_media_payloads_avoid_reserved_fcm_data_keys(): void
+    {
+        [$sender, $recipient, $chat] = $this->createDirectChat();
+        $this->createPushSettings($recipient);
+        foreach(['text', 'image', 'video', 'audio'] as $type) {
+            $message = $chat->messages()->create([
+                'chat_uuid' => $chat->chat_id, 'user_id' => $sender->id,
+                'participant_id' => $chat->participants()->where('user_id', $sender->id)->value('id'),
+                'content' => 'FCM contract test', 'text_language' => 'en', 'type' => $type,
+            ]);
+            $payload = app(PushNotificationPayloadFactory::class)->make($recipient, new MessageReceivedNotification($message));
+            $this->assertSame($type, $payload['data']['chat_message_type']);
+            foreach(array_keys($payload['data']) as $key) {
+                $this->assertNotContains($key, ['from', 'message_type']);
+                $this->assertFalse(str_starts_with($key, 'google.') || str_starts_with($key, 'gcm.'));
+            }
+        }
     }
 
     private function configureFirebaseCredentials(): void

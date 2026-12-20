@@ -256,7 +256,7 @@ class ChatController extends Controller
             try {
                 $recipient->notify(new MessageReceivedNotification($messageData, false));
             } catch (Throwable $th) {
-                logger()->warning('Chat notification broadcast failed.', [
+                logger()->channel('chat')->warning('Chat notification broadcast failed.', [
                     'message_id' => $messageData->id, 'recipient_id' => $recipient->id,
                     'exception' => $th::class,
                 ]);
@@ -267,7 +267,7 @@ class ChatController extends Controller
                 SendChatPushNotificationJob::dispatch($messageData->id, (int) $recipient->id)
                     ->afterCommit();
             } catch (Throwable $th) {
-                logger()->warning('Chat push job dispatch failed.', [
+                logger()->channel('push')->warning('Chat push job dispatch failed.', [
                     'message_id' => $messageData->id, 'recipient_id' => $recipient->id,
                     'exception' => $th::class,
                 ]);
@@ -750,7 +750,7 @@ class ChatController extends Controller
         }
         else {
             $chatData = $this->initiateChat($userId)->load(['interlocutor.user', 'group', 'lastMessage']);
-            logger()->info('Profile chat opened.', [
+            logger()->channel('chat')->info('Profile chat opened.', [
                 'user_id' => me()->id, 'recipient_id' => $userId,
                 'chat_id' => $chatData->id,
                 'duration_ms' => round((microtime(true) - $startedAt) * 1000, 1),

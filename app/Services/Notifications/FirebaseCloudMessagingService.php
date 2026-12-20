@@ -28,7 +28,7 @@ class FirebaseCloudMessagingService
             ->get();
 
         if($tokens->isEmpty()) {
-            Log::info('Push delivery skipped: no active FCM token.', [
+            Log::channel('push')->info('Push delivery skipped: no active FCM token.', [
                 'user_id' => $user->id,
                 'notification_type' => data_get($message, 'data.type'),
                 'reason' => 'no_active_token',
@@ -44,7 +44,7 @@ class FirebaseCloudMessagingService
             }
         }
 
-        Log::info('Push delivery completed.', [
+        Log::channel('push')->info('Push delivery completed.', [
             'user_id' => $user->id,
             'notification_type' => data_get($message, 'data.type'),
             'token_count' => $tokens->count(),
@@ -71,7 +71,7 @@ class FirebaseCloudMessagingService
                     'last_used_at' => now(),
                 ])->save();
 
-                Log::info('Firebase push accepted.', [
+                Log::channel('push')->info('Firebase push accepted.', [
                     'token_id' => $pushToken->id,
                     'user_id' => $pushToken->user_id,
                     'message_id' => data_get($message, 'data.message_id'),
@@ -88,10 +88,12 @@ class FirebaseCloudMessagingService
                 ])->save();
             }
 
-            Log::warning('Firebase push notification failed.', [
+            Log::channel('push')->warning('Firebase push notification failed.', [
                 'status' => $response->status(),
                 'token_id' => $pushToken->id,
                 'firebase_status' => $response->json('error.status'),
+                'firebase_error' => str_replace($pushToken->token, '[redacted]', (string) $response->json('error.message', '')),
+                'message_id' => data_get($message, 'data.message_id'),
                 'reason' => $invalidToken ? 'invalid_token_revoked' : 'firebase_rejected',
             ]);
 
@@ -100,7 +102,7 @@ class FirebaseCloudMessagingService
             }
         }
         catch(\Throwable $exception) {
-            Log::error('Firebase push notification error: ' . $exception->getMessage(), [
+            Log::channel('push')->error('Firebase push notification error: ' . $exception->getMessage(), [
                 'token_id' => $pushToken->id,
             ]);
 

@@ -119,7 +119,7 @@ class MessageReceivedNotification extends Notification
                 'chat_pk' => $this->messageData?->chat_id,
                 'message_id' => $this->messageData?->id,
                 'message_text' => $showPreview ? html_entity_decode(strip_tags($text)) : null,
-                'message_type' => $messageType,
+                'chat_message_type' => $messageType,
                 'type' => $payloadType,
                 'preview_label' => $previewLabel,
                 'preview_text' => $body,
