@@ -78,6 +78,37 @@ class StoryVideoPipelineTest extends TestCase
         $this->assertDatabaseCount('media', 0);
     }
 
+    public function test_failed_story_upload_without_thumbnail_can_be_replaced_and_deleted(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('r2_temp');
+        \Illuminate\Support\Facades\Storage::fake('r2_final');
+        $service = new class extends \Tests\Support\FakeR2DirectUploadService {
+            public array $aborted = [];
+
+            public function abortMultipartUpload(string $path, string $uploadId, ?string $disk = null): void
+            {
+                $this->aborted[] = $path;
+            }
+        };
+        app()->instance(\App\Services\Media\Cloudflare\R2DirectUploadService::class, $service);
+        $this->actingAs($this->createUser('story-retry-owner'))->withoutMiddleware();
+        $payload = ['name' => 'sample.mp4', 'size' => 1024, 'duration_seconds' => 10, 'mime' => 'video/mp4', 'extension' => 'mp4'];
+        $first = $this->postJson('/api/story/editor/media/video/direct/create', $payload)->assertOk()->json('data');
+        $this->postJson('/api/story/editor/media/video/direct/progress', [
+            'media_id' => $first['media_id'], 'uid' => $first['uid'], 'upload_progress' => 0, 'upload_state' => 'failed',
+        ])->assertOk();
+
+        $second = $this->postJson('/api/story/editor/media/video/direct/create', $payload)->assertOk()->json('data');
+        $this->assertNotSame($first['media_id'], $second['media_id']);
+        $this->assertDatabaseMissing('media', ['id' => $first['media_id']]);
+        $this->assertSame([$first['uid']], $service->aborted);
+
+        $this->deleteJson('/api/story/editor/media/delete')->assertOk();
+        $this->deleteJson('/api/story/editor/media/delete')->assertOk();
+        $this->assertDatabaseMissing('media', ['id' => $second['media_id']]);
+        $this->assertSame([$first['uid'], $second['uid']], $service->aborted);
+    }
+
     public function test_story_publish_keeps_uploaded_r2_video_private_until_verified_processing_finishes(): void
     {
         Queue::fake();

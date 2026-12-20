@@ -289,11 +289,16 @@
 				}
 			};
 
-			const leavePreview = () => {
+			const leavePreview = async () => {
 				if(isPublishing.value || isUploading.value) return;
 
-				storiesEditorStore.resetEditor();
-				router.push({ name: 'home_index' });
+				try {
+					await storiesEditorStore.deleteMedia();
+					storiesEditorStore.resetEditor();
+					router.push({ name: 'home_index' });
+				} catch(error) {
+					toastError(error.message);
+				}
 			};
 
 			return {

@@ -80,6 +80,7 @@ class StoryMediaController extends Controller
             ...OriginalAudioEligibility::metadataValidationRules(),
         ]);
 
+        $this->removeFailedDraftMedia();
         if($this->draftStoryFrame->media()->exists()) {
             return $this->responseValidationError([
                 'message' => 'Please remove the current story media before uploading a new file.',
@@ -145,6 +146,7 @@ class StoryMediaController extends Controller
             ]);
         }
 
+        $this->removeFailedDraftMedia();
         if($this->draftStoryFrame->media()->exists()) {
             return $this->responseValidationError([
                 'message' => 'Please remove the current story media before uploading a new video.',
@@ -409,11 +411,42 @@ class StoryMediaController extends Controller
 
     public function deleteMedia()
     {
-        $storyMedia = $this->draftStoryFrame->media->first();
+        $storyMedia = $this->draftStoryFrame->media()->first();
+
+        if($storyMedia) {
+            $this->deleteDraftMedia($storyMedia);
+        }
+
+        return $this->responseSuccess([
+            'data' => null
+        ]);
+    }
+
+    private function removeFailedDraftMedia(): void
+    {
+        $storyMedia = $this->draftStoryFrame->media()->first();
+        if($storyMedia && data_get($storyMedia->metadata, 'upload_state') === 'failed') {
+            $this->deleteDraftMedia($storyMedia);
+        }
+    }
+
+    private function deleteDraftMedia(Media $storyMedia): void
+    {
+        $uploadId = data_get($storyMedia->metadata, 'upload_id');
+        if(filled($uploadId) && data_get($storyMedia->metadata, 'upload_state') !== 'uploaded') {
+            try {
+                app(R2DirectUploadService::class)->abortMultipartUpload(
+                    $storyMedia->source_path, $uploadId, data_get($storyMedia->metadata, 'upload_disk', $storyMedia->disk)
+                );
+            } catch (\Throwable $error) {
+                // A failed or expired upload might already have been aborted.
+                report($error);
+            }
+        }
 
         $fileDeleteService = app(FileDeleteService::class);
 
-        if(! empty($storyMedia)) {
+        if(filled($storyMedia->source_path)) {
             if($this->draftStoryFrame->type->isImage()) {
                 $fileDeleteService->setStorageDisk($storyMedia->disk)->deleteFile($storyMedia->source_path);
             }
@@ -432,13 +465,13 @@ class StoryMediaController extends Controller
                 // Since the thumbnail is always uploaded to public disk when the story is created,
                 // we can use its public name on disk to delete it.
 
-                $fileDeleteService->setStorageDisk($storyMedia->thumbnail_disk)->deleteFile($storyMedia->thumbnail_path);
+                if(filled($storyMedia->thumbnail_disk) && filled($storyMedia->thumbnail_path)) {
+                    $fileDeleteService->setStorageDisk($storyMedia->thumbnail_disk)->deleteFile($storyMedia->thumbnail_path);
+                }
             }
         }
 
-        return $this->responseSuccess([
-            'data' => null
-        ]);
+        $storyMedia->delete();
     }
 
     private function uploadStoryImage(UploadedFile $mediaFile)
