@@ -38,6 +38,12 @@ const Router = createRouter({
             },
             name: 'wallet_index',
         },
+        {
+            path: '/creator',
+            component: () => import('@M/views/creator/CreatorIndex.vue'),
+            meta: { layout: Layouts.MAIN, auth: true, hideHeader: true },
+            name: 'creator_dashboard',
+        },
 		{
 			path: '/',
 			component: HomeIndex,

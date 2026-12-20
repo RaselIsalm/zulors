@@ -245,12 +245,33 @@ class CallController extends Controller
 
         try {
             event(new CallSessionEvent('call.incoming', $callSession));
+        }
+        catch(Throwable $exception) {
+            logger()->warning('Incoming call realtime dispatch failed.', [
+                'call_uuid' => $callSession->call_uuid,
+                'receiver_id' => $receiver->id,
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+        }
+
+        try {
             $receiver->notify(new IncomingCallNotification($callSession));
+        }
+        catch(Throwable $exception) {
+            logger()->warning('Incoming call notification dispatch failed.', [
+                'call_uuid' => $callSession->call_uuid,
+                'receiver_id' => $receiver->id,
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+        }
+
+        try {
             ExpireRingingCallJob::dispatch($callSession->call_uuid)->delay($expiresAt);
         }
         catch(Throwable $exception) {
-            // Call setup should still return the session if realtime or push is temporarily unavailable.
-            logger()->warning('Incoming call notification dispatch failed.', [
+            logger()->warning('Incoming call expiry scheduling failed.', [
                 'call_uuid' => $callSession->call_uuid,
                 'receiver_id' => $receiver->id,
                 'exception' => $exception::class,

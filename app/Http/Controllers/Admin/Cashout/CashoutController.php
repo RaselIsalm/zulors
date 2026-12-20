@@ -83,11 +83,12 @@ class CashoutController extends Controller
 
     public function markAsPaid(Request $request, int $cashoutId)
     {
+        $data = $request->validate(['payment_reference' => ['required', 'string', 'max:160']]);
         $cashoutData = $this->getCashoutData($cashoutId);
 
         if($cashoutData->status->isPending()) {
             (new CashoutService($cashoutData->user))
-                ->markAsPaid($cashoutId);
+                ->markAsPaid($cashoutId, $data['payment_reference'] ?? null);
 
             return redirect()->route('admin.cashouts.show', $cashoutId)->with('flashMessage', (new Flash(content: __('admin/flash.cashout.marked_as_paid_success')))->get());
         }

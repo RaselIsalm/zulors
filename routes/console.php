@@ -38,6 +38,10 @@ use App\Services\Timeline\CreatorQualityService;
 */
 
 Schedule::command('story:clear')->hourly();
+Schedule::command('creator:settle-earnings')->dailyAt('01:00')->withoutOverlapping();
+Schedule::call(fn () => \Illuminate\Support\Facades\DB::table('creator_story_view_sessions')
+    ->where('started_at', '<', now()->subDay())->delete())
+    ->name('creator-story-session-cleanup')->dailyAt('03:20')->withoutOverlapping();
 
 Schedule::call(function () {
     \App\Models\Ad::query()->campaigns()->where('draft_deleted_at', '<=', now()->subDays(7))

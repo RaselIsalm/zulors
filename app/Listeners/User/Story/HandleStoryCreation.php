@@ -7,11 +7,22 @@ use App\Models\StoryFrame;
 use App\Jobs\User\Story\ProcessStoryVideo;
 use App\Events\User\Story\StoryCreatedEvent;
 use App\Notifications\User\Mention\StoryMentionNotification;
+use Illuminate\Support\Facades\DB;
 
 class HandleStoryCreation
 {
     public function handle(StoryCreatedEvent $event): void
     {
+        DB::table('creator_story_contents')->insertOrIgnore([
+            'creator_id' => (int) $event->frameData->story()->value('user_id'),
+            'frame_id' => $event->frameData->id,
+            'type' => $event->frameData->type->value,
+            'caption' => $event->frameData->content,
+            'published_at' => $event->frameData->created_at?->getTimestamp() ? date('Y-m-d H:i:s', $event->frameData->created_at->getTimestamp()) : now(),
+            'expires_at' => $event->frameData->expires_at?->getTimestamp() ? date('Y-m-d H:i:s', $event->frameData->expires_at->getTimestamp()) : null,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
         $media = $event->frameData->media->first();
 
         if($event->frameData->type->isVideo()

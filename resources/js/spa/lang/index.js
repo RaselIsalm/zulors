@@ -167,7 +167,7 @@ const fallbackMessages = {
 
 const rawKeyPattern = /^[a-z][a-z0-9_]*(\.[a-zA-Z0-9_]+)+$/;
 const translationsCacheTtl = 1000 * 60 * 60 * 24;
-const translationsCacheVersion = 'v2';
+const translationsCacheVersion = 'v3';
 const backendEmbeds = () => {
     return typeof BackendEmbeds === 'object' && BackendEmbeds !== null ? BackendEmbeds : {};
 };

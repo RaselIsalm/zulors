@@ -167,6 +167,16 @@ class PostController extends Controller
             $postData->increment('shares_count');
             $postData->refresh();
 
+            DB::table('creator_post_interactions')->insert([
+                'creator_id' => $postData->user_id,
+                'actor_id' => me()->id,
+                'post_id' => $postData->id,
+                'interaction_type' => 'share',
+                'source' => mb_substr((string) $request->input('source', 'unknown'), 0, 32),
+                'session_id' => mb_substr((string) $request->input('session_id', ''), 0, 128) ?: null,
+                'occurred_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+            ]);
+
             app(UserInterestService::class)->recordPostInteraction(me(), $postData, UserInterestService::EVENT_SHARE);
 
             return $this->responseSuccess([

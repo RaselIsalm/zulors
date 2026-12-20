@@ -49,11 +49,16 @@ class ExpireRingingCallJob implements ShouldQueue
             event(new CallSessionEvent('call.ended', $callSession, [
                 'reason' => 'no_answer',
             ]));
+        }
+        catch(Throwable $exception) {
+            // A realtime outage must not prevent the missed-call push.
+        }
 
+        try {
             $callSession->receiver?->notify(new MissedCallNotification($callSession));
         }
         catch(Throwable $exception) {
-            // Timeout cleanup should not fail because push or realtime is temporarily unavailable.
+            // Timeout cleanup should not fail because push is temporarily unavailable.
         }
     }
 }

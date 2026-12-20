@@ -1,0 +1,290 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Enums\Post\PostStatus;
+use App\Enums\Post\PostType;
+use App\Enums\User\UserRole;
+use App\Enums\User\UserStatus;
+use App\Enums\User\UserType;
+use App\Models\CreatorMonetizationApplication;
+use App\Models\CreatorQualifiedView;
+use App\Models\FeedEvent;
+use App\Models\Follow;
+use App\Models\Post;
+use App\Models\User;
+use App\Models\Wallet;
+use App\Services\Creator\CreatorMonetizationService;
+use App\Services\Wallet\CashoutService;
+use App\Settings\CreatorMonetizationSettings;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+class CreatorMonetizationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_followers_threshold_controls_application_and_admin_approval_unlocks_dashboard(): void
+    {
+        $user = $this->createUser('creator-threshold');
+        $settings = app(CreatorMonetizationSettings::class);
+        $settings->enabled = true;
+        $settings->minimum_followers = 500;
+        $settings->save();
+
+        $this->actingAs($user)->getJson('/api/creator/status')->assertOk()->assertJsonPath('data.can_apply', false);
+        $user->update(['followers_count' => 500]);
+        $this->actingAs($user)->getJson('/api/creator/status')->assertOk()->assertJsonPath('data.can_apply', true);
+        $this->actingAs($user)->postJson('/api/creator/apply')->assertOk()->assertJsonPath('data.status', 'pending');
+
+        CreatorMonetizationApplication::query()->where('user_id', $user->id)->update([
+            'status' => 'approved', 'approved_at' => now(),
+        ]);
+        $this->actingAs($user)->getJson('/api/creator/dashboard?days=30')->assertOk()
+            ->assertJsonPath('data.days', 30)->assertJsonStructure(['data' => ['summary', 'content', 'chart', 'community']]);
+    }
+
+    public function test_qualified_post_view_requires_time_and_obeys_the_rolling_24_hour_limit(): void
+    {
+        $creator = $this->createUser('qualified-creator');
+        $viewer = $this->createUser('qualified-viewer');
+        Wallet::query()->create(['user_id' => $creator->id, 'balance' => 0, 'currency' => 'USD', 'wallet_number' => 'ZLR-QUALIFIED']);
+        $settings = app(CreatorMonetizationSettings::class);
+        $settings->enabled = true;
+        $settings->minimum_followers = 1;
+        $settings->monthly_budget_cents = 1000000;
+        $settings->currency = 'USD';
+        $settings->save();
+        CreatorMonetizationApplication::query()->create([
+            'user_id' => $creator->id,
+            'status' => 'approved',
+            'followers_at_application' => 500,
+            'applied_at' => now()->subDay(),
+            'approved_at' => now()->subDay(),
+        ]);
+        $post = Post::query()->create([
+            'user_id' => $creator->id,
+            'title' => '',
+            'content' => 'Creator post',
+            'status' => PostStatus::ACTIVE,
+            'type' => PostType::IMAGE,
+        ]);
+        $service = app(CreatorMonetizationService::class);
+        $now = Carbon::parse('2026-12-20 10:00:00');
+
+        $this->assertFalse($service->recordQualifiedPostView($viewer, $post, ['visible_ms' => 2999], 'post_dwell', $now));
+        $this->assertTrue($service->recordQualifiedPostView($viewer, $post, ['visible_ms' => 3000], 'post_dwell', $now));
+        $this->assertFalse($service->recordQualifiedPostView($viewer, $post, ['visible_ms' => 7000], 'post_dwell', $now->copy()->addHours(23)));
+        $this->assertTrue($service->recordQualifiedPostView($viewer, $post, ['visible_ms' => 3000], 'post_dwell', $now->copy()->addDay()));
+        $this->assertSame(2, CreatorQualifiedView::query()->where('content_id', $post->id)->count());
+    }
+
+    public function test_monthly_earnings_are_split_by_qualified_views_and_credited_once(): void
+    {
+        $firstCreator = $this->createUser('settlement-creator-one');
+        $secondCreator = $this->createUser('settlement-creator-two');
+        Wallet::query()->create(['user_id' => $firstCreator->id, 'balance' => 0, 'currency' => 'USD', 'wallet_number' => 'ZLR-SETTLE-1']);
+        Wallet::query()->create(['user_id' => $secondCreator->id, 'balance' => 0, 'currency' => 'USD', 'wallet_number' => 'ZLR-SETTLE-2']);
+
+        $settings = app(CreatorMonetizationSettings::class);
+        $settings->enabled = true;
+        $settings->minimum_followers = 1;
+        $settings->monthly_budget_cents = 1000;
+        $settings->currency = 'USD';
+        $settings->save();
+
+        $monthStart = now()->startOfMonth()->subMonth();
+        DB::table('creator_monetization_periods')->insert([
+            'period_start' => $monthStart->toDateString(),
+            'currency' => 'USD',
+            'budget_cents' => 1000,
+            'qualified_views' => 0,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        for ($index = 0; $index < 3; $index++) {
+            CreatorQualifiedView::query()->create([
+                'creator_id' => $index < 2 ? $firstCreator->id : $secondCreator->id,
+                'viewer_id' => $this->createUser('settlement-viewer-'.$index)->id,
+                'content_type' => 'post',
+                'content_id' => 100 + $index,
+                'currency' => 'USD',
+                'view_date' => $monthStart->toDateString(),
+                'source' => 'feed',
+                'qualified_at' => $monthStart->copy()->addDays(4),
+            ]);
+        }
+
+        $service = app(CreatorMonetizationService::class);
+        $this->assertDatabaseHas('creator_monetization_periods', ['period_start' => $monthStart->toDateString(), 'currency' => 'USD']);
+        $this->assertSame(3, CreatorQualifiedView::query()->where('currency', 'USD')
+            ->where('qualified_at', '>=', $monthStart)->where('qualified_at', '<', $monthStart->copy()->addMonth())->count());
+        $this->assertSame(2, $service->settlePreviousMonth());
+        $this->assertSame(6.67, (float) $firstCreator->wallet->fresh()->balance->getAmount());
+        $this->assertSame(3.33, (float) $secondCreator->wallet->fresh()->balance->getAmount());
+        $this->assertSame(0, $service->settlePreviousMonth());
+        $this->assertDatabaseCount('creator_monetization_earnings', 2);
+    }
+
+    public function test_dashboard_counts_a_video_playback_session_once_and_shows_post_insights(): void
+    {
+        $creator = $this->createUser('analytics-creator');
+        $viewer = $this->createUser('analytics-viewer');
+        CreatorMonetizationApplication::query()->create([
+            'user_id' => $creator->id,
+            'status' => 'approved',
+            'followers_at_application' => 500,
+            'applied_at' => now()->subDay(),
+            'approved_at' => now()->subDay(),
+        ]);
+        $image = Post::query()->create([
+            'user_id' => $creator->id, 'title' => '', 'content' => 'Image',
+            'status' => PostStatus::ACTIVE, 'type' => PostType::IMAGE,
+        ]);
+        $video = Post::query()->create([
+            'user_id' => $creator->id, 'title' => '', 'content' => 'Video',
+            'status' => PostStatus::ACTIVE, 'type' => PostType::VIDEO,
+        ]);
+
+        foreach ([
+            [$image->id, 'post_impression', 0, 'feed-1'],
+            [$image->id, 'post_dwell', 3.5, 'feed-1'],
+            [$video->id, 'video_play', 1.5, 'play-1'],
+            [$video->id, 'video_watch', 2.0, 'play-1'],
+            [$video->id, 'video_watch', 1.0, 'play-2'],
+        ] as [$postId, $type, $seconds, $session]) {
+            FeedEvent::query()->create([
+                'user_id' => $viewer->id, 'post_id' => $postId,
+                'event_type' => $type, 'watch_time_seconds' => $seconds,
+                'session_id' => $session, 'metadata' => ['source' => 'feed'],
+            ]);
+        }
+        Follow::query()->create(['follower_id' => $viewer->id, 'following_id' => $creator->id, 'status' => 'following']);
+        DB::table('creator_story_views')->insert([
+            'creator_id' => $creator->id, 'viewer_id' => $viewer->id,
+            'frame_id' => 91, 'viewed_at' => now(),
+        ]);
+
+        $this->actingAs($creator)->getJson('/api/creator/dashboard?days=7')->assertOk()
+            ->assertJsonPath('data.summary.views', 3)
+            ->assertJsonPath('data.summary.viewers', 1);
+        $this->actingAs($creator)->getJson('/api/creator/posts/'.$video->id.'/insights?days=7')->assertOk()
+            ->assertJsonPath('data.views', 1)
+            ->assertJsonPath('data.viewers', 1);
+        $this->actingAs($creator)->getJson('/api/creator/posts/'.$image->id.'/insights?days=7')->assertOk()
+            ->assertJsonPath('data.reach', 1)
+            ->assertJsonPath('data.views', 1)
+            ->assertJsonPath('data.audience.followers', 1)
+            ->assertJsonPath('data.audience.non_followers', 0);
+        $this->actingAs($creator)->getJson('/api/creator/posts/'.$video->id.'/insights?days=7')->assertOk()
+            ->assertJsonPath('data.video_metrics.three_second_views', 1)
+            ->assertJsonPath('data.video_metrics.completions', 0);
+        $this->actingAs($creator)->getJson('/api/creator/content?days=7&type=video&sort=views')->assertOk()
+            ->assertJsonPath('data.items.0.id', $video->id)
+            ->assertJsonPath('data.items.0.views', 1)
+            ->assertJsonPath('data.has_more', false);
+    }
+
+    public function test_video_earnings_require_server_observed_playback_time(): void
+    {
+        $creator = $this->createUser('video-creator');
+        $viewer = $this->createUser('video-viewer');
+        Wallet::query()->create(['user_id' => $creator->id, 'balance' => 0, 'currency' => 'USD', 'wallet_number' => 'ZLR-VIDEO']);
+        $settings = app(CreatorMonetizationSettings::class);
+        $settings->enabled = true;
+        $settings->currency = 'USD';
+        $settings->save();
+        CreatorMonetizationApplication::query()->create([
+            'user_id' => $creator->id, 'status' => 'approved', 'followers_at_application' => 500,
+            'applied_at' => now()->subDay(), 'approved_at' => now()->subDay(),
+        ]);
+        $post = Post::query()->create([
+            'user_id' => $creator->id, 'title' => '', 'content' => 'Video',
+            'status' => PostStatus::ACTIVE, 'type' => PostType::VIDEO,
+        ]);
+        $service = app(CreatorMonetizationService::class);
+        $at = now();
+
+        $this->assertFalse($service->recordQualifiedPostView($viewer, $post, ['watch_time_seconds' => 5], 'video_watch', $at));
+        $this->assertFalse($service->recordQualifiedPostView($viewer, $post, [
+            'watch_time_seconds' => 5, 'server_playback_started_at' => $at->copy()->subSeconds(4)->toIso8601String(),
+        ], 'video_watch', $at));
+        $this->assertTrue($service->recordQualifiedPostView($viewer, $post, [
+            'watch_time_seconds' => 5, 'server_playback_started_at' => $at->copy()->subSeconds(6)->toIso8601String(),
+        ], 'video_watch', $at));
+        $this->assertDatabaseCount('creator_qualified_views', 1);
+    }
+
+    public function test_rejections_appeals_and_share_attribution_are_audited(): void
+    {
+        $creator = $this->createUser('audit-creator');
+        $viewer = $this->createUser('audit-viewer');
+        Wallet::query()->create(['user_id' => $creator->id, 'balance' => 0, 'currency' => 'USD', 'wallet_number' => 'ZLR-AUDIT']);
+        $settings = app(CreatorMonetizationSettings::class);
+        $settings->enabled = true; $settings->currency = 'USD'; $settings->save();
+        CreatorMonetizationApplication::query()->create([
+            'user_id' => $creator->id, 'status' => 'approved', 'followers_at_application' => 500,
+            'applied_at' => now()->subDay(), 'approved_at' => now()->subDay(),
+        ]);
+        $post = Post::query()->create(['user_id' => $creator->id, 'title' => '', 'content' => 'Audit', 'status' => PostStatus::ACTIVE, 'type' => PostType::IMAGE]);
+        $service = app(CreatorMonetizationService::class);
+        $this->assertFalse($service->recordQualifiedPostView($viewer, $post, ['visible_ms' => 1000], 'post_dwell', now()));
+        $this->assertDatabaseHas('creator_view_rejections', ['creator_id' => $creator->id, 'reason_code' => 'below_image_threshold']);
+
+        $this->actingAs($creator)->postJson('/api/creator/appeals', ['reason' => 'The qualified view was incorrectly excluded from my earnings.'])
+            ->assertOk()->assertJsonPath('data.status', 'pending');
+        $this->assertDatabaseHas('creator_earning_appeals', ['creator_id' => $creator->id, 'status' => 'pending']);
+
+        $this->actingAs($viewer)->withoutMiddleware()->postJson('/api/timeline/post/share/add', ['id' => $post->id, 'source' => 'profile', 'session_id' => 'audit-session'])
+            ->assertOk();
+        $this->assertDatabaseHas('creator_post_interactions', ['post_id' => $post->id, 'interaction_type' => 'share', 'source' => 'profile']);
+    }
+
+    public function test_existing_cashout_enforces_minimum_and_repeated_request_is_idempotent(): void
+    {
+        $creator = $this->createUser('cashout-creator');
+        Wallet::query()->create(['user_id' => $creator->id, 'balance' => 500, 'currency' => 'BDT', 'wallet_number' => 'ZLR-CASHOUT']);
+        config([
+            'wallet.withdraw.min_amount' => 500,
+            'wallet.withdraw.max_amount' => 10000,
+            'wallet.cashout.methods' => ['bKash', 'Nagad', 'Bank Transfer'],
+            'wallet.commission.withdraw' => 0,
+        ]);
+        $cashoutService = new CashoutService($creator);
+        $key = (string) Str::uuid();
+
+        try {
+            $cashoutService->createCashout(['amount' => 25, 'payment_method' => 'bKash', 'credentials' => '01700000000']);
+            $this->fail('Amounts below the configured minimum must be rejected.');
+        } catch (ValidationException) {
+            $this->assertDatabaseCount('cashouts', 0);
+        }
+
+        $request = ['amount' => 500, 'payment_method' => 'bKash', 'credentials' => '01700000000', 'request_key' => $key];
+        $cashout = $cashoutService->createCashout($request);
+        $this->assertSame($cashout->id, $cashoutService->createCashout($request)->id);
+        $this->assertSame(0.0, (float) $creator->wallet->fresh()->balance->getAmount());
+        $cashoutService->markAsPaid($cashout->id, 'BKASH-REF-123');
+        $cashoutService->markAsPaid($cashout->id, 'BKASH-REF-123');
+        $this->assertSame('BKASH-REF-123', $cashout->fresh()->payment_reference);
+        $this->assertDatabaseCount('cashouts', 1);
+    }
+
+    private function createUser(string $username): User
+    {
+        return User::query()->create([
+            'first_name' => 'Test', 'last_name' => 'Creator', 'username' => $username,
+            'caption' => '@'.$username, 'email' => $username.'@example.com', 'phone' => '',
+            'website' => '', 'bio' => '', 'country' => null, 'city' => null, 'birth_day' => null,
+            'birth_month' => null, 'birth_year' => null, 'age' => null, 'gender' => 'male',
+            'last_active' => now()->timestamp, 'language' => 'en', 'avatar' => null, 'cover' => null,
+            'verified' => false, 'tips' => [], 'email_verified_at' => now(), 'password' => 'password',
+            'role' => UserRole::USER, 'theme' => 'light', 'publications_count' => 0,
+            'followers_count' => 0, 'following_count' => 0, 'status' => UserStatus::ACTIVE, 'type' => UserType::AUTHOR,
+        ]);
+    }
+}

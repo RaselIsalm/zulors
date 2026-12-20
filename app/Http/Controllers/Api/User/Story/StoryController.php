@@ -358,6 +358,34 @@ class StoryController extends Controller
         return $this->responseResourceNotFoundError('StoryFrame', $storyFrameId);
     }
 
+    public function startCreatorViewSession(Request $request)
+    {
+        $data = $request->validate([
+            'frame_id' => ['required', 'integer', 'min:1'],
+        ]);
+        $frame = $this->findVisibleStoryFrame((int) $data['frame_id'], ['story']);
+        if (! $frame) return $this->responseResourceNotFoundError('StoryFrame', (int) $data['frame_id']);
+
+        $token = app(\App\Services\Creator\CreatorMonetizationService::class)->startStoryViewSession(me(), $frame);
+
+        return $this->responseSuccess(['data' => ['token' => $token]]);
+    }
+
+    public function completeCreatorViewSession(Request $request)
+    {
+        $data = $request->validate([
+            'frame_id' => ['required', 'integer', 'min:1'],
+            'token' => ['required', 'uuid'],
+        ]);
+        $frame = $this->findVisibleStoryFrame((int) $data['frame_id'], ['story']);
+        if (! $frame) return $this->responseResourceNotFoundError('StoryFrame', (int) $data['frame_id']);
+
+        $qualified = app(\App\Services\Creator\CreatorMonetizationService::class)->completeStoryViewSession(
+            me(), $frame, $data['token']);
+
+        return $this->responseSuccess(['data' => ['qualified' => $qualified]]);
+    }
+
     private function findSelectedStoryMusicTrack(Request $request): ?StoryMusicTrack
     {
         $trackId = $request->integer('story_music_track_id');
@@ -592,19 +620,26 @@ class StoryController extends Controller
 
     private function ensureStoryFrameViewed(StoryFrame $frameData): bool
     {
-        $isSeen = $frameData->views()->where('user_id', me()->id)->exists();
+        $recorded = \Illuminate\Support\Facades\DB::transaction(function () use ($frameData): bool {
+            StoryFrame::query()->whereKey($frameData->id)->lockForUpdate()->firstOrFail();
+            if ($frameData->views()->where('user_id', me()->id)->exists()) return false;
 
-        if($isSeen) {
-            return false;
-        }
+            $frameData->views()->create(['user_id' => me()->id, 'viewed_at' => now()]);
+            $frameData->increment('views_count');
 
-        $frameData->views()->create([
-            'user_id' => me()->id,
-            'viewed_at' => now(),
-        ]);
+            $creatorId = $frameData->story()->value('user_id');
+            if ($creatorId) {
+                \Illuminate\Support\Facades\DB::table('creator_story_views')->insertOrIgnore([
+                    'creator_id' => $creatorId,
+                    'viewer_id' => me()->id,
+                    'frame_id' => $frameData->id,
+                    'viewed_at' => now(),
+                ]);
+            }
 
-        $frameData->increment('views_count');
-        $frameData->views_count += 1;
+            return true;
+        }, 3);
+        if (! $recorded) return false;
 
         try {
             $media = $frameData->media()->first();

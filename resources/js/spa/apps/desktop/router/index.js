@@ -475,6 +475,12 @@ const Router = createRouter({
             name: 'wallet_index',
         },
         {
+            path: '/creator',
+            component: () => import('@D/views/creator/CreatorIndex.vue'),
+            meta: { layout: Layouts.MAIN, auth: true, hideHeader: true },
+            name: 'creator_dashboard',
+        },
+        {
             path: '/stories/:story_uuid',
             component: function() {
                 return import('@D/views/stories/StoriesIndex.vue');

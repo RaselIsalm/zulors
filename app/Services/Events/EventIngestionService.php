@@ -21,6 +21,7 @@ class EventIngestionService
     public const EVENT_NAMES = [
         'impression',
         'view_start',
+        'playback_start',
         'view_3s',
         'completion',
         'like',
@@ -82,6 +83,7 @@ class EventIngestionService
                 ->where('object_type', data_get($payload, 'object_type'))
                 ->where('object_id', data_get($payload, 'object_id'))
                 ->where('playback_session_id', $playbackSessionId)
+                ->whereIn('event_name', ['view_start', 'view_3s', 'completion'])
                 ->exists();
 
             PlatformEvent::query()->firstOrCreate(
@@ -101,6 +103,9 @@ class EventIngestionService
                     'experiment_id' => data_get($payload, 'experiment_id'),
                     'consent_state' => data_get($payload, 'consent_state', 'unknown'),
                     'metadata' => data_get($payload, 'metadata', []),
+                    // Preserve server receipt order even when queued jobs finish out of order.
+                    'created_at' => $locked->created_at,
+                    'updated_at' => $locked->created_at,
                 ]
             );
 
@@ -257,6 +262,7 @@ class EventIngestionService
         $allowed = [
             'media_id', 'duration_seconds', 'watch_time_seconds', 'completion_rate',
             'dwell_time_seconds', 'current_time_seconds', 'loop_count', 'position',
+            'watch_time_seconds',
             'viewport_ratio', 'visible_ms', 'first_frame_ms', 'stall_count',
             'swipe_away_ms', '3s_view', '50p_complete', '95p_complete',
             'follow_after_view', 'share_after_view', 'is_muted', 'mute_state',
@@ -302,6 +308,42 @@ class EventIngestionService
 
         $eventName = (string) data_get($payload, 'event_name');
 
+        if (in_array($eventName, ['playback_start', 'view_start', 'view_3s', 'completion'], true)) {
+            $lastWatch = null;
+            if ($post->type?->value === 'video') {
+                $playbackSessionId = data_get($metadata, 'playback_session_id') ?: data_get($payload, 'session_id');
+                if ($playbackSessionId) {
+                    $sessionEvents = PlatformEvent::query()
+                        ->where('actor_id', $ingest->actor_id)
+                        ->where('object_type', 'post')
+                        ->where('object_id', (string) $post->id)
+                        ->where('playback_session_id', $playbackSessionId)
+                        ->where('created_at', '>=', $ingest->created_at->copy()->subMinutes(30))
+                        ->orderBy('created_at')->get();
+                    $metadata['server_playback_started_at'] = $sessionEvents->firstWhere('event_name', 'playback_start')?->created_at?->toIso8601String();
+                    $metadata['watch_time_seconds'] = $sessionEvents
+                        ->whereIn('event_name', ['view_start', 'view_3s', 'completion'])
+                        ->sum(fn (PlatformEvent $event): float => max(0, (float) data_get($event->metadata, 'watch_time_seconds', 0)));
+                    if ($eventName === 'playback_start') {
+                        $lastWatch = $sessionEvents->whereIn('event_name', ['view_start', 'view_3s', 'completion'])->last();
+                        if ($lastWatch) {
+                            $metadata['duration_seconds'] = data_get($lastWatch->metadata, 'duration_seconds');
+                            $metadata['legacy_event_type'] = data_get($lastWatch->metadata, 'legacy_event_type');
+                        }
+                    }
+                }
+            }
+            if ($eventName !== 'playback_start' || isset($lastWatch)) {
+                app(\App\Services\Creator\CreatorMonetizationService::class)->recordQualifiedPostView(
+                    $ingest->actor_id,
+                    $post,
+                    $metadata,
+                    (string) data_get($metadata, 'legacy_event_type', ''),
+                    $lastWatch?->created_at ?? $ingest->created_at ?? now(),
+                );
+            }
+        }
+
         if ($eventName === 'impression' || $eventName === 'hide') {
             app(FeedTelemetryService::class)->record($ingest->actor_id, $post, array_merge($legacyPayload, [
                 'event_type' => $eventName === 'hide' ? FeedTelemetryService::EVENT_POST_HIDE : FeedTelemetryService::EVENT_POST_IMPRESSION,
@@ -309,6 +351,9 @@ class EventIngestionService
         }
 
         if ($eventName === 'view_start' && ($metadata['legacy_event_type'] ?? null) === FeedTelemetryService::EVENT_POST_DWELL) {
+            app(FeedTelemetryService::class)->record($ingest->actor_id, $post, array_merge($legacyPayload, [
+                'event_type' => FeedTelemetryService::EVENT_POST_DWELL,
+            ]), $this->dateOrNow(data_get($payload, 'occurred_at')));
             app(\App\Services\Ad\AdRelevanceSignals::class)->postDwell(
                 $ingest->actor_id, $post, $metadata, $ingest->created_at);
         }

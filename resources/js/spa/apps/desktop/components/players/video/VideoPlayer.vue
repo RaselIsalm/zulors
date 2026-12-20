@@ -802,9 +802,20 @@
 				requestVideoPlayback(playbackCandidateId);
 			};
 
+			let creatorStartKey = '';
 			const startWatchSession = () => {
 				if(! state.watchStartedAt) {
 					state.watchStartedAt = Date.now();
+				}
+				const currentKey = `${props.postId}:${state.sessionId}`;
+				if(props.postId && props.mediaId && creatorStartKey !== currentKey) {
+					creatorStartKey = currentKey;
+					ingestTimelineTelemetryEvents([{
+						event_type: 'playback_start',
+						post_id: props.postId,
+						media_id: props.mediaId,
+						session_id: state.sessionId
+					}]);
 				}
 			};
 

@@ -56,6 +56,12 @@
                         {{ $cashout->request_code }}
                     </strong>
                 </div>
+                @if($cashout->payment_reference)
+                    <div class="col-span-2 min-w-0">
+                        <span class="block text-lab-sc">Payment reference</span>
+                        <strong class="block break-all text-lab-pr2">{{ $cashout->payment_reference }}</strong>
+                    </div>
+                @endif
             </div>
         </article>
     @empty
@@ -91,6 +97,7 @@
             <x-table.th>
                 {{ __('table.labels.request_code') }}
             </x-table.th>
+            <x-table.th>Payment reference</x-table.th>
         </x-table.thead>
         <x-table.tbody>
             @if($cashouts->isNotEmpty())
@@ -117,6 +124,9 @@
                         </x-table.td>
                         <x-table.td variant="strong" weight="medium">
                             {{ $cashout->request_code }}
+                        </x-table.td>
+                        <x-table.td variant="muted">
+                            {{ $cashout->payment_reference ?: '—' }}
                         </x-table.td>
                     </x-table.tr>
                 @endforeach

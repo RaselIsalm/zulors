@@ -134,6 +134,13 @@
             text="{{ __('admin/sidebar.authorship') }}"/>
 
             <x-sidebar.navlist-item
+                href="{{ route('admin.creator-monetization.index') }}"
+                iconName="chart-01"
+                iconType="solar"
+                :current="route_is('admin.creator-monetization.*')"
+            text="{{ __('admin/creator.title') }}"/>
+
+            <x-sidebar.navlist-item
                 href="{{ route('admin.cashouts.index') }}"
                 iconName="money-send-01"
                 iconType="solar"

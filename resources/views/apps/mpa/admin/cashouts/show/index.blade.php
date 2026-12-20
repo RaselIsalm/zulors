@@ -26,7 +26,7 @@
 
                             @if($cashoutData->status->isPending())
                                 <x-div></x-div>
-                                <x-ui.dropdown.item x-on:click="markAsPaid" itemText="{{ __('admin/dd.cashout.mark_as_paid') }}">
+                                <x-ui.dropdown.item x-on:click="$refs.paymentReference?.focus()" itemText="{{ __('admin/dd.cashout.mark_as_paid') }}">
                                     <x-slot:itemIcon>
                                         <x-ui-icon type="line" name="shield-tick"></x-ui-icon>
                                     </x-slot:itemIcon>
@@ -149,8 +149,24 @@
                             {{ $cashoutData->currency }}
                         </x-slot:labelValue>
                     </x-striped-table.row>
+                    @if($cashoutData->payment_reference)
+                        <x-striped-table.row>
+                            <x-slot:labelText>Payment reference</x-slot:labelText>
+                            <x-slot:labelValue>{{ $cashoutData->payment_reference }}</x-slot:labelValue>
+                        </x-striped-table.row>
+                    @endif
                 </x-striped-table.table>
             </div>
+            @if($cashoutData->status->isPending())
+                <form method="POST" action="{{ route('admin.cashouts.mark_as_paid', $cashoutData->id) }}" class="mb-6 flex flex-wrap items-end gap-3">
+                    @csrf
+                    <label class="min-w-64 flex-1 text-par-s text-lab-sc">Payment reference
+                        <input x-ref="paymentReference" name="payment_reference" value="{{ old('payment_reference') }}" required maxlength="160" class="mt-1 block min-h-10 w-full rounded-lg border border-bord-pr bg-input-pr px-3 text-lab-pr" placeholder="Bank or mobile payment reference">
+                        @error('payment_reference')<span class="mt-1 block text-red-600">{{ $message }}</span>@enderror
+                    </label>
+                    <button type="submit" class="min-h-10 rounded-lg bg-brand-900 px-4 text-par-s font-medium text-white">Mark as paid</button>
+                </form>
+            @endif
             <div class="mb-4">
 				<x-entity.title title="{{ __('table.labels.reviewer_notes') }}"></x-entity.title>
 			</div>
@@ -184,14 +200,6 @@
                         desc: "{{ __('admin/prompt.reject_cashout.description') }}",
                         confirmButtonText: "{{ __('admin/prompt.reject_cashout.confirm_btn_text') }}",
                         formAction: "{{ route('admin.cashouts.reject', $cashoutData->id) }}"
-                    });
-                },
-                markAsPaid: () => {
-                    Alpine.store('confirmModal').open({
-                        title: "{{ __('admin/prompt.mark_as_paid.title') }}",
-                        desc: "{{ __('admin/prompt.mark_as_paid.description') }}",
-                        confirmButtonText: "{{ __('admin/prompt.mark_as_paid.confirm_btn_text') }}",
-                        formAction: "{{ route('admin.cashouts.mark_as_paid', $cashoutData->id) }}"
                     });
                 },
 			}

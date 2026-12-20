@@ -68,6 +68,26 @@ class AudioCallsTest extends TestCase
         Queue::assertPushed(ExpireRingingCallJob::class);
     }
 
+    public function test_incoming_call_push_and_expiry_continue_when_realtime_dispatch_fails(): void
+    {
+        Notification::fake();
+        Queue::fake();
+        Event::listen(CallSessionEvent::class, function () {
+            throw new \RuntimeException('Realtime transport unavailable');
+        });
+
+        [$caller, $receiver, $chat] = $this->createDirectChat();
+        Sanctum::actingAs($caller);
+
+        $this->postJson('/api/messenger/calls/start', [
+            'chat_id' => $chat->chat_id,
+            'media_type' => 'audio',
+        ])->assertOk();
+
+        Notification::assertSentTo($receiver, IncomingCallNotification::class);
+        Queue::assertPushed(ExpireRingingCallJob::class);
+    }
+
     public function test_started_call_uses_forty_second_ring_window(): void
     {
         Notification::fake();
@@ -316,6 +336,23 @@ class AudioCallsTest extends TestCase
             'type' => MessageType::CALL->value,
             'content' => 'Missed voice call',
         ]);
+
+        Notification::assertSentTo($receiver, MissedCallNotification::class);
+    }
+
+    public function test_missed_call_push_continues_when_realtime_dispatch_fails(): void
+    {
+        Notification::fake();
+        Event::listen(CallSessionEvent::class, function () {
+            throw new \RuntimeException('Realtime transport unavailable');
+        });
+
+        [$caller, $receiver, $chat] = $this->createDirectChat();
+        $call = $this->createRingingCall($caller, $receiver, $chat, [
+            'expires_at' => now()->subSecond(),
+        ]);
+
+        (new ExpireRingingCallJob($call->call_uuid))->handle(app(CallLifecycleService::class));
 
         Notification::assertSentTo($receiver, MissedCallNotification::class);
     }

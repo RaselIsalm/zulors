@@ -40,6 +40,7 @@
     import { defineComponent, onMounted, ref, provide, reactive, onUnmounted, onBeforeUnmount, computed, watch } from 'vue';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
     import { createStoryMusicPlayback } from '@/kernel/services/media/story-music-playback.js';
+    import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
     
     import StoryProcessing from '@M/views/stories/parts/media/StoryProcessing.vue';
     import StoryVideo from '@M/views/stories/parts/media/StoryVideo.vue';
@@ -162,8 +163,37 @@
             const viewStory = () => {
                 if(! playerState.isOwner && ! isProcessingFrame(playerState.frameData)) {
                     context.emit('view', playerState.frameData.id);
+                    startCreatorViewSession(playerState.frameData);
                 }
             }
+
+            const completeCreatorViewSession = (frame) => {
+                if(! frame.creatorPlaybackReachedThreshold || ! frame.creatorServerWindowPassed
+                    || ! frame.creatorSessionToken || frame.creatorQualifiedViewSent) return;
+
+                frame.creatorQualifiedViewSent = true;
+                colibriAPI().stories().with({
+                    frame_id: frame.id,
+                    token: frame.creatorSessionToken
+                }).sendTo('views/creator-complete').catch(() => {});
+            };
+
+            const startCreatorViewSession = (frame) => {
+                if(frame.creatorSessionRequested) return;
+                frame.creatorSessionRequested = true;
+                colibriAPI().stories().with({ frame_id: frame.id }).sendTo('views/creator-start')
+                    .then((response) => {
+                        frame.creatorSessionToken = response.data?.data?.token;
+                        if(! frame.creatorSessionToken) return;
+                        const requiredMs = frame.type === 'video'
+                            ? Math.min(5000, Math.max(1, Number(frame.duration_seconds || 5)) * 1000)
+                            : 3000;
+                        window.setTimeout(() => {
+                            frame.creatorServerWindowPassed = true;
+                            completeCreatorViewSession(frame);
+                        }, requiredMs);
+                    }).catch(() => {});
+            };
 
             const showPrevItem = () => {
                 pauseStory();
@@ -244,6 +274,14 @@
                     }
 
                     const timePassed = (Date.now() - playerState.startTime) / 1000;
+
+                    const qualifiedThreshold = playerState.frameData.type === 'video'
+                        ? Math.min(5, Number(playerState.frameData.duration_seconds || 5))
+                        : 3;
+                    if(! playerState.isOwner && timePassed >= qualifiedThreshold) {
+                        playerState.frameData.creatorPlaybackReachedThreshold = true;
+                        completeCreatorViewSession(playerState.frameData);
+                    }
 
                     playerState.frameData.playable.leftDuration = (duration - timePassed);
 

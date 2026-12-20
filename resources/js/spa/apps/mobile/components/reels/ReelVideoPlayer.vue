@@ -797,9 +797,23 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					handleLoadedData();
 				};
 
+			let creatorStartKey = '';
 			const startWatchSession = () => {
 				if(! state.watchStartedAt) {
 					state.watchStartedAt = Date.now();
+				}
+				const currentKey = `${props.postData?.id}:${state.sessionId}`;
+				if(props.postData?.id && props.mediaItem?.id && creatorStartKey !== currentKey) {
+					creatorStartKey = currentKey;
+					ingestTimelineTelemetryEvents([{
+						event_type: 'playback_start',
+						post_id: props.postData.id,
+						media_id: props.mediaItem.id,
+						session_id: props.feedSessionId || state.sessionId,
+						playback_session_id: state.sessionId,
+						feed_type: 'reels',
+						source: 'reels'
+					}]);
 				}
 			};
 
