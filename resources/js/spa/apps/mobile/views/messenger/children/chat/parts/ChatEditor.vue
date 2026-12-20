@@ -88,6 +88,7 @@
     .chat-composer-pill {
         display: flex;
         align-items: flex-end;
+        min-width: 0;
         min-height: 3rem;
         gap: 0.125rem;
         padding: 0.25rem;
@@ -103,9 +104,9 @@
     .chat-composer-field {
         width: 100%;
         min-width: 0;
-        height: 2.5rem;
-        min-height: 2.5rem;
-        max-height: 7rem;
+        height: 40px;
+        min-height: 40px;
+        max-height: 112px;
         resize: none;
         border: 0;
         border-radius: 0;
@@ -116,8 +117,11 @@
         padding: 0.65rem 0.5rem;
         overflow-x: hidden;
         overflow-y: hidden;
+        overflow-wrap: anywhere;
+        word-break: break-word;
         outline: none;
         box-sizing: border-box;
+        transition: height 140ms ease-out;
         -webkit-appearance: none;
         appearance: none;
         scrollbar-width: none;
@@ -145,6 +149,7 @@
 	import { createChatClientUid } from '@/kernel/helpers/chat/client-uid.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
     import { inferAudioExtension } from '@/kernel/helpers/media/audio/index.js';
+    import { resizeChatComposer } from '@/kernel/vue/composables/chat-composer/index.js';
 
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
 	import ToastNotification from '@M/components/notifications/toast/ToastNotification.vue';
@@ -163,7 +168,7 @@
             const messageDocumentFileInput = ref(null);
 			const messageContent = ref('');
 			const repliedMessage = ref(null);
-			const { autoResize, preserveInputFocus } = useInputHandlers();
+			const { preserveInputFocus } = useInputHandlers();
 
 			const state = reactive({
 				isSubmitting: false,
@@ -214,6 +219,7 @@
 				catch(error) {
 					if(String(event.chatId) === String(chatStore.chatId) && !messageContent.value) {
 						messageContent.value = content;
+						resizeChatComposer(messageContentField.value);
 						repliedMessage.value = parentMessage;
 						state.retry = { content, parent_id: parentMessage.id, client_uid: clientUid };
 					}
@@ -224,6 +230,7 @@
 			};
 
 			onMounted(() => {
+				resizeChatComposer(messageContentField.value);
 				colibriEventBus.on('messenger-message:reply', handleReplyEvent);
 				colibriEventBus.on('messenger-message:quick-reply', handleQuickReplyEvent);
 			});
@@ -234,7 +241,7 @@
 			});
 
 			const messageInputHandler = function() {
-				autoResize(messageContentField.value);
+				resizeChatComposer(messageContentField.value);
 
 				context.emit('typing');
 			}
@@ -334,7 +341,7 @@
             messageContent.value = '';
 
             preserveInputFocus(messageContentField.value, '');
-            autoResize(messageContentField.value);
+            resizeChatComposer(messageContentField.value);
             colibriSounds.chatMessageSent();
 			chatStore.sendMessage(payload).then(() => {
 				state.retry = null;
@@ -343,6 +350,7 @@
 				state.retry = { content, parent_id: parentId, client_uid: payload.client_uid };
 				if(! messageContent.value) {
 					messageContent.value = content;
+					resizeChatComposer(messageContentField.value);
 				}
 				if(payload.parent_message) {
 					repliedMessage.value = payload.parent_message;

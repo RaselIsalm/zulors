@@ -26,7 +26,7 @@
                         </div>
                     </div>
 
-                    <textarea ref="messageInputField" class="resize-none pl-11 pr-48 pt-2.5 pb-2 leading-normal text-lab-pr font-normal text-par-m border border-bord-pr bg-fill-qt w-full h-12 min-h-12 max-h-40 overflow-x-hidden overflow-y-auto rounded-3xl outline-hidden focus:border-brand-900 placeholder:text-par-m placeholder:text-lab-sc placeholder:font-normal"
+                    <textarea ref="messageInputField" class="chat-composer-field resize-none pl-11 pr-48 pt-2.5 pb-2 leading-normal text-lab-pr font-normal text-par-m border border-bord-pr bg-fill-qt w-full rounded-3xl outline-hidden focus:border-brand-900 placeholder:text-par-m placeholder:text-lab-sc placeholder:font-normal"
                         v-on:input.trim="messageInputHandler"
                         v-on:keydown.enter="submitForm"
                         v-model.trim="inputMessageText"
@@ -76,6 +76,19 @@
 </template>
 
 <style scoped>
+	.chat-composer-field {
+		box-sizing: border-box;
+		min-width: 0;
+		min-height: 40px;
+		height: 40px;
+		max-height: 112px;
+		overflow-x: hidden;
+		overflow-y: hidden;
+		overflow-wrap: anywhere;
+		word-break: break-word;
+		transition: height 140ms ease-out;
+	}
+
 	.chat-composer-icon :deep(svg) {
 		width: var(--spacing-icon-normal, 22px);
 		height: var(--spacing-icon-normal, 22px);
@@ -93,6 +106,7 @@
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { colibriSounds } from '@/kernel/services/sounds/index.js';
 	import { createChatClientUid } from '@/kernel/helpers/chat/client-uid.js';
+	import { resizeChatComposer } from '@/kernel/vue/composables/chat-composer/index.js';
 
 	import MessageReplyPreview from '@D/views/messenger/children/chat/parts/form/MessageReplyPreview.vue';
     import IconButton from '@D/views/messenger/children/chat/parts/ui/IconButton.vue';
@@ -110,7 +124,7 @@
             const messageVideoFileInput = ref(null);
             const messageDocumentFileInput = ref(null);
 			const inputMessageText = ref('');
-			const { autoResize, preserveInputFocus } = useInputHandlers();
+			const { preserveInputFocus } = useInputHandlers();
 			const state = reactive({
 				isSubmitting: false,
                 videoRecorder: {
@@ -132,7 +146,7 @@
 			});
 
             const messageInputHandler = function() {
-                autoResize(messageInputField.value);
+                resizeChatComposer(messageInputField.value);
 
 				context.emit('typing');
             }
@@ -166,6 +180,7 @@
 				catch(error) {
 					if(String(event.chatId) === String(chatStore.chatId) && !inputMessageText.value) {
 						inputMessageText.value = content;
+						resizeChatComposer(messageInputField.value);
 						repliedMessage.value = parentMessage;
 						state.retry = { content, parent_id: parentMessage.id, client_uid: clientUid };
 					}
@@ -176,6 +191,7 @@
 			};
 
 			onMounted(() => {
+				resizeChatComposer(messageInputField.value);
 				colibriEventBus.on('messenger-message:reply', handleReplyEvent);
 				colibriEventBus.on('messenger-message:quick-reply', handleQuickReplyEvent);
 			});
@@ -283,6 +299,7 @@
 								state.retry = { content: submittedText, parent_id: parentId, client_uid: clientUid };
 								if(! inputMessageText.value) {
 									inputMessageText.value = submittedText;
+									resizeChatComposer(messageInputField.value);
 								}
 								const isQueued = chatStore.chatMessages.some((message) => message.meta?.local_outgoing?.client_uid === clientUid && message.meta?.local_outgoing?.stage === 'queued');
 								if(isQueued) toastSuccess(__t('chat.queued_for_send'));
@@ -293,7 +310,7 @@
 							});
 
                         preserveInputFocus(messageInputField.value, '');
-                        autoResize(messageInputField.value);
+                        resizeChatComposer(messageInputField.value);
 					}
 				}
             }
@@ -453,7 +470,6 @@
 				submitForm: submitForm,
                 sendVideo: sendVideo,
                 sendAudio: sendAudio,
-				autoResize: autoResize,
                 messageInputField: messageInputField,
                 messageImageFileInput: messageImageFileInput,
                 messageVideoFileInput: messageVideoFileInput,
