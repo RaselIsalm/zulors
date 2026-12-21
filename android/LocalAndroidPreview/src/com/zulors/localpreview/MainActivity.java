@@ -3779,6 +3779,7 @@ public class MainActivity extends Activity {
         }
         view.evaluateJavascript(
             "(function(){var root=document.documentElement;" +
+                "if(!root){return 'light';}" +
                 "root.classList.add('zulors-reels-native-chrome');" +
                 "return root.getAttribute('data-theme') || (document.body && document.body.getAttribute('data-theme')) || 'light';})();",
             value -> {
