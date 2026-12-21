@@ -115,6 +115,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 	} from '@/kernel/services/media/reel-preload-policy.js';
 	import { buildReelInteractionSignal } from '@/kernel/services/feed-session/reels-session-signals.js';
 	import { getNetworkProfileSnapshot, isSlowNetworkProfile, subscribeNetworkProfile } from '@/kernel/services/network/index.js';
+	import { createNativeVideoRecoveryGuard } from '@/kernel/services/media/native-video-recovery.js';
 	import { createReelWatchClock } from '@/kernel/services/media/reel-watch-clock.js';
 	import { createReelEntryPlayback } from '@/kernel/services/media/reel-entry-playback.js';
 	import { createReelPlaybackGestureController } from '@/kernel/services/media/reel-playback-gestures.js';
@@ -180,6 +181,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 		},
 		setup: function(props, context) {
 			const videoPlayerRef = ref(null);
+			const nativeRecovery = createNativeVideoRecoveryGuard();
+			let terminalErrorReason = null;
 			const posterMetricStartedAt = performance.now();
 			let posterMetricReported = false;
 			const state = reactive({
@@ -535,6 +538,12 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 						return;
 					}
 
+					if(!hlsInstance && nativeRecovery.shouldWait(videoPlayerRef.value, isSlowNetworkProfile(state.networkProfile))) {
+						recoverPlayback();
+						beginStartupBufferWait();
+						return;
+					}
+
 					const alreadyAdjusted = state.startupQualityFallbackApplied;
 					state.startupQualityFallbackApplied = true;
 					if(hlsInstance) {
@@ -565,7 +574,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				});
 			};
 
-			const markPlaybackTerminalError = () => {
+			const markPlaybackTerminalError = (reason = 'playback_error') => {
+				terminalErrorReason = reason;
 				entryPlayback.cancel();
 				state.showEntryPlay = false;
 				clearBufferRecoveryTimer();
@@ -614,7 +624,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				onBlocked: (reason) => {
 					if(homeEntry) recordEntryMetric('reel_handoff_play_blocked');
 					if(reason === 'no_progress') {
-						if(! hlsInstance || ! applyFallbackSource()) markPlaybackTerminalError();
+						if(! hlsInstance || ! applyFallbackSource()) markPlaybackTerminalError('no_progress');
 						return;
 					}
 
@@ -736,6 +746,14 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				};
 
 				const handleLoadedData = () => {
+					// A startup timeout may precede the first downloaded frame.
+					if(videoPlayerRef.value?.readyState >= 2 && !videoPlayerRef.value.error
+						&& ['startup_timeout', 'retry_limit', 'no_progress'].includes(terminalErrorReason)) {
+						terminalErrorReason = null;
+						state.showRetry = false;
+						state.retryCount = 0;
+					}
+
 					handleLoadedMetadata();
 					markVisualFrameReady();
 
@@ -887,6 +905,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 			const resetPlaybackState = (resetSession = false, preserveVisualFrame = false) => {
+				nativeRecovery.reset();
+				terminalErrorReason = null;
 				entryPlayback.cancel();
 				retriedStartupLoad = false;
 				state.showEntryPlay = false;
@@ -986,22 +1006,23 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					return;
 				}
 
-				if(state.retryCount >= 3) {
-					if(hlsInstance && applyFallbackSource()) {
-						return;
-					}
-
-					markPlaybackTerminalError('retry_limit');
-					return;
-				}
-
-				state.retryCount += 1;
-
 				state.bufferRecoveryTimer = setTimeout(() => {
 					state.bufferRecoveryTimer = null;
 					if(! props.active || props.blocked || state.manualPaused || ! state.isBuffering) {
 						return;
 					}
+
+					if(!hlsInstance && nativeRecovery.shouldWait(videoPlayerRef.value, isSlowNetworkProfile(state.networkProfile))) {
+						playVideo();
+						if(state.isBuffering) recoverPlayback();
+						return;
+					}
+					if(state.retryCount >= 3) {
+						if(!hlsInstance || !applyFallbackSource()) markPlaybackTerminalError('retry_limit');
+						return;
+					}
+					state.retryCount += 1;
+					nativeRecovery.reset();
 
 					if(hlsInstance) {
 						if(isSlowNetworkProfile(state.networkProfile) && Number.isInteger(hlsInstance.currentLevel) && hlsInstance.currentLevel > 0) {
@@ -1716,6 +1737,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 				watch(() => props.active, (isActive) => {
 				if(isActive) {
+					nativeRecovery.reset();
 					const shouldRestorePosition = wasPreviouslyActive && !state.hasVisualFrame;
 					wasPreviouslyActive = true;
 					state.manualPaused = false;

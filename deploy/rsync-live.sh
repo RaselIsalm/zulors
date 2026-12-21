@@ -453,6 +453,12 @@ fi
 if ! find "$(dirname "$LIVE_PATH")" -maxdepth 1 -type d -name "$(basename "$LIVE_PATH").backup-*" | sort | head -n -3 | xargs -r rm -rf; then
 	echo "Some stale backup folders could not be removed by the deploy user. Continuing because live promotion and health checks passed."
 fi
+# Failed or interrupted staged releases are never live, but leaving them on
+# the volume slowly consumes disk and makes later deployments less predictable.
+# Keep the current release and recent backups; remove only old release folders.
+if ! find "$(dirname "$LIVE_PATH")" -maxdepth 1 -type d -name "$(basename "$LIVE_PATH").release-*" -mmin +60 -exec rm -rf {} +; then
+	echo "Some stale staged release folders could not be removed by the deploy user. Continuing because the live release is healthy."
+fi
 REMOTE
 
 echo "Checking live site..."
