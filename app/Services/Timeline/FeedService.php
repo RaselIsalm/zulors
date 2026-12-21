@@ -216,7 +216,7 @@ class FeedService
         $seed = $this->seedHashId($filter);
         $rerank = filter_var(data_get($filter, 'reels_rerank', false), FILTER_VALIDATE_BOOLEAN);
         $fastStart = $compact || filter_var(data_get($filter, 'reels_fast_start', false), FILTER_VALIDATE_BOOLEAN);
-        $seedFirst = $compact && filter_var(data_get($filter, 'reels_seed_first', false), FILTER_VALIDATE_BOOLEAN);
+        $seedFirst = filter_var(data_get($filter, 'reels_seed_first', false), FILTER_VALIDATE_BOOLEAN);
 
         $cache = Cache::store(config('post.reels_session_cache_store') ?: config('cache.default'));
         $read = static fn() => $cache->get($key);

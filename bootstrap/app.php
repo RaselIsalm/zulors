@@ -18,6 +18,10 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\ConnectionException;
+use Illuminate\Support\Str;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 
 return Application::configure(basePath: dirname(__DIR__))->withRouting(
@@ -27,7 +31,20 @@ return Application::configure(basePath: dirname(__DIR__))->withRouting(
         channels: __DIR__.'/../routes/channels.php',
         health: '/up',
         using: function() {
-            Route::get('/up', static fn () => response()->json(['status' => 'ok']))->name('health');
+            Route::get('/up', static function () {
+                try {
+                    DB::select('select 1 as ok');
+                } catch (\Throwable $exception) {
+                    report($exception);
+
+                    return response()->json([
+                        'status' => 'unavailable',
+                        'code' => 'database_unavailable',
+                    ], 503, ['Retry-After' => '5']);
+                }
+
+                return response()->json(['status' => 'ok']);
+            })->name('health');
 
             Route::prefix(config('app.admin_prefix') ?: 'admin')->middleware('admin-area')->group(base_path('routes/admin/web.php'));
             Route::middleware(['web', 'restrict.ip', 'device.identifier', 'terminator'])->group(base_path('routes/downloads.php'));
@@ -102,6 +119,25 @@ return Application::configure(basePath: dirname(__DIR__))->withRouting(
                     'code' => 'rate_limited',
                     'retry_after' => (int) ($headers['Retry-After'] ?? 0),
                 ], 429)->withHeaders($headers);
+            });
+
+            $exceptions->render(function (QueryException|ConnectionException|\PDOException $exception, Request $request) {
+                if (! $request->is('api/*') && ! $request->expectsJson()) {
+                    return null;
+                }
+
+                $requestId = (string) ($request->header('X-Request-Id') ?: Str::uuid());
+                report($exception);
+
+                return response()->json([
+                    'message' => 'The service is temporarily unavailable. Please retry shortly.',
+                    'code' => 'database_unavailable',
+                    'retry_after' => 5,
+                    'request_id' => $requestId,
+                ], 503, [
+                    'Retry-After' => '5',
+                    'X-Request-Id' => $requestId,
+                ]);
             });
 
         })->create();

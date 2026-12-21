@@ -10,6 +10,7 @@ import { getNetworkProfileSnapshot } from '@/kernel/services/network/index.js';
 import { queueMetric } from '@/kernel/services/performance/index.js';
 import { colibriEventBus } from '@/kernel/events/bus/index.js';
 import { requestNextReelsPage } from '@/kernel/services/feed-session/reels-pagination.js';
+import { dedupeReelsRequest, reelsRequestKey } from '@/kernel/services/feed-session/reels-request-dedup.js';
 import { readReelCheckpoint, readReelHistory, rememberReel, reelIds, reelResumeFilter } from '@/kernel/services/feed-session/reels-resume.js';
 import { useAuthStore } from '@M/store/auth/auth.store.js';
 
@@ -96,7 +97,7 @@ const buildWarmRequestFilter = function(seedHashId = '', refreshReason = 'warm',
 		reels_fast_start: 1,
 		reels_continuation: continuousReelsEnabled() ? 1 : 0,
 		reels_compact: compactReelsEnabled() ? 1 : 0,
-		reels_seed_first: compactReelsEnabled() && seedFirst ? 1 : 0,
+		reels_seed_first: seedFirst ? 1 : 0,
 		session_id: createFeedSessionId(),
 		refresh_reason: refreshReason,
 		seed_hash_id: normalizeSeedHash(seedHashId)
@@ -435,12 +436,13 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 			const viewerKey = this.viewerKey;
 			try {
 				return await requestNextReelsPage(this.filter.page, (nextPage) => {
-					return requestReelsWithRetry(() => colibriAPI().userTimeline().params({
-						filter: {
-							...this.requestFilter(nextPage),
-							page: nextPage
-						}
-					}).withSignal(requestController?.signal).getFrom('feed'), 2, requestController?.signal).then((response) => {
+					const nextFilter = {
+						...this.requestFilter(nextPage),
+						page: nextPage
+					};
+					return dedupeReelsRequest(reelsRequestKey(nextFilter, 'feed'), () => requestReelsWithRetry(() => colibriAPI().userTimeline().params({
+						filter: nextFilter
+					}).withSignal(requestController?.signal).getFrom('feed'), 2, requestController?.signal)).then((response) => {
 						if(viewerKey !== getExploreReelsViewerKey() || sessionId !== (this.pendingSessionId || this.feedSessionId)) {
 							throw createAbortError();
 						}
@@ -498,12 +500,13 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 			return response;
 		},
 		load: async function(filter = this.requestFilter(), options = {}) {
-			return await requestReelsWithRetry(() => {
+			const endpoint = Array.isArray(filter.reels_resume_ids) ? 'feed/reels/resume' : 'feed';
+			return await dedupeReelsRequest(reelsRequestKey(filter, endpoint), () => requestReelsWithRetry(() => {
 				const api = colibriAPI().userTimeline().withSignal(options.signal);
 				return Array.isArray(filter.reels_resume_ids)
 					? api.with({ filter }).sendTo('feed/reels/resume')
 					: api.params({ filter }).getFrom('feed');
-			}, 2, options.signal);
+			}, 2, options.signal));
 		},
 		detachEntryPage: function() {
 			if(this.entryPageRequest) {
@@ -788,7 +791,7 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 				reels_fast_start: 1,
 				reels_continuation: (page > 1 ? this.feedMeta.reelsContinuation : continuousReelsEnabled()) ? 1 : 0,
 				reels_compact: (page > 1 ? this.feedMeta.reelsCompact : compactReelsEnabled()) ? 1 : 0,
-				reels_seed_first: compactReelsEnabled() && !this.posts.length ? 1 : 0,
+				reels_seed_first: !this.posts.length ? 1 : 0,
 				session_id: this.pendingSessionId || this.feedSessionId,
 				refresh_reason: this.refreshReason,
 				reels_rerank: Number(this.swipeCount >= 4),

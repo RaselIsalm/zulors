@@ -103,6 +103,7 @@ class VideoSafetyAdsTest extends TestCase
             'post_id' => $loopedPost->id,
             'completions_count' => 1,
             'rewatches_count' => 1,
+            'completion_rate' => 1,
         ]);
 
         $feedResponse = $this->actingAs($viewer)
