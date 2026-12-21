@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Hls from 'hls.js';
+import { getReelCacheWarmupShortEdge } from '../../resources/js/spa/kernel/services/media/reel-preload-policy.js';
+
+test('speculative cache downloads stay on a network-appropriate startup rung', () => {
+    assert.equal(getReelCacheWarmupShortEdge({ profile: 'very_slow', downlinkMbps: .4 }), 180);
+    assert.equal(getReelCacheWarmupShortEdge({ profile: 'slow', downlinkMbps: .9 }), 240);
+    assert.equal(getReelCacheWarmupShortEdge({ profile: 'fast', downlinkMbps: 10 }), 360);
+    assert.equal(getReelCacheWarmupShortEdge({ profile: 'fast', saveData: true }), 180);
+});
 
 import { applyReelPreloadPolicy, applyReelStartupQualityPolicy, getPreferredReelLevelIndex, getReelBufferedAheadSeconds, getReelPreloadPolicy, getRequiredStartupBufferSeconds, getSustainableReelLevelIndex } from '../../resources/js/spa/kernel/services/media/reel-preload-policy.js';
 

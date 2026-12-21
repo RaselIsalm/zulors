@@ -1,7 +1,7 @@
 import { buildAdaptiveVideoSource } from '@/kernel/services/media/adaptive-video/index.js';
 import { getNetworkProfileSnapshot, isSlowNetworkProfile } from '@/kernel/services/network/index.js';
 import {
-	getReelPlaybackStartupPolicy,
+	getReelCacheWarmupShortEdge,
 	REEL_PREFETCH_BUFFER_SECONDS,
 	REEL_NEXT_BUFFER_SECONDS,
 	REEL_STARTUP_BUFFER_SECONDS,
@@ -124,7 +124,7 @@ function publishPlaybackCacheWindow(current = [], next = [], networkProfile = {}
         current,
         next,
 		trustedMediaOrigins: getTrustedMediaOrigins(),
-        preferredShortEdge: getReelPlaybackStartupPolicy(networkProfile).preferredShortEdge,
+        preferredShortEdge: getReelCacheWarmupShortEdge(networkProfile),
 		// Keep player startup at first decodable frame; let the worker warm a
 		// slightly larger window so navigation does not wait on the next segment.
         currentBufferSeconds: REEL_STARTUP_BUFFER_SECONDS,

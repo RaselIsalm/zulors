@@ -173,6 +173,12 @@ export function applyReelPreloadPolicy(hlsInstance, policy) {
 	}
 }
 
+export function getReelCacheWarmupShortEdge(networkProfile = {}) {
+	// Speculative downloads must use the same network-aware low rung as the
+	// neighboring player, rather than competing with playback for a 720p segment.
+	return Math.min(360, getReelPreloadPolicy({ active: true, networkProfile }).preferredShortEdge);
+}
+
 export function getReelPreloadPolicy({ active = false, isNext = false, distanceFromActive = isNext ? 1 : 0, activeReady = true, networkProfile = {} } = {}) {
 	const limitedConnection = networkProfile.saveData || ['offline', 'slow', 'very_slow'].includes(networkProfile.profile);
 	const prewarmingNext = !active && !networkProfile.offline && networkProfile.profile !== 'offline' && !networkProfile.saveData
