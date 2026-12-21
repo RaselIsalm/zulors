@@ -667,6 +667,67 @@ class ReelsHlsProcessingTest extends TestCase
         $this->assertArrayNotHasKey('hls', $disabledResource['metadata']['playback']);
     }
 
+    public function test_ready_hls_with_current_signature_and_encoding_is_not_reprocessed(): void
+    {
+        Storage::fake('r2_final');
+        config(['media.reels_hls.enabled' => true]);
+        $media = $this->video($this->createPost($this->user()), [
+            'background_processing_state' => 'processed',
+            'playback' => [
+                'hls' => 'https://cdn.example.test/current/master.m3u8',
+                'hls_state' => 'ready',
+                'encoding_version' => GeneratePostVideoHls::ENCODING_VERSION,
+            ],
+        ]);
+
+        $signatureMethod = new \ReflectionMethod(GeneratePostVideoHls::class, 'sourceSignature');
+        $signatureMethod->setAccessible(true);
+        $metadata = $media->metadata;
+        $metadata['playback']['hls_source_signature'] = $signatureMethod->invoke(new GeneratePostVideoHls((int) $media->id), $media);
+        $media->metadata = $metadata;
+        $media->save();
+
+        $probe = Mockery::mock(VideoUploadService::class);
+        $probe->shouldNotReceive('getVideoDimensions');
+        (new GeneratePostVideoHls((int) $media->id))->handle($probe, app(ReelsHlsRollout::class));
+
+        $this->assertSame('processed', data_get($media->fresh()->metadata, 'background_processing_state'));
+    }
+
+    public function test_ready_hls_with_stale_encoding_is_reprocessed_even_when_source_signature_matches(): void
+    {
+        Event::fake();
+        Storage::fake('r2_final');
+        config(['media.reels_hls.enabled' => true]);
+        $media = $this->video($this->createPost($this->user()), [
+            'background_processing_state' => 'processed',
+            'playback' => [
+                'hls' => 'https://cdn.example.test/old/master.m3u8',
+                'hls_state' => 'ready',
+                'encoding_version' => 'v6',
+            ],
+        ]);
+
+        $signatureMethod = new \ReflectionMethod(GeneratePostVideoHls::class, 'sourceSignature');
+        $signatureMethod->setAccessible(true);
+        $metadata = $media->metadata;
+        $metadata['playback']['hls_source_signature'] = $signatureMethod->invoke(new GeneratePostVideoHls((int) $media->id), $media);
+        $media->metadata = $metadata;
+        $media->save();
+
+        $probe = Mockery::mock(VideoUploadService::class);
+        $probe->shouldReceive('getVideoDimensions')->once()->andReturn(['width' => 640, 'height' => 360]);
+        $job = new GeneratePostVideoHls((int) $media->id);
+        try {
+            $job->handle($probe, app(ReelsHlsRollout::class));
+            $this->fail('Stale HLS encoding should enter the rebuild pipeline.');
+        } catch (RuntimeException $exception) {
+            $job->failed($exception);
+        }
+
+        $this->assertSame('failed', data_get($media->fresh()->metadata, 'background_processing_state'));
+    }
+
     public function test_missing_only_backfill_skips_ready_queued_and_processing_hls_rows(): void
     {
         Queue::fake();

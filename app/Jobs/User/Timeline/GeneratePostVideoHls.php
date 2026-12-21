@@ -123,7 +123,8 @@ class GeneratePostVideoHls implements ShouldBeUnique, ShouldQueue
         $attempt = (int) data_get($metadata, 'background_processing_attempts', 0) + 1;
 
         if (data_get($metadata, 'playback.hls_state') === 'ready'
-            && data_get($metadata, 'playback.hls_source_signature') === $sourceSignature) {
+            && data_get($metadata, 'playback.hls_source_signature') === $sourceSignature
+            && data_get($metadata, 'playback.encoding_version') === self::ENCODING_VERSION) {
             return;
         }
 
