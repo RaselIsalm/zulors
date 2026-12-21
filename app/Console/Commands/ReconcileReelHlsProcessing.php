@@ -10,6 +10,8 @@ use App\Models\Post;
 use App\Models\StoryFrame;
 use App\Services\Media\ReelsHlsRollout;
 use Illuminate\Console\Command;
+use Illuminate\Queue\RedisQueue;
+use Illuminate\Support\Facades\Queue;
 
 class ReconcileReelHlsProcessing extends Command
 {
@@ -113,6 +115,12 @@ class ReconcileReelHlsProcessing extends Command
         }
 
         $limit = max(1, min(200, (int) $this->option('limit')));
+        // Queue age is not evidence of a lost dispatch. A large backfill may
+        // outlive its uniqueness lock while its job is still waiting in Redis.
+        $pendingIds = $this->pendingRedisMediaIds();
+        if ($pendingIds !== []) {
+            $query->whereIntegerNotInRaw('id', $pendingIds);
+        }
         if ($this->option('dry-run')) {
             $this->info('Eligible media: '.$query->count().'. Batch limit: '.$limit.'.');
             return self::SUCCESS;
@@ -143,5 +151,37 @@ class ReconcileReelHlsProcessing extends Command
         $this->info('Requeued '.$mediaItems->count().' '.$label.' HLS job(s).');
 
         return self::SUCCESS;
+    }
+
+    private function pendingRedisMediaIds(): array
+    {
+        $queue = Queue::connection((string) config('media.queue_connection'));
+        if (! $queue instanceof RedisQueue) {
+            return [];
+        }
+
+        $redis = $queue->getConnection();
+        $ids = [];
+        $names = array_unique(array_filter([
+            config('media.queues.video'), config('media.queues.video_high'),
+            config('media.queues.video_normal'), config('media.backpressure.deferred_video_queue', 'low'),
+        ]));
+        foreach ($names as $name) {
+            $key = $queue->getQueue($name);
+            $payloads = array_merge(
+                $redis->lrange($key, 0, -1),
+                $redis->zrange($key.':reserved', 0, -1),
+                $redis->zrange($key.':delayed', 0, -1)
+            );
+            foreach ($payloads as $payload) {
+                $data = json_decode($payload, true);
+                if (($data['displayName'] ?? null) === GeneratePostVideoHls::class
+                    && preg_match('/"mediaId";i:(\d+);/', $data['data']['command'] ?? '', $match)) {
+                    $ids[(int) $match[1]] = true;
+                }
+            }
+        }
+
+        return array_keys($ids);
     }
 }

@@ -728,6 +728,36 @@ class ReelsHlsProcessingTest extends TestCase
         $this->assertSame('failed', data_get($media->fresh()->metadata, 'background_processing_state'));
     }
 
+    public function test_reconcile_does_not_redispatch_waiting_reserved_or_delayed_redis_jobs(): void
+    {
+        Storage::fake('r2_final');
+        config(['media.reels_hls.enabled' => true, 'media.queues.video' => 'media-video',
+            'media.queues.video_high' => 'media-video', 'media.queues.video_normal' => 'media-video',
+            'media.backpressure.deferred_video_queue' => 'media-video']);
+        $media = collect(range(1, 4))->map(fn () => $this->video($this->createPost($this->user()), [
+            'background_processing_state' => 'queued',
+            'background_processing_updated_at' => now()->subHours(3)->toIso8601String(),
+            'playback' => ['hls_state' => 'queued'],
+        ]));
+        $payload = fn ($item) => json_encode([
+            'displayName' => GeneratePostVideoHls::class,
+            'data' => ['command' => serialize(new GeneratePostVideoHls((int) $item->id))],
+        ]);
+        $redis = Mockery::mock();
+        $redis->shouldReceive('lrange')->once()->with('queues:media-video', 0, -1)->andReturn([$payload($media[0])]);
+        $redis->shouldReceive('zrange')->once()->with('queues:media-video:reserved', 0, -1)->andReturn([$payload($media[1])]);
+        $redis->shouldReceive('zrange')->once()->with('queues:media-video:delayed', 0, -1)->andReturn([$payload($media[2])]);
+        $queue = Mockery::mock(\Illuminate\Queue\RedisQueue::class);
+        $queue->shouldReceive('getConnection')->once()->andReturn($redis);
+        $queue->shouldReceive('getQueue')->once()->with('media-video')->andReturn('queues:media-video');
+        Queue::shouldReceive('connection')->once()->with((string) config('media.queue_connection'))->andReturn($queue);
+
+        $this->artisan('media:reconcile-reel-hls', ['--dry-run' => true])
+            ->expectsOutput('Eligible media: 1. Batch limit: 200.')
+            ->assertSuccessful();
+        $this->assertSame('queued', data_get($media[0]->fresh()->metadata, 'background_processing_state'));
+    }
+
     public function test_missing_only_backfill_skips_ready_queued_and_processing_hls_rows(): void
     {
         Queue::fake();
