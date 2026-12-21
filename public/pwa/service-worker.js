@@ -517,6 +517,13 @@ const mediaStaleWhileRevalidate = async (request) => {
         return fetch(request);
     }
 
+    const pendingPrefetch = mediaPrefetchPromises.get(normalizeCachePriorityUrl(request.url));
+    if (pendingPrefetch && request.mode === 'cors'
+        && (request.credentials === 'omit' || (request.credentials === 'same-origin' && new URL(request.url).origin !== self.location.origin))) {
+        const response = await pendingPrefetch;
+        if (response?.ok) return response.clone();
+    }
+
     const cache = await caches.open(mediaCacheName);
     const cachedResponse = await cache.match(request);
     if(cachedResponse) {
@@ -609,8 +616,8 @@ self.addEventListener('message', (event) => {
         const prefetchPlayback = event.data?.prefetch === false
             ? Promise.resolve()
             : prefetchHlsWindow(
-                event.data?.current,
-                event.data?.next,
+                event.data?.prefetchCurrent ?? event.data?.current,
+                event.data?.prefetchNext ?? event.data?.next,
                 event.data?.preferredShortEdge,
                 event.data?.prefetchCurrentBufferSeconds || event.data?.currentBufferSeconds,
                 event.data?.nextBufferSeconds,

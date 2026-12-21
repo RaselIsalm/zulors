@@ -125,7 +125,7 @@ class MediaResource extends JsonResource
                     default => false,
                 };
 
-                if (data_get($metadata, 'provider') === 'r2' && ! $hlsEnabledForMedia) {
+                if (app(ReelsHlsRollout::class)->eligibleSource($this->resource) && ! $hlsEnabledForMedia) {
                     if (is_array($metadata['playback'] ?? null)) {
                         unset($metadata['playback']['hls']);
                     }

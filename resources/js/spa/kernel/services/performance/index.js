@@ -1,4 +1,5 @@
 const SAMPLE_KEY = 'zulors.performance.sample.v1';
+const REELS_SAMPLE_KEY = 'zulors.performance.reels.sample.v1';
 const ALLOWED_METRICS = new Set([
     'lcp',
     'cls',
@@ -77,6 +78,7 @@ let firstInputDelay = 0;
 let routeStartedAt = null;
 let activeRouteName = '';
 let runtimeContext = null;
+let sampledReels = false;
 
 function readRuntimeContext() {
     if (runtimeContext) {
@@ -115,25 +117,25 @@ function readRuntimeContext() {
     return runtimeContext;
 }
 
-function isSampledSession() {
+function isSampledSession(key = SAMPLE_KEY, rate = 0.05) {
     if (typeof window === 'undefined') {
         return false;
     }
 
     try {
-        const cachedSample = window.sessionStorage.getItem(SAMPLE_KEY);
+        const cachedSample = window.sessionStorage.getItem(key);
 
         if (cachedSample === '1' || cachedSample === '0') {
             return cachedSample === '1';
         }
 
-        const shouldSample = import.meta.env.DEV || Math.random() < 0.05;
-        window.sessionStorage.setItem(SAMPLE_KEY, shouldSample ? '1' : '0');
+        const shouldSample = import.meta.env.DEV || Math.random() < rate;
+        window.sessionStorage.setItem(key, shouldSample ? '1' : '0');
 
         return shouldSample;
     }
     catch (error) {
-        return import.meta.env.DEV || Math.random() < 0.05;
+        return import.meta.env.DEV || Math.random() < rate;
     }
 }
 
@@ -142,7 +144,8 @@ function roundMetricValue(value) {
 }
 
 function queueMetric(metric, value, details = {}) {
-    if (!installed || !sampled || !ALLOWED_METRICS.has(metric)) {
+    const reelMetric = metric.startsWith('reel_') || (metric.startsWith('media_') && details.category === 'explore');
+    if (!installed || (!sampled && !(reelMetric && sampledReels)) || !ALLOWED_METRICS.has(metric)) {
         return;
     }
 
@@ -159,10 +162,17 @@ function queueMetric(metric, value, details = {}) {
             ? 'mobile'
             : (document.documentElement.clientWidth < 768 ? 'mobile' : 'desktop')
     };
-    if(metric.startsWith('reel_')) {
+    if(reelMetric) {
         const features = window.BackendEmbeds?.config?.features || {};
         event.reels_compact = Boolean(features.reels_compact_feed?.enabled);
         event.reels_handoff = Boolean(features.reels_home_handoff?.enabled);
+        event.reels_smooth = Boolean(features.reels_smooth_playback?.enabled);
+        const agent = navigator.userAgent;
+        event.browser_family = /ZulorsAndroidApp|ZulorsLocalApp/.test(agent) ? 'android_app'
+            : /SamsungBrowser/.test(agent) ? 'samsung_internet'
+            : /CriOS|Chrome/.test(agent) ? 'chromium'
+            : /FxiOS|Firefox/.test(agent) ? 'firefox'
+            : /Safari/.test(agent) ? 'safari' : 'other';
     }
     const context = readRuntimeContext();
 
@@ -212,7 +222,7 @@ function queueMetric(metric, value, details = {}) {
     }
 
     const rendition = String(details.rendition || '');
-    if (['hls', 'mp4', 'direct', '240p', '360p', '480p', '720p', '1080p'].includes(rendition)) {
+    if (['hls', 'mp4', 'direct', '180p', '240p', '360p', '480p', '720p', '1080p'].includes(rendition)) {
         event.rendition = rendition;
     }
 
@@ -511,8 +521,12 @@ function installPerformanceMonitoring() {
 
     installed = true;
     sampled = isSampledSession();
+    sampledReels = isSampledSession(REELS_SAMPLE_KEY, 0.15);
 
     if (!sampled) {
+        if (sampledReels) {
+            window.addEventListener('pagehide', flushMetrics);
+        }
         return;
     }
 

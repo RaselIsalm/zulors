@@ -9,6 +9,14 @@ body.sticky-bar-open {
     @apply pb-14;
 }
 
+.zulors-reels-route .zulors-device-switcher {
+    display: none !important;
+}
+
+html.zulors-reels-route body {
+    min-width: 0 !important;
+}
+
 .svg-icon{
     stroke-width: 2;
 }

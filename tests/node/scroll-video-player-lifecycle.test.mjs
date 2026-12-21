@@ -55,6 +55,8 @@ for(const platform of Object.values({ mobile: 'mobile', desktop: 'desktop' })) {
         assert.match(player.script.content, /state\.forceMp4Fallback = true/);
         assert.match(player.script.content, /rememberReelResumePosition/);
         assert.match(player.script.content, /normalizeReelResumePosition/);
+        assert.match(player.script.content, /const persistLifecyclePosition = \(\) =>/);
+        assert.match(player.script.content, /const restoreLifecyclePosition = \(\) => getReelLifecyclePosition/);
         assert.match(player.script.content, /zulors:app-resume/);
         assert.match(player.script.content, /applyRememberedResumePosition\(\{ resetBelowThreshold: true \}\)/);
     });

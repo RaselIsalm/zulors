@@ -10,6 +10,7 @@ import { getNetworkProfileSnapshot } from '@/kernel/services/network/index.js';
 import { queueMetric } from '@/kernel/services/performance/index.js';
 import { colibriEventBus } from '@/kernel/events/bus/index.js';
 import { requestNextReelsPage } from '@/kernel/services/feed-session/reels-pagination.js';
+import { readReelCheckpoint, readReelHistory, rememberReel, reelIds, reelResumeFilter } from '@/kernel/services/feed-session/reels-resume.js';
 import { useAuthStore } from '@M/store/auth/auth.store.js';
 
 const reelsCacheLimit = 20;
@@ -92,6 +93,7 @@ const buildWarmRequestFilter = function(seedHashId = '', refreshReason = 'warm')
 	return {
 		page: 1,
 		type: 'reels',
+		reels_fast_start: 1,
 		reels_continuation: continuousReelsEnabled() ? 1 : 0,
 		reels_compact: compactReelsEnabled() ? 1 : 0,
 		session_id: createFeedSessionId(),
@@ -112,6 +114,8 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 			preparedSessionAt: 0,
 			feedSessionId: createFeedSessionId(),
 			refreshReason: 'initial',
+			routeSeedHashId: '',
+			seenReelHistory: readReelHistory(getExploreReelsViewerKey()),
 			feedMeta: {
 				...defaultFeedMeta,
 				feedFamily: 'reels'
@@ -160,6 +164,7 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 			if(viewerKey === this.viewerKey) return;
 			preparedPages.clear();
 			this.viewerKey = viewerKey;
+			this.seenReelHistory = readReelHistory(viewerKey);
 			this.reset('', false);
 		},
 		initialLoad: async function(seedHashId = '', sponsoredAdId = 0, options = {}) {
@@ -179,7 +184,7 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 				return;
 			}
 
-			if(this.filter.seed_hash_id !== nextSeedHashId) {
+			if(this.routeSeedHashId !== nextSeedHashId) {
 				this.reset(nextSeedHashId);
 			}
 
@@ -191,35 +196,30 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 				return;
 			}
 
-			if(this.feedMeta.reelsContinuation && this.posts.length && !this.entryPagePending && this.feedMeta.reelsCompact === compactReelsEnabled()) return;
+			if(this.feedMeta.reelsStableSession && this.posts.length && !this.entryPagePending && this.feedMeta.reelsCompact === compactReelsEnabled()) return;
+			const checkpoint = options.resumeCheckpoint;
+			if(checkpoint?.post?.hash_id && !this.feedMeta.sessionId) {
+				this.filter.seed_hash_id = checkpoint.post.hash_id;
+				this.posts = [checkpoint.post];
+				this.loadEntryPage(checkpoint.postId).catch(() => {});
+				return;
+			}
 			const prepared = preparedPages.take(preparedKey(nextSeedHashId));
 			if(prepared) {
 				this.adoptPreparedPage(prepared);
 				return;
 			}
 
-			if(continuousReelsEnabled()) {
-				if(!this.posts.length) this.hydrateCachedFirstPage();
-				const request = this.loadEntryPage(options.activePostId);
-				if(this.posts.length) {
-					request.catch(() => {});
-					return;
-				}
-				await request;
+			if(!this.posts.length) this.hydrateCachedFirstPage();
+			const request = this.loadEntryPage(options.activePostId);
+			if(this.posts.length) {
+				request.catch(() => {});
 				return;
 			}
-
-			if(! this.posts.length) {
-				await this.loadEntryPage(options.activePostId);
-			}
-			else {
-				await this.refreshFirstPage({
-					refreshReason: 'resume',
-					activePostId: options.activePostId
-				});
-			}
+			await request;
 		},
 		reset: function(seedHashId = '', hydrateCache = true) {
+			this.routeSeedHashId = normalizeSeedHash(seedHashId);
 			this.filter = {
 				page: 1,
 				seed_hash_id: normalizeSeedHash(seedHashId),
@@ -307,7 +307,8 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 				const currentId = Number(options.activePostId || 0);
 				const seenIds = Array.isArray(options.seenPostIds) ? options.seenPostIds : [];
 				filter.refresh_current_id = Number.isSafeInteger(currentId) && currentId > 0 ? currentId : 0;
-				filter.refresh_seen_ids = [...new Set(seenIds.map((id) => Number(id)).filter((id) => Number.isSafeInteger(id) && id > 0))].slice(-20);
+				filter.refresh_seen_ids = reelIds(seenIds).slice(-20);
+				filter.reels_resume_ids = reelResumeFilter(this.seenReelHistory);
 			}
 
 			return await this.load(filter, { signal: requestController?.signal }).then((response) => {
@@ -323,6 +324,7 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 					this.feedSessionId = sessionId;
 					this.refreshReason = refreshReason;
 					this.filter.seed_hash_id = '';
+					this.routeSeedHashId = '';
 					this.entryPostHashId = '';
 					this.entryPagePending = false;
 					this.pendingSessionId = '';
@@ -359,14 +361,14 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 			this.applyFeedMeta(response.data.meta);
 			this.preparedSessionAt = Date.now();
 			const sessionId = this.feedMeta.sessionId || this.feedSessionId;
-			const received = this.feedMeta.reelsContinuation ? response.data.data : prioritizeIncomingPosts(response.data.data, this.filter.seed_hash_id);
+			const received = this.feedMeta.reelsStableSession ? response.data.data : prioritizeIncomingPosts(response.data.data, this.filter.seed_hash_id);
 			const incoming = received.map(post => ({ ...post, feed_session_id: sessionId }));
 			const existing = seedPost ? [{ ...seedPost, feed_session_id: sessionId }] : (preservePosts ? this.posts.filter(post => post.type !== 'ad') : []);
 			// A server response that omitted the requested seed must not reauthorize it.
 			const seedAllowed = !this.filter.seed_hash_id || incoming.some(post => post.hash_id === this.filter.seed_hash_id);
 			const incomingById = new Map(incoming.map(post => [String(post.id), post]));
-			const retained = existing.filter(post => seedAllowed || post.hash_id !== this.filter.seed_hash_id)
-				.map(post => incomingById.get(String(post.id)) || post);
+			const retained = existing.filter(post => (seedAllowed || post.hash_id !== this.filter.seed_hash_id) && incomingById.has(String(post.id)))
+				.map(post => incomingById.get(String(post.id)));
 			this.posts = mergePreparedReels(retained, incoming);
 			this.filter.page = 1;
 			this.entryPagePending = false;
@@ -386,6 +388,7 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 			this.entryPagePending = true;
 			this.pageLoadError = false;
 			const filter = buildWarmRequestFilter(seed, 'initial');
+			if(this.seenReelHistory.length) filter.reels_resume_ids = reelResumeFilter(this.seenReelHistory);
 			const promise = preparedPages.request(key, signal => this.load(filter, { signal }))
 				.then(response => {
 					if(!response || generation !== this.refreshRequestId || viewer !== getExploreReelsViewerKey()) return null;
@@ -444,6 +447,7 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 					});
 				}, (nextPage, response) => {
 					this.filter.page = nextPage;
+					this.swipeCount = 0;
 					this.pageLoadError = false;
 					this.applyFeedMeta(response?.data?.meta, false);
 				});
@@ -469,14 +473,15 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 		},
 		recoverContinuation: async function(viewerKey, signal) {
 			const sessionId = createFeedSessionId();
-			const resumeIds = this.posts.filter(post => post.type !== 'ad').slice(-256).map(post => post.id);
+			const resumeIds = reelIds([...this.seenReelHistory, ...this.posts]);
 			const response = await this.load({
 				type: 'reels',
+				reels_fast_start: 1,
 				reels_continuation: continuousReelsEnabled() ? 1 : 0,
 				reels_compact: compactReelsEnabled() ? 1 : 0,
 				session_id: sessionId,
 				page: 1,
-				reels_resume_ids: resumeIds.join(','),
+				reels_resume_ids: reelResumeFilter(resumeIds),
 				refresh_reason: 'resume',
 			}, { signal });
 
@@ -492,9 +497,12 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 			return response;
 		},
 		load: async function(filter = this.requestFilter(), options = {}) {
-			return await requestReelsWithRetry(() => colibriAPI().userTimeline().params({
-				filter
-			}).withSignal(options.signal).getFrom('feed'), 2, options.signal);
+			return await requestReelsWithRetry(() => {
+				const api = colibriAPI().userTimeline().withSignal(options.signal);
+				return Array.isArray(filter.reels_resume_ids)
+					? api.with({ filter }).sendTo('feed/reels/resume')
+					: api.params({ filter }).getFrom('feed');
+			}, 2, options.signal);
 		},
 		detachEntryPage: function() {
 			if(this.entryPageRequest) {
@@ -513,6 +521,7 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 			if(!compactReelsEnabled() || !seedHashId || profile.offline || profile.saveData || document.visibilityState === 'hidden') return;
 			const key = preparedKey(seedHashId);
 			const filter = buildWarmRequestFilter(seedHashId, 'warm');
+			if(this.seenReelHistory.length) filter.reels_resume_ids = reelResumeFilter(this.seenReelHistory);
 			preparedPages.schedule(key, signal => this.load(filter, { signal }).then(response => {
 				if(!signal.aborted) prefetchReelsPlaybackWindow(response.data.data, 0, { posterOnly: false, upcomingOnly: true });
 				return response;
@@ -526,6 +535,7 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 			if(!compactReelsEnabled() && !options.force && readCache(getExploreReelsCacheKey(seedHashId), [], reelsCacheTtl).length) return [];
 			const key = preparedKey(seedHashId);
 			const filter = buildWarmRequestFilter(seedHashId, options.refreshReason || 'warm');
+			if(this.seenReelHistory.length) filter.reels_resume_ids = reelResumeFilter(this.seenReelHistory);
 			const response = await preparedPages.request(key, signal => this.load(filter, { signal }), {
 				speculative: true, defaultSeed: !seedHashId
 			}).catch(() => null);
@@ -534,7 +544,7 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 			return posts;
 		},
 		appendPosts: function(posts) {
-			const prioritizedPosts = this.feedMeta.reelsContinuation ? posts : prioritizeIncomingPosts(posts, this.filter.seed_hash_id);
+			const prioritizedPosts = this.feedMeta.reelsStableSession ? posts : prioritizeIncomingPosts(posts, this.filter.seed_hash_id);
 			const existingIds = new Set(this.posts.map(post => String(post.id)));
 			const nextPosts = prioritizedPosts.filter(post => {
 				const id = String(post.id);
@@ -594,7 +604,7 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 				page: this.filter.page
 			};
 
-			if(!this.feedMeta.reelsContinuation) {
+			if(!this.feedMeta.reelsStableSession) {
 				this.startFeedSession(refreshReason);
 				this.filter.page = Math.max(1, Math.ceil(this.posts.length / reelsPerPage));
 			}
@@ -606,7 +616,7 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 				return;
 			}
 
-			if(!this.feedMeta.reelsContinuation) {
+			if(!this.feedMeta.reelsStableSession) {
 				this.feedSessionId = snapshot.feedSessionId || this.feedSessionId;
 				this.refreshReason = snapshot.refreshReason || this.refreshReason;
 				this.filter.page = snapshot.page || 1;
@@ -629,7 +639,8 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 			});
 
 			if(postItem) {
-				postItem.comments_count = count;
+				if(postItem.archiveKey) postItem.pendingUpdates = { ...postItem.pendingUpdates, comments_count: count };
+				else postItem.comments_count = count;
 				this.persistFirstPage();
 			}
 		},
@@ -655,6 +666,12 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 
 			writeCache(getExploreReelsCacheKey(this.filter.seed_hash_id), this.posts.filter(post => post.type !== 'ad').slice(0, reelsCacheLimit));
 		},
+		getCheckpoint: function(seed = this.routeSeedHashId) {
+			return readReelCheckpoint(this.viewerKey, normalizeSeedHash(seed));
+		},
+		rememberActivePost: function(post, seed = this.routeSeedHashId) {
+			this.seenReelHistory = rememberReel(this.viewerKey, normalizeSeedHash(seed), post, this.seenReelHistory);
+		},
 		recordSwipe: function() {
 			this.swipeCount += 1;
 		},
@@ -679,7 +696,8 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 			const now = Date.now();
 
 			if(
-				! this.feedMeta.reRankAllowed
+				this.feedMeta.reelsStableSession
+				|| ! this.feedMeta.reRankAllowed
 				|| this.refreshInProgress
 				|| this.isTailReranking
 				|| this.swipeCount < threshold
@@ -766,10 +784,12 @@ const useExploreReelsStore = defineStore('mobile_explore_reels_store', {
 			const filter = {
 				page,
 				type: 'reels',
+				reels_fast_start: 1,
 				reels_continuation: (page > 1 ? this.feedMeta.reelsContinuation : continuousReelsEnabled()) ? 1 : 0,
 				reels_compact: (page > 1 ? this.feedMeta.reelsCompact : compactReelsEnabled()) ? 1 : 0,
 				session_id: this.pendingSessionId || this.feedSessionId,
 				refresh_reason: this.refreshReason,
+				reels_rerank: Number(this.swipeCount >= 4),
 				seed_hash_id: this.filter.seed_hash_id
 			};
 

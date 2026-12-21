@@ -1,10 +1,11 @@
 <template>
 	<section
 		ref="reelRootRef"
+		v-bind:data-reel-id="postData.hash_id"
 		class="reel-mobile-slide relative h-full snap-start snap-always overflow-hidden bg-black text-white"
 	>
 		<ReelVideoPlayer
-			v-if="canPlayImmediately"
+			v-if="canPlayImmediately && (active || isNext || isPrevious)"
 			v-bind:key="mediaItem.id"
 			v-bind:mediaItem="mediaItem"
 			v-bind:postData="postData"
@@ -12,6 +13,8 @@
 			v-bind:active="active"
 			v-bind:isNear="isNear"
 			v-bind:isNext="isNext"
+				v-bind:activeReady="activeReady"
+				v-bind:isPrevious="isPrevious"
 			v-bind:distanceFromActive="distanceFromActive"
 			v-bind:blocked="isPlaybackBlocked"
 			v-bind:feedSessionId="feedSessionId"
@@ -23,6 +26,9 @@
 			v-on:handoff-ready="clearPlaybackHandoff"
 			v-on:playback-ready="$emit('playback-ready')"
 		></ReelVideoPlayer>
+		<div v-else-if="canPlayImmediately" class="absolute inset-0 bg-black">
+			<img v-if="mediaItem.poster_url || mediaItem.thumbnail_url" v-bind:src="mediaItem.poster_url || mediaItem.thumbnail_url" alt="" decoding="async" class="size-full object-contain">
+		</div>
 
 		<div v-else class="absolute inset-0 bg-black inline-flex-center overflow-hidden">
 			<img v-if="mediaItem.thumbnail_url || mediaItem.poster_url || mediaItem.lqip_base64" v-bind:src="mediaItem.thumbnail_url || mediaItem.poster_url || mediaItem.lqip_base64" alt="" class="absolute inset-0 size-full object-contain opacity-50">
@@ -67,9 +73,9 @@
 		<div class="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-1/2 bg-gradient-to-t from-black/85 via-black/35 to-transparent"></div>
 
 		<div v-if="!sponsoredAd" class="reel-mobile-caption absolute z-20">
-			<div class="mb-3 flex max-w-full items-center gap-3">
+			<div class="reel-caption-author flex max-w-full items-center gap-2">
 				<RouterLink v-bind:to="{ name: 'profile_index', params: { id: postUser.username } }" class="inline-flex min-w-0 flex-1 items-center gap-2">
-					<img v-bind:src="postUser.avatar_url" v-bind:alt="postUser.username" class="size-9 shrink-0 rounded-full object-cover border border-white/30">
+					<img v-bind:src="postUser.avatar_url" v-bind:alt="postUser.username" class="reel-caption-avatar shrink-0 rounded-full object-cover border border-white/30">
 					<span class="min-w-0 truncate text-par-m font-bold text-white">
 						{{ postUser.username }}
 					</span>
@@ -77,19 +83,18 @@
 				</RouterLink>
 				<FollowPillButton
 					v-if="!postUser.is_auth_user && postUser.meta?.relationship?.follow?.can_follow"
-					class="shrink-0 !border-white/75 !bg-black/45 !text-white shadow-sm"
+					class="reel-follow-button shrink-0 !border-white/75 !bg-black/60 !text-white shadow-sm"
 					buttonSize="sm"
 					v-bind:followableId="postUser.id"
 					v-bind:relationship="postUser.meta.relationship.follow"
 				></FollowPillButton>
 			</div>
 
-			<div v-if="postContent" class="text-par-s leading-5 text-white/95 content-text"
-				v-bind:class="captionExpanded ? 'reel-caption-expanded overflow-y-auto overscroll-contain' : 'line-clamp-3'"
-				v-bind:data-reel-swipe-block="captionExpanded ? '' : undefined" v-html="$mdInline(postContent)"></div>
-			<button v-if="postContent.length > 60" type="button" class="min-h-8 text-cap-l font-semibold underline focus-visible:outline"
-				v-bind:aria-expanded="captionExpanded" v-on:click="captionExpanded = !captionExpanded">
-				{{ $t(captionExpanded ? 'labels.reels_less_caption' : 'labels.reels_more_caption') }}
+			<div v-if="postContent" class="reel-caption-text text-par-s text-white/95 content-text line-clamp-3" v-html="$mdInline(postContent)"></div>
+			<button v-if="postContent" type="button" class="reel-caption-toggle font-semibold underline focus-visible:outline"
+				v-bind:class="{ 'reel-caption-toggle-short': postContent.length <= 60 }"
+				v-bind:aria-expanded="captionExpanded" v-on:click.stop="captionExpanded = true">
+				{{ $t('labels.reels_more_caption') }}
 			</button>
 
 		</div>
@@ -97,7 +102,7 @@
 		<div class="reel-mobile-actions absolute z-20 flex flex-col items-center">
 			<div class="inline-flex flex-col items-center gap-1 text-white">
 				<ReactionActionButton
-					ref="reactionButtonRef"
+					ref="reactionButtonRef" class="reel-reaction-anchor"
 					v-bind:active="hasHeartReaction"
 					v-bind:selectedImageUrl="selectedReactionImageUrl"
 					v-bind:iconClasses="'size-7'"
@@ -105,7 +110,7 @@
 					v-on:toggle="toggleDefaultReaction"
 				>
 					<template #picker>
-						<div class="absolute right-[-0.75rem] bottom-full z-40 mb-2 w-[min(340px,calc(100vw-24px))]" v-on:click.stop>
+						<div class="reel-reaction-picker absolute bottom-full z-40 mb-2" v-on:click.stop>
 							<FeedReactionPopover
 								v-bind:inline="true"
 								v-on:add="addReaction"
@@ -114,32 +119,39 @@
 						</div>
 					</template>
 				</ReactionActionButton>
-				<span class="text-cap-l font-semibold leading-none">{{ reactionCountLabel }}</span>
-				<span v-if="testReactionCount" class="max-w-16 text-center text-xs leading-tight">
-					{{ $t('labels.test_reaction_count', { formatted: testReactionCount.toLocaleString() }, testReactionCount) }}
+				<span class="reel-action-count font-semibold leading-none">{{ reactionCountLabel }}</span>
+				<span v-if="testReactionCount" class="reel-test-count max-w-16 text-center text-xs leading-tight">
+					{{ $t('labels.test_reaction_count', { formatted: formatReelCount(testReactionCount) }, testReactionCount) }}
 				</span>
 			</div>
 
-			<button type="button" v-on:click.stop="openComments" class="inline-flex flex-col items-center gap-1 text-white">
+			<button type="button" v-on:click.stop="openComments" v-bind:aria-label="$t('labels.comments')" class="inline-flex flex-col items-center gap-1 text-white">
 				<span class="inline-flex size-11 items-center justify-center leading-zero"><SvgIcon name="message-circle-02" type="line" classes="size-7"></SvgIcon></span>
-				<span class="text-cap-l font-semibold leading-none">{{ postData.comments_count.formatted || 0 }}</span>
+				<span class="reel-action-count font-semibold leading-none">{{ formatReelCount(postData.comments_count) }}</span>
 			</button>
 
-			<button type="button" v-on:click.stop="sharePost" class="inline-flex flex-col items-center gap-1 text-white">
+			<button type="button" v-on:click.stop="sharePost" v-bind:aria-label="$t('labels.share_post')" class="inline-flex flex-col items-center gap-1 text-white">
 				<span class="inline-flex size-11 items-center justify-center leading-zero"><SvgIcon name="share-06" type="line" classes="size-7"></SvgIcon></span>
-				<span class="text-cap-l font-semibold leading-none">{{ postData.shares_count.formatted || 0 }}</span>
+				<span class="reel-action-count font-semibold leading-none">{{ formatReelCount(postData.shares_count) }}</span>
 			</button>
 
-			<button type="button" v-on:click.stop="bookmarkPost" class="inline-flex flex-col items-center gap-1 text-white">
+			<button type="button" v-on:click.stop="bookmarkPost" v-bind:aria-label="$t('labels.bookmarks')" class="inline-flex flex-col items-center gap-1 text-white">
 				<span class="inline-flex size-11 items-center justify-center leading-zero"><SvgIcon v-bind:name="postData.meta.activity.bookmarked ? 'bookmark-minus' : 'bookmark'" type="line" classes="size-7"></SvgIcon></span>
-				<span class="text-cap-l font-semibold leading-none">{{ postData.bookmarks_count.formatted || 0 }}</span>
+				<span class="reel-action-count font-semibold leading-none">{{ formatReelCount(postData.bookmarks_count) }}</span>
 			</button>
 
-			<button v-if="!sponsoredAd" type="button" v-on:click.stop="state.mainMenu.open" class="inline-flex size-11 items-center justify-center leading-zero text-white">
+			<button v-if="!sponsoredAd" type="button" v-on:click.stop="state.mainMenu.open" v-bind:aria-label="$t('labels.more')" class="inline-flex size-11 items-center justify-center leading-zero text-white">
 				<SvgIcon name="dots-horizontal" type="solid" classes="size-7"></SvgIcon>
 			</button>
 		</div>
 	</section>
+
+	<ActionSheet v-if="captionExpanded" v-on:close="captionExpanded = false">
+		<div class="reel-caption-sheet flex min-h-0 flex-col px-4 pb-4">
+			<div class="overflow-y-auto overscroll-contain break-words text-par-s leading-relaxed content-text" v-html="$mdInline(postContent)"></div>
+			<button type="button" class="mt-3 min-h-11 shrink-0 font-semibold text-lab-pr" v-on:click="captionExpanded = false">{{ $t('labels.reels_less_caption') }}</button>
+		</div>
+	</ActionSheet>
 
 	<PublicationShare
 		v-if="state.shareMenu.status"
@@ -192,6 +204,7 @@
     import { recordSponsoredSocialEvent } from '@/kernel/services/ads/sponsored-social.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { applyOptimisticReaction } from '@/kernel/services/reactions/optimistic.js';
+	import { formatReelCount } from '@/kernel/services/media/reel-count.js';
 	import { getReactionCount, getTestReactionCount } from '@/kernel/services/reactions/counts.js';
 	import { MediaStatusUtils } from '@/kernel/enums/post/media.status.js';
 	import { canPlayVideoImmediately } from '@/kernel/services/media/immediate-video-playback.js';
@@ -234,6 +247,8 @@
 				type: Boolean,
 				default: false
 			},
+			activeReady: { type: Boolean, default: true },
+			isPrevious: { type: Boolean, default: false },
 			distanceFromActive: {
 				type: Number,
 				default: 0
@@ -335,17 +350,6 @@
 				})?.image_url || '';
 			});
 
-			const formatCount = (count) => {
-				if(count >= 1000000) {
-					return `${Math.round((count / 1000000) * 10) / 10}M`;
-				}
-
-				if(count >= 1000) {
-					return `${Math.round((count / 1000) * 10) / 10}K`;
-				}
-
-				return String(count || 0);
-			};
 
 			const triggerReactionBurst = (imageUrl = '') => {
 				if(reactionBurstTimeout) {
@@ -493,8 +497,9 @@
 				hasHeartReaction: hasHeartReaction,
 				selectedReactionImageUrl: selectedReactionImageUrl,
 				testReactionCount,
+				formatReelCount,
 				reactionCountLabel: computed(() => {
-					return formatCount(reactionCount.value);
+					return formatReelCount(reactionCount.value);
 				}),
 				fallbackText: computed(() => {
 					if(mediaItem.value?.metadata?.playback_state === 'failed' || mediaItem.value?.metadata?.processing_state === 'failed') {
@@ -620,29 +625,70 @@
 	container: reel / size;
 }
 .reel-mobile-caption {
-	inset-inline-start: max(1rem, var(--mobile-safe-left, 0px));
-	inset-inline-end: max(4.5rem, calc(var(--mobile-safe-right, 0px) + 3rem));
-	inset-block-end: clamp(0.5rem, 2cqh, 1.25rem);
+	inset-inline-start: var(--reel-safe-left, 12px);
+	inset-inline-end: calc(var(--reel-safe-right, 12px) + 72px);
+	inset-block-end: 12px;
+	max-block-size: max(0px, calc(100% - var(--reel-header-height, 48px) - 66px));
+	overflow: hidden;
+	text-shadow: 0 1px 4px #000;
 }
+.reel-caption-author {
+	min-width: 0;
+	margin-bottom: 6px;
+}
+.reel-caption-avatar { width: 36px; height: 36px; }
+.reel-follow-button { max-width: 48%; min-height: 44px; padding-inline: 12px; }
+.reel-caption-text { overflow-wrap: anywhere; line-height: 1.3; }
+.reel-caption-toggle { min-height: 44px; font-size: clamp(12px, .875rem, 20px); }
+.reel-caption-toggle-short { display: none; }
+.reel-caption-sheet { max-height: min(68dvh, 480px); }
 .reel-mobile-actions {
-	inset-inline-end: max(0.5rem, var(--mobile-safe-right, 0px));
-	inset-block-end: clamp(0.5rem, 12cqh, 5rem);
-	gap: clamp(0.125rem, 2cqh, 1rem);
+	inset-inline-end: var(--reel-safe-right, 12px);
+	inset-block-end: 12px;
+	width: 64px;
+	gap: clamp(2px, 1.2cqh, 10px);
+	text-shadow: 0 1px 4px #000;
 }
-.reel-caption-expanded {
-	max-block-size: min(32cqh, 12rem);
+.reel-mobile-actions > * { width: 100%; min-width: 0; }
+.reel-mobile-actions :deep(button), .reel-mobile-actions > button > span:first-child {
+	min-width: 44px;
+	min-height: 44px;
 }
-@container reel (max-height: 490px) {
+.reel-mobile-actions :deep(.size-11) { width: 44px; height: 44px; }
+.reel-mobile-actions :deep(.size-7) { width: 28px; height: 28px; }
+.reel-action-count { font-size: clamp(12px, .75rem, 16px); white-space: nowrap; max-width: 100%; }
+.reel-test-count { font-size: 10px; max-width: 64px; overflow-wrap: anywhere; }
+.reel-reaction-picker {
+	inset-inline-end: 0;
+	width: min(340px, calc(100vw - var(--reel-safe-left, 12px) - var(--reel-safe-right, 12px)));
+}
+@container reel (max-height: 570px) {
 	.reel-mobile-actions {
 		flex-direction: row;
-		inset-block-end: 0.375rem;
+		justify-content: space-evenly;
+		inset-inline-start: var(--reel-safe-left, 12px);
+		inset-block-end: 4px;
+		width: auto;
+		height: 68px;
+		gap: 0;
 	}
+	.reel-mobile-actions > * { flex: 1 1 0; min-width: 44px; width: auto; }
+	.reel-mobile-actions > button:last-child { align-self: center; }
+	.reel-mobile-actions .reel-test-count { display: none; }
+	.reel-mobile-actions :deep(.reel-reaction-anchor) { position: static; }
+	.reel-reaction-picker { inset-inline-start: 0; inset-inline-end: auto; }
 	.reel-mobile-caption {
-		inset-inline-end: max(1rem, var(--mobile-safe-right, 0px));
-		inset-block-end: 3.5rem;
+		inset-inline-end: var(--reel-safe-right, 12px);
+		inset-block-end: 76px;
+		max-block-size: max(0px, calc(100% - var(--reel-header-height, 48px) - 132px));
 	}
-	.reel-mobile-caption .line-clamp-3 {
-		-webkit-line-clamp: 1;
-	}
+	.reel-mobile-caption .line-clamp-3 { -webkit-line-clamp: 1; }
+}
+@container reel (max-height: 320px) {
+	.reel-mobile-caption { display: flex; align-items: center; gap: 4px; }
+	.reel-caption-author { flex: 1; margin: 0; }
+	.reel-caption-avatar { display: none; }
+	.reel-caption-text { display: none; }
+	.reel-caption-toggle { display: block; flex: 0 0 auto; max-width: 32%; line-height: 1.1; }
 }
 </style>

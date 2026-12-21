@@ -88,6 +88,8 @@ $horizon = [
         'redis:'.env('MEDIA_VIDEO_HIGH_QUEUE', 'media-video-high') => 180,
         'redis:'.env('MEDIA_CAMPAIGN_CREATIVE_QUEUE', 'media-campaign-creative') => 60,
         'redis:'.env('MEDIA_VIDEO_QUEUE', env('MEDIA_VIDEO_NORMAL_QUEUE', 'media-video-normal')) => 300,
+        'redis:media-video' => 300,
+        'redis:media-video-normal' => 300,
         'redis:'.env('MEDIA_AUDIO_QUEUE', 'media-audio') => 180,
         'redis:'.env('MEDIA_IMAGE_QUEUE', 'media-image') => 120,
         'redis:'.env('MEDIA_CLEANUP_QUEUE', 'media-cleanup') => 600,
@@ -224,7 +226,7 @@ $horizon = [
         ],
         'supervisor-media-video' => [
             'connection' => 'redis',
-            'queue' => [env('MEDIA_VIDEO_QUEUE', env('MEDIA_VIDEO_NORMAL_QUEUE', 'media-video-normal'))],
+            'queue' => array_values(array_unique([env('MEDIA_VIDEO_QUEUE', env('MEDIA_VIDEO_NORMAL_QUEUE', 'media-video-normal')), 'media-video', 'media-video-normal'])),
             'balance' => 'simple',
             'maxProcesses' => (int) env('MEDIA_VIDEO_MAX_PROCESSES', 1),
             'maxTime' => 0,
@@ -416,7 +418,7 @@ $horizon = [
 if(env('MEDIA_VIDEO_SHARED_WORKER', false)) {
     $horizon['defaults']['supervisor-media-video']['queue'] = array_values(array_unique([
         env('MEDIA_VIDEO_HIGH_QUEUE', 'media-video-high'),
-        env('MEDIA_VIDEO_QUEUE', env('MEDIA_VIDEO_NORMAL_QUEUE', 'media-video-normal')),
+        ...$horizon['defaults']['supervisor-media-video']['queue'],
     ]));
     foreach($horizon['environments'] as &$environment) {
         unset($environment['supervisor-media-video-high']);

@@ -74,7 +74,7 @@ test('timeline prefetch keeps image lookahead and bounds the HLS cache window', 
     assert.match(source, /type: 'ZULORS_REELS_CACHE_WINDOW'/);
 	assert.match(source, /currentBufferSeconds: REEL_STARTUP_BUFFER_SECONDS/);
 	assert.doesNotMatch(source, /requestIdleCallback/);
-    assert.match(source, /prefetch: !networkProfile\.offline && !networkProfile\.saveData/);
+    assert.match(source, /prefetch: !options\.posterOnly && !networkProfile\.offline && !networkProfile\.saveData/);
 	assert.match(worker, /bufferedSeconds >= Math\.max\(1, Number\(targetBufferSeconds \|\| 2\)\)/);
 	assert.match(worker, /currentBufferSeconds = 5/);
 });
@@ -95,12 +95,12 @@ for(const platform of Object.values(platforms)) {
 }
 
 for(const platform of Object.values(platforms)) {
-	 test(`${platform} starts an active Reel when WebView exposes its first decoded frame`, async () => {
+	 test(`${platform} accepts buffered metadata for startup while guarding underbuffered playback`, async () => {
 		const playerPath = `../../resources/js/spa/apps/${platform}/components/reels/ReelVideoPlayer.vue`;
 		const player = (await readFile(new URL(playerPath, import.meta.url))).toString();
 
-		assert.match(player, /const hasDecodableFrame = readyState >= 2/);
-		assert.match(player, /const isReady = transferredMediaReady \|\| hasBufferedAhead \|\| hasDecodableFrame/);
-		assert.match(player, /readyState \|\| 0\) < 2 && bufferedAheadSeconds\(\) <= 0 && getDirectPlaybackFallback\(props\.mediaItem\)\?\.url/);
+		assert.match(player, /const isReady = transferredMediaReady\s*\|\| \(readyState >= 1 && hasBufferedAhead\)/);
+		assert.match(player, /readyState >= 2 && \(state.startupQualityFallbackApplied/);
+		assert.match(player, /if\(!alreadyAdjusted\)[\s\S]+beginStartupBufferWait\(\)[\s\S]+if\(!applyFallbackSource\(\)\) markPlaybackTerminalError\('startup_timeout'\)/);
 	});
 }

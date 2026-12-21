@@ -39,14 +39,14 @@ class ReelsHlsProcessingTest extends TestCase
     public function test_hls_rendition_ladder_uses_the_source_short_edge_and_normalizes_near_hd_sources(): void
     {
         $this->assertSame(2, GeneratePostVideoHls::SEGMENT_DURATION_SECONDS);
-        $this->assertSame([240, 360, 480, 720], GeneratePostVideoHls::renditionShortEdgesForSource(720, 1280));
-        $this->assertSame([240, 360, 480, 720], GeneratePostVideoHls::renditionShortEdgesForSource(1280, 720));
-        $this->assertSame([240, 360, 480, 720], GeneratePostVideoHls::renditionShortEdgesForSource(716, 1274));
-        $this->assertSame([240, 360, 480, 720], GeneratePostVideoHls::renditionShortEdgesForSource(1275, 718));
-        $this->assertSame([240, 360, 480], GeneratePostVideoHls::renditionShortEdgesForSource(712, 1260));
-        $this->assertSame([240, 360, 480, 720, 1080], GeneratePostVideoHls::renditionShortEdgesForSource(1080, 1920));
-        $this->assertSame([240, 360, 480, 720, 1080], GeneratePostVideoHls::renditionShortEdgesForSource(3840, 2160));
-        $this->assertSame([], GeneratePostVideoHls::renditionShortEdgesForSource(180, 320));
+        $this->assertSame([180, 240, 360, 480, 720], GeneratePostVideoHls::renditionShortEdgesForSource(720, 1280));
+        $this->assertSame([180, 240, 360, 480, 720], GeneratePostVideoHls::renditionShortEdgesForSource(1280, 720));
+        $this->assertSame([180, 240, 360, 480, 720], GeneratePostVideoHls::renditionShortEdgesForSource(716, 1274));
+        $this->assertSame([180, 240, 360, 480, 720], GeneratePostVideoHls::renditionShortEdgesForSource(1275, 718));
+        $this->assertSame([180, 240, 360, 480], GeneratePostVideoHls::renditionShortEdgesForSource(712, 1260));
+        $this->assertSame([180, 240, 360, 480, 720, 1080], GeneratePostVideoHls::renditionShortEdgesForSource(1080, 1920));
+        $this->assertSame([180, 240, 360, 480, 720, 1080], GeneratePostVideoHls::renditionShortEdgesForSource(3840, 2160));
+        $this->assertSame([180], GeneratePostVideoHls::renditionShortEdgesForSource(180, 320));
         $this->assertSame(['width' => 720, 'height' => 1280], GeneratePostVideoHls::renditionDimensions(720, 1280, 720));
         $this->assertSame(['width' => 720, 'height' => 1282], GeneratePostVideoHls::renditionDimensions(716, 1274, 720));
         $this->assertSame(['width' => 1278, 'height' => 720], GeneratePostVideoHls::renditionDimensions(1275, 718, 720));
@@ -228,7 +228,7 @@ class ReelsHlsProcessingTest extends TestCase
         ]);
 
         $probe = Mockery::mock(VideoUploadService::class);
-        $probe->shouldReceive('getVideoDimensions')->once()->andReturn(['width' => 320, 'height' => 180]);
+        $probe->shouldReceive('getVideoDimensions')->once()->andReturn(['width' => 256, 'height' => 144]);
 
         (new GeneratePostVideoHls((int) $media->id))->handle($probe, app(ReelsHlsRollout::class));
 
@@ -316,7 +316,7 @@ class ReelsHlsProcessingTest extends TestCase
         $this->assertSame((int) $portrait1080['average_bandwidth'], (int) ($bandwidthMatches[2] ?? 0));
         $this->assertGreaterThanOrEqual($portrait1080['average_bandwidth'], $portrait1080['bandwidth']);
         preg_match('/#EXT-X-STREAM-INF:[^\r\n]*RESOLUTION=(\d+x\d+)/', $master, $defaultVariant);
-        $this->assertSame('720x1280', $defaultVariant[1] ?? null);
+        $this->assertSame('360x640', $defaultVariant[1] ?? null);
         $variantPath = 'uploads/posts/videos/'.$media->id.'/hls/'.$signature.'/v1080';
         $variantPlaylist = $disk->get($variantPath.'/index.m3u8');
         $this->assertStringContainsString('#EXT-X-INDEPENDENT-SEGMENTS', $variantPlaylist);
@@ -418,7 +418,8 @@ class ReelsHlsProcessingTest extends TestCase
             ->assertSuccessful();
 
         $oldMedia->refresh();
-        $this->assertSame('queued', data_get($oldMedia->metadata, 'playback.hls_state'));
+        $this->assertSame('ready', data_get($oldMedia->metadata, 'playback.hls_state'));
+        $this->assertSame('https://cdn.example.test/old/master.m3u8', data_get($oldMedia->metadata, 'playback.hls'));
         $this->assertSame('queued', data_get($oldMedia->metadata, 'background_processing_state'));
         $this->assertSame('ready', data_get($newMedia->fresh()->metadata, 'playback.hls_state'));
         Queue::assertPushedTimes(GeneratePostVideoHls::class, 1);
@@ -708,6 +709,26 @@ class ReelsHlsProcessingTest extends TestCase
         Queue::assertPushedTimes(GeneratePostVideoHls::class, 2);
         Queue::assertPushed(GeneratePostVideoHls::class, fn (GeneratePostVideoHls $job): bool => $job->mediaId === (int) $missing->id);
         Queue::assertPushed(GeneratePostVideoHls::class, fn (GeneratePostVideoHls $job): bool => $job->mediaId === (int) $failed->id);
+    }
+
+    public function test_backfill_includes_legacy_r2_video_without_changing_its_playback_url(): void
+    {
+        Queue::fake();
+        Storage::fake('r2_final');
+        config(['media.reels_hls.enabled' => true]);
+        $media = $this->video($this->createPost($this->user()), ['provider' => null]);
+        Storage::disk('r2_final')->put($media->source_path, 'fixture source');
+        $source = $media->source_url;
+
+        $this->artisan('media:reconcile-reel-hls', ['--missing-only' => true, '--dry-run' => true, '--limit' => 10])
+            ->expectsOutput('Eligible media: 1. Batch limit: 10.')->assertSuccessful();
+        Queue::assertNothingPushed();
+        $this->assertNull(data_get($media->fresh()->metadata, 'playback.hls_state'));
+        $this->artisan('media:reconcile-reel-hls', ['--missing-only' => true, '--limit' => 10])
+            ->expectsOutput('Requeued 1 reel HLS job(s).')->assertSuccessful();
+        Queue::assertPushed(GeneratePostVideoHls::class, fn ($job) => $job->mediaId === (int) $media->id);
+        $this->assertSame($source, $media->fresh()->source_url);
+        $this->assertSame('queued', data_get($media->fresh()->metadata, 'playback.hls_state'));
     }
 
     public function test_performance_playback_metrics_discard_identifying_fields(): void

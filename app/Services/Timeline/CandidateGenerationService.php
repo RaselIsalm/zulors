@@ -57,7 +57,7 @@ class CandidateGenerationService
 
     public function visibleRankedPosts(User $user, string $type, array $ids): Collection
     {
-        return $this->baseTimelineQuery($user, 0, $type)
+        return $this->baseTimelineQuery($user, 0, $type, false)
             ->when($type === FeedService::TYPE_REELS, fn($query) => $this->excludeSelected($query, $this->feedbackSuppressedReelIds($user)))
             ->whereIn('id', $ids)
             ->get();
@@ -164,14 +164,14 @@ class CandidateGenerationService
             return null;
         }
 
-        return $this->baseTimelineQuery($user, 0, FeedService::TYPE_REELS)
+        return $this->baseTimelineQuery($user, 0, FeedService::TYPE_REELS, false)
             ->whereHashId($hashId)
             ->first();
     }
 
-    private function baseTimelineQuery(User $user, int $onset, string $type = ''): Builder
+    private function baseTimelineQuery(User $user, int $onset, string $type = '', bool $shortReelsOnly = true): Builder
     {
-        $query = Post::timelineFormatPosts()
+        $query = Post::timelineFormatPosts(false, $type !== FeedService::TYPE_REELS)
             ->with('topics')
             ->with('videoMetric')
             ->with('user.safetyScore')
@@ -197,7 +197,7 @@ class CandidateGenerationService
             });
 
         if($type === FeedService::TYPE_REELS) {
-            $this->applyReelsFilter($query);
+            $this->applyReelsFilter($query, $shortReelsOnly);
         }
 
         return $query;
@@ -575,7 +575,7 @@ class CandidateGenerationService
             ->all();
     }
 
-    private function recentlySeenReelIds(User $user): array
+    public function recentlySeenReelIds(User $user): array
     {
         return DB::table(Table::FEED_EVENTS)
             ->select('post_id', DB::raw('MAX(created_at) as last_seen_at'))
@@ -585,7 +585,7 @@ class CandidateGenerationService
             ->where('created_at', '>=', now()->subDays(7))
             ->groupBy('post_id')
             ->orderByDesc('last_seen_at')
-            ->limit(600)
+            ->limit(10000)
             ->pluck('post_id')
             ->map(fn($id) => (int) $id)
             ->all();
@@ -670,14 +670,18 @@ class CandidateGenerationService
                 ->limit(1));
     }
 
-    private function applyReelsFilter(Builder $query): void
+    private function applyReelsFilter(Builder $query, bool $shortOnly = true): void
     {
         $query
             ->where('type', PostType::VIDEO->value)
-            ->whereHas('media', function($mediaQuery) {
+            ->whereHas('media', function($mediaQuery) use ($shortOnly) {
                 $mediaQuery
                     ->where('type', MediaType::VIDEO->value)
-                    ->where('status', MediaStatus::PROCESSED->value);
+                    ->where('status', MediaStatus::PROCESSED->value)
+                    ->when($shortOnly && config('post.reels_max_duration_seconds') > 0,
+                        fn($media) => $media->where(fn($duration) => $duration
+                            ->whereNull('metadata->duration_seconds')
+                            ->orWhere('metadata->duration_seconds', '<=', config('post.reels_max_duration_seconds'))));
             });
     }
 

@@ -35,6 +35,7 @@ use App\Http\Resources\User\Timeline\TimelineResource;
 use App\Http\Resources\User\Timeline\CommentCollection;
 use App\Http\Resources\User\Timeline\TimelineCollection;
 use App\Http\Resources\User\Overview\UserOverviewResource;
+use Illuminate\Support\Arr;
 
 class FeedController extends Controller
 {
@@ -76,6 +77,9 @@ class FeedController extends Controller
             'data' => $this->timelineCollectionData($feedResult->posts),
             'meta' => $feedResult->meta,
         ];
+        if ($filter['reels_compact']) {
+            $payload['data'] = $this->compactReelPayload($payload['data']);
+        }
 
         if(! $canUseHomeSwr) {
             return $this->responseSuccess($this->withNativeSponsoredAd(
@@ -122,6 +126,18 @@ class FeedController extends Controller
 
     public function getFeedUpdate()
     {
+        return $this->getFeed();
+    }
+
+    public function resumeReels()
+    {
+        request()->validate([
+            'filter.type' => 'required|in:reels',
+            'filter.session_id' => 'required|string|max:80',
+            'filter.reels_resume_ids' => 'required|array|max:10000',
+            'filter.reels_resume_ids.*' => 'integer|min:1',
+        ]);
+
         return $this->getFeed();
     }
 
@@ -276,6 +292,28 @@ class FeedController extends Controller
         return TimelineCollection::make($posts)
             ->response(request())
             ->getData(true)['data'] ?? [];
+    }
+
+    private function compactReelPayload(array $posts): array
+    {
+        return array_map(static function (array $post): array {
+            foreach ($post['relations']['media'] ?? [] as $index => $media) {
+                if ($media['type'] !== 'video') continue;
+                $media['metadata'] = Arr::only($media['metadata'] ?? [], [
+                    'duration', 'duration_seconds', 'dimensions', 'display_dimensions', 'rotation',
+                    'aspect_ratio', 'is_portrait', 'provider', 'playback_state',
+                    'processing_state', 'playback', 'caption_tracks',
+                ]);
+                if (is_array($media['metadata']['playback'] ?? null)) {
+                    $media['metadata']['playback'] = Arr::only($media['metadata']['playback'], [
+                        'hls', 'dash', 'hls_state', 'encoding_version', 'source_dimensions',
+                    ]);
+                }
+                $post['relations']['media'][$index] = $media;
+            }
+
+            return $post;
+        }, $posts);
     }
 
     /**

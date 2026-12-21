@@ -112,3 +112,32 @@ export function clearAllReelResumePositions() {
 	hydrated = true;
 	persist();
 }
+
+const lifecycleKey = () => `zulors.reel.lifecycle.v2.${window.__zulorsBoot?.authUserId ?? window.__zulorsBoot?.serverAuthUserId ?? 'guest'}`;
+
+export function rememberReelLifecyclePosition(mediaId, currentTime) {
+	const id = normalizeMediaId(mediaId);
+	const time = Number(currentTime);
+	if (!id || !Number.isFinite(time) || time < 0) return;
+	try {
+		window.localStorage.setItem(lifecycleKey(), JSON.stringify({ mediaId: id, currentTime: time, savedAt: Date.now() }));
+	} catch (error) {}
+}
+
+export function getReelLifecyclePosition(mediaId) {
+	try {
+		const saved = JSON.parse(window.localStorage.getItem(lifecycleKey()) || 'null');
+		if (saved?.mediaId !== normalizeMediaId(mediaId) || Date.now() - Number(saved.savedAt || 0) > 6 * 60 * 60 * 1000) return 0;
+		const position = Number(saved.currentTime);
+		return Number.isFinite(position) && position >= 0 ? Math.round(position * 1000) / 1000 : 0;
+	} catch (error) {
+		return 0;
+	}
+}
+
+export function clearReelLifecyclePosition(mediaId) {
+	try {
+		const saved = JSON.parse(window.localStorage.getItem(lifecycleKey()) || 'null');
+		if (saved?.mediaId === normalizeMediaId(mediaId)) window.localStorage.removeItem(lifecycleKey());
+	} catch (error) {}
+}

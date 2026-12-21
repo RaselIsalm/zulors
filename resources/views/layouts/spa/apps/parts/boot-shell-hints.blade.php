@@ -36,7 +36,9 @@
     }
 @endphp
 
-<link rel="preload" href="{{ $logotypeUrl }}" as="image" fetchpriority="high">
+@unless(request()->is('explore/reels', 'explore/reels/*'))
+    <link rel="preload" href="{{ $logotypeUrl }}" as="image" fetchpriority="high">
+@endunless
 <link rel="preload" href="{{ $bootBootstrapUrl }}" as="fetch" crossorigin="use-credentials" fetchpriority="high">
 @unless($bootIsAuthenticated)
     <link rel="preload" href="{{ $sharedFeedUrl }}" as="fetch" crossorigin="anonymous" fetchpriority="high">

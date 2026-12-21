@@ -88,6 +88,8 @@ class PerformanceTelemetryController extends Controller
             'events.*.low_ram' => ['nullable', 'boolean'],
             'events.*.reels_compact' => ['nullable', 'boolean'],
             'events.*.reels_handoff' => ['nullable', 'boolean'],
+            'events.*.reels_smooth' => ['nullable', 'boolean'],
+            'events.*.browser_family' => ['nullable', 'string', 'in:android_app,samsung_internet,chromium,firefox,safari,other'],
             'events.*.device_memory' => ['nullable', 'string', 'in:1,2,4,8p,unknown'],
             'events.*.network' => ['nullable', 'string', 'in:offline,slow-2g,2g,3g,4g,unknown'],
             'events.*.server_ms' => ['nullable', 'numeric', 'min:0', 'max:600000'],
@@ -96,7 +98,7 @@ class PerformanceTelemetryController extends Controller
             'events.*.response_bytes' => ['nullable', 'integer', 'min:0', 'max:100000000'],
             'events.*.build_version' => ['nullable', 'string', 'regex:/^[a-zA-Z0-9._-]{1,32}$/'],
             'events.*.cache_status' => ['nullable', 'string', 'in:hit,miss'],
-            'events.*.rendition' => ['nullable', 'string', 'in:hls,mp4,direct,240p,360p,480p,720p,1080p'],
+            'events.*.rendition' => ['nullable', 'string', 'in:hls,mp4,direct,180p,240p,360p,480p,720p,1080p'],
         ]);
 
         $events = array_map(static function (array $event): array {
@@ -111,6 +113,8 @@ class PerformanceTelemetryController extends Controller
                 'low_ram' => isset($event['low_ram']) ? (bool) $event['low_ram'] : null,
                 'reels_compact' => isset($event['reels_compact']) ? (bool) $event['reels_compact'] : null,
                 'reels_handoff' => isset($event['reels_handoff']) ? (bool) $event['reels_handoff'] : null,
+                'reels_smooth' => isset($event['reels_smooth']) ? (bool) $event['reels_smooth'] : null,
+                'browser_family' => $event['browser_family'] ?? null,
                 'device_memory' => $event['device_memory'] ?? null,
                 'network' => $event['network'] ?? null,
                 'server_ms' => isset($event['server_ms']) ? round((float) $event['server_ms'], 3) : null,

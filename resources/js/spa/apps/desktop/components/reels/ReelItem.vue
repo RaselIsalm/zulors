@@ -1,6 +1,7 @@
 <template>
 	<section
 		class="reel-desktop-slide"
+		v-bind:data-reel-id="postData.hash_id"
 		v-bind:class="[slideOrientationClass, { 'reel-desktop-slide--sponsored': sponsoredAd }]"
 	>
 		<div class="reel-desktop-grid">
@@ -43,7 +44,7 @@
 				v-bind:style="stageStyle"
 			>
 				<ReelVideoPlayer
-					v-if="canPlayImmediately"
+					v-if="canPlayImmediately && (active || isNext || isPrevious)"
 			v-bind:key="mediaItem.id"
 					v-bind:mediaItem="mediaItem"
 					v-bind:postData="postData"
@@ -51,6 +52,8 @@
 					v-bind:active="active"
 					v-bind:isNear="isNear"
 					v-bind:isNext="isNext"
+				v-bind:activeReady="activeReady"
+				v-bind:isPrevious="isPrevious"
 					v-bind:distanceFromActive="distanceFromActive"
 					v-bind:blocked="isPlaybackBlocked"
 					v-bind:feedSessionId="feedSessionId"
@@ -63,6 +66,9 @@
 			v-on:playback-ready="$emit('playback-ready')"
 					v-on:presentation-metadata="handlePresentationMetadata"
 				></ReelVideoPlayer>
+				<div v-else-if="canPlayImmediately" class="absolute inset-0 bg-black">
+					<img v-if="mediaItem.poster_url || mediaItem.thumbnail_url" v-bind:src="mediaItem.poster_url || mediaItem.thumbnail_url" alt="" decoding="async" class="size-full object-contain">
+				</div>
 
 				<div v-else class="absolute inset-0 bg-black inline-flex-center overflow-hidden">
 					<img v-if="mediaItem.thumbnail_url || mediaItem.poster_url || mediaItem.lqip_base64" v-bind:src="mediaItem.thumbnail_url || mediaItem.poster_url || mediaItem.lqip_base64" alt="" class="absolute inset-0 size-full object-contain opacity-50">
@@ -106,7 +112,7 @@
 
 				<div class="pointer-events-none absolute inset-x-0 bottom-0 z-10 hidden h-1/2 bg-gradient-to-t from-black/85 via-black/35 to-transparent reel-info-gradient"></div>
 
-				<div v-if="!sponsoredAd" class="reel-info-mobile absolute left-5 right-5 bottom-7 z-20">
+				<div v-if="!sponsoredAd" class="reel-info-mobile absolute left-2 right-2 bottom-2 z-20">
 					<div class="mb-3 flex max-w-full items-center gap-3">
 						<RouterLink v-bind:to="{ name: 'profile_index', params: { id: postUser.username } }" class="inline-flex min-w-0 flex-1 items-center gap-2">
 							<img v-bind:src="postUser.avatar_url" v-bind:alt="postUser.username" class="size-9 shrink-0 rounded-full border border-white/30 object-cover">
@@ -126,7 +132,7 @@
 
 					<div v-if="postContent" class="text-par-s leading-5 text-white/95 line-clamp-3 content-text" v-html="$mdInline(postContent)"></div>
 
-					<div class="mt-3 inline-flex max-w-full items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-cap-l text-white/80 backdrop-blur">
+					<div class="reel-audio-label mt-3 inline-flex max-w-full items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-cap-l text-white/80 backdrop-blur">
 						<SvgIcon name="music-note-01" type="line" classes="size-4 shrink-0"></SvgIcon>
 						<span class="truncate">{{ reelAudioLabel }}</span>
 					</div>
@@ -151,37 +157,37 @@
 					</ReactionActionButton>
 					<span>{{ reactionCountLabel }}</span>
 					<span v-if="testReactionCount" class="max-w-20 text-center text-xs leading-tight">
-						{{ $t('labels.test_reaction_count', { formatted: testReactionCount.toLocaleString() }, testReactionCount) }}
+						{{ $t('labels.test_reaction_count', { formatted: formatReelCount(testReactionCount) }, testReactionCount) }}
 					</span>
 				</div>
 
 				<RouterLink v-bind:to="{ name: 'publication_index', params: { hash_id: postData.hash_id }, query: sponsoredAd ? { ad_id: sponsoredAd.id, delivery_id: sponsoredAd.delivery_id, ad_placement: 'reels' } : {} }" class="reel-action-button">
 					<SvgIcon name="message-circle-02" type="line" classes="size-8 text-white"></SvgIcon>
-					<span>{{ postData.comments_count.formatted || 0 }}</span>
+					<span>{{ formatReelCount(postData.comments_count) }}</span>
 				</RouterLink>
 
 				<div class="relative">
-					<button type="button" v-on:click.stop="sharePost" class="reel-action-button">
+					<button type="button" v-on:click.stop="sharePost" v-bind:aria-label="$t('labels.share_post')" class="reel-action-button">
 						<SvgIcon name="share-06" type="line" classes="size-8 text-white"></SvgIcon>
-						<span>{{ postData.shares_count.formatted || 0 }}</span>
+						<span>{{ formatReelCount(postData.shares_count) }}</span>
 					</button>
 
-					<div v-if="state.isShareOpen" v-outside-click="closeShare" class="absolute bottom-0 left-16 z-40">
+					<div v-if="state.isShareOpen" v-outside-click="closeShare" class="reel-action-panel absolute bottom-0 right-full z-40">
 						<PublicationShare v-bind:postLink="postLink"></PublicationShare>
 					</div>
 				</div>
 
-				<button type="button" v-on:click.stop="bookmarkPost" class="reel-action-button">
+				<button type="button" v-on:click.stop="bookmarkPost" v-bind:aria-label="$t('labels.bookmarks')" class="reel-action-button">
 					<SvgIcon v-bind:name="postData.meta.activity.bookmarked ? 'bookmark-minus' : 'bookmark'" type="line" classes="size-8 text-white"></SvgIcon>
-					<span>{{ postData.bookmarks_count.formatted || 0 }}</span>
+					<span>{{ formatReelCount(postData.bookmarks_count) }}</span>
 				</button>
 
 				<div class="relative">
-					<button v-if="!sponsoredAd" type="button" v-on:click.stop="toggleMenu" class="reel-action-button">
+					<button v-if="!sponsoredAd" type="button" v-on:click.stop="toggleMenu" v-bind:aria-label="$t('labels.more')" class="reel-action-button">
 						<SvgIcon name="dots-horizontal" type="solid" classes="size-8 text-white"></SvgIcon>
 					</button>
 
-					<div v-if="state.isMenuOpen" v-outside-click="closeMenu" class="absolute bottom-0 left-16 z-40 w-56 overflow-hidden rounded-lg border border-white/10 bg-[#111417]/95 py-1 text-white shadow-xl backdrop-blur">
+					<div v-if="state.isMenuOpen" v-outside-click="closeMenu" class="reel-action-panel absolute bottom-0 right-full z-40 w-56 max-h-[min(65dvh,400px)] overflow-y-auto rounded-lg border border-white/10 bg-[#111417]/95 py-1 text-white shadow-xl backdrop-blur">
 						<RouterLink v-bind:to="{ name: 'publication_index', params: { hash_id: postData.hash_id }}" class="flex items-center gap-2 px-4 py-3 text-par-s hover:bg-white/10">
 							<SvgIcon name="arrow-up-right" type="line" classes="size-4"></SvgIcon>
 							{{ $t('dd.post.open_post') }}
@@ -219,7 +225,7 @@
 					</div>
 				</div>
 
-				<img v-bind:src="postUser.avatar_url" v-bind:alt="postUser.username" class="mt-1 size-8 rounded-md border border-white/20 object-cover">
+				<img v-bind:src="postUser.avatar_url" v-bind:alt="postUser.username" class="reel-action-avatar mt-1 size-8 rounded-md border border-white/20 object-cover">
 			</div>
 		</div>
 	</section>
@@ -231,6 +237,7 @@
     import { recordSponsoredSocialEvent } from '@/kernel/services/ads/sponsored-social.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { applyOptimisticReaction } from '@/kernel/services/reactions/optimistic.js';
+	import { formatReelCount } from '@/kernel/services/media/reel-count.js';
 	import { getReactionCount, getTestReactionCount } from '@/kernel/services/reactions/counts.js';
 	import { MediaStatusUtils } from '@/kernel/enums/post/media.status.js';
 	import { canPlayVideoImmediately } from '@/kernel/services/media/immediate-video-playback.js';
@@ -259,7 +266,7 @@
 			return minReelAspectRatio;
 		}
 
-		return Math.max(minReelAspectRatio, Math.min(maxReelAspectRatio, numericRatio));
+		return numericRatio;
 	};
 
 	export default defineComponent({
@@ -281,6 +288,8 @@
 				type: Boolean,
 				default: false
 			},
+			activeReady: { type: Boolean, default: true },
+			isPrevious: { type: Boolean, default: false },
 			distanceFromActive: {
 				type: Number,
 				default: 0
@@ -398,45 +407,12 @@
 
 			const stageStyle = computed(() => {
 				const ratio = mediaAspectRatio.value;
-				const viewportWidth = Math.max(320, Number(state.viewportWidth || 1440));
+				const viewportWidth = Number(state.viewportWidth || 1440);
 				const viewportHeight = Number(state.viewportHeight || 900);
-				const maxHeight = Math.max(120, Math.min(viewportHeight - 40, 900));
-				const orientation = stageOrientation.value;
-
-				let reserveWidth = props.sponsoredAd ? 240 : 560;
-				let preferredWidth = props.sponsoredAd ? 520 : 560;
-
-				if(orientation === 'landscape') {
-					reserveWidth = 320;
-					preferredWidth = 1188;
-				}
-				else if(orientation === 'square') {
-					reserveWidth = 460;
-					preferredWidth = 760;
-				}
-
-				if(viewportWidth < 1180) {
-					reserveWidth = 156;
-					preferredWidth = orientation === 'landscape' ? 920 : 640;
-				}
-
-				if(viewportWidth < 900) {
-					reserveWidth = 132;
-					preferredWidth = orientation === 'landscape' ? 760 : 560;
-				}
-
-				const maxWidth = Math.max(240, Math.min(preferredWidth, viewportWidth - reserveWidth));
-				let frameWidth = Math.min(maxWidth, maxHeight * ratio);
-				let frameHeight = frameWidth / ratio;
-
-				if(frameHeight > maxHeight) {
-					frameHeight = maxHeight;
-					frameWidth = frameHeight * ratio;
-				}
-
+				const compact = viewportWidth <= 1180 || viewportHeight <= 560;
+				const height = Math.max(1, Math.min(viewportHeight - (compact ? 72 : 40), 900));
 				return {
-					width: `${Math.round(frameWidth)}px`,
-					height: `${Math.round(frameHeight)}px`,
+					width: `min(100%, ${height * ratio}px)`,
 					aspectRatio: String(ratio)
 				};
 			});
@@ -469,17 +445,6 @@
 				})?.image_url || '';
 			});
 
-			const formatCount = (count) => {
-				if(count >= 1000000) {
-					return `${Math.round((count / 1000000) * 10) / 10}M`;
-				}
-
-				if(count >= 1000) {
-					return `${Math.round((count / 1000) * 10) / 10}K`;
-				}
-
-				return String(count || 0);
-			};
 
 			const triggerReactionBurst = (imageUrl = '') => {
 				if(reactionBurstTimeout) {
@@ -644,8 +609,9 @@
 				hasHeartReaction: hasHeartReaction,
 				selectedReactionImageUrl: selectedReactionImageUrl,
 				testReactionCount,
+				formatReelCount,
 				reactionCountLabel: computed(() => {
-					return formatCount(reactionCount.value);
+					return formatReelCount(reactionCount.value);
 				}),
 				fallbackText: computed(() => {
 					if(mediaItem.value?.metadata?.playback_state === 'failed' || mediaItem.value?.metadata?.processing_state === 'failed') {
@@ -768,44 +734,44 @@
 	.reel-desktop-slide {
 		position: relative;
 		display: flex;
-		min-height: 100dvh;
+		height: 100%;
+		min-height: 0;
 		scroll-snap-align: start;
 		scroll-snap-stop: always;
 		align-items: center;
 		justify-content: center;
 		overflow: hidden;
-		padding: 20px 96px 20px 48px;
+		padding: 20px 84px 20px 32px;
 		color: white;
 	}
-
 	.reel-desktop-grid {
 		display: grid;
-		grid-template-columns: minmax(220px, 300px) minmax(0, auto) 84px;
+		grid-template-columns: minmax(180px, 260px) minmax(0, 1fr) 64px;
 		align-items: center;
-		justify-content: center;
-		column-gap: 20px;
-		width: min(1260px, calc(100vw - 176px));
-		min-height: min(calc(100dvh - 40px), 900px);
+		column-gap: 16px;
+		width: 100%;
+		max-width: 1320px;
+		height: 100%;
+		min-height: 0;
 	}
-
 	.reel-info-desktop {
 		align-self: end;
 		min-width: 0;
+		max-height: 100%;
+		overflow-y: auto;
 		padding-bottom: 8px;
 	}
-
 	.reel-stage {
 		position: relative;
 		justify-self: center;
 		max-width: 100%;
-		max-height: min(calc(100dvh - 40px), 900px);
+		max-height: 100%;
 		overflow: hidden;
 		border: 1px solid rgba(255, 255, 255, 0.2);
 		border-radius: 4px;
 		background: #000;
 		box-shadow: 0 24px 70px rgba(0, 0, 0, 0.42);
 	}
-
 	.reel-actions {
 		position: relative;
 		z-index: 20;
@@ -813,85 +779,53 @@
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: 18px;
-		padding-bottom: 8px;
+		gap: clamp(2px, 1.4dvh, 14px);
+		min-width: 0;
+		max-height: 100%;
 	}
-
 	.reel-action-button {
 		display: inline-flex;
-		min-width: 56px;
+		min-width: 44px;
+		min-height: 44px;
 		flex-direction: column;
 		align-items: center;
-		gap: 4px;
+		justify-content: center;
+		gap: 3px;
 		color: white;
-		font-size: 12px;
+		font-size: clamp(12px, .75rem, 16px);
 		font-weight: 700;
 		line-height: 1;
 		text-align: center;
 		text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6);
 		transition: opacity 150ms ease, transform 150ms ease;
 	}
-
-	.reel-action-button:hover {
-		opacity: 0.82;
-		transform: translateY(-1px);
-	}
-
-	.reel-info-mobile {
-		display: none;
-	}
-
-	.reel-desktop-slide--landscape .reel-desktop-grid {
-		grid-template-columns: minmax(0, auto) 84px;
-		width: min(1320px, calc(100vw - 176px));
-	}
-	.reel-desktop-slide--sponsored .reel-desktop-grid {
-		grid-template-columns: minmax(0, auto) 84px;
-		width: min(720px, calc(100vw - 176px));
-	}
-
-	.reel-desktop-slide--landscape .reel-info-desktop {
-		display: none;
-	}
-
+	.reel-action-button:hover { opacity: .82; transform: translateY(-1px); }
+	.reel-info-mobile { display: none; }
+	.reel-desktop-slide--landscape .reel-desktop-grid,
+	.reel-desktop-slide--sponsored .reel-desktop-grid { grid-template-columns: minmax(0, 1fr) 64px; }
+	.reel-desktop-slide--landscape .reel-info-desktop { display: none; }
 	.reel-desktop-slide--landscape .reel-info-mobile,
-	.reel-desktop-slide--landscape .reel-info-gradient {
-		display: block;
+	.reel-desktop-slide--landscape .reel-info-gradient { display: block; }
+	@media (max-width: 1180px), (max-height: 560px) {
+		.reel-desktop-slide { padding: 60px 76px 12px 12px; }
+		.reel-desktop-grid,
+		.reel-desktop-slide--landscape .reel-desktop-grid,
+		.reel-desktop-slide--sponsored .reel-desktop-grid { grid-template-columns: minmax(0, 1fr) 56px; gap: 8px; }
+		.reel-info-desktop { display: none; }
+		.reel-info-mobile, .reel-info-gradient { display: block; }
+		.reel-info-mobile { max-height: calc(100% - 56px); overflow-y: auto; overflow-wrap: anywhere; }
+		.reel-audio-label { display: none; }
 	}
-
-	@media (max-width: 1180px) {
-		.reel-desktop-grid {
-			grid-template-columns: minmax(0, auto) 78px;
-			width: min(720px, calc(100vw - 156px));
-		}
-
-		.reel-info-desktop {
-			display: none;
-		}
-
-		.reel-info-mobile,
-		.reel-info-gradient {
-			display: block;
-		}
+	@media (max-height: 500px) {
+		.reel-actions { gap: 4px; }
+		.reel-actions :deep(.size-8) { width: 24px; height: 24px; }
+		.reel-action-avatar { display: none; }
+		.reel-info-mobile .line-clamp-3 { -webkit-line-clamp: 1; }
 	}
-
-	@media (max-width: 900px) {
-		.reel-desktop-slide {
-			padding-inline: 64px;
-		}
-
-		.reel-desktop-grid {
-			grid-template-columns: minmax(0, 1fr) 68px;
-			width: 100%;
-			column-gap: 16px;
-		}
-
-		.reel-desktop-slide--sponsored .reel-desktop-grid {
-			width: calc(100vw - 128px);
-		}
-
-		.reel-stage {
-			max-height: calc(100dvh - 44px);
-		}
+	@media (max-width: 560px) {
+		.reel-desktop-slide { padding: 60px 48px 8px 8px; }
+		.reel-desktop-grid, .reel-desktop-slide--landscape .reel-desktop-grid,
+		.reel-desktop-slide--sponsored .reel-desktop-grid { grid-template-columns: minmax(0, 1fr) 48px; gap: 4px; }
+		.reel-action-panel { max-width: calc(100vw - 110px); }
 	}
 </style>

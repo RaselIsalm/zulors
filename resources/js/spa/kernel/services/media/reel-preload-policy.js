@@ -1,22 +1,27 @@
 const DEFAULT_ABR_ESTIMATES = {
 	offline: 300_000,
-	very_slow: 850_000,
-	slow: 1_800_000,
+	very_slow: 450_000,
+	slow: 1_200_000,
 	normal: 5_000_000,
 	fast: 8_000_000,
 };
 
-const MIN_STARTUP_ESTIMATE = 500_000;
-// Start as soon as the first decodable frame is buffered.  A long startup
-// buffer makes a healthy clip look stuck on Android/WebView; rebuffer recovery
-// remains responsible for filling more media after playback begins.
-// Start on the first decodable frame.  A small guard avoids a play/pause
-// loop on slow connections without making every reel wait seconds for HD.
-export const REEL_STARTUP_BUFFER_SECONDS = 0.25;
+const MIN_STARTUP_ESTIMATE = 250_000;
+export const REEL_STARTUP_BUFFER_SECONDS = 0.75;
 export const REEL_PREFETCH_BUFFER_SECONDS = 5;
-export const REEL_STARTUP_HD_WAIT_MS = 1_000;
+export const REEL_STARTUP_HD_WAIT_MS = 1_500;
 export const REEL_NEXT_BUFFER_SECONDS = 2;
 export const REEL_STALL_INDICATOR_DELAY_MS = 2_000;
+
+let lastBandwidth = 0;
+let bandwidthMeasuredAt = 0;
+
+export function recordReelBandwidth(bitsPerSecond) {
+	const estimate = Number(bitsPerSecond);
+	if (!Number.isFinite(estimate) || estimate <= 0) return;
+	lastBandwidth = Math.min(8_000_000, Math.max(MIN_STARTUP_ESTIMATE, estimate));
+	bandwidthMeasuredAt = Date.now();
+}
 
 export function getRequiredStartupBufferSeconds(durationSeconds, currentTime = 0, targetSeconds = REEL_STARTUP_BUFFER_SECONDS) {
 	const target = Math.max(0, Number(targetSeconds) || 0);
@@ -29,6 +34,24 @@ export function getRequiredStartupBufferSeconds(durationSeconds, currentTime = 0
 	return Math.min(target, remaining);
 }
 
+export function getReelBufferedAheadSeconds(video) {
+	const currentTime = Number(video?.currentTime || 0);
+	const ranges = video?.buffered;
+	if (!ranges?.length) return 0;
+
+	for (let index = 0; index < ranges.length; index++) {
+		const start = ranges.start(index);
+		const end = ranges.end(index);
+		// MPEG-TS may start a few milliseconds after position zero. Count
+		// that initial range while rejecting unrelated buffers after a seek.
+		if (currentTime >= start - 0.25 && currentTime <= end) {
+			return Math.max(0, end - Math.max(start, currentTime));
+		}
+	}
+
+	return 0;
+}
+
 export function getReelPlaybackStartupPolicy(networkProfile = {}) {
 	const profile = String(networkProfile.profile || 'normal');
 	const downlinkMbps = Number(networkProfile.downlinkMbps || 0);
@@ -36,11 +59,12 @@ export function getReelPlaybackStartupPolicy(networkProfile = {}) {
 	const networkEstimate = saveData
 		? DEFAULT_ABR_ESTIMATES.very_slow
 		: downlinkMbps > 0
-			? Math.max(850_000, Math.min(8_000_000, Math.round(downlinkMbps * 900_000)))
+			? Math.max(MIN_STARTUP_ESTIMATE, Math.min(8_000_000, Math.round(downlinkMbps * 900_000)))
 			: (DEFAULT_ABR_ESTIMATES[profile] || DEFAULT_ABR_ESTIMATES.normal);
 
+	const measured = Date.now() - bandwidthMeasuredAt < 45_000 ? lastBandwidth : 0;
 	return {
-		abrEwmaDefaultEstimate: Math.max(MIN_STARTUP_ESTIMATE, networkEstimate),
+		abrEwmaDefaultEstimate: Math.max(MIN_STARTUP_ESTIMATE, measured ? Math.min(networkEstimate, measured) : networkEstimate),
 		// Prefer a crisp HD first frame; the buffer deadline applies a sustainable rung if needed.
 		preferredShortEdge: 720,
 	};
@@ -149,27 +173,30 @@ export function applyReelPreloadPolicy(hlsInstance, policy) {
 	}
 }
 
-export function getReelPreloadPolicy({ active = false, isNext = false, distanceFromActive = isNext ? 1 : 0, networkProfile = {} } = {}) {
+export function getReelPreloadPolicy({ active = false, isNext = false, distanceFromActive = isNext ? 1 : 0, activeReady = true, networkProfile = {} } = {}) {
 	const limitedConnection = networkProfile.saveData || ['offline', 'slow', 'very_slow'].includes(networkProfile.profile);
-	const prewarmingNext = !active && !networkProfile.offline && !limitedConnection
+	const prewarmingNext = !active && !networkProfile.offline && networkProfile.profile !== 'offline' && !networkProfile.saveData
 		&& isNext && distanceFromActive === 1;
 	const startupPolicy = getReelPlaybackStartupPolicy(networkProfile);
-	const preferredShortEdge = prewarmingNext || limitedConnection
-		|| !Number(networkProfile.downlinkMbps)
-		? 360 : startupPolicy.preferredShortEdge;
+	const preferredShortEdge = networkProfile.profile === 'very_slow' || networkProfile.saveData
+		? 180
+		: networkProfile.profile === 'slow'
+			? 240
+			: prewarmingNext || !Number(networkProfile.downlinkMbps) ? 360 : startupPolicy.preferredShortEdge;
 
 	return {
 		prewarmingNext,
 		shouldWarm: Boolean(active || prewarmingNext),
+		allowMediaLoad: Boolean(active || (prewarmingNext && activeReady)),
 		startLevel: -1,
 		abrEwmaDefaultEstimate: startupPolicy.abrEwmaDefaultEstimate,
 		preferredShortEdge,
-		startupBufferSeconds: REEL_STARTUP_BUFFER_SECONDS,
+		startupBufferSeconds: limitedConnection ? 1.5 : REEL_STARTUP_BUFFER_SECONDS,
 		startupHdWaitMs: REEL_STARTUP_HD_WAIT_MS,
-		nextBufferSeconds: 2,
+		nextBufferSeconds: limitedConnection ? 1 : 2,
 		stallIndicatorDelayMs: REEL_STALL_INDICATOR_DELAY_MS,
 		autoLevelCapping: -1,
-		maxBufferLength: prewarmingNext ? 5 : Number(networkProfile.reelsMaxBufferLength || 16),
-		maxMaxBufferLength: prewarmingNext ? 5 : Number(networkProfile.reelsMaxMaxBufferLength || 24),
+		maxBufferLength: prewarmingNext ? 3 : Number(networkProfile.reelsMaxBufferLength || 16),
+		maxMaxBufferLength: prewarmingNext ? 3 : Number(networkProfile.reelsMaxMaxBufferLength || 24),
 	};
 }

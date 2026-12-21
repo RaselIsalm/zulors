@@ -3,6 +3,8 @@
 return [
     'max_images_count' => 10,
     'paginate_per' => 30,
+    'reels_max_duration_seconds' => (int) env('REELS_MAX_DURATION_SECONDS', 180),
+    'reels_session_cache_store' => env('REELS_SESSION_CACHE_STORE', env('APP_ENV') === 'production' ? 'redis' : null),
     'validation' => [
         'content' => [
             'min' => 1,

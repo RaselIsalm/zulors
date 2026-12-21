@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Insets;
 import android.graphics.Color;
@@ -960,6 +961,10 @@ public class MainActivity extends Activity {
     }
 
     private void applySystemChrome(boolean isDarkTheme) {
+        applySystemChrome(isDarkTheme, false);
+    }
+
+    private void applySystemChrome(boolean isDarkTheme, boolean isReels) {
         Window window = getWindow();
         View decorView = window.getDecorView();
         int fallbackChromeColor = Color.parseColor(isDarkTheme ? DARK_CHROME_COLOR : LIGHT_CHROME_COLOR);
@@ -967,7 +972,7 @@ public class MainActivity extends Activity {
             View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
             View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
 
-        if (!isDarkTheme && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        if (!isDarkTheme && !isReels && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
         }
 
@@ -1229,6 +1234,12 @@ public class MainActivity extends Activity {
                     mainFrameAutoRetryEnabled = false;
                     hideNetworkRecoveryOverlay();
                 }
+            }
+
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                super.doUpdateVisitedHistory(view, url, isReload);
+                syncSystemChromeWithPage(view);
             }
 
             @Override
@@ -2890,6 +2901,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void rememberSafeRoute(String route) {
             MainActivity.this.rememberSafeRoute(route);
+            runOnUiThread(() -> syncSystemChromeWithPage(webView));
         }
 
         @JavascriptInterface
@@ -3535,6 +3547,14 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        if (webView != null) {
+            webView.post(() -> installAndroidViewportGuards(webView));
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         appInForeground = true;
@@ -3680,8 +3700,10 @@ public class MainActivity extends Activity {
                 "};" +
                 "var applyViewport=function(){" +
                     "var vv=window.visualViewport;" +
-                    "var width=Math.round(vv&&vv.width?vv.width:(window.innerWidth||r.clientWidth||0));" +
-                    "var height=Math.round(vv&&vv.height?vv.height:(window.innerHeight||r.clientHeight||0));" +
+                    // Keep rotation's transient WebView zoom from inflating the layout width.
+                    "var scale=r.classList.contains('zulors-reels-route')&&vv?(vv.scale||1):1;" +
+                    "var width=Math.round(vv&&vv.width?vv.width*scale:(window.innerWidth||r.clientWidth||0));" +
+                    "var height=Math.round(vv&&vv.height?vv.height*scale:(window.innerHeight||r.clientHeight||0));" +
                     "if(!width){width=Math.max(1,r.clientWidth||0);}" +
                     "if(!height){height=Math.max(1,r.clientHeight||0);}" +
                     "var widthCss=width+'px',heightCss=height+'px';" +
@@ -3737,13 +3759,33 @@ public class MainActivity extends Activity {
     }
 
     private void syncSystemChromeWithPage(WebView view) {
-        if (view == null) {
+        if (view == null || view.getUrl() == null) {
             return;
         }
 
+        String url = view.getUrl();
+        Uri uri = Uri.parse(url);
+        if (!isTrustedWebUrl(uri)) {
+            return;
+        }
+        String path = uri.getPath();
+        boolean isReels = path != null && (path.equals("/explore/reels") || path.startsWith("/explore/reels/"));
+        // Reels already fit the viewport. WebView's overview auto-fit can zoom
+        // out after a landscape to portrait configuration change.
+        view.getSettings().setLoadWithOverviewMode(!isReels);
+        int orientation = isReels ? ActivityInfo.SCREEN_ORIENTATION_USER : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+        if (getRequestedOrientation() != orientation) {
+            setRequestedOrientation(orientation);
+        }
         view.evaluateJavascript(
-            "(function(){return document.documentElement.getAttribute('data-theme') || document.body.getAttribute('data-theme') || 'light';})();",
-            value -> applySystemChrome("dark".equalsIgnoreCase(unwrapJavascriptString(value)))
+            "(function(){var root=document.documentElement;" +
+                "root.classList.add('zulors-reels-native-chrome');" +
+                "return root.getAttribute('data-theme') || (document.body && document.body.getAttribute('data-theme')) || 'light';})();",
+            value -> {
+                if (url.equals(view.getUrl())) {
+                    applySystemChrome("dark".equalsIgnoreCase(unwrapJavascriptString(value)), isReels);
+                }
+            }
         );
     }
 

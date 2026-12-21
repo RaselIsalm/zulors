@@ -13,6 +13,8 @@ use App\Services\Media\ReelsHlsRollout;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
@@ -24,7 +26,7 @@ class GeneratePostVideoHls implements ShouldBeUnique, ShouldQueue
 {
     use Queueable;
 
-    public const ENCODING_VERSION = 'v6';
+    public const ENCODING_VERSION = 'v7';
     public const SEGMENT_DURATION_SECONDS = 2;
     private const HD_SHORT_EDGE = 720;
     private const HD_SOURCE_TOLERANCE = 0.01;
@@ -35,6 +37,7 @@ class GeneratePostVideoHls implements ShouldBeUnique, ShouldQueue
     public int $uniqueFor = 5400;
 
     private const LADDER = [
+        180 => ['video' => 180000, 'max' => 235000, 'audio' => '48k'],
         240 => ['video' => 500000, 'max' => 650000],
         360 => ['video' => 950000, 'max' => 1200000],
         480 => ['video' => 1700000, 'max' => 2100000],
@@ -92,6 +95,12 @@ class GeneratePostVideoHls implements ShouldBeUnique, ShouldQueue
         return [30, 120, 600, 1800];
     }
 
+    public function middleware(): array
+    {
+        return [(new WithoutOverlapping($this->uniqueId()))
+            ->releaseAfter(300)->expireAfter($this->timeout + 300)];
+    }
+
     public function handle(VideoUploadService $videoUploadService, ReelsHlsRollout $rollout): void
     {
         $media = Media::query()->with('mediaable')->find($this->mediaId);
@@ -104,7 +113,7 @@ class GeneratePostVideoHls implements ShouldBeUnique, ShouldQueue
 
         if (! $media || ! $media->type->isVideo() || ! $media->status->isProcessed()
             || (! $isPost && ! $isStory) || ! $enabled
-            || data_get($media->metadata, 'provider') !== 'r2') {
+            || !$rollout->eligibleSource($media)) {
             return;
         }
 
@@ -134,13 +143,15 @@ class GeneratePostVideoHls implements ShouldBeUnique, ShouldQueue
                 $next['background_processing_progress'] = 1;
                 $next['background_processing_updated_at'] = now()->toIso8601String();
                 $next['background_processing_attempts'] = $attempt;
-                $next['playback'] = array_merge((array) ($next['playback'] ?? []), [
-                    'hls' => null,
-                    'hls_state' => 'processing',
-                    'hls_prefix' => $outputPrefix,
-                    'hls_source_signature' => $sourceSignature,
-                    'renditions' => [],
-                ]);
+                if (! $this->hasReadyHls($next)) {
+                    $next['playback'] = array_merge((array) ($next['playback'] ?? []), [
+                        'hls' => null,
+                        'hls_state' => 'processing',
+                        'hls_prefix' => $outputPrefix,
+                        'hls_source_signature' => $sourceSignature,
+                        'renditions' => [],
+                    ]);
+                }
 
                 return $next;
             });
@@ -164,7 +175,6 @@ class GeneratePostVideoHls implements ShouldBeUnique, ShouldQueue
                     $next['background_processing_progress'] = max((int) ($next['background_processing_progress'] ?? 0), $progress);
                     $next['background_processing_updated_at'] = now()->toIso8601String();
                     $next['playback_state'] = 'ready';
-                    $next['playback'] = array_merge((array) ($next['playback'] ?? []), ['hls' => null, 'hls_state' => 'processing']);
 
                     return $next;
                 }, false);
@@ -179,7 +189,7 @@ class GeneratePostVideoHls implements ShouldBeUnique, ShouldQueue
             $sourceWidth = (int) ($dimensions['width'] ?? 0);
             $targets = self::renditionShortEdgesForSource($sourceWidth, $sourceHeight);
 
-            if (! $targets || min($sourceWidth, $sourceHeight) < 240 || $sourceWidth < 2 || $sourceHeight < 2) {
+            if (! $targets || $sourceWidth < 2 || $sourceHeight < 2) {
                 $this->markSkipped($media, $sourceSignature, $dimensions);
 
                 return;
@@ -242,19 +252,21 @@ class GeneratePostVideoHls implements ShouldBeUnique, ShouldQueue
                 $this->updateMetadata($media, function (array $next) use ($progressBase, $renditions, $sourceSignature): array {
                     $next['background_processing_progress'] = min(95, $progressBase);
                     $next['background_processing_updated_at'] = now()->toIso8601String();
-                    $next['playback'] = array_merge((array) ($next['playback'] ?? []), [
-                        'hls' => null,
-                        'hls_state' => 'processing',
-                        'hls_source_signature' => $sourceSignature,
-                        'renditions' => $renditions,
-                    ]);
+                    if (!$this->hasReadyHls($next)) {
+                        $next['playback'] = array_merge((array) ($next['playback'] ?? []), [
+                            'hls' => null,
+                            'hls_state' => 'processing',
+                            'hls_source_signature' => $sourceSignature,
+                            'renditions' => $renditions,
+                        ]);
+                    }
 
                     return $next;
                 });
             }
 
             $masterPath = $workDirectory.'/master.m3u8';
-            $defaultShortEdge = min(720, max(array_column($playlistEntries, 'short_edge')));
+            $defaultShortEdge = min(360, max(array_column($playlistEntries, 'short_edge')));
             usort($playlistEntries, static function (array $left, array $right) use ($defaultShortEdge): int {
                 if ($left['short_edge'] === $right['short_edge']) {
                     return 0;
@@ -322,15 +334,17 @@ class GeneratePostVideoHls implements ShouldBeUnique, ShouldQueue
             return;
         }
 
-        $this->updateMetadata($media, static function (array $metadata) use ($exception): array {
+        $this->updateMetadata($media, function (array $metadata) use ($exception): array {
             $metadata['playback_state'] = 'ready';
             $metadata['background_processing_state'] = 'failed';
             $metadata['background_processing_updated_at'] = now()->toIso8601String();
             $metadata['background_processing_error'] = 'HLS rendition generation failed.';
-            $metadata['playback'] = array_merge((array) ($metadata['playback'] ?? []), [
-                'hls' => null,
-                'hls_state' => 'failed',
-            ]);
+            if (!$this->hasReadyHls($metadata)) {
+                $metadata['playback'] = array_merge((array) ($metadata['playback'] ?? []), [
+                    'hls' => null,
+                    'hls_state' => 'failed',
+                ]);
+            }
 
             return $metadata;
         });
@@ -345,14 +359,15 @@ class GeneratePostVideoHls implements ShouldBeUnique, ShouldQueue
     {
         $segmentPattern = dirname($playlistPath).'/segment_%05d.ts';
         $command = [
-            $ffmpeg, '-hide_banner', '-loglevel', 'error', '-y', '-i', $sourcePath,
+            $ffmpeg, '-hide_banner', '-loglevel', 'error', '-y', '-filter_threads', '1', '-i', $sourcePath,
             '-map', '0:v:0', '-map', '0:a:0?',
             '-vf', 'scale='.$width.':'.$height.':flags=lanczos',
-            '-c:v', 'libx264', '-preset', 'fast', '-profile:v', 'main',
+            '-c:v', 'libx264', '-threads', (string) max(1, (int) config('media.processing.ffmpeg_threads', 2)),
+            '-preset', 'fast', '-profile:v', 'main',
             '-pix_fmt', 'yuv420p', '-b:v', (string) $profile['video'], '-maxrate', (string) $profile['max'],
             '-bufsize', (string) ($profile['max'] * 2), '-g', '240', '-keyint_min', '1', '-sc_threshold', '0',
             '-force_key_frames', 'expr:gte(t,n_forced*'.self::SEGMENT_DURATION_SECONDS.')',
-            '-c:a', 'aac', '-b:a', '96k', '-ac', '2',
+            '-c:a', 'aac', '-b:a', $profile['audio'] ?? '96k', '-ac', '2',
             '-progress', 'pipe:1', '-nostats', '-f', 'hls', '-hls_time', (string) self::SEGMENT_DURATION_SECONDS, '-hls_playlist_type', 'vod', '-hls_segment_type', 'mpegts',
             '-hls_flags', 'independent_segments', '-hls_segment_filename', $segmentPattern, $playlistPath,
         ];
@@ -714,11 +729,14 @@ class GeneratePostVideoHls implements ShouldBeUnique, ShouldQueue
 
     private function updateMetadata(Media $media, callable $mutator, bool $broadcast = true): void
     {
-        $media->refresh();
-        $media->metadata = $mutator($media->metadata ?? []);
-        $media->save();
+        $updated = DB::transaction(function () use ($media, $mutator): bool {
+            $current = Media::query()->whereKey($media->id)->lockForUpdate()->first();
+            if (!$current) return false;
+            $current->metadata = $mutator($current->metadata ?? []);
+            return $current->save();
+        }, 3);
 
-        if ($broadcast) {
+        if ($updated && $broadcast) {
             $ownerId = $media->mediaable instanceof Post
                 ? (int) $media->mediaable->user_id
                 : ($media->mediaable instanceof StoryFrame ? (int) $media->mediaable->story?->user_id : 0);
@@ -731,11 +749,12 @@ class GeneratePostVideoHls implements ShouldBeUnique, ShouldQueue
 
     private function markSkipped(Media $media, string $sourceSignature, array $dimensions = []): void
     {
-        $this->updateMetadata($media, static function (array $metadata) use ($sourceSignature, $dimensions): array {
+        $this->updateMetadata($media, function (array $metadata) use ($sourceSignature, $dimensions): array {
             $metadata['playback_state'] = 'ready';
             $metadata['background_processing_state'] = 'skipped';
             $metadata['background_processing_progress'] = 100;
             $metadata['background_processing_updated_at'] = now()->toIso8601String();
+            if ($this->hasReadyHls($metadata)) return $metadata;
             $metadata['playback'] = array_merge((array) ($metadata['playback'] ?? []), [
                 'hls' => null,
                 'hls_state' => 'skipped',
@@ -751,6 +770,11 @@ class GeneratePostVideoHls implements ShouldBeUnique, ShouldQueue
 
             return $metadata;
         });
+    }
+
+    private function hasReadyHls(array $metadata): bool
+    {
+        return data_get($metadata, 'playback.hls_state') === 'ready' && filled(data_get($metadata, 'playback.hls'));
     }
 
     private function removeDirectory(string $directory): void

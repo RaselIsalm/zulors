@@ -14,6 +14,8 @@ return [
 	'reels_more_caption' => 'Show full caption',
 	'reels_less_caption' => 'Show less',
 	'reels_closed_captions' => 'Closed captions',
+	'reels_mute' => 'Mute video',
+	'reels_unmute' => 'Unmute video',
 	'reels_load_failed' => 'Reels could not be loaded.',
 	'retry_video' => 'Retry video',
 	'retry' => 'Retry',

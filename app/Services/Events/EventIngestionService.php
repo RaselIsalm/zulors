@@ -267,7 +267,7 @@ class EventIngestionService
             'swipe_away_ms', '3s_view', '50p_complete', '95p_complete',
             'follow_after_view', 'share_after_view', 'is_muted', 'mute_state',
             'visible_window_index', 'feed_type', 'source', 'refresh_reason',
-            'playback_session_id', 'legacy_event_type',
+            'playback_session_id', 'legacy_event_type', 'playback_clock_version',
         ];
 
         return collect($input)
@@ -358,8 +358,9 @@ class EventIngestionService
                 $ingest->actor_id, $post, $metadata, $ingest->created_at);
         }
 
+        $progressClock = data_get($payload, 'surface') === 'reels' && (int) data_get($legacyPayload, 'playback_clock_version') === 2;
         if (in_array($eventName, ['view_start', 'view_3s', 'completion'], true)
-            && ! ($eventName !== 'completion' && $hasPriorPlaybackEvent)) {
+            && ($progressClock || ! ($eventName !== 'completion' && $hasPriorPlaybackEvent))) {
             $mediaId = data_get($metadata, 'media_id');
             $media = $post->media->first(function (Media $item) use ($mediaId): bool {
                 return $item->type->isVideo() && (! $mediaId || $item->id === (int) $mediaId);
@@ -368,6 +369,8 @@ class EventIngestionService
             if ($media) {
                 $legacyEventType = (string) data_get($metadata, 'legacy_event_type', '');
                 $mappedType = match (true) {
+                    $progressClock && $legacyEventType === 'video_loop' => VideoIntelligenceService::EVENT_LOOP,
+                    $progressClock && $legacyEventType === 'video_skip' => VideoIntelligenceService::EVENT_SKIP,
                     $eventName === 'completion' => VideoIntelligenceService::EVENT_COMPLETE,
                     $legacyEventType === 'video_skip' => VideoIntelligenceService::EVENT_SKIP,
                     $legacyEventType === 'video_loop' => VideoIntelligenceService::EVENT_LOOP,

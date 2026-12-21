@@ -110,7 +110,7 @@ function collectHlsPlaybackUrls(posts = [], limit = 2) {
     return urls;
 }
 
-function publishPlaybackCacheWindow(current = [], next = [], networkProfile = {}) {
+function publishPlaybackCacheWindow(current = [], next = [], networkProfile = {}, options = {}) {
     const serviceWorker = typeof navigator !== 'undefined' ? navigator.serviceWorker : null;
 
     if(! serviceWorker) {
@@ -132,7 +132,8 @@ function publishPlaybackCacheWindow(current = [], next = [], networkProfile = {}
 			? Math.min(REEL_PREFETCH_BUFFER_SECONDS, REEL_NEXT_BUFFER_SECONDS)
 			: REEL_PREFETCH_BUFFER_SECONDS,
 		nextBufferSeconds: slowNetwork ? 1 : REEL_NEXT_BUFFER_SECONDS,
-        prefetch: !networkProfile.offline && !networkProfile.saveData
+        prefetch: !options.posterOnly && !networkProfile.offline && !networkProfile.saveData,
+        ...(options.playerOwned ? { prefetchCurrent: [], prefetchNext: options.speculativeUrls || [] } : {}),
     };
     const worker = serviceWorker.controller;
 
@@ -240,7 +241,6 @@ function prefetchReelsPlaybackWindow(posts = [], activeIndex = 0, options = {}) 
                 prefetchImage(mediaItem.thumbnail_url);
             }
 
-            if(posterOnly) return [];
             const source = buildAdaptiveVideoSource(mediaItem);
 
             return [mediaItem.thumbnail_url, source.transport === 'hls' ? source.url : ''].filter(Boolean);
@@ -250,8 +250,14 @@ function prefetchReelsPlaybackWindow(posts = [], activeIndex = 0, options = {}) 
     const currentUrls = options.upcomingOnly ? collectHlsPlaybackUrls([activePost], 1) : collectPostCacheUrls(activePost);
     const nextUrls = upcomingPosts.flatMap(collectPostCacheUrls);
 
-    if(!posterOnly) {
-        publishPlaybackCacheWindow(currentUrls, nextUrls, networkProfile);
+    if(!posterOnly || options.playerOwned) {
+        publishPlaybackCacheWindow(currentUrls, nextUrls, networkProfile, {
+            posterOnly,
+            playerOwned: options.playerOwned,
+            // The mounted active and adjacent player own their own transport.
+            // Warm the next unmounted clip only after active playback is ready.
+            speculativeUrls: options.playerOwned ? upcomingPosts.slice(1).flatMap(collectPostCacheUrls) : [],
+        });
     }
 }
 

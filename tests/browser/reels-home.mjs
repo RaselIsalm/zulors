@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, copyFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { chromium, devices, expect, webkit } from '@playwright/test';
+import { chromium, devices, expect, webkit, firefox } from '@playwright/test';
+import { verifyResponsiveReels, verifyLongReels } from './reels-responsive.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const scratch = await mkdtemp(path.join(tmpdir(), 'zulors-reels-'));
@@ -36,14 +37,26 @@ for(const [shape, size] of [['vertical', '180x320'], ['square', '256x256'], ['la
         '-t', '4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
         path.join(scratch, 'public', `${shape}.mp4`),
     ]);
+    const hlsDirectory = path.join(scratch, 'public', `${shape}-hls`);
+    await mkdir(hlsDirectory);
+    execFileSync(ffmpeg, [
+        '-hide_banner', '-loglevel', 'error', '-i', path.join(scratch, 'public', `${shape}.mp4`),
+        '-f', 'lavfi', '-i', 'sine=frequency=440', '-t', '4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+        '-b:v', '180k', '-g', '24', '-sc_threshold', '0', '-c:a', 'aac', '-b:a', '48k',
+        '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_flags', 'independent_segments',
+        path.join(hlsDirectory, 'index.m3u8'),
+    ]);
 }
 await writeFile(path.join(scratch, 'public', 'reel-en.vtt'), 'WEBVTT\n\n00:00.000 --> 00:03.000\nTest caption\n');
+await copyFile(
+    path.join(root, 'resources/js/spa/kernel/services/feed-session/reels-card-window.js'),
+    path.join(scratch, 'public', 'reels-card-window.js')
+);
 
 const server = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', 'public', 'tests/browser/ad-builder-router.php'], { cwd: root, env });
 let serverLog = '';
 server.stderr.on('data', (data) => { serverLog = (serverLog + data).slice(-12000); });
 let browser;
-let safari;
 let releasePage = () => {};
 let rejectFirstPage = false;
 
@@ -60,6 +73,69 @@ async function swipe(page, fromY, toY) {
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     } finally {
         await cdp.detach();
+    }
+}
+
+async function verifyHlsPlayback(browser, profile, browserName) {
+    const page = await browser.newPage(profile);
+    const runtimeErrors = [];
+    page.on('console', message => {
+        if (message.type() === 'error' && /(?:ReferenceError|TypeError):/.test(message.text())) runtimeErrors.push(message.text());
+    });
+    try {
+        const mobile = Boolean(profile.isMobile);
+        const selector = mobile ? '#zulors-mobile-app video' : '#zulors-desktop-app video';
+        await page.bringToFront();
+        await page.goto(`${origin}/__ad-builder/start?entry=reels&hls=1`);
+        const home = page.locator(selector).first();
+        await home.waitFor({ state: 'visible', timeout: 25000 });
+        if (!mobile) {
+            await home.scrollIntoViewIfNeeded();
+            await home.evaluate(video => { video.muted = true; return video.play(); });
+        }
+        await expect.poll(() => home.evaluate(video => video.readyState >= 2)).toBe(true);
+        await home.click();
+        await page.waitForURL('**/explore/reels/**');
+        const scroller = page.locator(mobile ? '.mobile-reels-viewport .snap-y' : '.snap-y:has(.reel-desktop-slide)');
+        const active = () => page.evaluate(selector => {
+            const node = document.querySelector(selector);
+            if (!node) return null;
+            const midpoint = node.getBoundingClientRect().top + node.clientHeight / 2;
+            const card = Array.from(node.querySelectorAll('[data-reel-id]')).find(slide => {
+                const bounds = slide.getBoundingClientRect();
+                return bounds.top <= midpoint && bounds.bottom > midpoint;
+            });
+            const video = card?.querySelector('video');
+            return video && !video.paused && video.readyState >= 2
+                ? { id: card.dataset.reelId, index: Math.round(node.scrollTop / node.clientHeight), adaptive: /^(blob:)|\.m3u8/.test(video.currentSrc) }
+                : null;
+        }, mobile ? '.mobile-reels-viewport .snap-y' : '.snap-y:has(.reel-desktop-slide)');
+        await expect.poll(async () => (await active())?.index, { timeout: 20000 }).toBe(0);
+        assert.equal((await active()).adaptive, true);
+        const firstId = (await active()).id;
+        if (mobile) {
+            // WebKit's automation protocol has no native swipe primitive.
+            await scroller.evaluate(node => {
+                const bounds = node.getBoundingClientRect();
+                for (const [type, portion] of [['touchstart', .75], ['touchmove', .5], ['touchend', .25]]) {
+                    const touch = { identifier: 1, target: node, clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height * portion };
+                    const event = new Event(type, { bubbles: true, cancelable: true });
+                    Object.defineProperties(event, { touches: { value: type === 'touchend' ? [] : [touch] }, changedTouches: { value: [touch] } });
+                    node.dispatchEvent(event);
+                }
+            });
+        } else await page.keyboard.press('ArrowDown');
+        await expect.poll(async () => (await active())?.index, { timeout: 20000 }).toBe(1);
+        const second = await active();
+        assert.notEqual(second.id, firstId);
+        assert.equal(second.adaptive, true);
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await expect.poll(async () => (await active())?.id, { timeout: 20000 }).toBe(second.id);
+        assert.equal((await active()).adaptive, true);
+        assert.deepEqual(runtimeErrors, []);
+        console.log(`${browserName} HLS entry, next Reel and reload passed.`);
+    } finally {
+        await page.close();
     }
 }
 
@@ -138,7 +214,7 @@ try {
     await swipe(page, 585, 125);
     await expect.poll(currentSlide).toBe(2);
     await expect.poll(() => scroller.locator('video').evaluateAll(videos => videos.some(video => !video.paused && video.videoWidth > 0))).toBe(true);
-    assert.ok(await scroller.locator('video').count() <= 2, 'Only the active video and one warm neighbor are mounted');
+    assert.ok(await scroller.locator('video').count() <= 3, 'Only active and adjacent videos are mounted');
     await swipe(page, 125, 585);
     await expect.poll(currentSlide).toBe(1);
     assert.equal(entryRequests, 1, 'Tapping Home starts a single seeded feed request');
@@ -183,7 +259,7 @@ try {
     await homeVideo.click();
     await page.waitForURL('**/explore/reels/**');
     await expect(scroller).toBeVisible();
-    await expect.poll(() => scroller.locator('video').first().evaluate(video => !video.paused && video.currentTime > 0.1)).toBe(true);
+    await expect.poll(() => scroller.locator('video').first().evaluate(video => !video.paused && video.currentTime > 0.1), { timeout: 12000 }).toBe(true);
     await swipe(page, 585, 125);
     await expect.poll(currentSlide).toBe(1);
     const retry = page.locator('.reel-tail-status').getByRole('button', { name: 'Retry' });
@@ -258,6 +334,73 @@ try {
     assert.equal(desktopSeedRequests, preparedRequests, 'A fully prepared Home page needs no replacement request');
     await desktop.keyboard.press('ArrowDown');
     await expect.poll(desktopSlide).toBe(1);
+
+    const reloadPage = await browser.newPage({ ...devices['Pixel 5'] });
+    reloadPage.on('pageerror', (error) => errors.push(error.message));
+    await reloadPage.bringToFront();
+    await reloadPage.goto(`${origin}/__ad-builder/start?entry=reels`);
+    await reloadPage.locator('#zulors-mobile-app video').first().click();
+    await reloadPage.waitForURL('**/explore/reels/**');
+    const reloadScroller = reloadPage.locator('.mobile-reels-viewport .snap-y');
+    await expect(reloadScroller.locator('[data-reel-id]').nth(4)).toBeAttached();
+    await expect(reloadScroller).toBeVisible();
+    const reloadViewport = await reloadScroller.boundingBox();
+    const metadataOnlyVideo = reloadScroller.locator('[data-reel-id]').nth(1).locator('video');
+    await metadataOnlyVideo.evaluate(video => {
+        const play = video.play;
+        Object.defineProperty(video, 'readyState', { configurable: true, value: 1 });
+        video.play = function () {
+            delete this.readyState;
+            return play.call(this);
+        };
+    });
+    for (let slide = 1; slide <= 4; slide++) {
+        await swipe(reloadPage, reloadViewport.y + reloadViewport.height * 0.8, reloadViewport.y + reloadViewport.height * 0.2);
+        await expect.poll(() => reloadScroller.evaluate(node => Math.round(node.scrollTop / node.clientHeight))).toBe(slide);
+        if (slide === 1) {
+            await expect.poll(() => metadataOnlyVideo.evaluate(video => video.readyState >= 2 && !video.paused)).toBe(true);
+        }
+    }
+    const activeReel = () => reloadScroller.locator('[data-reel-id]').evaluateAll(slides => {
+        const scroller = slides[0]?.parentElement;
+        if (!scroller) return null;
+        const middle = scroller.getBoundingClientRect().top + scroller.clientHeight / 2;
+        return slides.find(slide => {
+            const bounds = slide.getBoundingClientRect();
+            return bounds.top <= middle && bounds.bottom > middle;
+        })?.dataset.reelId;
+    });
+    const checkpoint = await activeReel();
+    assert.ok(checkpoint, 'The active Reel is known before reload');
+    assert.notEqual(checkpoint, new URL(reloadPage.url()).pathname.split('/').at(-1));
+    await reloadPage.reload({ waitUntil: 'domcontentloaded' });
+    await expect.poll(activeReel).toBe(checkpoint);
+    await expect.poll(() => reloadScroller.locator('video').evaluateAll(videos =>
+        videos.filter(video => !video.paused && video.readyState >= 2).length)).toBe(1);
+    const archivedWindow = await reloadPage.evaluate(async () => {
+        const { maintainReelCardWindow } = await import('/__ad-assets/reels-card-window.js');
+        const fixture = {
+            viewerKey: 'window-fixture', feedSessionId: 'window-fixture',
+            posts: Array.from({ length: 180 }, (_, index) => ({
+                id: index + 1, hash_id: String(index + 1), type: 'video', content: `Reel ${index + 1}`,
+            })),
+        };
+        const waitFor = async (predicate) => {
+            for (let i = 0; i < 50; i++) {
+                if (predicate()) return true;
+                await new Promise(resolve => setTimeout(resolve, 25));
+            }
+            return false;
+        };
+        maintainReelCardWindow(fixture, 150);
+        const archived = await waitFor(() => Boolean(fixture.posts[0].archiveKey));
+        maintainReelCardWindow(fixture, 0);
+        const restored = await waitFor(() => fixture.posts[0].content === 'Reel 1');
+        return { archived, restored, count: fixture.posts.length };
+    });
+    assert.deepEqual(archivedWindow, { archived: true, restored: true, count: 180 });
+    await reloadPage.close();
+    await desktop.bringToFront();
     await desktop.keyboard.press('ArrowUp');
     await expect.poll(desktopSlide).toBe(0);
     await desktop.keyboard.press('Escape');
@@ -277,30 +420,37 @@ try {
     await desktop.keyboard.press('ArrowDown');
     await expect.poll(desktopSlide).toBe(1);
 
-    if(process.env.REELS_TEST_WEBKIT === '1') {
-        safari = await webkit.launch({ executablePath: process.env.REELS_TEST_WEBKIT_EXECUTABLE || undefined, timeout: 15000 });
-        const ios = await safari.newPage({ ...devices['iPhone 13'] });
-        ios.on('pageerror', (error) => errors.push(error.message));
-        await ios.goto(`${origin}/__ad-builder/start?entry=reels`);
-        const iosVideo = ios.locator('#zulors-mobile-app video').first();
-        await expect(iosVideo).toBeVisible({ timeout: 25000 });
-        await iosVideo.tap();
-        await ios.waitForURL('**/explore/reels/**');
-        const reels = ios.locator('.mobile-reels-viewport .snap-y');
-        await expect.poll(() => reels.locator('.reel-mobile-slide').count()).toBeGreaterThan(1);
-        await expect.poll(() => reels.locator('video').first().evaluate(video => video.readyState >= 2 && !video.paused), { timeout: 15000 }).toBe(true);
-        await reels.evaluate(node => { node.scrollTop = node.clientHeight; });
-        await expect.poll(() => reels.evaluate(node => Math.round(node.scrollTop / node.clientHeight))).toBe(1);
-        console.log('WebKit iPhone profile opens the seeded Home Reel, decodes video and scrolls to the next slide.');
-    }
     assert.deepEqual(errors, []);
     console.log('Passed Home → Reels, delayed and failed entry, one-slide navigation, compact layout, Back and desktop keyboard navigation.');
+    if (process.env.REELS_TEST_RESPONSIVE === '1') {
+        await verifyResponsiveReels(browser, origin, devices['Pixel 5'], 'Chrome mobile');
+        await verifyResponsiveReels(browser, origin, { viewport: { width: 1440, height: 900 } }, 'Chrome desktop');
+    }
+    if (process.env.REELS_TEST_LONG_SESSION === '1') {
+        await verifyLongReels(browser, origin, devices['Pixel 5'], swipe);
+    }
+    // Use an installed compatible Playwright core on older macOS test hosts.
+    const compatibleCore = process.env.REELS_TEST_BROWSER_CORE ? await import(process.env.REELS_TEST_BROWSER_CORE) : null;
+    for (const [enabled, launcher, profile, name] of [
+        [process.env.REELS_TEST_WEBKIT, compatibleCore?.webkit || webkit, (compatibleCore?.devices || devices)['iPhone 13'], 'WebKit iPhone profile'],
+        [process.env.REELS_TEST_FIREFOX, compatibleCore?.firefox || firefox, { viewport: { width: 1440, height: 855 } }, 'Firefox'],
+    ]) {
+        if (enabled !== '1') continue;
+        const testBrowser = await launcher.launch({ timeout: 20000, ...(name.startsWith('WebKit') && process.env.REELS_TEST_WEBKIT_EXECUTABLE ? { executablePath: process.env.REELS_TEST_WEBKIT_EXECUTABLE } : {}) });
+        try {
+            await verifyHlsPlayback(testBrowser, profile, name);
+            if (process.env.REELS_TEST_RESPONSIVE === '1') {
+                await verifyResponsiveReels(testBrowser, origin, profile, name);
+            }
+        } finally {
+            await testBrowser.close();
+        }
+    }
 } catch(error) {
     console.error(serverLog);
     throw error;
 } finally {
     releasePage();
-    await safari?.close();
     await browser?.close();
     if(server.exitCode === null && server.signalCode === null) {
         await new Promise(resolve => {

@@ -1,11 +1,5 @@
 <template>
-	<div style="container-type:size" class="absolute inset-0 bg-gradient-to-b from-slate-900 via-slate-950 to-slate-900">
-		<img
-			v-if="posterUrl && !mediaPresentation?.reels?.approved"
-			v-bind:src="posterUrl"
-			alt=""
-			class="pointer-events-none absolute inset-0 size-full scale-110 object-cover opacity-35 blur-xl"
-		>
+	<div style="container-type:size" class="absolute inset-0 bg-black">
 
 		<template v-if="sourceUrl && canRenderVideo">
 			<video
@@ -40,7 +34,7 @@
 			<img v-bind:src="posterUrl" alt="" class="relative z-10 size-full object-contain bg-transparent" :style="reelsCropStyle(mediaPresentation)" v-on:load="handlePosterLoaded">
 		</template>
 		<template v-else>
-			<div class="relative z-10 size-full bg-gradient-to-b from-slate-900 via-slate-950 to-slate-900" aria-hidden="true"></div>
+			<div class="relative z-10 size-full bg-black" aria-hidden="true"></div>
 		</template>
 
 		<img
@@ -81,13 +75,15 @@
 			<span class="block h-full bg-white" v-bind:style="{ width: `${displayProgress}%` }"></span>
 		</div>
 
-		<div class="absolute bottom-4 right-4 z-30">
+		<div v-if="active" class="absolute top-2 right-2 z-30 flex items-center gap-1">
 			<button v-if="captionTracks.length && active" type="button"
-				class="size-9 rounded-full text-sm font-semibold text-white hover:bg-white/10"
+				class="size-11 rounded-full bg-black/45 text-sm font-semibold text-white hover:bg-white/20"
 				v-bind:aria-label="$t('labels.reels_closed_captions')" v-bind:aria-pressed="captionsEnabled"
 				v-on:click.stop="captionsEnabled = !captionsEnabled">CC</button>
 			<PrimaryIconButton
 				v-on:click.stop="toggleMute"
+				class="!bg-black/45"
+				v-bind:aria-label="$t(state.isMuted ? 'labels.reels_unmute' : 'labels.reels_mute')"
 				v-bind:iconName="state.isMuted ? 'volume-x' : 'volume-max'"
 				buttonColor="text-white"
 				hoverText="hover:text-white"
@@ -101,7 +97,7 @@
 
 <script>
 import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
-	import { computed, defineComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+	import { computed, defineComponent, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue';
 	import Hls from 'hls.js';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 	import { ingestTimelineTelemetryEvents } from '@/kernel/services/events/index.js';
@@ -111,15 +107,18 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 		applyReelPreloadPolicy,
 		applyReelStartupQualityPolicy,
 		getReelPreloadPolicy,
+		getReelBufferedAheadSeconds,
 		getRequiredStartupBufferSeconds,
 		getSustainableReelLevelIndex,
+		recordReelBandwidth,
 		REEL_STALL_INDICATOR_DELAY_MS,
 	} from '@/kernel/services/media/reel-preload-policy.js';
 	import { buildReelInteractionSignal } from '@/kernel/services/feed-session/reels-session-signals.js';
 	import { getNetworkProfileSnapshot, isSlowNetworkProfile, subscribeNetworkProfile } from '@/kernel/services/network/index.js';
+	import { createReelWatchClock } from '@/kernel/services/media/reel-watch-clock.js';
 	import { createReelEntryPlayback } from '@/kernel/services/media/reel-entry-playback.js';
 	import { createReelPlaybackGestureController } from '@/kernel/services/media/reel-playback-gestures.js';
-	import { getReelResumePosition, normalizeReelResumePosition, rememberReelResumePosition } from '@/kernel/services/media/reel-resume-state.js';
+	import { clearReelLifecyclePosition, getReelLifecyclePosition, rememberReelLifecyclePosition, getReelResumePosition, normalizeReelResumePosition, rememberReelResumePosition } from '@/kernel/services/media/reel-resume-state.js';
 	import { queueMetric } from '@/kernel/services/performance/index.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { revealAfterDecodedFrame } from '@/kernel/services/media/visual-frame.js';
@@ -161,6 +160,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				type: Boolean,
 				default: false
 			},
+			activeReady: { type: Boolean, default: true },
+			isPrevious: { type: Boolean, default: false },
 			blocked: {
 				type: Boolean,
 				default: false
@@ -200,7 +201,6 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				playbackTime: 0,
 				durationSeconds: 0,
 				bufferedBar: 0,
-				watchStartedAt: null,
 				watchMsSinceFlush: 0,
 				totalWatchMs: 0,
 				lastPlaybackTime: 0,
@@ -229,6 +229,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			});
 
 			let hlsInstance = null;
+			let configuredSource = null;
+			const watchClock = createReelWatchClock();
 			let playbackController = null;
 			let transferredHlsListeners = [];
 			let hlsManifestReady = false;
@@ -292,10 +294,9 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			watch([captionsEnabled, captionTracks, videoPlayerRef], syncCaptionTracks, { flush: 'post' });
 
 			const canRenderVideo = computed(() => {
-				return props.active || (props.isNext && shouldWarmPlayback.value);
+				return props.active || (props.isNext && shouldWarmPlayback.value) || props.isPrevious;
 			});
 
-			const smoothReels = config('features.reels_smooth_playback.enabled', false);
 			let homePlaybackPending = props.handoff?.fromHome
 				&& props.handoff.mediaId == props.mediaItem?.id
 				&& Date.now() - props.handoff.startedAt < 30000;
@@ -304,9 +305,9 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			let homeEntrySource = null;
 			let homeEntryMeasured = false;
 			const preloadPolicy = computed(() => getReelPreloadPolicy({
-				smooth: smoothReels,
 				active: props.active,
 				isNext: props.isNext,
+				activeReady: props.activeReady,
 				distanceFromActive: props.distanceFromActive,
 				networkProfile: state.networkProfile
 			}));
@@ -316,7 +317,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			});
 
 			const shouldAttachPlaybackSource = computed(() => {
-				return canRenderVideo.value && !props.blocked && shouldWarmPlayback.value;
+				return canRenderVideo.value && !props.blocked && (shouldWarmPlayback.value || props.isPrevious);
 			});
 
 			const nativeVideoUrl = computed(() => {
@@ -328,7 +329,10 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					return homeEntry ? 'auto' : state.networkProfile.activeVideoPreload;
 				}
 
-					return shouldWarmPlayback.value ? 'metadata' : 'none';
+					if (!shouldWarmPlayback.value) return 'none';
+					const size = Number(props.mediaItem?.size || 0);
+					return preloadPolicy.value.allowMediaLoad && !isSlowNetworkProfile(state.networkProfile)
+						&& size > 0 && size <= 12 * 1024 * 1024 ? 'auto' : 'metadata';
 				});
 
 				const showBufferIndicator = computed(() => {
@@ -363,7 +367,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					return videoDuration;
 				}
 
-				const mediaDuration = Number(props.mediaItem.metadata?.duration?.seconds || props.mediaItem.metadata?.duration_seconds || 0);
+				const mediaDuration = Number(props.mediaItem.metadata?.duration_seconds || props.mediaItem.metadata?.duration?.seconds || 0);
 
 				return Number.isFinite(mediaDuration) && mediaDuration > 0 ? mediaDuration : 0;
 			};
@@ -393,9 +397,17 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				return rememberedPosition;
 			};
 
+			const persistLifecyclePosition = () => {
+				if(!props.active || !state.hasStartedPlayback) return;
+				rememberReelLifecyclePosition(props.mediaItem?.id, videoPlayerRef.value?.currentTime ?? state.playbackTime);
+			};
+
+			const restoreLifecyclePosition = () => getReelLifecyclePosition(props.mediaItem?.id);
+			const clearLifecyclePosition = () => clearReelLifecyclePosition(props.mediaItem?.id);
+
 			const applyRememberedResumePosition = ({ resetBelowThreshold = false } = {}) => {
 				const videoElement = videoPlayerRef.value;
-				const resumePosition = resumePositionForCurrentMedia();
+				const resumePosition = Math.max(resumePositionForCurrentMedia(), restoreLifecyclePosition());
 
 				state.resumePosition = resumePosition;
 
@@ -404,7 +416,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				}
 
 				try {
-					if(resumePosition >= 30) {
+					if(resumePosition > 0.25) {
 						const duration = videoDurationSeconds();
 						videoElement.currentTime = duration > 0
 							? Math.min(resumePosition, Math.max(0, duration - 0.1))
@@ -419,31 +431,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				return resumePosition;
 			};
 
-			const bufferedAheadSeconds = () => {
-				const videoElement = videoPlayerRef.value;
-
-				if(! videoElement?.buffered?.length) {
-					return 0;
-				}
-
-				try {
-					const currentTime = Number(videoElement.currentTime || 0);
-
-					for(let index = 0; index < videoElement.buffered.length; index++) {
-						const start = videoElement.buffered.start(index);
-						const end = videoElement.buffered.end(index);
-
-						if(currentTime >= start && currentTime <= end) {
-							return Math.max(0, end - currentTime);
-						}
-					}
-
-					return Math.max(0, videoElement.buffered.end(videoElement.buffered.length - 1) - currentTime);
-				}
-				catch(error) {
-					return 0;
-				}
-			};
+			const bufferedAheadSeconds = () => getReelBufferedAheadSeconds(videoPlayerRef.value);
 
 			const requiredStartupBufferSeconds = () => getRequiredStartupBufferSeconds(
 				videoDurationSeconds(),
@@ -490,14 +478,9 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 			const showBufferingAfterGrace = () => {
 				clearBufferingGraceTimer();
-				if(! state.hasStartedPlayback) {
-					state.showBufferIndicator = false;
-					return;
-				}
-
 				state.bufferingGraceTimer = setTimeout(() => {
 					state.bufferingGraceTimer = null;
-					state.showBufferIndicator = Boolean(state.hasStartedPlayback && state.isBuffering && props.active && ! state.showRetry);
+					state.showBufferIndicator = Boolean(state.isBuffering && props.active && !state.showRetry && !state.showEntryPlay);
 				}, REEL_STALL_INDICATOR_DELAY_MS);
 			};
 
@@ -523,7 +506,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 			const beginStartupBufferWait = () => {
-				if(startupBufferTimeout || state.startupQualityFallbackApplied || (transferredMediaReady && ! homePlaybackPending) || ! props.active) {
+				if(startupBufferTimeout || state.hasStartedPlayback || (transferredMediaReady && ! homePlaybackPending) || ! props.active) {
 					return;
 				}
 
@@ -549,21 +532,27 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 						return;
 					}
 
+					const alreadyAdjusted = state.startupQualityFallbackApplied;
 					state.startupQualityFallbackApplied = true;
 					if(hlsInstance) {
 						chooseSustainableStartupLevel();
-						// Some Android WebViews can attach an HLS MediaSource and show
-						// its poster without ever buffering the first fragment. Keep the
-						// active reel moving by falling back to the canonical direct file.
-						if(Number(videoPlayerRef.value?.readyState || 0) < 2 && bufferedAheadSeconds() <= 0 && getDirectPlaybackFallback(props.mediaItem)?.url) {
-							applyFallbackSource();
+						if(!alreadyAdjusted) {
+							if(hlsManifestReady && !hlsInstance.loadingEnabled) startHlsLoad();
+							beginStartupBufferWait();
+							return;
+						}
+						if(Number(videoPlayerRef.value?.readyState || 0) < 2 && bufferedAheadSeconds() <= 0) {
+							if(!applyFallbackSource()) markPlaybackTerminalError('startup_timeout');
+							return;
 						}
 					}
-					else if(Number(videoPlayerRef.value?.readyState || 0) >= 2) {
+					if(Number(videoPlayerRef.value?.readyState || 0) >= 2) {
 						state.isReadyForPlayback = true;
 						playVideo();
 					}
-				}, waitingForNativeMetadata ? Math.max(4000, state.networkProfile.stallRecoveryDelayMs * 2) : preloadPolicy.value.startupHdWaitMs);
+					else if(!alreadyAdjusted) beginStartupBufferWait();
+					else markPlaybackTerminalError('startup_timeout');
+				}, waitingForNativeMetadata ? Math.max(4000, state.networkProfile.stallRecoveryDelayMs * 2) : state.startupQualityFallbackApplied ? (isSlowNetworkProfile(state.networkProfile) ? 10_000 : 6_000) : preloadPolicy.value.startupHdWaitMs);
 			};
 
 			const recordPlaybackMetric = (metric, value = 1, details = {}) => {
@@ -638,17 +627,13 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			const updatePlaybackReadiness = () => {
 				const readyState = Number(videoPlayerRef.value?.readyState || 0);
 				const hasBufferedAhead = bufferedAheadSeconds() >= requiredStartupBufferSeconds();
-				// Android WebView can expose the first decoded HLS frame before its
-				// buffered range reports the full startup target. Treat that frame as
-				// playable so the active reel does not remain frozen on its poster.
-				const hasDecodableFrame = readyState >= 2;
-				const isReady = transferredMediaReady || hasBufferedAhead || hasDecodableFrame;
+				// WebKit may defer decoding a preloaded MediaSource until play().
+				// A populated startup buffer is sufficient to request playback.
+				const isReady = transferredMediaReady
+					|| (readyState >= 1 && hasBufferedAhead)
+					|| (readyState >= 2 && (state.startupQualityFallbackApplied || state.hasStartedPlayback || (!hlsInstance && readyState >= 3)));
 
 				state.isReadyForPlayback = isReady;
-
-				if(isReady) {
-					state.isBuffering = false;
-				}
 
 				return isReady;
 			};
@@ -681,11 +666,14 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				}
 
 				const currentTime = videoElement.currentTime || 0;
+				const looped = collectWatchTime();
 
 				state.durationSeconds = videoDurationSeconds();
 				state.playbackTime = currentTime;
 				if(homePlaybackPending && ! state.hasStartedPlayback) entryPlayback.observe(videoElement, currentTime);
-				if(currentTime >= 30 && Date.now() - state.lastResumePersistedAt >= 1000) {
+				if(props.active && Date.now() - state.lastResumePersistedAt >= 1000) {
+					state.lastResumePersistedAt = Date.now();
+					persistLifecyclePosition();
 					persistResumePosition();
 				}
 				syncBuffered();
@@ -698,7 +686,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					recordSponsoredEvent('completed_view', { watch_time_seconds: currentTime, completion_rate: currentTime / state.durationSeconds });
 				}
 
-				if(state.durationSeconds && state.lastPlaybackTime > 1 && currentTime < (state.lastPlaybackTime - 0.75)) {
+				if(looped) {
 					state.loopCount += 1;
 					flushVideoTelemetry('video_loop', {
 						emitInteraction: true
@@ -729,16 +717,20 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					state.isLoaded = true;
 					updatePresentationMetadata();
 					state.durationSeconds = videoDurationSeconds();
-					if(state.resumePosition > 0 && videoPlayerRef.value) {
+					if(state.resumePosition > 0 && videoPlayerRef.value?.readyState >= 1) {
 						try {
 							videoPlayerRef.value.currentTime = resolveReelEntryPosition(state.resumePosition, state.durationSeconds);
 						}
 						catch(error) {}
 						state.resumePosition = 0;
+						clearLifecyclePosition();
 					}
 					syncProgress();
 					updatePlaybackReadiness();
 					markVisualFrameReady();
+					if(props.active && !homePlaybackPending && !hlsInstance && videoPlayerRef.value?.readyState === 1 && !state.isPlaying) {
+						playVideo();
+					}
 				};
 
 				const handleLoadedData = () => {
@@ -790,9 +782,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 			let creatorStartKey = '';
 			const startWatchSession = () => {
-				if(! state.watchStartedAt) {
-					state.watchStartedAt = Date.now();
-				}
+				watchClock.resume(videoPlayerRef.value);
 				const currentKey = `${props.postData?.id}:${state.sessionId}`;
 				if(props.postData?.id && props.mediaItem?.id && creatorStartKey !== currentKey) {
 					creatorStartKey = currentKey;
@@ -808,14 +798,13 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				}
 			};
 
-			const collectWatchTime = () => {
-				if(state.watchStartedAt) {
-					const watchedMs = Date.now() - state.watchStartedAt;
-
-					state.watchMsSinceFlush += watchedMs;
-					state.totalWatchMs += watchedMs;
-					state.watchStartedAt = null;
-				}
+			const collectWatchTime = (leaving = false) => {
+				const { watchedMs, looped } = watchClock.sample(videoPlayerRef.value,
+					(props.active || leaving) && state.isPlaying && !state.isBuffering && !state.lifecycleSuspended
+					&& !props.blocked && !state.manualPaused && document.visibilityState !== 'hidden');
+				state.watchMsSinceFlush += watchedMs;
+				state.totalWatchMs += watchedMs;
+				return looped;
 			};
 
 			const flushVideoTelemetry = (eventType = 'video_watch', options = {}) => {
@@ -827,7 +816,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 				const watchSeconds = Math.round(state.watchMsSinceFlush / 100) / 10;
 				const durationSeconds = videoDurationSeconds();
-				const completionRate = durationSeconds ? Math.round((state.totalWatchMs / 1000 / durationSeconds) * 10000) / 10000 : 0;
+				const completionRate = durationSeconds ? Math.min(5, Math.round((state.totalWatchMs / 1000 / durationSeconds) * 10000) / 10000) : 0;
 				const interactionSignal = options.emitInteraction
 					? buildReelInteractionSignal({
 						postId: props.postData.id,
@@ -844,7 +833,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					context.emit('interaction', interactionSignal);
 				}
 
-				if(watchSeconds < 1 && eventType !== 'video_loop') {
+				if(watchSeconds < (eventType === 'video_skip' ? 0.1 : 1) && eventType !== 'video_loop') {
 					if(state.isPlaying) {
 						startWatchSession();
 					}
@@ -860,6 +849,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 				ingestTimelineTelemetryEvents([{
 						event_type: eventType,
+						playback_clock_version: 2,
 						post_id: props.postData.id,
 						media_id: props.mediaItem.id,
 						watch_time_seconds: watchSeconds,
@@ -900,6 +890,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 			const destroyHlsInstance = () => {
+				configuredSource = null;
 				hlsManifestReady = false;
 				transferredHlsListeners.forEach(({ event, listener }) => {
 					hlsInstance?.off?.(event, listener);
@@ -940,8 +931,11 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					state.sourceSwitching = preserveVisualFrame && (hadVisualFrame || Boolean(posterUrl.value));
 					state.playbackTime = 0;
 				state.durationSeconds = 0;
-				state.totalWatchMs = 0;
-				state.watchMsSinceFlush = 0;
+				watchClock.pause();
+				if(!preserveVisualFrame) {
+					state.totalWatchMs = 0;
+					state.watchMsSinceFlush = 0;
+				}
 				state.loopCount = 0;
 				state.firstFrameMs = 0;
 				state.playbackActivatedAt = Number(props.handoff?.startedAt || Date.now());
@@ -1067,7 +1061,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 					videoElement.preload = videoPreload.value;
 
-				if(! homeEntry && (videoElement.networkState === 0 || (!homePlaybackPending && !smoothReels && props.active && videoElement.readyState < 2))) {
+				if(!homeEntry && videoElement.networkState === 0 && !videoElement.currentSrc) {
 						try {
 							videoElement.load();
 						}
@@ -1084,6 +1078,9 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					const requestedVideo = videoPlayerRef.value;
 
 					state.playRequested = true;
+					if(requestedVideo && configuredSource?.video !== requestedVideo && !state.nativeVideoUrl) {
+						configurePlaybackSource();
+					}
 
 					if(homePlaybackPending && ! state.hasStartedPlayback && state.isLoaded && requestedVideo) {
 						setMuted();
@@ -1091,7 +1088,9 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 						return;
 					}
 
-					if(! state.isLoaded || ! state.isReadyForPlayback || ! requestedVideo) {
+					// Native HLS can stay at HAVE_METADATA until playback is requested.
+					const nativeMetadataReady = !hlsInstance && Boolean(state.nativeVideoUrl) && requestedVideo?.readyState >= 1;
+					if(! requestedVideo || ! state.isLoaded || (!state.isReadyForPlayback && !nativeMetadataReady)) {
 						if(props.active && ! state.manualPaused) {
 							state.isBuffering = true;
 							showBufferingAfterGrace();
@@ -1147,6 +1146,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 			const pauseVideo = (options = {}) => {
+				collectWatchTime(Boolean(options.emitInteraction));
+				watchClock.pause();
 				playbackRequestSequence++;
 				entryPlayback.cancel();
 				clearStartupBufferTimeout();
@@ -1157,7 +1158,9 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 				state.isPlaying = false;
 				state.isBuffering = false;
-				flushVideoTelemetry('video_watch', options);
+				const skipped = options.emitInteraction && state.totalWatchMs > 0
+					&& state.totalWatchMs < videoDurationSeconds() * 350;
+				flushVideoTelemetry(skipped ? 'video_skip' : 'video_watch', options);
 				stopTelemetryTimer();
 				clearBufferRecoveryTimer();
 			};
@@ -1248,6 +1251,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 			const handleEntrySeeked = () => {
+				watchClock.pause();
+				if(props.active && state.isPlaying && !state.isBuffering) watchClock.resume(videoPlayerRef.value);
 				if(homePlaybackPending && ! state.hasStartedPlayback) handlePlaybackBufferProgress();
 			};
 
@@ -1268,6 +1273,11 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				}
 
 				localStorage.setItem('videoPlayerMuted', state.isMuted ? '1' : '0');
+				if(!state.isMuted && props.active && videoPlayerRef.value?.paused && !state.manualPaused) {
+					videoPlayerRef.value.play().catch(() => {
+						state.showEntryPlay = true;
+					});
+				}
 			};
 
 				const handlePlaying = () => {
@@ -1304,9 +1314,9 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					const videoShortEdge = videoWidth > 0 && videoHeight > 0 ? Math.min(videoWidth, videoHeight) : videoHeight;
 					const isHlsSource = ! state.forceMp4Fallback && playbackSource.value.transport === 'hls';
 					const renditionShortEdge = isHlsSource && videoShortEdge > 0
-						? [240, 360, 480, 720, 1080].reduce((closest, candidate) => {
+						? [180, 240, 360, 480, 720, 1080].reduce((closest, candidate) => {
 							return Math.abs(candidate - videoShortEdge) < Math.abs(closest - videoShortEdge) ? candidate : closest;
-						}, 240)
+						}, 180)
 						: 0;
 					const rendition = isHlsSource ? (renditionShortEdge ? `${renditionShortEdge}p` : 'hls') : 'mp4';
 					if(rendition !== state.lastReportedRendition) {
@@ -1339,6 +1349,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 						rendition: hlsInstance ? 'hls' : 'mp4'
 					});
 				}
+				collectWatchTime();
+				watchClock.pause();
 				state.isBuffering = true;
 				showBufferingAfterGrace();
 				updatePlaybackReadiness();
@@ -1408,7 +1420,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 			const configurePlaybackSource = () => {
 				const videoElement = videoPlayerRef.value;
-				if(! shouldAttachPlaybackSource.value || ! videoElement) return;
+				if(! shouldAttachPlaybackSource.value || !shouldWarmPlayback.value || !videoElement) return;
 
 				const hasTransferredHandoff = Boolean(props.handoff?.handoffToken);
 				const preferDirectHandoff = hasTransferredHandoff && !homeEntry;
@@ -1421,13 +1433,17 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				if(! source.url) return;
 
 				const sourceKey = `${props.mediaItem?.id}:${source.transport}:${source.url}`;
+				if(configuredSource?.key === sourceKey && configuredSource.video === videoElement) return;
 				if(homeEntry && homeEntrySource?.key === sourceKey && homeEntrySource.video === videoElement) return;
 
 				const firstHomeSource = homeEntry && ! homeEntrySource;
-				const position = homeEntrySource && homeEntry ? videoElement.currentTime : resumePositionForCurrentMedia();
+				const position = homeEntrySource && homeEntry
+					? videoElement.currentTime
+					: Math.max(resumePositionForCurrentMedia(), props.active && !homeEntry ? restoreLifecyclePosition() : 0);
 				state.sourceSwitching = Boolean(state.hasVisualFrame || posterUrl.value);
 				destroyHlsInstance();
 				resetPlaybackState(false, true);
+				configuredSource = { key: sourceKey, video: videoElement };
 				state.resumePosition = position;
 				state.playbackActivatedAt = Number(homeEntry?.startedAt || props.handoff?.startedAt || Date.now());
 				if(homeEntry) homeEntrySource = { key: sourceKey, video: videoElement };
@@ -1540,16 +1556,14 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 							beginStartupBufferWait();
 						}
 
-						if(shouldWarmPlayback.value) {
-							instance.startLoad(hlsStartPosition());
-						}
-						else {
-							instance.stopLoad();
-						}
-
+						syncPlaybackWindow();
 						handleLoadedMetadata();
 					});
-					instance.on(Hls.Events.FRAG_BUFFERED, () => {
+					instance.on(Hls.Events.FRAG_BUFFERED, (event, data) => {
+						const stats = data?.frag?.stats;
+						if (stats?.loaded > 0 && stats.loading?.end - stats.loading?.start >= 50) {
+							recordReelBandwidth(instance.bandwidthEstimate);
+						}
 						handlePlaybackBufferProgress();
 						if(preloadPolicy.value.prewarmingNext && bufferedAheadSeconds() >= preloadPolicy.value.nextBufferSeconds) {
 							hlsInstance?.stopLoad();
@@ -1602,14 +1616,16 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				};
 
 			const syncPlaybackWindow = () => {
-				if(hlsInstance) {
+				// stopLoad cancels pending playlist requests. Let loadSource finish
+				// the manifest before starting or stopping the segment loader.
+				if(hlsInstance && hlsManifestReady) {
 					try {
 						applyReelPreloadPolicy(hlsInstance, preloadPolicy.value);
-						if(shouldWarmPlayback.value && (!preloadPolicy.value.prewarmingNext || bufferedAheadSeconds() < preloadPolicy.value.nextBufferSeconds)) {
+						if(!state.lifecycleSuspended && preloadPolicy.value.allowMediaLoad && (!preloadPolicy.value.prewarmingNext || bufferedAheadSeconds() < preloadPolicy.value.nextBufferSeconds)) {
 							// An activation can happen while the neighbor is still buffering.
-							if(!smoothReels || !hlsInstance.loadingEnabled) startHlsLoad();
+							if(!hlsInstance.loadingEnabled) startHlsLoad();
 						}
-						else {
+						else if(hlsInstance.loadingEnabled) {
 							hlsInstance.stopLoad();
 						}
 					}
@@ -1621,9 +1637,10 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 			const suspendPlaybackForLifecycle = () => {
 				persistResumePosition();
+				persistLifecyclePosition();
 				state.lifecycleSuspended = true;
 				pauseVideo();
-				hlsInstance?.stopLoad?.();
+				if(hlsManifestReady) hlsInstance?.stopLoad();
 			};
 
 			const resumePlaybackAfterLifecycle = () => {
@@ -1718,7 +1735,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 				watch(() => props.active, (isActive) => {
 				if(isActive) {
-					const shouldRestorePosition = wasPreviouslyActive;
+					const shouldRestorePosition = wasPreviouslyActive && !state.hasVisualFrame;
 					wasPreviouslyActive = true;
 					state.manualPaused = false;
 					state.showRetry = false;
@@ -1747,9 +1764,17 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 				}
 			});
 
-			watch(() => [props.distanceFromActive, props.isNext], () => {
+			watch(() => [props.distanceFromActive, props.isNext, props.activeReady], () => {
+				if(shouldWarmPlayback.value && !configuredSource) configurePlaybackSource();
 				syncPlaybackWindow();
-			});
+			}, { flush: 'post' });
+
+			watch(videoPlayerRef, video => {
+				if(!video || !shouldWarmPlayback.value) return;
+				configurePlaybackSource();
+				syncPlaybackWindow();
+				if(props.active) playVideo();
+			}, { flush: 'post' });
 
 			watch(() => props.blocked, (isBlocked) => {
 				if(isBlocked) {
@@ -1808,15 +1833,16 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					configurePlaybackSource();
 					syncPlaybackWindow();
 					if(props.active) {
-						beginStartupBufferWait();
+						playVideo();
 					}
 				}
 			});
 
-			onUnmounted(() => {
+			onBeforeUnmount(() => {
 				cancelVisualFrameReveal();
 				playbackGestureController?.reset();
 				persistResumePosition();
+				persistLifecyclePosition();
 				document.removeEventListener('visibilitychange', handleVisibilityChange);
 				window.removeEventListener('pagehide', handlePageHide);
 				window.removeEventListener('pageshow', handlePageShow);

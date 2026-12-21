@@ -571,6 +571,55 @@ class FeedRankingAndInterestGraphTest extends TestCase
             ->assertJsonCount(1, 'data');
     }
 
+    public function test_legacy_reels_continue_through_10000_posts_and_resume_without_repeating(): void
+    {
+        $viewer = $this->createUser('large-reels-viewer');
+        $author = $this->createUser('large-reels-author');
+        $sample = $this->createVideoPost($author, 'Sample reel');
+        $postFields = \Illuminate\Support\Arr::except($sample->getAttributes(), ['id']);
+        $mediaFields = \Illuminate\Support\Arr::except($sample->media()->firstOrFail()->getAttributes(), ['id']);
+        $ids = range($sample->id + 1, $sample->id + 10004);
+        foreach (array_chunk($ids, 30) as $chunk) {
+            DB::table(Table::POSTS)->insert(array_map(fn ($id) => ['id' => $id] + $postFields, $chunk));
+            DB::table(Table::MEDIA)->insert(array_map(fn ($id) => ['mediaable_id' => $id] + $mediaFields, $chunk));
+        }
+        config(['features.reels_smooth_playback.enabled' => false, 'features.reels_compact_feed.enabled' => false]);
+        $this->actingAs($viewer)->withoutMiddleware();
+        $service = app(\App\Services\Timeline\FeedService::class);
+        $filter = ['type' => 'reels', 'session_id' => 'large-reels'];
+        $served = [];
+        for ($page = 1; $page <= 333; $page++) {
+            $result = $service->getFeed($viewer, $filter + ['page' => $page]);
+            $pageIds = $result->posts->pluck('id')->all();
+            $this->assertCount(30, $pageIds);
+            $this->assertTrue($result->meta['feed']['has_more']);
+            $this->assertSame([], array_intersect($served, $pageIds));
+            $served = array_merge($served, $pageIds);
+        }
+
+        $response = $this->postJson('/api/timeline/feed/reels/resume', ['filter' => [
+            'type' => 'reels', 'session_id' => 'large-reels-recovery', 'reels_resume_ids' => $served,
+        ]])->assertOk()->assertJsonCount(15, 'data')->assertJsonPath('meta.feed.has_more', false);
+        $resumed = array_column($response->json('data'), 'id');
+        $this->assertSame([], array_intersect($served, $resumed));
+        $this->assertEqualsCanonicalizing([$sample->id, ...$ids], array_merge($served, $resumed));
+    }
+
+    public function test_long_reel_stays_playable_from_a_direct_link_and_is_excluded_from_recommendations(): void
+    {
+        config(['post.reels_max_duration_seconds' => 180]);
+        $viewer = $this->createUser('reel-duration-viewer');
+        $author = $this->createUser('reel-duration-author');
+        $short = $this->createVideoPost($author, 'Short video');
+        $long = $this->createPost($author, 'Long video', now(), ['type' => PostType::VIDEO]);
+        $this->createVideoMedia($long, 431);
+        $this->actingAs($viewer)->withoutMiddleware();
+        $this->getJson('/api/timeline/feed?type=reels&session_id=short-feed')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $short->id);
+        $this->getJson('/api/timeline/feed?type=reels&session_id=direct-link&seed_hash_id='.$long->hash_id)
+            ->assertOk()->assertJsonPath('data.0.id', $long->id)->assertJsonPath('data.1.id', $short->id);
+    }
+
     public function test_reel_caption_tracks_only_expose_same_origin_webvtt(): void
     {
         $author = $this->createUser('reel-caption-author');
@@ -837,6 +886,35 @@ class FeedRankingAndInterestGraphTest extends TestCase
         ]);
 
         $this->assertGreaterThan(0, $this->interestScore($viewer, 'music'));
+    }
+
+    public function test_reel_progress_batches_count_as_one_play_and_one_completion(): void
+    {
+        $viewer = $this->createUser('reel-progress-viewer');
+        $post = $this->createVideoPost($this->createUser('reel-progress-author'), 'A twelve-second reel');
+        $media = $post->media()->firstOrFail();
+        $service = app(\App\Services\Timeline\VideoIntelligenceService::class);
+        $session = [
+            'playback_clock_version' => 2,
+            'playback_session_id' => 'reel-progress-session',
+            'feed_type' => 'reels',
+            'duration_seconds' => 12,
+        ];
+
+        $service->record($viewer, $post, $media, $session + [
+            'event_type' => 'video_play', 'watch_time_seconds' => 4, 'completion_rate' => 1 / 3,
+        ]);
+        $service->record($viewer, $post, $media, $session + [
+            'event_type' => 'video_watch', 'watch_time_seconds' => 7, 'completion_rate' => 11 / 12,
+        ]);
+        $metric = $service->record($viewer, $post, $media, $session + [
+            'event_type' => 'video_loop', 'watch_time_seconds' => 1, 'completion_rate' => 1, 'loop_count' => 1,
+        ]);
+
+        $this->assertEquals(1, $metric->plays_count);
+        $this->assertEquals(1, $metric->completions_count);
+        $this->assertEquals(1, $metric->loops_count);
+        $this->assertEquals(12, $metric->watch_time_seconds);
     }
 
     public function test_reels_feed_exposes_topic_match_candidates_after_video_interest_is_learned(): void
