@@ -454,14 +454,8 @@ trap - ERR
 if ! rm -rf "$REMOTE_RELEASE"; then
 	echo "Staged release folder could not be removed by the deploy user. Continuing because live promotion and health checks passed."
 fi
-if ! find "$(dirname "$LIVE_PATH")" -maxdepth 1 -type d -name "$(basename "$LIVE_PATH").backup-*" | sort | head -n -3 | xargs -r rm -rf; then
-	echo "Some stale backup folders could not be removed by the deploy user. Continuing because live promotion and health checks passed."
-fi
-# Failed or interrupted staged releases are never live, but leaving them on
-# the volume slowly consumes disk and makes later deployments less predictable.
-# Keep the current release and recent backups; remove only old release folders.
-if ! find "$(dirname "$LIVE_PATH")" -maxdepth 1 -type d -name "$(basename "$LIVE_PATH").release-*" -mmin +60 -exec rm -rf {} +; then
-	echo "Some stale staged release folders could not be removed by the deploy user. Continuing because the live release is healthy."
+if ! python3 "$LIVE_PATH/deploy/prune-releases.py" "$LIVE_PATH"; then
+	echo "Some stale release folders could not be removed. Continuing because live promotion and health checks passed."
 fi
 REMOTE
 
