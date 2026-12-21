@@ -87,14 +87,14 @@ const prioritizeIncomingPosts = function(posts = [], seedHashId = '') {
 		: (prioritizedOrganicPosts[organicIndex++] || postData));
 };
 
-const buildWarmRequestFilter = function(seedHashId = '', refreshReason = 'warm') {
+const buildWarmRequestFilter = function(seedHashId = '', refreshReason = 'warm', seedFirst = false) {
 	return {
 		page: 1,
 		type: 'reels',
 		reels_fast_start: 1,
 		reels_continuation: continuousReelsEnabled() ? 1 : 0,
 		reels_compact: compactReelsEnabled() ? 1 : 0,
-		reels_seed_first: compactReelsEnabled() ? 1 : 0,
+		reels_seed_first: compactReelsEnabled() && seedFirst ? 1 : 0,
 		session_id: createFeedSessionId(),
 		refresh_reason: refreshReason,
 		seed_hash_id: normalizeSeedHash(seedHashId)
@@ -386,7 +386,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 			const startedAt = performance.now();
 			this.entryPagePending = true;
 			this.pageLoadError = false;
-			const filter = buildWarmRequestFilter(seed, 'initial');
+			const filter = buildWarmRequestFilter(seed, 'initial', !this.posts.length);
 			if(this.seenReelHistory.length) filter.reels_resume_ids = reelResumeFilter(this.seenReelHistory);
 			const promise = preparedPages.request(key, signal => this.load(filter, { signal }))
 				.then(response => {
@@ -786,7 +786,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 				reels_fast_start: 1,
 				reels_continuation: (page > 1 ? this.feedMeta.reelsContinuation : continuousReelsEnabled()) ? 1 : 0,
 				reels_compact: (page > 1 ? this.feedMeta.reelsCompact : compactReelsEnabled()) ? 1 : 0,
-				reels_seed_first: compactReelsEnabled() ? 1 : 0,
+				reels_seed_first: compactReelsEnabled() && !this.posts.length ? 1 : 0,
 				session_id: this.pendingSessionId || this.feedSessionId,
 				refresh_reason: this.refreshReason,
 				reels_rerank: Number(this.swipeCount >= 4),
