@@ -420,7 +420,11 @@ attach_shared_sessions_storage "$REMOTE_RELEASE"
 rm -rf "$REMOTE_BACKUP"
 
 put_live_down
-for runtime_directory in tmp bin; do
+# Temporary HLS workspaces belong to the worker that owns the current release.
+# Copying them while FFmpeg is writing segments makes rsync fail with code 24
+# and can roll back an otherwise valid deployment. Persistent app binaries are
+# still carried forward.
+for runtime_directory in bin; do
 	if [ -d "$LIVE_PATH/storage/app/$runtime_directory" ]; then
 		mkdir -p "$REMOTE_RELEASE/storage/app/$runtime_directory"
 		rsync -a "$LIVE_PATH/storage/app/$runtime_directory/" "$REMOTE_RELEASE/storage/app/$runtime_directory/"
