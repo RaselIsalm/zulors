@@ -94,6 +94,7 @@ const buildWarmRequestFilter = function(seedHashId = '', refreshReason = 'warm')
 		reels_fast_start: 1,
 		reels_continuation: continuousReelsEnabled() ? 1 : 0,
 		reels_compact: compactReelsEnabled() ? 1 : 0,
+		reels_seed_first: compactReelsEnabled() ? 1 : 0,
 		session_id: createFeedSessionId(),
 		refresh_reason: refreshReason,
 		seed_hash_id: normalizeSeedHash(seedHashId)
@@ -785,6 +786,7 @@ const useExploreReelsStore = defineStore('desktop_explore_reels_store', {
 				reels_fast_start: 1,
 				reels_continuation: (page > 1 ? this.feedMeta.reelsContinuation : continuousReelsEnabled()) ? 1 : 0,
 				reels_compact: (page > 1 ? this.feedMeta.reelsCompact : compactReelsEnabled()) ? 1 : 0,
+				reels_seed_first: compactReelsEnabled() ? 1 : 0,
 				session_id: this.pendingSessionId || this.feedSessionId,
 				refresh_reason: this.refreshReason,
 				reels_rerank: Number(this.swipeCount >= 4),

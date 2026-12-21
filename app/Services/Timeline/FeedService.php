@@ -216,17 +216,19 @@ class FeedService
         $seed = $this->seedHashId($filter);
         $rerank = filter_var(data_get($filter, 'reels_rerank', false), FILTER_VALIDATE_BOOLEAN);
         $fastStart = $compact || filter_var(data_get($filter, 'reels_fast_start', false), FILTER_VALIDATE_BOOLEAN);
+        $seedFirst = $compact && filter_var(data_get($filter, 'reels_seed_first', false), FILTER_VALIDATE_BOOLEAN);
 
         $cache = Cache::store(config('post.reels_session_cache_store') ?: config('cache.default'));
         $read = static fn() => $cache->get($key);
         $needsBatch = static fn($snapshot) => !is_array($snapshot)
-            || (!$snapshot['exhausted'] && count($snapshot['ranking']) <= $end)
-            || min($end, count($snapshot['ranking'])) > ($snapshot['delivered_until'] ?? 0);
+            || (!($page === 1 && ($snapshot['initial_batch_pending'] ?? false))
+                && ((!$snapshot['exhausted'] && count($snapshot['ranking']) <= $end)
+                    || min($end, count($snapshot['ranking'])) > ($snapshot['delivered_until'] ?? 0)));
 
         $snapshot = $read();
         if($needsBatch($snapshot)) {
             try {
-                $snapshot = $cache->lock($key.':build', 30)->block($compact ? 1 : 5, function() use ($cache, $read, $needsBatch, $key, $user, $type, $filter, $seed, $page, $start, $end, $fastStart, $continuous, $startedAt, $rerank) {
+                $snapshot = $cache->lock($key.':build', 30)->block($compact ? 1 : 5, function() use ($cache, $read, $needsBatch, $key, $user, $type, $filter, $seed, $page, $start, $end, $fastStart, $continuous, $startedAt, $rerank, $seedFirst) {
                     $snapshot = $read();
                     abort_if($page > 1 && !is_array($snapshot), 409, 'Reels session expired.');
                     if(!$needsBatch($snapshot)) return $snapshot;
@@ -247,23 +249,35 @@ class FeedService
                     ];
                     abort_if($snapshot['seed'] !== $seed || $start > count($snapshot['ranking']), 409, 'Reels session changed.');
                     $excluded = array_merge(array_keys($snapshot['ranking']), $snapshot['resume_ids']);
-                    if($fresh) {
+                    // A direct link already identifies the first Reel. Return
+                    // that authorized post before building recommendations;
+                    // the signed continuation cursor fills the next window.
+                    $entry = $fresh && $seedFirst && $seed !== ''
+                        ? $this->prependSeedReel($user, collect(), $seed)
+                        : collect();
+                    if($entry->isNotEmpty()) {
+                        $snapshot['ranking'] = $this->cacheableRanking($entry);
+                        $snapshot['initial_batch_pending'] = true;
+                        $snapshot['entry_page_size'] = 1;
+                    }
+                    elseif($fresh || ($snapshot['initial_batch_pending'] ?? false)) {
                         $candidates = $fastStart
                             ? $this->candidateGenerationService->compactReelCandidates($user, $excluded)
                             : $this->candidateGenerationService->getCandidates($user, $type, $filter, $excluded);
                         $ranked = $fastStart
                             ? $this->rankCompactStart($user, $candidates, $filter, $startedAt)
                             : $this->feedRankingService->rank($user, $candidates, $type, $filter);
-                        if($seed !== '') $ranked = $this->prependSeedReel($user, $ranked, $seed);
+                        if($fresh && $seed !== '') $ranked = $this->prependSeedReel($user, $ranked, $seed);
                         if(($filter['refresh_reason'] ?? null) === 'manual') {
                             $ranked = $this->prioritizeManualRefreshReels($ranked, (int) data_get($filter, 'refresh_current_id', 0), data_get($filter, 'refresh_seen_ids', []));
                         }
                         $snapshot['ranking'] += $this->cacheableRanking($ranked);
+                        $snapshot['initial_batch_pending'] = false;
                     }
 
                     // Candidate quotas only rank a batch. Exhaustion is determined
                     // by the indexed scan of all remaining eligible Reels.
-                    while(!$snapshot['exhausted'] && count($snapshot['ranking']) <= $end) {
+                    while(!($snapshot['initial_batch_pending'] ?? false) && !$snapshot['exhausted'] && count($snapshot['ranking']) <= $end) {
                         $candidates = $this->candidateGenerationService->compactReelContinuation(
                             $user, array_merge(array_keys($snapshot['ranking']), $snapshot['resume_ids']), $snapshot['before_id'] ?? null);
                         $snapshot['ranking'] += $this->cacheableRanking($this->rankCompactStart($user, $candidates, $filter, $startedAt));
@@ -289,6 +303,10 @@ class FeedService
         }
 
         abort_if($snapshot['seed'] !== $seed || $start > count($snapshot['ranking']), 409, 'Reels session changed.');
+        if($page === 1 && ($snapshot['entry_page_size'] ?? null) === 1) {
+            $perPage = 1;
+            $end = $start + $perPage;
+        }
         $ranking = $snapshot['ranking'];
         $nextOffset = min($end, count($ranking));
         $hasMore = $nextOffset > $start

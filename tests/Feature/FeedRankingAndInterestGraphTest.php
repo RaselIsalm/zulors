@@ -695,6 +695,63 @@ class FeedRankingAndInterestGraphTest extends TestCase
             ->assertJsonMissingPath('meta.feed.reels_compact')->assertJsonCount(30, 'data');
     }
 
+    public function test_direct_compact_reel_starts_before_recommendations_and_continues_without_duplicates(): void
+    {
+        config(['features.reels_compact_feed.enabled' => true]);
+        $viewer = $this->createUser('seed-first-viewer');
+        $author = $this->createUser('seed-first-author');
+        $seed = $this->createVideoPost($author, 'Direct entry seed');
+        foreach(range(1, 20) as $index) {
+            $this->createVideoPost($author, "Seed continuation {$index}");
+        }
+        $candidates = app(CandidateGenerationService::class);
+        $calls = 0;
+        $spy = \Mockery::mock(CandidateGenerationService::class, [app(UserInterestService::class)])->makePartial();
+        $spy->shouldReceive('compactReelCandidates')->andReturnUsing(function (...$args) use ($candidates, &$calls) {
+            $calls++;
+            return $candidates->compactReelCandidates(...$args);
+        });
+        $this->app->instance(CandidateGenerationService::class, $spy);
+        $this->withoutMiddleware()->actingAs($viewer);
+        $filter = ['type' => 'reels', 'session_id' => 'seed-first-session', 'reels_compact' => 1,
+            'reels_seed_first' => 1, 'seed_hash_id' => $seed->hash_id];
+        $fetch = function(array $changes = []) use ($filter) {
+            app('router')->getRoutes()->match(\Illuminate\Http\Request::create('/api/timeline/feed'))->flushController();
+            return $this->getJson('/api/timeline/feed?'.http_build_query(['filter' => $changes + $filter]));
+        };
+        $first = $fetch()->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $seed->id)
+            ->assertJsonPath('meta.feed.per_page', 1)->assertJsonPath('meta.feed.has_more', true);
+        $this->assertSame(0, $calls, 'Direct entry must not build recommendations before returning the seed.');
+        $fetch()->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $seed->id);
+        $this->assertSame(0, $calls);
+        $cursor = $first->json('meta.feed.next_cursor');
+        $next = $fetch(['cursor' => $cursor])->assertOk()->assertJsonCount(12, 'data');
+        $this->assertSame(1, $calls);
+        $ids = array_column($next->json('data'), 'id');
+        $this->assertNotContains($seed->id, $ids);
+        $this->assertSame($ids, array_column($fetch(['cursor' => $cursor])->assertOk()->json('data'), 'id'));
+        $fetch()->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $seed->id);
+    }
+
+    public function test_direct_compact_reel_does_not_return_a_blocked_seed(): void
+    {
+        config(['features.reels_compact_feed.enabled' => true]);
+        $viewer = $this->createUser('seed-blocked-viewer');
+        $blockedAuthor = $this->createUser('seed-blocked-author');
+        $allowedAuthor = $this->createUser('seed-allowed-author');
+        $blocked = $this->createVideoPost($blockedAuthor, 'Blocked direct entry');
+        $allowed = $this->createVideoPost($allowedAuthor, 'Allowed fallback');
+        DB::table(Table::BLOCKS)->insert(['blocker_id' => $viewer->id, 'blocked_id' => $blockedAuthor->id]);
+        $response = $this->withoutMiddleware()->actingAs($viewer)->getJson('/api/timeline/feed?'.http_build_query([
+            'filter' => ['type' => 'reels', 'session_id' => 'blocked-seed-first', 'reels_compact' => 1,
+                'reels_seed_first' => 1, 'seed_hash_id' => $blocked->hash_id],
+        ]))->assertOk();
+        $ids = array_column($response->json('data'), 'id');
+        $this->assertContains($allowed->id, $ids);
+        $this->assertNotContains($blocked->id, $ids);
+        $this->assertSame(6, $response->json('meta.feed.per_page'));
+    }
+
     public function test_reels_seed_hash_appears_first_and_pagination_has_no_duplicates(): void
     {
         $viewer = $this->createUser('reels-seed-viewer');
