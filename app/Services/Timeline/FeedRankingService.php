@@ -74,6 +74,13 @@ class FeedRankingService
             return collect();
         }
 
+        if ($type === FeedService::TYPE_FOLLOWING && app(FeedPolicy::class)->enabled($user)) {
+            return $candidates->sortByDesc(fn (Post $p) => [
+                Carbon::parse($p->getRawOriginal('created_at'))->timestamp, (int) $p->id,
+            ])->map(fn (Post $p) => $this->attachRanking($p,
+                ['score' => 0, 'signals' => [], 'reasons' => ['following_newest']], $type))->values();
+        }
+
         $context = $this->buildContext($user, $candidates, $filter);
 
         $ranked = $candidates
@@ -84,7 +91,49 @@ class FeedRankingService
         $ranked = $this->sortRankedPosts($ranked);
         $ranked = $this->sortRankedPosts($this->applyRepetitionPenalty($ranked, $type));
 
+        if (app(FeedPolicy::class)->enabled($user) && $type === FeedService::TYPE_FOR_YOU) {
+            $seen = array_flip(app(CandidateGenerationService::class)->recentlySeenPostIds($user));
+            $unseen = $ranked->reject(fn (Post $p) => isset($seen[$p->id]));
+            $refill = $ranked->filter(fn (Post $p) => isset($seen[$p->id]))
+                ->sortBy(fn (Post $p) => data_get($context, 'seen_stats_by_post.'.$p->id.'.last_seen_at', ''));
+            return $this->applyHomePolicyMix($unseen, $context['followed_author_ids'])->concat($refill)->values();
+        }
+
         return $this->applyFeedMix($ranked, $type);
+    }
+
+    private function applyHomePolicyMix(Collection $ranked, array $followedIds): Collection
+    {
+        $followed = array_flip($followedIds);
+        $pools = ['followed' => collect(), 'interest' => collect(), 'discovery' => collect()];
+        foreach ($ranked as $post) {
+            $bucket = isset($followed[$post->user_id]) ? 'followed'
+                : ($this->mixBucket($post, FeedService::TYPE_FOR_YOU) === self::MIX_BUCKET_INTEREST ? 'interest' : 'discovery');
+            $post->setAttribute('feed_mix_bucket', $bucket);
+            $pools[$bucket]->push($post);
+        }
+        $pattern = config('feed.home_mix');
+        $mixed = collect();
+        while ($mixed->count() < $ranked->count()) {
+            $preferred = $pattern[$mixed->count() % count($pattern)];
+            $order = array_values(array_unique([$preferred, 'followed', 'interest', 'discovery']));
+            $lastAuthor = $mixed->last()?->user_id;
+            $post = null;
+            // Relax topic/window restrictions before allowing adjacent same-author posts.
+            foreach ($order as $bucket) {
+                $index = $pools[$bucket]->search(fn (Post $p) => $p->user_id !== $lastAuthor);
+                if ($index !== false) { $post = $pools[$bucket]->splice($index, 1)->first(); break; }
+            }
+            if (!$post) {
+                foreach ($order as $bucket) {
+                    if ($pools[$bucket]->isNotEmpty()) { $post = $pools[$bucket]->shift(); break; }
+                }
+            }
+            if (!$post) break;
+            $post->setAttribute('feed_mix_slot', $mixed->count() % count($pattern) + 1);
+            $mixed->push($post);
+        }
+        return $mixed;
     }
 
     private function scorePost(User $user, Post $post, string $type, array $context): array
@@ -785,6 +834,13 @@ class FeedRankingService
     {
         if(empty($candidateIds)) {
             return [];
+        }
+
+        if (app(FeedPolicy::class)->enabled($user) && config('feed.seen_backfill_complete')) {
+            return DB::table('feed_seen_summaries')->where('user_id', $user->id)
+                ->whereIn('post_id', $candidateIds)->get()->mapWithKeys(fn ($row) => [
+                    (int) $row->post_id => ['last_seen_at' => $row->last_seen_at, 'seen_count' => $row->exposures_count],
+                ])->all();
         }
 
         return DB::table(Table::FEED_EVENTS)

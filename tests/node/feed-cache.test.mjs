@@ -39,6 +39,19 @@ const makeStorage = () => {
     };
 };
 
+test('logout evicts policy-specific feed caches without removing another viewer', async () => {
+    globalThis.localStorage = makeStorage();
+    delete globalThis.indexedDB;
+    const keys = ['colibri.mobile.timeline.public_feed.first_page.v3.10.legacy',
+        'colibri.mobile.timeline.public_feed.first_page.v3.10.home-reels-v3:general',
+        'colibri.mobile.timeline.public_feed.first_page.v3.100.home-reels-v3:general'];
+    keys.forEach(key => globalThis.localStorage.setItem(key, '{}'));
+    await evictViewerFeedSnapshots('user:10');
+    assert.equal(globalThis.localStorage.getItem(keys[0]), null);
+    assert.equal(globalThis.localStorage.getItem(keys[1]), null);
+    assert.equal(globalThis.localStorage.getItem(keys[2]), '{}');
+});
+
 test('feed snapshots keep a hot local copy with validators for instant Home render', async () => {
     globalThis.localStorage = makeStorage();
     delete globalThis.indexedDB;

@@ -55,7 +55,7 @@ class VideoIntelligenceService
                 ->get(['event_type', 'completion_rate'])
             : null;
 
-        FeedEvent::query()->create([
+        $feedEvent = FeedEvent::query()->create([
             'user_id' => $userId,
             'post_id' => $post->id,
             'media_id' => $media?->id,
@@ -72,6 +72,8 @@ class VideoIntelligenceService
                 'feed_type' => data_get($payload, 'feed_type'),
                 'position' => data_get($payload, 'position'),
                 'playback_session_id' => data_get($payload, 'playback_session_id'),
+                'exposure_id' => data_get($payload, 'exposure_id'),
+                'occurred_at' => data_get($payload, 'occurred_at'),
                 'playback_clock_version' => $clockVersion,
                 'is_muted' => data_get($payload, 'is_muted'),
                 'first_frame_ms' => $this->positiveFloat(data_get($payload, 'first_frame_ms', 0)),
@@ -86,6 +88,8 @@ class VideoIntelligenceService
                 'visible_window_index' => data_get($payload, 'visible_window_index'),
             ],
         ]);
+
+        app(FeedSeenService::class)->record($feedEvent, $payload);
 
         if ($previous !== null) {
             $lastCompletion = (float) $previous->max('completion_rate');

@@ -30,7 +30,14 @@
                         v-bind:key="pinnedPostData.hash_id"></TimelinePublication>
                     </template>
                     <div v-if="timelinePosts.length">
-                        <VirtualizedPostList class="block" v-bind:items="timelinePosts" v-bind:getKey="getTimelinePostKey" v-bind:estimatedItemHeight="760">
+                        <div v-if="timelineStore.update.length || timelineStore.pendingSnapshot" class="sticky top-2 z-30 flex justify-center py-2">
+                        <button type="button" class="rounded-full bg-brand-900 px-4 py-2 text-sm font-semibold text-white shadow" @click="applyNewPosts">New posts</button>
+                    </div>
+                    <p v-if="state.paginationFailed" role="status" class="py-3 text-center text-sm">
+                        Could not load more posts.
+                        <button type="button" class="underline" @click="retryNextPage">{{ $t('labels.retry') }}</button>
+                    </p>
+                    <VirtualizedPostList class="block" v-bind:items="timelinePosts" v-bind:getKey="getTimelinePostKey" v-bind:estimatedItemHeight="760">
                             <template v-slot:default="{ item: postData, index }">
                                 <NativeSponsoredPost
                                     v-if="postData.type === 'ad'"
@@ -147,6 +154,7 @@
                 isLoadingContent: false,
                 feedLoadFailed: false,
                 noMoreContent: false,
+                paginationFailed: false,
                 isUpdating: false,
                 filter: {
                     page: 1
@@ -222,9 +230,7 @@
                 try {
                     await timelineStore.updateFeed();
 
-                    if(timelineStore.update.length) {
-                        timelineStore.applyUpdate();
-                    }
+                    // Background refresh exposes New posts without moving the reader's anchor.
 
                 } catch (error) {
                     console.log(error);
@@ -252,6 +258,18 @@
                 minDelay: 2000
             });
 
+            const applyNewPosts = async () => {
+                await scrollWindowToTop();
+                timelineStore.applyUpdate();
+                state.noMoreContent = false;
+                state.paginationFailed = false;
+            };
+
+            const retryNextPage = () => {
+                state.paginationFailed = false;
+                return loadMorePosts();
+            };
+
             const handleHomeScrollRefresh = async () => {
                 if(isHomeTapRefreshing) {
                     return;
@@ -265,6 +283,9 @@
                         refreshReason: 'home_tap',
                         attempts: 3
                     });
+                    timelineStore.applyUpdate();
+                    state.noMoreContent = false;
+                    state.paginationFailed = false;
                     pinsStore.fetchGlobalPins();
                 } catch (error) {
                     console.log(error);
@@ -277,10 +298,11 @@
                 if(state.isLoading || isHomeTapRefreshing) return;
                 isHomeTapRefreshing = true;
                 try {
-                    timelineStore.previewRefreshImmediately();
-                    await nextTick();
+                                        await nextTick();
                     await timelineStore.refreshFirstPage({ refreshReason: 'pull' });
                     timelineStore.applyUpdate();
+                    state.noMoreContent = false;
+                    state.paginationFailed = false;
                     pinsStore.fetchGlobalPins();
                 }
                 finally {
@@ -409,15 +431,16 @@
 							let content = response.data.data;
 
 							if(content.length) {
-								state.noMoreContent = ! timelineStore.appendPosts(content);
+								timelineStore.appendPosts(content);
+                                state.noMoreContent = response?.data?.meta?.feed?.has_more === false;
 							}
 							else{
-								state.noMoreContent = true;
+								state.noMoreContent = response?.data?.meta?.feed?.has_more !== true;
 							}
 						}).catch((error) => {
-							if(error.response) {
-								state.noMoreContent = true;
-							}
+							if(!isFeedCancellationError(error)) {
+                                state.paginationFailed = true;
+                            }
 						});
 
 						state.isLoadingContent = false;
@@ -439,6 +462,8 @@
                 },
                 timelinePosts: timelinePosts,
                 getTimelinePostKey: getTimelinePostKey,
+                applyNewPosts,
+                retryNextPage,
                 timelineStore: timelineStore,
                 timelineFeedSessionId: timelineFeedSessionId,
                 timelineFeedType: timelineFeedType,

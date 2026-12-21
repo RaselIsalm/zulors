@@ -1,60 +1,21 @@
 import { computed, onMounted, onUnmounted, watch } from 'vue';
-import { ingestTimelineTelemetryEvents } from '@/kernel/services/events/index.js';
+import { createEventUuid } from '@/kernel/services/events/contract.js';
+import { ingestTimelineTelemetryEvents, flushEventQueue } from '@/kernel/services/events/index.js';
 
-const telemetryQueue = [];
-const maxBatchSize = 20;
-const flushDelayMs = 1500;
 const impressionDelayMs = 800;
 const minDwellMs = 500;
-
-let flushTimer = null;
-let isFlushing = false;
 
 function unwrap(value) {
     return value && typeof value === 'object' && 'value' in value ? value.value : value;
 }
 
-function scheduleFlush() {
-    if(flushTimer) {
-        return;
-    }
-
-    flushTimer = window.setTimeout(flushTelemetryQueue, flushDelayMs);
-}
-
 function enqueueTelemetryEvent(eventData) {
-    telemetryQueue.push(eventData);
-
-    if(telemetryQueue.length >= maxBatchSize) {
-        flushTelemetryQueue();
-    }
-    else {
-        scheduleFlush();
-    }
+    // The ingestion outbox persists synchronously and batches network delivery itself.
+    ingestTimelineTelemetryEvents([eventData]);
 }
 
 function flushTelemetryQueue() {
-    if(flushTimer) {
-        window.clearTimeout(flushTimer);
-        flushTimer = null;
-    }
-
-    if(isFlushing || ! telemetryQueue.length) {
-        return;
-    }
-
-    isFlushing = true;
-    const events = telemetryQueue.splice(0, maxBatchSize);
-
-    try {
-        ingestTimelineTelemetryEvents(events);
-    } finally {
-        isFlushing = false;
-
-        if(telemetryQueue.length) {
-            scheduleFlush();
-        }
-    }
+    void flushEventQueue();
 }
 
 export function useFeedPostTelemetry(options = {}) {
@@ -66,6 +27,7 @@ export function useFeedPostTelemetry(options = {}) {
     const source = options.source;
     const refreshReason = options.refreshReason;
 
+    let exposureId = createEventUuid();
     let observer = null;
     let visibleStartedAt = null;
     let visibleMs = 0;
@@ -74,6 +36,7 @@ export function useFeedPostTelemetry(options = {}) {
     let lastViewportRatio = 0;
 
     const currentPost = computed(() => unwrap(postData) || {});
+    let exposurePostId = currentPost.value?.id;
     const trackingEnabled = computed(() => {
         return Boolean(
             currentPost.value?.id &&
@@ -85,7 +48,8 @@ export function useFeedPostTelemetry(options = {}) {
     const payload = function(eventType, extra = {}) {
         return {
             event_type: eventType,
-            post_id: currentPost.value.id,
+            exposure_id: exposureId,
+            post_id: exposurePostId,
             session_id: unwrap(feedSessionId),
             feed_type: unwrap(feedType) || 'for_you',
             source: unwrap(source) || 'timeline',
@@ -198,6 +162,7 @@ export function useFeedPostTelemetry(options = {}) {
         visibleStartedAt = null;
         visibleMs = 0;
         impressionSent = false;
+        exposureId = createEventUuid();
         lastViewportRatio = 0;
     };
 
@@ -223,6 +188,7 @@ export function useFeedPostTelemetry(options = {}) {
 
     watch(() => currentPost.value?.id, () => {
         resetPostState();
+        exposurePostId = currentPost.value?.id;
         observeTarget();
     });
 

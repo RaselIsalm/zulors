@@ -150,6 +150,33 @@ async function verifyRetryRecovery(browserType, contextOptions, label) {
     }
 }
 
+async function verifyHomeTap(browserType, contextOptions, label) {
+    const context = await browserType.newContext(contextOptions);
+    const page = await context.newPage();
+    let refreshed = 0;
+    await page.route('**/api/timeline/feed?**', async route => {
+        const params = new URL(route.request().url()).searchParams;
+        if ((params.get('filter[refresh_reason]') || params.get('refresh_reason')) !== 'home_tap') {
+            return route.continue();
+        }
+        const response = await route.fetch();
+        const payload = await response.json();
+        payload.data.find(post => post.type !== 'ad').content = 'Home tap updated fixture';
+        refreshed++;
+        await route.fulfill({ response, json: payload });
+    });
+    try {
+        await page.goto(`${origin}/__ad-builder/start?entry=home-feed-startup`);
+        await expect(page.getByText('Home feed startup fixture 1', { exact: true }).first()).toBeVisible({ timeout: 20000 });
+        await page.getByRole('link', { name: 'Home', exact: true }).filter({ visible: true }).first().click();
+        await expect(page.getByText('Home tap updated fixture', { exact: true }).first(),
+            `${label}: Home tap applies the returned snapshot`).toBeVisible({ timeout: 20000 });
+        assert.equal(refreshed, 1, `${label}: one refresh per tap`);
+    } finally {
+        await context.close();
+    }
+}
+
 try {
     await expect.poll(async () => fetch(origin).then(response => response.ok).catch(() => false)).toBe(true);
     browser = await chromium.launch({ channel: 'chrome' });
@@ -170,6 +197,8 @@ try {
     }, 'Android Chrome/WebView-like mobile');
     await verifyStartup(browser, { viewport: { width: 1440, height: 900 } }, 'Desktop Chromium');
     await verifyRetryRecovery(browser, { viewport: { width: 1440, height: 900 } }, 'Desktop Chromium');
+    await verifyHomeTap(browser, devices['Pixel 5'], 'Android mobile');
+    await verifyHomeTap(browser, { viewport: { width: 1440, height: 900 } }, 'Desktop Chromium');
     if(safari) {
         await verifyStartup(safari, {
             ...devices['iPhone 13'],

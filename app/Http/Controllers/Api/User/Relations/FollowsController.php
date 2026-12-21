@@ -59,6 +59,7 @@ class FollowsController extends Controller
                 'data' => [
                     'relationship' => [
                         Relationship::FOLLOW_GROUP => [
+                            'observed_at' => (int) floor(microtime(true) * 1000),
                             Relationship::FOLLOWING => $followService->isFollowing(),
                             Relationship::REQUESTED => $followService->followRequested()
                         ]

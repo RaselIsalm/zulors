@@ -142,7 +142,7 @@ class BootstrapController extends Controller
             now()->addSeconds(self::PUBLIC_HOME_FEED_SEED_TTL_SECONDS),
             function() {
                 $perPage = min((int) config('post.paginate_per'), 12);
-                $posts = Post::query()
+                $posts = app(\App\Services\Timeline\FeedPolicy::class)->apply(Post::query(), null)
                     ->timelineFormatPosts()
                     ->whereHas('user', function($query) {
                         $query->active();
@@ -216,7 +216,8 @@ class BootstrapController extends Controller
             ? $latestPost->updated_at->format('YmdHis') . ':' . $latestPost->id
             : 'empty';
 
-        return self::PUBLIC_HOME_FEED_SEED_CACHE_KEY . ':' . md5($suffix);
+        return self::PUBLIC_HOME_FEED_SEED_CACHE_KEY . ':'
+            . app(\App\Services\Timeline\FeedPolicy::class)->cacheVersion(null) . ':' . md5($suffix);
     }
 
     private function toMilliseconds(float $startedAt): string

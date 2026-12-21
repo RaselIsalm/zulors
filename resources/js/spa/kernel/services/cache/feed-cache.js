@@ -312,15 +312,28 @@ const knownViewerFeedStorageKeys = (viewerKey) => {
         : normalizedViewerKey;
     const suffix = normalizedViewerKey === 'guest' ? 'guest' : userId;
     const keys = [
+        `colibri.desktop.timeline.public_feed.first_page.v3.${suffix}`,
+        `colibri.mobile.timeline.public_feed.first_page.v3.${suffix}`,
         `colibri.desktop.timeline.public_feed.first_page.v2.${suffix}`,
         `colibri.mobile.timeline.public_feed.first_page.v2.${suffix}`,
     ];
 
     if(normalizedViewerKey === 'guest') {
         keys.push(
+            'colibri.desktop.timeline.public_feed.first_page.shared.v2',
+            'colibri.mobile.timeline.public_feed.first_page.shared.v2',
             'colibri.desktop.timeline.public_feed.first_page.shared.v1',
             'colibri.mobile.timeline.public_feed.first_page.shared.v1'
         );
+    }
+
+    // Policy changes create separate caches. Logout must evict every policy
+    // version for this viewer, including the previous release's fixed keys.
+    if(canUseStorage()) {
+        for(let index = 0; index < storage().length; index++) {
+            const key = storage().key(index);
+            if(key && keys.some(base => key.startsWith(base + '.'))) keys.push(key);
+        }
     }
 
     return keys;

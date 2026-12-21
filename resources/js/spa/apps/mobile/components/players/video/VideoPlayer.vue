@@ -654,7 +654,7 @@
 				const recovered = state.isBuffering && state.hasStartedPlayback;
 				if(state.stallStartedAt > 0) {
 					queueMetric('media_stall_duration', Math.min(600000, Math.max(0, performance.now() - state.stallStartedAt)), {
-						category: 'feed',
+						category: 'timeline',
 						rendition: playbackController?.getHlsInstance?.() ? 'hls' : 'mp4'
 					});
 					state.stallStartedAt = 0;
@@ -666,7 +666,7 @@
 				clearStartupBufferTimer();
 				clearBufferingGraceTimer();
 				if(recovered) {
-					queueMetric('media_recovery', 1, { category: 'feed', rendition: playbackController?.getHlsInstance?.() ? 'hls' : 'mp4' });
+					queueMetric('media_recovery', 1, { category: 'timeline', rendition: playbackController?.getHlsInstance?.() ? 'hls' : 'mp4' });
 				}
 			};
 
@@ -678,7 +678,7 @@
 				cancelVisualFrameCallback();
 				state.isBuffering = true;
 				state.stallStartedAt = performance.now();
-				queueMetric('media_stall', 1, { category: 'feed', rendition: playbackController?.getHlsInstance?.() ? 'hls' : 'mp4' });
+				queueMetric('media_stall', 1, { category: 'timeline', rendition: playbackController?.getHlsInstance?.() ? 'hls' : 'mp4' });
 				showBufferingAfterGrace();
 			};
 
@@ -766,6 +766,7 @@
 			};
 
 			const pauseVideo = () => {
+                state.stallStartedAt = 0;
 				state.playRequested = false;
 				state.isBuffering = false;
 				state.showBufferIndicator = false;

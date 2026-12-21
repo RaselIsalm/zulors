@@ -53,6 +53,7 @@ Schedule::command('chat:invite-clear')->weekly();
 
 Schedule::command('interests:decay')->dailyAt('02:30');
 Schedule::command('timeline:affinity-decay')->dailyAt('02:35');
+Schedule::command('feed:prune-seen --apply')->dailyAt('02:45')->withoutOverlapping();
 Schedule::command('timeline:creator-quality-daily')->dailyAt('03:15');
 Schedule::command('timeline:reel-quality-hourly')->hourlyAt(20);
 

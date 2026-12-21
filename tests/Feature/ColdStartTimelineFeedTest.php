@@ -28,6 +28,174 @@ class ColdStartTimelineFeedTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_confirmed_qa_exposure_updates_seen_state_without_public_metrics(): void
+    {
+        $viewer = $this->createUser('qa-exposure-viewer');
+        $viewer->forceFill(['is_feed_test_account' => true])->save();
+        $author = $this->createUser('qa-exposure-author');
+        $post = $this->createPost($author, 'Organic post visited by QA', now());
+        \Illuminate\Support\Facades\Queue::fake();
+        $payload = ['event_id' => (string) \Illuminate\Support\Str::uuid(), 'idempotency_key' => 'qa-seen-projection',
+            'event_name' => 'impression', 'object_type' => 'post', 'object_id' => (string) $post->id,
+            'surface' => 'feed', 'session_id' => 'qa-seen-session', 'payload_version' => 1,
+            'consent_state' => 'granted', 'metadata' => ['exposure_id' => 'qa-seen-exposure']];
+        $this->actingAs($viewer)->withoutMiddleware()->postJson('/api/events', ['events' => [$payload]])->assertOk();
+        $ingest = \App\Models\EventIngest::firstOrFail();
+        app(\App\Services\Events\EventIngestionService::class)->process($ingest);
+        $this->assertDatabaseHas('feed_seen_summaries', ['user_id' => $viewer->id, 'post_id' => $post->id]);
+        $this->assertDatabaseCount('feed_events', 0);
+        $this->assertDatabaseCount('platform_events', 1);
+    }
+
+    public function test_following_resume_never_falls_back_to_unfollowed_authors(): void
+    {
+        config(['feed.enabled' => true]);
+        $viewer = $this->createUser('following-resume-viewer');
+        $other = $this->createUser('following-resume-other');
+        $post = $this->createPost($other, 'Must not enter Following', now());
+        $this->actingAs($viewer)->withoutMiddleware()->postJson('/api/timeline/feed/resume', [
+            'filter' => ['type' => 'following', 'session_id' => 'following-resumed', 'resume_post_ids' => [$post->id]],
+        ])->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_home_continues_past_candidate_window_without_duplicates(): void
+    {
+        config(['feed.enabled' => true, 'post.paginate_per' => 25]);
+        $viewer = $this->createUser('continuation-viewer');
+        $author = $this->createUser('continuation-author');
+        foreach (range(1, 105) as $i) $this->createPost($author, 'Continuation '.$i, now()->subMinutes($i));
+        $this->actingAs($viewer)->withoutMiddleware();
+        $ids = [];
+        foreach (range(1, 5) as $page) {
+            $response = $this->getJson('/api/timeline/feed?'.http_build_query([
+                'type' => 'for_you', 'session_id' => 'continuation-window', 'page' => $page, 'candidate_limit' => 100,
+            ]))->assertOk();
+            $ids = [...$ids, ...array_column($response->json('data'), 'id')];
+            $this->assertSame($page < 5, $response->json('meta.feed.has_more'));
+        }
+        $this->assertCount(105, $ids);
+        $this->assertCount(105, array_unique($ids));
+    }
+
+    public function test_policy_home_alternates_authors_when_inventory_allows(): void
+    {
+        config(['feed.enabled' => true]);
+        $viewer = $this->createUser('diversity-viewer');
+        $first = $this->createUser('diversity-first');
+        $second = $this->createUser('diversity-second');
+        foreach (range(1, 4) as $i) {
+            $this->createPost($first, 'Diverse first '.$i, now()->subMinutes($i));
+            $this->createPost($second, 'Diverse second '.$i, now()->subMinutes($i + 10));
+        }
+        $result = app(\App\Services\Timeline\FeedService::class)->getFeed($viewer, ['type' => 'for_you', 'session_id' => 'diversity-policy']);
+        $authors = $result->posts->pluck('user_id')->all();
+        $this->assertCount(8, $authors);
+        foreach (range(1, 7) as $i) $this->assertNotSame($authors[$i - 1], $authors[$i]);
+    }
+
+    public function test_general_policy_excludes_confirmed_test_posts_but_qa_can_view_them(): void
+    {
+        config(['feed.enabled' => true]);
+        $viewer = $this->createUser('policy-general');
+        $realAuthor = $this->createUser('policy-real');
+        $testAuthor = $this->createUser('policy-test');
+        $testAuthor->forceFill(['is_feed_test_account' => true])->save();
+        $real = $this->createPost($realAuthor, 'Organic policy post #music', now()->subMinute());
+        $synthetic = $this->createPost($testAuthor, 'Confirmed fixture #music', now());
+        $synthetic->forceFill(['feed_origin' => 'synthetic'])->save();
+        $this->actingAs($viewer)->withoutMiddleware();
+        $first = $this->getJson('/api/timeline/feed?type=for_you&session_id=policy-general&refresh_reason=warm&fast_start=1')
+            ->assertOk();
+        $this->assertContains($real->id, array_column($first->json('data'), 'id'));
+        $this->assertNotContains($synthetic->id, array_column($first->json('data'), 'id'));
+        config(['feed.synthetic_viewer_ids' => [$viewer->id]]);
+        $qa = $this->getJson('/api/timeline/feed?type=for_you&session_id=policy-qa&refresh_reason=warm&fast_start=1')->assertOk();
+        $this->assertContains($synthetic->id, array_column($qa->json('data'), 'id'));
+    }
+
+    public function test_home_resume_excludes_already_displayed_posts(): void
+    {
+        $viewer = $this->createUser('resume-home');
+        $author = $this->createUser('resume-author');
+        $seen = $this->createPost($author, 'Already displayed', now());
+        $next = $this->createPost($author, 'Continue after cached posts', now()->subMinute());
+        $response = $this->actingAs($viewer)->withoutMiddleware()->postJson('/api/timeline/feed/resume', [
+            'filter' => ['type' => 'for_you', 'session_id' => 'new-resume-session', 'resume_post_ids' => [$seen->id]],
+        ])->assertOk();
+        $this->assertNotContains($seen->id, array_column($response->json('data'), 'id'));
+        $this->assertContains($next->id, array_column($response->json('data'), 'id'));
+    }
+
+    public function test_seen_summary_deduplicates_one_exposure_and_preserves_cooldown_time(): void
+    {
+        $viewer = $this->createUser('summary-viewer');
+        $author = $this->createUser('summary-author');
+        $post = $this->createPost($author, 'Summary fixture', now());
+        $service = app(\App\Services\Timeline\FeedTelemetryService::class);
+        $at = now()->subHours(23)->toIso8601String();
+        $payload = ['event_type' => 'post_impression', 'session_id' => 'summary-session',
+            'exposure_id' => 'one-exposure', 'occurred_at' => $at];
+        $service->record($viewer, $post, $payload);
+        $service->record($viewer, $post, array_merge($payload, ['occurred_at' => now()->toIso8601String()]));
+        $row = DB::table('feed_seen_summaries')->where('user_id', $viewer->id)->first();
+        $this->assertSame(1, (int) $row->exposures_count);
+        $this->assertLessThanOrEqual(2, abs(\Illuminate\Support\Carbon::parse($row->last_seen_at)->diffInSeconds($at)));
+        $this->assertContains($post->id, app(\App\Services\Timeline\FeedSeenService::class)->recentIds($viewer->id));
+        $this->travel(2)->hours();
+        $this->assertNotContains($post->id, app(\App\Services\Timeline\FeedSeenService::class)->recentIds($viewer->id));
+    }
+
+    public function test_fast_home_session_prioritizes_unseen_posts_for_24_hours_and_keeps_pages_stable(): void
+    {
+        Cache::flush();
+        config(['post.paginate_per' => 2]);
+        $viewer = $this->createUser('unseen-fast-viewer');
+        $author = $this->createUser('unseen-fast-author');
+        $seen = $this->createPost($author, 'Newest but already seen', now());
+        $expired = $this->createPost($author, 'Seen more than a day ago', now()->subMinute());
+        $unseen = $this->createPost($author, 'Unseen older post', now()->subMinutes(2));
+        foreach([[$seen->id, now()->subHours(23)], [$expired->id, now()->subHours(25)]] as [$id, $at]) {
+            DB::table(Table::FEED_EVENTS)->insert([
+                'user_id' => $viewer->id, 'post_id' => $id,
+                'event_type' => 'post_impression', 'session_id' => 'previous-open',
+                'created_at' => $at, 'updated_at' => $at,
+            ]);
+        }
+        $this->actingAs($viewer)->withoutMiddleware();
+        $first = $this->getJson('/api/timeline/feed?type=for_you&page=1&session_id=unseen-fast&refresh_reason=warm&fast_start=1')
+            ->assertOk();
+        $this->assertSame([$expired->id, $unseen->id], array_column($first->json('data'), 'id'));
+
+        DB::table(Table::FEED_EVENTS)->insert([
+            'user_id' => $viewer->id, 'post_id' => $unseen->id,
+            'event_type' => 'post_impression', 'session_id' => 'unseen-fast',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $second = $this->getJson('/api/timeline/feed?'.http_build_query([
+            'type' => 'for_you', 'session_id' => 'unseen-fast',
+            'cursor' => $first->json('meta.feed.next_cursor'),
+        ]))->assertOk();
+        $this->assertSame([$seen->id], array_column($second->json('data'), 'id'));
+    }
+
+    public function test_cached_following_feed_excludes_an_author_immediately_after_unfollow(): void
+    {
+        Cache::flush();
+        $viewer = $this->createUser('cached-follow-viewer');
+        $author = $this->createUser('cached-follow-author');
+        $post = $this->createPost($author, 'A followed post', now());
+        DB::table(Table::FOLLOWS)->insert([
+            'follower_id' => $viewer->id, 'following_id' => $author->id,
+            'status' => FollowStatus::FOLLOWING->value,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->actingAs($viewer)->withoutMiddleware();
+        $url = '/api/timeline/feed?type=following&session_id=cached-follow';
+        $this->getJson($url)->assertOk()->assertJsonPath('data.0.id', $post->id);
+        DB::table(Table::FOLLOWS)->where('follower_id', $viewer->id)->delete();
+        $this->getJson($url)->assertOk()->assertJsonCount(0, 'data');
+    }
+
     public function test_fast_start_only_hydrates_the_requested_page_and_keeps_its_session_order(): void
     {
         Cache::flush();

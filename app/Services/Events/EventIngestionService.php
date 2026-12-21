@@ -267,7 +267,7 @@ class EventIngestionService
             'swipe_away_ms', '3s_view', '50p_complete', '95p_complete',
             'follow_after_view', 'share_after_view', 'is_muted', 'mute_state',
             'visible_window_index', 'feed_type', 'source', 'refresh_reason',
-            'playback_session_id', 'legacy_event_type', 'playback_clock_version',
+            'playback_session_id', 'legacy_event_type', 'playback_clock_version', 'exposure_id',
         ];
 
         return collect($input)
@@ -298,12 +298,39 @@ class EventIngestionService
             return;
         }
 
+        $actor = $ingest->actor_id ? User::find($ingest->actor_id) : null;
+        if ($actor && (bool) $actor->is_feed_test_account) {
+            // QA still needs its own seen state; its views must not train public
+            // engagement/affinity or qualify for creator earnings.
+            $seenType = match (data_get($payload, 'event_name')) {
+                'impression' => FeedTelemetryService::EVENT_POST_IMPRESSION,
+                'hide' => FeedTelemetryService::EVENT_POST_HIDE,
+                'playback_start' => VideoIntelligenceService::EVENT_PLAY,
+                'view_start', 'view_3s' => VideoIntelligenceService::EVENT_WATCH,
+                'completion' => VideoIntelligenceService::EVENT_COMPLETE,
+                default => null,
+            };
+            if ($seenType) {
+                $event = new \App\Models\FeedEvent(['user_id' => $actor->id, 'post_id' => $post->id,
+                    'event_type' => $seenType, 'session_id' => data_get($payload, 'session_id')]);
+                $event->created_at = $ingest->created_at;
+                app(\App\Services\Timeline\FeedSeenService::class)->record($event,
+                    array_merge((array) data_get($payload, 'metadata', []), [
+                        'occurred_at' => data_get($payload, 'occurred_at'),
+                        'exposure_id' => data_get($payload, 'metadata.exposure_id')
+                            ?: data_get($payload, 'playback_session_id') ?: data_get($payload, 'session_id') ?: 'ingest:'.$ingest->id,
+                    ]));
+            }
+            return;
+        }
+
         $metadata = (array) data_get($payload, 'metadata', []);
         $legacyPayload = array_merge($metadata, [
             'session_id' => data_get($payload, 'session_id'),
             'feed_type' => data_get($payload, 'surface'),
             'source' => data_get($payload, 'surface'),
             'event_type' => data_get($payload, 'event_name'),
+            'occurred_at' => data_get($payload, 'occurred_at'),
         ]);
 
         $eventName = (string) data_get($payload, 'event_name');

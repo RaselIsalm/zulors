@@ -215,9 +215,10 @@ class AdDeliveryService
     {
         $fixed = FixedViewCampaignBudget::applies($ad);
         $relevance = $ad->selection_model_version === CampaignRelevanceRanker::VERSION;
-        if (! $fixed && ! $relevance) return $this->attachEligible($ad, $request);
+        $policyEnabled = app(\App\Services\Timeline\FeedPolicy::class)->enabled($request->user());
+        if (! $fixed && ! $relevance && !$policyEnabled) return $this->attachEligible($ad, $request);
 
-        return DB::transaction(function () use ($ad, $request, $fixed, $relevance) {
+        return DB::transaction(function () use ($ad, $request, $fixed, $relevance, $policyEnabled) {
             $current = Ad::query()->lockForUpdate()->find($ad->id);
             $placement = $this->placement($request);
             if (! $current || ! $this->isEligibleNow($current, $placement)
@@ -227,7 +228,7 @@ class AdDeliveryService
                 return null;
             }
             $viewerKey = $this->targetedAds->fingerprint($request, $request->user());
-            if ($relevance && AdDelivery::query()->where('ad_id', $current->id)->where('viewer_key', $viewerKey)
+            if (($relevance || $policyEnabled) && AdDelivery::query()->where('ad_id', $current->id)->where('viewer_key', $viewerKey)
                 ->where('served_at', '>', now()->subMinutes(30))->exists()) {
                 AdDeliveryDiagnostics::record($request, $placement, 'attach_rejected', $ad->id, ['reason' => 'cooldown']);
                 return null;

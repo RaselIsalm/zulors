@@ -9,7 +9,8 @@ final class AdDeliveryDiagnostics
 {
     public static function enabled(): bool
     {
-        return config('ads.campaign_delivery_diagnostics') && app()->environment('staging', 'testing');
+        return config('ads.campaign_delivery_diagnostics')
+            && (app()->environment('staging', 'testing') || app(\App\Services\Timeline\FeedPolicy::class)->enabled(auth()->user()));
     }
 
     public static function dimensions(Request $request): array

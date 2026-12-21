@@ -24,11 +24,11 @@ import { queueMetric } from '@/kernel/services/performance/index.js';
 import { useAuthStore } from '@D/store/auth/auth.store.js';
 
 const getTimelineCacheKey = function() {
-    return `colibri.desktop.timeline.public_feed.first_page.v2.${getBootAuthUserId() || 'guest'}`;
+    return `colibri.desktop.timeline.public_feed.first_page.v3.${getBootAuthUserId() || 'guest'}.${typeof window !== 'undefined' ? window.__zulorsBoot?.feedPolicyVersion || 'legacy' : 'legacy'}`;
 };
 
 const getPublicFeedCacheKey = function() {
-    return 'colibri.desktop.timeline.public_feed.first_page.shared.v1';
+    return `colibri.desktop.timeline.public_feed.first_page.shared.v2.${typeof window !== 'undefined' ? window.__zulorsBoot?.feedPolicyVersion || 'legacy' : 'legacy'}`;
 };
 
 const timelineCacheLimit = feedSnapshotIdbLimit;
@@ -244,13 +244,11 @@ const useTimelineStore = defineStore('timeline_store', {
             firstPagePromise: null,
             cacheHydrationPromise: null,
             feedType: 'for_you',
-            feedMeta: {
-                ...defaultFeedMeta
-            },
+            feedMeta: extractFeedMeta(cachedSnapshot.meta),
             feedEtag: cachedSnapshot.etag,
             feedSnapshotHash: cachedSnapshot.snapshotHash,
             feedCacheHydratedAt: cachedSnapshot.timestamp,
-            feedSessionId: createFeedSessionId(),
+            feedSessionId: extractFeedMeta(cachedSnapshot.meta).sessionId || createFeedSessionId(),
             viewerScopeGeneration: 0,
             refreshReason: 'initial',
             isRefreshingFirstPage: false,
@@ -327,15 +325,9 @@ const useTimelineStore = defineStore('timeline_store', {
 
             const existingIds = new Set(this.posts.map((post) => post.id));
 
-            this.update.forEach((postItem) => {
-                const exists = existingIds.has(postItem.id);
-                
-                if (! exists) {
-                    prefetchTimelineMedia([postItem]);
-                    this.posts.unshift(postItem);
-                    existingIds.add(postItem.id);
-                }
-            });
+            const incoming = this.update.filter(post => !existingIds.has(post.id));
+            prefetchTimelineMedia(incoming);
+            this.posts = incoming.concat(this.posts);
 
             this.update = [];
             this.persistFirstPage();
@@ -351,13 +343,7 @@ const useTimelineStore = defineStore('timeline_store', {
                 }
             }
 
-            if(this.posts.length < 2) {
-                return false;
-            }
-
-            this.posts = [...this.posts.slice(1), this.posts[0]];
-
-            return true;
+            return false;
         },
         initialLoad: async function() {
             installTimelineScopeEvents(this);
@@ -674,7 +660,7 @@ const useTimelineStore = defineStore('timeline_store', {
             this.feedEtag = snapshot.etag || this.feedEtag;
             this.feedSnapshotHash = snapshot.snapshotHash || this.feedSnapshotHash;
             this.feedCacheHydratedAt = snapshot.timestamp || this.feedCacheHydratedAt;
-            this.applyFeedMeta(snapshot.meta, false);
+            this.applyFeedMeta(snapshot.meta);
 
             return true;
         },
@@ -696,6 +682,26 @@ const useTimelineStore = defineStore('timeline_store', {
                 return response;
             }
             catch(error) {
+                if(viewerScopeGeneration === this.viewerScopeGeneration
+                    && sessionId === this.feedSessionId && [409, 422].includes(error?.response?.status)) {
+                    const nextSessionId = createFeedSessionId();
+                    const response = await colibriAPI().userTimeline().with({ filter: {
+                        type: this.feedType, page: 1, session_id: nextSessionId,
+                        refresh_reason: 'resume',
+                        resume_post_ids: this.posts.filter(post => post.type !== 'ad')
+                            .slice(-200).map(post => Number(post.id)).filter(Number.isFinite),
+                    } }).withSignal(requestController?.signal).sendTo('feed/resume').catch(resumeError => {
+                        if(viewerScopeGeneration === this.viewerScopeGeneration && sessionId === this.feedSessionId) this.filter.page = previousPage;
+                        throw resumeError;
+                    });
+                    if(viewerScopeGeneration !== this.viewerScopeGeneration || sessionId !== this.feedSessionId) {
+                        throw new DOMException('Feed changed during resume', 'AbortError');
+                    }
+                    this.feedSessionId = nextSessionId;
+                    this.filter.page = 1;
+                    this.applyFeedMeta(response?.data?.meta);
+                    return response;
+                }
                 if(viewerScopeGeneration === this.viewerScopeGeneration) {
                     this.filter.page = previousPage;
                 }
@@ -828,7 +834,7 @@ const useTimelineStore = defineStore('timeline_store', {
                         fast_start: false
                     }
                 });
-                const validatorHeaders = buildFeedValidatorHeaders(this.feedEtag);
+                const validatorHeaders = sessionId === this.feedSessionId ? buildFeedValidatorHeaders(this.feedEtag) : {};
 
                 if(Object.keys(validatorHeaders).length) {
                     request.withHeaders(validatorHeaders);
@@ -889,18 +895,7 @@ const useTimelineStore = defineStore('timeline_store', {
                 return this.initialLoad();
             }
 
-            return this.updateFeed()
-                .then(() => {
-                    return this.prefetchOpenFeed({
-                        refreshReason: options.refreshReason || 'open'
-                    }).catch(() => this.posts);
-                })
-                .then(() => {
-                    return this.posts;
-                })
-                .catch(() => {
-                    return this.posts;
-                });
+            return this.prefetchOpenFeed({ refreshReason: options.refreshReason || 'open' });
         },
         startFeedSession: function(refreshReason = 'refresh') {
             ++this.refreshRequestId;

@@ -28,7 +28,19 @@ class CandidateGenerationService
     ) {
     }
 
+    private bool $retrievingCandidates = false;
+
     public function getCandidates(User $user, string $type, array $filter = [], array $sessionReelIds = []): Collection
+    {
+        $this->retrievingCandidates = app(FeedPolicy::class)->enabled($user);
+        try {
+            return $this->generateCandidates($user, $type, $filter, $sessionReelIds);
+        } finally {
+            $this->retrievingCandidates = false;
+        }
+    }
+
+    private function generateCandidates(User $user, string $type, array $filter = [], array $sessionReelIds = []): Collection
     {
         $limit = $this->candidateLimit(data_get_integer($filter, 'candidate_limit', self::DEFAULT_CANDIDATE_LIMIT));
         $onset = data_get_integer($filter, 'onset', 0);
@@ -50,14 +62,22 @@ class CandidateGenerationService
 
     public function latestQuery(User $user, array $filter = []): Builder
     {
-        return $this->baseTimelineQuery($user, data_get_integer($filter, 'onset', 0))
+        $type = data_get($filter, 'type', FeedService::TYPE_FOR_YOU);
+        $query = $this->baseTimelineQuery($user, data_get_integer($filter, 'onset', 0), $type);
+        $this->applyFeedType($query, $user, $type);
+
+        return $query
+            ->when(!empty($filter['resume_post_ids']), fn ($q) => $q->whereNotIn('id', $filter['resume_post_ids']))
             ->orderBy('created_at', 'desc')
             ->orderBy('id', 'desc');
     }
 
     public function visibleRankedPosts(User $user, string $type, array $ids): Collection
     {
-        return $this->baseTimelineQuery($user, 0, $type, false)
+        $query = $this->baseTimelineQuery($user, 0, $type, false);
+        $this->applyFeedType($query, $user, $type);
+
+        return $query
             ->when($type === FeedService::TYPE_REELS, fn($query) => $this->excludeSelected($query, $this->feedbackSuppressedReelIds($user)))
             ->whereIn('id', $ids)
             ->get();
@@ -65,7 +85,15 @@ class CandidateGenerationService
 
     public function visibleHomePostIds(User $user, array $ids): array
     {
-        return $this->baseTimelineQuery($user, 0, FeedService::TYPE_FOR_YOU)
+        return $this->visiblePostIds($user, FeedService::TYPE_FOR_YOU, $ids);
+    }
+
+    public function visiblePostIds(User $user, string $type, array $ids): array
+    {
+        $query = $this->baseTimelineQuery($user, 0, $type, false);
+        $this->applyFeedType($query, $user, $type);
+        if($type === FeedService::TYPE_REELS) $this->excludeSelected($query, $this->feedbackSuppressedReelIds($user));
+        return $query
             ->whereIn('id', $ids)
             ->select('id')
             ->toBase()
@@ -200,7 +228,14 @@ class CandidateGenerationService
             $this->applyReelsFilter($query, $shortReelsOnly);
         }
 
-        return $query;
+        if ($this->retrievingCandidates) {
+            $query->setEagerLoads([])->with([
+                'topics', 'videoMetric', 'user.safetyScore',
+                'reactions:id,reactable_type,reactable_id,reactions_count,users',
+                'media:id,mediaable_type,mediaable_id,type,metadata',
+            ]);
+        }
+        return app(FeedPolicy::class)->apply($query, $user);
     }
 
     private function applyFeedType(Builder $query, User $user, string $type): void
@@ -221,7 +256,7 @@ class CandidateGenerationService
             return $this->reelsV2Candidates($user, $onset, $limit, $sessionReelIds);
         }
 
-        if($type === FeedService::TYPE_FOR_YOU && $this->isHomeRankingV2Enabled()) {
+        if($type === FeedService::TYPE_FOR_YOU && ($this->isHomeRankingV2Enabled() || app(FeedPolicy::class)->enabled($user))) {
             return $this->homeV2Candidates($user, $onset, $limit);
         }
 
@@ -318,8 +353,9 @@ class CandidateGenerationService
             return $selected->unique('id')->take($limit)->values();
         }
 
-        $this->appendCandidates($selected, $this->followedCandidates($user, $onset, $followedAuthorIds, $recentSeenPostIds, (int) ceil($limit * 0.45), FeedService::TYPE_FOR_YOU, 'followed'));
-        $this->appendCandidates($selected, $this->authorAffinityCandidates($user, $onset, $interactedAuthorIds, $this->mergeExcludedIds($this->selectedIds($selected), $recentSeenPostIds), (int) ceil($limit * 0.20), FeedService::TYPE_FOR_YOU, 'interacted_author'));
+        $v3 = app(FeedPolicy::class)->enabled($user);
+        $this->appendCandidates($selected, $this->followedCandidates($user, $onset, $followedAuthorIds, $recentSeenPostIds, (int) ceil($limit * ($v3 ? 0.60 : 0.45)), FeedService::TYPE_FOR_YOU, 'followed'));
+        $this->appendCandidates($selected, $this->authorAffinityCandidates($user, $onset, $interactedAuthorIds, $this->mergeExcludedIds($this->selectedIds($selected), $recentSeenPostIds), (int) ceil($limit * ($v3 ? 0.10 : 0.20)), FeedService::TYPE_FOR_YOU, 'interacted_author'));
         $this->appendCandidates($selected, $this->interestCandidates($user, $onset, $userTopics, $this->mergeExcludedIds($this->selectedIds($selected), $recentSeenPostIds), (int) ceil($limit * 0.15), FeedService::TYPE_FOR_YOU, 'topic_match'));
         $this->appendCandidates($selected, $this->recentCandidates($user, $onset, $this->mergeExcludedIds($this->selectedIds($selected), $recentSeenPostIds), (int) ceil($limit * 0.10), FeedService::TYPE_FOR_YOU, 'fresh_exploration'));
         $this->appendCandidates($selected, $this->oldGoodCandidates($user, $onset, $this->mergeExcludedIds($this->selectedIds($selected), $recentSeenPostIds), $limit - $selected->count(), FeedService::TYPE_FOR_YOU, 'old_good_recovery'));
@@ -577,12 +613,16 @@ class CandidateGenerationService
 
     public function recentlySeenReelIds(User $user): array
     {
+        if (app(FeedPolicy::class)->enabled($user) && config('feed.seen_backfill_complete')) {
+            return app(FeedSeenService::class)->recentIds($user->id);
+        }
+
         return DB::table(Table::FEED_EVENTS)
             ->select('post_id', DB::raw('MAX(created_at) as last_seen_at'))
             ->where('user_id', $user->id)
             ->whereNotNull('post_id')
             ->whereIn('event_type', FeedTelemetryService::SEEN_EVENT_TYPES)
-            ->where('created_at', '>=', now()->subDays(7))
+            ->where('created_at', '>=', now()->subHours((int) config('feed.seen_cooldown_hours', 24)))
             ->groupBy('post_id')
             ->orderByDesc('last_seen_at')
             ->limit(10000)
@@ -591,14 +631,18 @@ class CandidateGenerationService
             ->all();
     }
 
-    private function recentlySeenPostIds(User $user): array
+    public function recentlySeenPostIds(User $user): array
     {
+        if (app(FeedPolicy::class)->enabled($user) && config('feed.seen_backfill_complete')) {
+            return app(FeedSeenService::class)->recentIds($user->id);
+        }
+
         return DB::table(Table::FEED_EVENTS)
             ->select('post_id', DB::raw('MAX(created_at) as last_seen_at'))
             ->where('user_id', $user->id)
             ->whereNotNull('post_id')
             ->whereIn('event_type', FeedTelemetryService::SEEN_EVENT_TYPES)
-            ->where('created_at', '>=', now()->subHours(18))
+            ->where('created_at', '>=', now()->subHours(24))
             ->groupBy('post_id')
             ->orderByDesc('last_seen_at')
             ->limit(900)
@@ -706,6 +750,7 @@ class CandidateGenerationService
     {
         return $posts->map(function(Post $post) use ($source) {
             $post->setAttribute('candidate_source', $source);
+            if ($this->retrievingCandidates) $post->setAttribute('feed_compact_candidate', true);
 
             return $post;
         });

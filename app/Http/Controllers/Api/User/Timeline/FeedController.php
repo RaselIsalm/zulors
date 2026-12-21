@@ -141,6 +141,21 @@ class FeedController extends Controller
         return $this->getFeed();
     }
 
+    public function resumeHome(Request $request)
+    {
+        $request->validate([
+            'filter.type' => 'required|in:for_you,following,latest',
+            'filter.session_id' => 'required|string|max:80',
+            'filter.resume_post_ids' => 'required|array|max:200',
+            'filter.resume_post_ids.*' => 'integer|min:1',
+        ]);
+        $filter = $request->array('filter');
+        $filter['page'] = 1;
+        unset($filter['cursor'], $filter['onset']);
+        $request->merge(['filter' => $filter]);
+        return $this->getFeed();
+    }
+
     public function getPostData(Request $request)
     {
         $postHashId = $request->route('hashId');
@@ -338,6 +353,8 @@ class FeedController extends Controller
             'fast_start' => filter_var(data_get($filter, 'fast_start', false), FILTER_VALIDATE_BOOLEAN),
             'refresh_profile' => $this->homeFeedRefreshProfile($filter),
             'session_id' => substr(trim((string) data_get($filter, 'session_id', '')), 0, 80),
+            'policy_version' => app(\App\Services\Timeline\FeedPolicy::class)->cacheVersion($this->me),
+            'resume_post_ids' => data_get($filter, 'resume_post_ids', []),
         ]));
     }
 
@@ -481,6 +498,7 @@ class FeedController extends Controller
             $payload['data'] = $items;
         }
         catch(\Throwable $error) {
+            report($error);
             \App\Services\Ad\AdDeliveryDiagnostics::record($request, $placement, 'delivery_error', data: ['type' => $error::class]);
         }
 
@@ -516,7 +534,7 @@ class FeedController extends Controller
                 'id' => data_get($postData, 'id'),
                 'hash_id' => data_get($postData, 'hash_id'),
                 'updated_at' => data_get($postData, 'date.updated_at') ?? data_get($postData, 'updated_at'),
-                'follow' => data_get($postData, 'relations.user.meta.relationship.follow'),
+                'follow' => collect(data_get($postData, 'relations.user.meta.relationship.follow', []))->except('observed_at')->all(),
             ];
         })->values()->all();
 
@@ -524,7 +542,7 @@ class FeedController extends Controller
             'viewer' => $this->me->id,
             'session_id' => data_get($payload, 'meta.feed.session_id'),
             'posts' => $postMarkers,
-            'meta' => collect(data_get($payload, 'meta.feed', []))->except('session_id')->all(),
+            'meta' => collect(data_get($payload, 'meta.feed', []))->except(['session_id', 'expires_at'])->all(),
         ]));
     }
 

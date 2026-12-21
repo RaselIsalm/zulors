@@ -16,6 +16,7 @@
 use Illuminate\Support\Facades\Route;
 
 Route::get('/feed', [App\Http\Controllers\Api\User\Timeline\FeedController::class, 'getFeed']);
+Route::post('/feed/resume', [App\Http\Controllers\Api\User\Timeline\FeedController::class, 'resumeHome']);
 Route::post('/feed/reels/resume', [App\Http\Controllers\Api\User\Timeline\FeedController::class, 'resumeReels']);
 Route::get('/update', [App\Http\Controllers\Api\User\Timeline\FeedController::class, 'getFeedUpdate']);
 

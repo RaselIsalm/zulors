@@ -41,9 +41,14 @@ class TargetedAdService
         $started = hrtime(true);
         $winner = $this->selectCandidate($request, $mode === 'pilot', $excludedAdIds, $contextOnly);
         $selectionMs = (hrtime(true) - $started) / 1e6;
+        $policyEnabled = app(\App\Services\Timeline\FeedPolicy::class)->enabled($viewer);
+        if ($policyEnabled && $selectionMs >= config('feed.ad_selection_budget_ms', 100)) {
+            AdDeliveryDiagnostics::record($request, $placement, 'deadline', null, ['selection_ms' => round($selectionMs, 2)]);
+            return null;
+        }
         AdDeliveryDiagnostics::record($request, $placement, $winner ? 'selected' : 'empty',
             $winner?->id, ['selection_ms' => round($selectionMs, 2)]);
-        if ($mode === 'shadow') {
+        if ($mode === 'shadow' && !$policyEnabled) {
             $started = hrtime(true);
             try {
                 $challenger = $this->selectCandidate($request, true, $excludedAdIds, $contextOnly);
@@ -65,6 +70,7 @@ class TargetedAdService
         $user = $request->user() ?: auth()->user();
         $viewerKey = $this->fingerprint($request, $user);
         $placement = $this->placement($request);
+        $policyEnabled = app(\App\Services\Timeline\FeedPolicy::class)->enabled($user);
         $sponsoredAdId = $request->integer('sponsored_ad_id');
         $prevAdId = $request->integer('prev_ad_id');
         $inBangladesh = config('ads.bangladesh.delivery_enabled') && $this->bangladesh->isBangladesh($request);
@@ -137,6 +143,10 @@ class TargetedAdService
             $eligibleLimit = min(self::ELIGIBLE_CANDIDATE_LIMIT, $ads->count() + $limit);
             // Continue within each pool so an ineligible early page cannot hide later campaigns.
             while ($scanned < self::CANDIDATE_SCAN_LIMIT && $ads->count() < $eligibleLimit) {
+                if ($policyEnabled && (hrtime(true) - $started) / 1e6 >= config('feed.ad_selection_budget_ms', 100)) {
+                    AdDeliveryDiagnostics::record($request, $placement, 'deadline');
+                    return null;
+                }
                 $pageSize = min(self::CANDIDATE_SCAN_BATCH_SIZE, self::CANDIDATE_SCAN_LIMIT - $scanned);
                 $page = (clone $pool)->offset($scanned)->limit($pageSize)->get();
                 if ($page->isEmpty()) break;
@@ -168,9 +178,9 @@ class TargetedAdService
                 $eligibleIds = $fixedFrequency->merge($legacyFrequency)->modelKeys();
                 $beforeFrequency = $page->count();
                 $page = $page->whereIn('id', $eligibleIds);
-                if ($relevance) {
+                if ($relevance || $policyEnabled) {
                     $cooling = AdDelivery::query()->whereIn('ad_id', $eligibleIds)->where('viewer_key', $viewerKey)
-                        ->where('served_at', '>', now()->subMinutes(30))->distinct()->pluck('ad_id');
+                        ->where('served_at', '>', now()->subMinutes((int) config('feed.ad_served_cooldown_minutes', 30)))->distinct()->pluck('ad_id');
                     $page = $page->whereNotIn('id', $cooling);
                 }
                 $frequencyBlocked += $beforeFrequency - $page->count();
@@ -218,6 +228,7 @@ class TargetedAdService
             'challenger' => $relevance,
         ]);
         if($ads->isEmpty()) return null;
+        if ($policyEnabled && (hrtime(true) - $started) / 1e6 >= config('feed.ad_selection_budget_ms', 100)) return null;
 
         $spend = $fixedSpend + $dailySpend;
         if ($relevance) {

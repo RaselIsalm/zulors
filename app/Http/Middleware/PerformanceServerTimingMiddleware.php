@@ -20,6 +20,9 @@ class PerformanceServerTimingMiddleware
         $durationMs = round((hrtime(true) - $startedAt) / 1_000_000, 3);
         $existing = trim((string) $response->headers->get('Server-Timing', ''));
         $timing = 'app;dur='.$durationMs;
+        foreach ($request->attributes->get('feed_timing', []) as $stage => $milliseconds) {
+            $timing .= ', '.$stage.';dur='.round($milliseconds, 3);
+        }
         $databaseMs = round($this->databaseDuration() - $databaseStartedAt, 3);
         if ($databaseMs > 0) {
             $timing .= ', db;dur='.$databaseMs;

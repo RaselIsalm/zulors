@@ -2,15 +2,17 @@
     $bootVariant = $variant ?? 'mobile';
     $bootIsAuthenticated = auth_check();
     $bootAuthUserId = $bootIsAuthenticated ? me()?->id : null;
+    $bootFeedPolicyVersion = app(\App\Services\Timeline\FeedPolicy::class)->cacheVersion($bootIsAuthenticated ? me() : null);
     $bootServerAuthUser = $bootIsAuthenticated
         ? app(\App\Support\Bootstrap\AuthenticatedUserData::class)->from(me())
         : null;
     $bootCacheKey = $bootVariant === 'desktop'
         ? 'colibri.desktop.bootstrap.v1'
         : 'colibri.mobile.bootstrap.v1';
+    $bootCacheKey .= '.feed.v3.'.$bootFeedPolicyVersion;
     $sharedFeedCacheKey = $bootVariant === 'desktop'
-        ? 'colibri.desktop.timeline.public_feed.first_page.shared.v1'
-        : 'colibri.mobile.timeline.public_feed.first_page.shared.v1';
+        ? 'colibri.desktop.timeline.public_feed.first_page.shared.v2.'.$bootFeedPolicyVersion
+        : 'colibri.mobile.timeline.public_feed.first_page.shared.v2.'.$bootFeedPolicyVersion;
     $bootCacheTtl = 1000 * 60 * 15;
     $bootCacheMaxAge = 1000 * 60 * 60 * 24;
     $sharedFeedCacheTtl = 1000 * 60 * 20;
@@ -59,6 +61,7 @@
         var bootstrapUrl = @json($bootBootstrapUrl);
         var sharedFeedUrl = @json($sharedFeedUrl);
         var bootState = window.__zulorsBoot = window.__zulorsBoot || {};
+        bootState.feedPolicyVersion = @json($bootFeedPolicyVersion);
         var startupState = window.__zulorsStartup = window.__zulorsStartup || {
             launchedAt: Date.now(),
             perfStartedAt: (window.performance && typeof window.performance.now === 'function') ? Math.round(window.performance.now()) : Date.now(),
@@ -239,7 +242,7 @@
             var cachedFeed = null;
             try {
                 cachedFeed = JSON.parse(window.localStorage.getItem(
-                    'colibri.' + variant + '.timeline.public_feed.first_page.v2.' + authUserId
+                    'colibri.' + variant + '.timeline.public_feed.first_page.v3.' + authUserId + '.' + bootState.feedPolicyVersion
                 ));
             } catch (error) {}
 

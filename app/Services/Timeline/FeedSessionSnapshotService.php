@@ -62,10 +62,7 @@ class FeedSessionSnapshotService
 
         $postIdOrder = array_flip($postIds);
 
-        return Post::query()
-            ->timelineFormatPosts()
-            ->whereIn('id', $postIds)
-            ->get()
+        return app(CandidateGenerationService::class)->visibleRankedPosts($user, $type, $postIds)
             ->sortBy(fn(Post $post) => $postIdOrder[$post->id] ?? PHP_INT_MAX)
             ->values();
     }
