@@ -59,12 +59,13 @@ class CreatorMonetizationTest extends TestCase
         $settings->monthly_budget_cents = 1000000;
         $settings->currency = 'USD';
         $settings->save();
+        $now = Carbon::parse('2026-12-20 10:00:00');
         CreatorMonetizationApplication::query()->create([
             'user_id' => $creator->id,
             'status' => 'approved',
             'followers_at_application' => 500,
-            'applied_at' => now()->subDay(),
-            'approved_at' => now()->subDay(),
+            'applied_at' => $now->copy()->subDay(),
+            'approved_at' => $now->copy()->subDay(),
         ]);
         $post = Post::query()->create([
             'user_id' => $creator->id,
@@ -74,7 +75,6 @@ class CreatorMonetizationTest extends TestCase
             'type' => PostType::IMAGE,
         ]);
         $service = app(CreatorMonetizationService::class);
-        $now = Carbon::parse('2026-12-20 10:00:00');
 
         $this->assertFalse($service->recordQualifiedPostView($viewer, $post, ['visible_ms' => 2999], 'post_dwell', $now));
         $this->assertTrue($service->recordQualifiedPostView($viewer, $post, ['visible_ms' => 3000], 'post_dwell', $now));
