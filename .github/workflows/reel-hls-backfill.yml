@@ -307,8 +307,13 @@ jobs:
           $items = App\Models\Media::query()
               ->where('type', App\Enums\Media\MediaType::VIDEO->value)
               ->where('status', App\Enums\Media\MediaStatus::PROCESSED->value)
+              ->where('disk', config('media.cloudflare.r2.final_disk', 'r2_final'))
+              ->whereNotNull('source_path')
               ->where('mediaable_type', App\Models\Post::class)
-              ->where('metadata->provider', 'r2')
+              ->where(function ($provider) {
+                  $provider->whereNull('metadata->provider')
+                      ->orWhereIn('metadata->provider', ['r2', 'r2_direct']);
+              })
               ->get(['id', 'mediaable_id', 'metadata', 'size']);
           $counts = [
               'total' => $items->count(),
