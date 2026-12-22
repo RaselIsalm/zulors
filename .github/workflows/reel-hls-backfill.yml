@@ -99,6 +99,20 @@ jobs:
           fi
 
           if [[ "$operation" == "worker-audit" ]]; then
+            echo '--- host memory (bytes) ---'
+            awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/ {print $1 $2}' /proc/meminfo
+            if [[ -r /sys/fs/cgroup/memory.current ]]; then
+              printf 'cgroup_memory_current_bytes='
+              cat /sys/fs/cgroup/memory.current
+            fi
+            if [[ -r /sys/fs/cgroup/memory.max ]]; then
+              printf 'cgroup_memory_max_bytes='
+              cat /sys/fs/cgroup/memory.max
+            fi
+            echo '--- load average ---'
+            cat /proc/loadavg
+            echo '--- disk space ---'
+            df -h "$live_path"
             echo '--- queue processes (pid ppid user elapsed state command) ---'
             ps -eo pid=,ppid=,user=,etime=,stat=,comm=,args= \
               | awk '$0 ~ /artisan (horizon|queue:work)/ && $0 !~ /awk/ {print}'
