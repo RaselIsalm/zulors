@@ -151,7 +151,8 @@ jobs:
         run: php artisan about
 
       - name: Install Chromium for browser checks
-        run: npx playwright install --with-deps chromium
+        timeout-minutes: 8
+        run: npx playwright install chromium
 
       - name: Check Creator dashboard responsive layouts
         env:
