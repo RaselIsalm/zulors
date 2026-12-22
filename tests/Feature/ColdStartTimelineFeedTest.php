@@ -95,7 +95,8 @@ class ColdStartTimelineFeedTest extends TestCase
 
     public function test_general_policy_excludes_confirmed_test_posts_but_qa_can_view_them(): void
     {
-        config(['feed.enabled' => true]);
+        // Provenance filtering must remain active outside the gated ranking pilot.
+        config(['feed.enabled' => false, 'feed.pilot_user_ids' => [], 'feed.synthetic_viewer_ids' => []]);
         $viewer = $this->createUser('policy-general');
         $realAuthor = $this->createUser('policy-real');
         $testAuthor = $this->createUser('policy-test');
@@ -104,12 +105,12 @@ class ColdStartTimelineFeedTest extends TestCase
         $synthetic = $this->createPost($testAuthor, 'Confirmed fixture #music', now());
         $synthetic->forceFill(['feed_origin' => 'synthetic'])->save();
         $this->actingAs($viewer)->withoutMiddleware();
-        $first = $this->getJson('/api/timeline/feed?type=for_you&session_id=policy-general&refresh_reason=warm&fast_start=1')
+        $first = $this->getJson('/api/timeline/feed?type=for_you&session_id=policy-same-session&refresh_reason=warm&fast_start=1')
             ->assertOk();
         $this->assertContains($real->id, array_column($first->json('data'), 'id'));
         $this->assertNotContains($synthetic->id, array_column($first->json('data'), 'id'));
         config(['feed.synthetic_viewer_ids' => [$viewer->id]]);
-        $qa = $this->getJson('/api/timeline/feed?type=for_you&session_id=policy-qa&refresh_reason=warm&fast_start=1')->assertOk();
+        $qa = $this->getJson('/api/timeline/feed?type=for_you&session_id=policy-same-session&refresh_reason=warm&fast_start=1')->assertOk();
         $this->assertContains($synthetic->id, array_column($qa->json('data'), 'id'));
     }
 

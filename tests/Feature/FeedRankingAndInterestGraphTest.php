@@ -547,7 +547,8 @@ class FeedRankingAndInterestGraphTest extends TestCase
         $this->actingAs($this->createUser('continuous-other-viewer'));
         $fetch(['cursor' => $firstCursor])->assertUnprocessable();
         $this->actingAs($viewer);
-        \Illuminate\Support\Facades\Cache::forget('timeline.reels.continuation.v1.'.sha1($viewer->id.'|continuous-test'));
+        $policyVersion = app(\App\Services\Timeline\FeedPolicy::class)->cacheVersion($viewer);
+        \Illuminate\Support\Facades\Cache::forget('timeline.reels.'.$policyVersion.'.continuation.v1.'.sha1($viewer->id.'|continuous-test'));
         $fetch(['cursor' => $firstCursor])->assertConflict();
 
         $resumed = $fetch([
@@ -682,7 +683,8 @@ class FeedRankingAndInterestGraphTest extends TestCase
         $this->actingAs($this->createUser('compact-reels-other'));
         $fetch(['cursor' => $cursor])->assertUnprocessable();
         $this->actingAs($viewer);
-        \Illuminate\Support\Facades\Cache::forget('timeline.reels.compact.v1.'.sha1($viewer->id.'|compact-reels'));
+        $policyVersion = app(\App\Services\Timeline\FeedPolicy::class)->cacheVersion($viewer);
+        \Illuminate\Support\Facades\Cache::forget('timeline.reels.'.$policyVersion.'.compact.v1.'.sha1($viewer->id.'|compact-reels'));
         $fetch(['cursor' => $cursor])->assertConflict();
 
         $resumed = $fetch([

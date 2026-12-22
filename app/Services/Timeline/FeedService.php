@@ -254,7 +254,7 @@ class FeedService
         $continuous = ($filter['reels_continuation'] ?? false) === true;
         $version = $compact ? 'compact.v1' : ($continuous ? 'continuation.v1' : 'legacy.v1');
         $cursorType = $compact ? self::REELS_COMPACT_CURSOR : ($continuous ? self::REELS_CONTINUATION_CURSOR : self::TYPE_REELS);
-        $key = 'timeline.reels.'.(app(FeedPolicy::class)->enabled($user) ? app(FeedPolicy::class)->cacheVersion($user).'.' : '').$version.'.'.sha1($user->id.'|'.$sessionId);
+        $key = 'timeline.reels.'.app(FeedPolicy::class)->cacheVersion($user).'.'.$version.'.'.sha1($user->id.'|'.$sessionId);
         $start = data_get_integer($filter, 'reels_offset', ($page - 1) * $perPage);
         if($compact) $perPage = $page === 1 ? 6 : 12;
         $end = $start + $perPage;
@@ -624,7 +624,7 @@ class FeedService
 
     private function sessionCacheKey(User $user, string $type, string $sessionId, int $candidateLimit, string $seedHashId = ''): string
     {
-        return 'timeline.feed.session.'.(app(FeedPolicy::class)->enabled($user) ? app(FeedPolicy::class)->cacheVersion($user).'.' : '') . sha1(implode('|', [
+        return 'timeline.feed.session.'.app(FeedPolicy::class)->cacheVersion($user).'.'.sha1(implode('|', [
             $user->id,
             $type,
             $sessionId,
@@ -635,12 +635,12 @@ class FeedService
 
     private function fastStartSessionKey(User $user, string $sessionId): string
     {
-        return 'timeline.feed.fast_start.session.'.(app(FeedPolicy::class)->enabled($user) ? app(FeedPolicy::class)->cacheVersion($user).'.' : '') . sha1($user->id . '|' . $sessionId);
+        return 'timeline.feed.fast_start.session.'.app(FeedPolicy::class)->cacheVersion($user).'.'.sha1($user->id . '|' . $sessionId);
     }
 
     private function fastStartRankingKey(User $user, string $sessionId): string
     {
-        return 'timeline.feed.fast_start.ranking.'.(app(FeedPolicy::class)->enabled($user) ? app(FeedPolicy::class)->cacheVersion($user).'.' : '') . sha1($user->id . '|' . $sessionId);
+        return 'timeline.feed.fast_start.ranking.'.app(FeedPolicy::class)->cacheVersion($user).'.'.sha1($user->id . '|' . $sessionId);
     }
 
     private function seedHashId(array $filter): string
