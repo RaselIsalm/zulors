@@ -74,4 +74,26 @@ Test results, live release identifier and canary evidence are appended after ver
 - Browser: mobile/desktop Chromium startup coalescing, cached reload, bounded 503 retry and Home tap passed. WebKit runtime unavailable; not counted as tested.
 - Campaign browser: responsive 320/390/430/768/932/1440px, admin bulk actions and creative batching passed; that run skipped video-specific checks because FFmpeg was not on its PATH.
 - Full `npm run build`, legacy CSS generation, `deploy/check-frontend-build.php` and `git diff --check` passed.
-- Physical Samsung: production 1.0.27 remains installed; current device is Dozing/keyguard, so new UI tests require unlock. Prior APK evidence is not counted as this release's evidence.
+- Physical Samsung: production APK 1.0.27, Samsung SC-51C/API 36. Current post-deploy checks below were run after the user unlocked the device.
+
+## Post-hotfix production verification
+
+- Hotfix `90ef86d28609f8d4d29c1194beec6176e63caa68` was pushed to `main`; GitHub Actions run [51005462344](https://github.com/RaselIsalm/zulors/actions/runs/51005462344) completed successfully, including Build And Check and Deploy Live.
+- Production `/up` returned HTTP 200 after promotion. Runtime config confirms global ranking is off, policy version is `home-reels-v3`, and the QA-only pilot/synthetic allowlists remain separate.
+- Public seed smoke: 10/10 concurrent requests with a browser-like user agent returned HTTP 200 and 12 posts each (39,309-byte cached body). App-reported seed/server timing ranged 53–386ms; client wall time ranged 0.9–4.8s. A bare Python request without a browser user agent received 403; the browser-like request succeeded. This is a small smoke check, not a capacity test.
+- The 12 post IDs returned by the live seed were checked read-only against production DB provenance: all 12 had `feed_origin=organic` and `is_feed_test_account=0`.
+- Samsung restart check after the new policy-cache namespace: the first reopen showed splash at 0.7s, skeleton at 3s, and content by 7s while warming the new cache. A second force-stop/reopen showed splash at 0.7s and cached Home content by the 1.5s sample; “New posts” appeared by 3s. Thus repeat reopen works cache-first, but the first open after cache invalidation and the <=700ms target do not pass.
+- Samsung Reels check: Explore → Reels rendered a playing video; a 1.5s-separated screen capture changed substantially, and one vertical swipe displayed the next Reel. No `FATAL EXCEPTION` or `ANR in` entry appeared in the checked logcat window. This is one device and a short interaction sample, not a broad device/network matrix.
+- Refreshed production R2 video inventory (1,455 processed post videos): 293 `ready`, 1,139 `queued`, 8 `processing`, 15 `unset`, 0 `failed`. Encoding versions: v7 178, v6 101, v5 14, unset 1,162. A `ready` state alone does not prove every manifest and segment is playable; the current-version backlog remains large and was not requeued in this verification.
+- Server swap remained fully used (2.0/2.0 GiB) despite about 3.8 GiB available RAM at the sampled moment. No swap reset, DB restart, or production stress test was performed.
+
+## Remaining release gates
+
+- Reduce and measure cold Home first-content time on cache miss; current observed samples exceed the proposed 700ms cached target and the first post-invalidation open took about 7s.
+- Investigate the 0.9–4.8s client wall-time spread despite lower app-reported timing; collect a representative longer window before setting API p95.
+- Complete HLS v7 coverage and verify manifests/segments; do not infer successful playback from queue state alone.
+- Run an approved load test outside live production load, covering 100–500 concurrent users; this has not been performed.
+- Test a low-memory Android device and iPhone Safari/iPad. The iPhone acceptance remains with the user.
+- Observe seen cooldown, ad caps/spacing, and ranking behavior over a representative 24-hour window; global algorithm/ad policy remains gated.
+- Recompute historical synthetic-event aggregates and check the existing analytics/creator projections; this hotfix prevents new general-feed test content exposure but does not rewrite historical aggregates.
+- Measure long-video seek, background return, HLS rendition switching, slow-network rebuffering, and broader swipe stability across a device/network matrix.
