@@ -126,7 +126,6 @@ RSYNC_EXCLUDES=(
 	--exclude='/.htaccess'
 	--exclude='auth.json'
 	--exclude='node_modules/'
-	--exclude='vendor/'
 	--exclude='android/**/build/'
 	--exclude='android/**/.gradle/'
 	--exclude='android/**/captures/'
@@ -153,6 +152,13 @@ RSYNC_EXCLUDES=(
 	--exclude='.DS_Store'
 	--exclude='**/.DS_Store'
 )
+
+if [ "$DEPLOY_PREBUILT_ASSETS" != "1" ]; then
+	RSYNC_EXCLUDES+=(--exclude='vendor/')
+elif [ ! -f "$ROOT_DIR/vendor/autoload.php" ]; then
+	echo "Prebuilt deployment requested, but the production PHP dependency bundle is missing."
+	exit 1
+fi
 
 RSYNC_PERMISSIONS=(
 	--no-owner

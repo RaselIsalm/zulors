@@ -212,6 +212,29 @@ jobs:
           MESSENGER_E2E_DESTINATION_CHAT_NAME: ${{ secrets.MESSENGER_STAGING_DESTINATION_CHAT_NAME }}
         run: npm run test:e2e
 
+      - name: Setup production PHP runtime for release bundle
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_live == true
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: bcmath, ctype, curl, dom, fileinfo, filter, gd, intl, json, mbstring, mysql, openssl, pdo, pdo_mysql, pdo_sqlite, tokenizer, xml, zip
+          coverage: none
+
+      - name: Prepare production PHP dependencies for release bundle
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_live == true
+        run: composer install --no-dev --prefer-dist --optimize-autoloader --no-interaction --no-progress
+
+      - name: Upload production release bundle
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_live == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: zulors-production-release
+          path: |
+            public/build/
+            vendor/
+          if-no-files-found: error
+          retention-days: 1
+
   deploy:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_live == true
     name: Deploy Live
@@ -229,6 +252,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Setup PHP for deployment preflight
+        if: inputs.deploy_live == true
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: bcmath, ctype, curl, dom, fileinfo, filter, gd, intl, json, mbstring, mysql, openssl, pdo, pdo_mysql, pdo_sqlite, tokenizer, xml, zip
+          coverage: none
+
       - name: Check deploy secrets
         id: deploy_secrets
         run: |
@@ -238,6 +269,13 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "Deploy secrets are not configured. Build stays green; live deploy is skipped."
           fi
+
+      - name: Download production release bundle
+        if: steps.deploy_secrets.outputs.ready == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: zulors-production-release
+          path: .
 
       - name: Install SSH key
         if: steps.deploy_secrets.outputs.ready == 'true'
@@ -251,4 +289,5 @@ jobs:
         env:
           LIVE_SSH_KEY: ~/.ssh/zulors_live_deploy
           LIVE_PORT: ${{ secrets.LIVE_PORT || '22' }}
+          DEPLOY_PREBUILT_ASSETS: '1'
         run: bash deploy/rsync-live.sh
