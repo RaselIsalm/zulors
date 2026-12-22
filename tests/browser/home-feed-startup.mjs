@@ -168,11 +168,139 @@ async function verifyHomeTap(browserType, contextOptions, label) {
     try {
         await page.goto(`${origin}/__ad-builder/start?entry=home-feed-startup`);
         await expect(page.getByText('Home feed startup fixture 1', { exact: true }).first()).toBeVisible({ timeout: 20000 });
+        await expect(page.getByRole('button', { name: 'New posts', exact: true })).toHaveCount(0);
         await page.getByRole('link', { name: 'Home', exact: true }).filter({ visible: true }).first().click();
         await expect(page.getByText('Home tap updated fixture', { exact: true }).first(),
             `${label}: Home tap applies the returned snapshot`).toBeVisible({ timeout: 20000 });
         assert.equal(refreshed, 1, `${label}: one refresh per tap`);
     } finally {
+        await context.close();
+    }
+}
+
+async function verifyHomeReturnRefresh(browserType, contextOptions, label) {
+    const context = await browserType.newContext(contextOptions);
+    const page = await context.newPage();
+    let entryRefreshes = 0;
+    let returningHome = false;
+    let returnRefreshClaimed = false;
+    let returnPayload = null;
+    let initialPayload = null;
+    const firstPageSnapshots = [];
+    const requestReasons = [];
+    page.on('request', request => {
+        if(new URL(request.url()).pathname !== '/api/timeline/feed') return;
+        const params = new URL(request.url()).searchParams;
+        requestReasons.push(params.get('filter[refresh_reason]') || params.get('refresh_reason') || 'missing');
+    });
+    page.on('response', async response => {
+        if(new URL(response.url()).pathname !== '/api/timeline/feed' || response.status() !== 200) return;
+        const params = new URL(response.url()).searchParams;
+        if((params.get('filter[type]') || params.get('type')) !== 'for_you'
+            || (params.get('filter[page]') || params.get('page')) !== '1'
+            || (params.get('filter[refresh_reason]') || params.get('refresh_reason')) === 'update') return;
+        try {
+            const payload = await response.json();
+            const feedPosts = Array.isArray(payload?.data)
+                ? payload.data
+                : (Array.isArray(payload?.data?.data) ? payload.data.data : []);
+            if(feedPosts.some(post => post.type !== 'ad')) firstPageSnapshots.push(payload);
+        }
+        catch {}
+    });
+
+    await page.route('**/api/timeline/feed?**', async route => {
+        const params = new URL(route.request().url()).searchParams;
+        const reason = params.get('filter[refresh_reason]') || params.get('refresh_reason');
+        if(!returningHome || reason !== 'update') return route.continue();
+        if(returnRefreshClaimed) {
+            await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(returnPayload) });
+            return;
+        }
+        returnRefreshClaimed = true;
+
+        const response = await route.fetch();
+        const payload = await response.json();
+        const feedPosts = Array.isArray(payload?.data)
+            ? payload.data
+            : (Array.isArray(payload?.data?.data) ? payload.data.data : null);
+        assert.ok(feedPosts, `${label}: Home return update response has a post list`);
+        const sourcePosts = Array.isArray(initialPayload?.data)
+            ? initialPayload.data
+            : (initialPayload?.data?.data || []);
+        const firstPost = sourcePosts.find(post => post.type !== 'ad');
+        assert.ok(firstPost, `${label}: Home return has a captured organic post to use as an update fixture`);
+        feedPosts.unshift({
+            ...structuredClone(firstPost),
+            id: Number(firstPost.id) + 1000000000,
+            hash_id: `home-return-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+            content: 'Home return auto-refresh fixture',
+        });
+        returnPayload = payload;
+        entryRefreshes++;
+        await route.fulfill({ response, json: payload });
+    });
+
+    try {
+        await page.goto(`${origin}/__ad-builder/start?entry=home-feed-startup`);
+        await expect(page.getByText('Home feed startup fixture 1', { exact: true }).first()).toBeVisible({ timeout: 20000 });
+        await expect(page.getByRole('button', { name: 'New posts', exact: true })).toHaveCount(0);
+        const anchorPost = page.getByText('Home feed startup fixture 2', { exact: true }).first();
+        await anchorPost.evaluate(element => window.scrollTo(0, Math.max(0, window.scrollY + element.getBoundingClientRect().top - 200)));
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const visibleAnchor = await page.locator('[data-virtualized-item-key]').evaluateAll(elements => {
+            const visible = elements.map(item => ({
+                key: item.getAttribute('data-virtualized-item-key'),
+                top: item.getBoundingClientRect().top,
+                bottom: item.getBoundingClientRect().bottom
+            })).filter(item => item.bottom > 0 && item.top < window.innerHeight)
+                .sort((left, right) => left.top - right.top)[0];
+            return visible ? { key: visible.key, top: visible.top } : null;
+        });
+        assert.ok(visibleAnchor?.key, `${label}: topmost visible Home post has a stable virtualized key`);
+        await expect.poll(() => firstPageSnapshots.some(payload => {
+            const posts = Array.isArray(payload?.data) ? payload.data : (payload?.data?.data || []);
+            return posts.some(post => String(post.hash_id || post.id) === visibleAnchor.key);
+        }), `${label}: captured first page includes the visible post`).toBe(true);
+        initialPayload = firstPageSnapshots.findLast(payload => {
+            const posts = Array.isArray(payload?.data) ? payload.data : (payload?.data?.data || []);
+            return posts.some(post => String(post.hash_id || post.id) === visibleAnchor.key);
+        });
+        if(contextOptions.isMobile) {
+            await page.locator('.mobile-safe-navbar .grid > div:nth-child(2) button').click();
+        }
+        else {
+            await page.getByRole('link', { name: 'Explore' }).click();
+        }
+        await page.waitForURL(url => url.pathname.endsWith('/explore/posts'));
+        await page.waitForTimeout(350);
+
+        returningHome = true;
+        await page.getByRole('link', { name: 'Home', exact: true }).filter({ visible: true }).first().click();
+        await page.waitForURL(url => url.pathname === '/');
+        await expect.poll(() => entryRefreshes, `${label}: Home route entry fetches fresh posts (${requestReasons.join(', ')})`).toBe(1);
+        try {
+            await expect(page.getByText('Home return auto-refresh fixture', { exact: true }).first(),
+                `${label}: returning Home applies the fresh feed without a button`).toBeVisible({ timeout: 7000 });
+        }
+        catch(error) {
+            throw new Error(`${label}: fresh Home response was not rendered; requests=${requestReasons.join(', ')}`, { cause: error });
+        }
+        await page.waitForTimeout(300);
+        const restoredAnchorPosition = await page.locator('[data-virtualized-item-key]').evaluateAll((elements, anchor) => {
+            const item = elements.find(element => element.getAttribute('data-virtualized-item-key') === anchor.key);
+            if(!item) return null;
+            const rect = item.getBoundingClientRect();
+            return rect.bottom > 0 && rect.top < window.innerHeight
+                ? { top: rect.top, scrollY: window.scrollY, bodyScrollTop: document.body.scrollTop, bodyMax: document.body.scrollHeight - document.body.clientHeight }
+                : null;
+        }, visibleAnchor);
+        if(restoredAnchorPosition !== null) {
+            assert.ok(Math.abs(restoredAnchorPosition.top - visibleAnchor.top) <= 200,
+                `${label}: a post retained in the refreshed feed stays near its saved position (${visibleAnchor.top}px -> ${JSON.stringify(restoredAnchorPosition)})`);
+        }
+    }
+    finally {
         await context.close();
     }
 }
@@ -187,18 +315,26 @@ try {
         console.warn('WebKit mobile scenario skipped: Playwright WebKit browser is not installed.');
     }
 
-    await verifyStartup(browser, {
-        ...devices['Pixel 5'],
-        userAgent: `${devices['Pixel 5'].userAgent} ZulorsAndroidApp`,
-    }, 'Android Chrome/WebView-like mobile');
-    await verifyRetryRecovery(browser, {
-        ...devices['Pixel 5'],
-        userAgent: `${devices['Pixel 5'].userAgent} ZulorsAndroidApp`,
-    }, 'Android Chrome/WebView-like mobile');
-    await verifyStartup(browser, { viewport: { width: 1440, height: 900 } }, 'Desktop Chromium');
-    await verifyRetryRecovery(browser, { viewport: { width: 1440, height: 900 } }, 'Desktop Chromium');
-    await verifyHomeTap(browser, devices['Pixel 5'], 'Android mobile');
-    await verifyHomeTap(browser, { viewport: { width: 1440, height: 900 } }, 'Desktop Chromium');
+    if(!['1', 'mobile', 'desktop', 'route'].includes(process.env.HOME_FEED_RETURN_ONLY)) {
+        await verifyStartup(browser, {
+            ...devices['Pixel 5'],
+            userAgent: `${devices['Pixel 5'].userAgent} ZulorsAndroidApp`,
+        }, 'Android Chrome/WebView-like mobile');
+        await verifyRetryRecovery(browser, {
+            ...devices['Pixel 5'],
+            userAgent: `${devices['Pixel 5'].userAgent} ZulorsAndroidApp`,
+        }, 'Android Chrome/WebView-like mobile');
+        await verifyStartup(browser, { viewport: { width: 1440, height: 900 } }, 'Desktop Chromium');
+        await verifyRetryRecovery(browser, { viewport: { width: 1440, height: 900 } }, 'Desktop Chromium');
+        await verifyHomeTap(browser, devices['Pixel 5'], 'Android mobile');
+        await verifyHomeTap(browser, { viewport: { width: 1440, height: 900 } }, 'Desktop Chromium');
+    }
+    if(!['desktop', 'route'].includes(process.env.HOME_FEED_RETURN_ONLY)) {
+        await verifyHomeReturnRefresh(browser, { ...devices['Pixel 5'], isMobile: true }, 'Android mobile');
+    }
+    if(!['mobile'].includes(process.env.HOME_FEED_RETURN_ONLY)) {
+        await verifyHomeReturnRefresh(browser, { viewport: { width: 1440, height: 900 } }, 'Desktop Chromium');
+    }
     if(safari) {
         await verifyStartup(safari, {
             ...devices['iPhone 13'],

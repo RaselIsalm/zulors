@@ -949,16 +949,26 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                 return this.posts;
             }
         },
-        refreshOnAppVisible: function(options = {}) {
-            const minIntervalMs = Number(options.minIntervalMs || 4000);
+        refreshOnAppVisible: async function(options = {}) {
+            const minIntervalMs = Number(options.minIntervalMs ?? 4000);
             const now = Date.now();
 
-            if(this.isRefreshingFirstPage || this.firstPagePromise || this.warmPromise) {
-                return Promise.resolve(this.posts);
+            const inFlightRequest = this.firstPagePromise || this.warmPromise;
+            if(inFlightRequest) {
+                try {
+                    await inFlightRequest;
+                }
+                catch {}
+
+                return this.posts;
+            }
+
+            if(this.isRefreshingFirstPage) {
+                return this.posts;
             }
 
             if((now - this.lastVisibleRefreshAt) < minIntervalMs) {
-                return Promise.resolve(this.posts);
+                return this.posts;
             }
 
             this.lastVisibleRefreshAt = now;
@@ -967,7 +977,10 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                 return this.initialLoad();
             }
 
-            return this.prefetchOpenFeed({ refreshReason: options.refreshReason || 'open' });
+            return this.refreshFirstPage({
+                refreshReason: options.refreshReason || 'open',
+                attempts: options.attempts ?? 2
+            }).then(() => this.posts);
         },
         startFeedSession: function(refreshReason = 'refresh') {
             ++this.refreshRequestId;

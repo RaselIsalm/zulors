@@ -5,6 +5,7 @@
 			v-for="entry in visibleItems"
 			v-bind:key="entry.key"
 			v-bind:ref="(element) => setItemElement(entry.key, element)"
+			v-bind:data-virtualized-item-key="entry.key"
 		class="virtualized-post-list-item">
 			<slot v-bind:item="entry.item" v-bind:index="entry.index"></slot>
 		</div>
@@ -40,7 +41,7 @@
 				default: 3
 			}
 		},
-		setup(props) {
+		setup(props, { expose }) {
 			const listElement = ref(null);
 			const initialCount = props.items.length;
 			const initialVisibleCount = typeof window !== 'undefined'
@@ -61,6 +62,7 @@
 			const heightByKey = new Map();
 			const elementByKey = new Map();
 			const keyByElement = new WeakMap();
+			const scrollAnchorRestoreTolerancePx = 64;
 			const heightVersion = ref(0);
 			let resizeObserver = null;
 			let scrollFrame = 0;
@@ -157,6 +159,79 @@
 					: window.setTimeout(update, 16);
 			};
 
+			const captureScrollAnchor = () => {
+				if(typeof window === 'undefined') return null;
+
+				const viewportHeight = window.innerHeight || 0;
+				const visible = Array.from(elementByKey.entries())
+					.map(([key, element]) => ({ key, rect: element.getBoundingClientRect() }))
+					.filter(({ rect }) => rect.bottom > 0 && rect.top < viewportHeight)
+					.sort((left, right) => left.rect.top - right.rect.top)[0];
+
+				return visible ? { key: visible.key, top: visible.rect.top } : null;
+			};
+
+			const getScrollContainer = () => {
+				let element = listElement.value;
+
+				while(element && element !== document.documentElement) {
+					const style = window.getComputedStyle(element);
+					if(element.scrollHeight > element.clientHeight + 1 && ['auto', 'scroll'].includes(style.overflowY)) {
+						return element;
+					}
+					element = element.parentElement;
+				}
+
+				return document.scrollingElement || document.documentElement;
+			};
+
+			const restoreScrollAnchor = async (anchor) => {
+				if(!anchor || !listElement.value || typeof window === 'undefined') return false;
+
+				await nextTick();
+
+				const currentRows = rows.value;
+				const index = currentRows.findIndex((row) => row.key === String(anchor.key));
+				if(index < 0) return false;
+
+				const estimatedHeight = averageItemHeight.value;
+				const heights = currentRows.map((row) => heightByKey.get(row.key) || estimatedHeight);
+				const start = Math.max(0, index - props.overscan);
+				const end = Math.min(currentRows.length - 1, index + props.overscan);
+				const total = heights.reduce((sum, height) => sum + height, 0);
+				const top = heights.slice(0, start).reduce((sum, height) => sum + height, 0);
+				const bottom = heights.slice(end + 1).reduce((sum, height) => sum + height, 0);
+				windowRange.value = { start, end, top, bottom, total };
+
+				for(let attempt = 0; attempt < 12; attempt++) {
+					await nextTick();
+					await new Promise((resolve) => window.setTimeout(resolve, 16));
+
+					const element = elementByKey.get(String(anchor.key));
+					if(!element) continue;
+
+					const currentTop = element.getBoundingClientRect().top;
+					const correction = currentTop - anchor.top;
+					if(Math.abs(correction) <= 1) continue;
+
+					const scrollElement = getScrollContainer();
+					const currentScrollTop = scrollElement === document.scrollingElement
+						? window.scrollY
+						: scrollElement.scrollTop;
+					const previousScrollBehavior = scrollElement.style.scrollBehavior;
+					scrollElement.style.scrollBehavior = 'auto';
+					scrollElement.scrollTo({ top: Math.max(0, currentScrollTop + correction), left: 0, behavior: 'instant' });
+					scrollElement.style.scrollBehavior = previousScrollBehavior;
+				}
+
+				const restoredElement = elementByKey.get(String(anchor.key));
+				const restored = Boolean(restoredElement
+					&& Math.abs(restoredElement.getBoundingClientRect().top - anchor.top) <= scrollAnchorRestoreTolerancePx);
+				return restored;
+			};
+
+			expose({ captureScrollAnchor, restoreScrollAnchor });
+
 			watch(() => props.items.map((item, index) => String(props.getKey(item, index))).join('|'), () => {
 				const currentKeys = new Set(rows.value.map((row) => row.key));
 
@@ -214,7 +289,9 @@
 				listElement,
 				visibleItems,
 				windowRange,
-				setItemElement
+				setItemElement,
+				captureScrollAnchor,
+				restoreScrollAnchor
 			};
 		}
 	});
