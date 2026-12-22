@@ -9,7 +9,9 @@ const DEFAULT_ABR_ESTIMATES = {
 const MIN_STARTUP_ESTIMATE = 250_000;
 export const REEL_STARTUP_BUFFER_SECONDS = 0.75;
 export const REEL_PREFETCH_BUFFER_SECONDS = 5;
-export const REEL_STARTUP_HD_WAIT_MS = 1_500;
+export const REEL_STARTUP_HD_WAIT_MS = 500;
+export const REEL_STARTUP_STABLE_BUFFER_SECONDS = 3;
+export const REEL_STARTUP_STABLE_BANDWIDTH_MS = 5_000;
 export const REEL_NEXT_BUFFER_SECONDS = 2;
 export const REEL_STALL_INDICATOR_DELAY_MS = 2_000;
 
@@ -63,10 +65,19 @@ export function getReelPlaybackStartupPolicy(networkProfile = {}) {
 			: (DEFAULT_ABR_ESTIMATES[profile] || DEFAULT_ABR_ESTIMATES.normal);
 
 	const measured = Date.now() - bandwidthMeasuredAt < 45_000 ? lastBandwidth : 0;
+	const preferredShortEdge = saveData || profile === 'very_slow'
+		? 180
+		: profile === 'slow'
+			? 240
+			: (profile === 'fast' || downlinkMbps >= 4 || measured >= 4_000_000)
+				? 480
+				: 360;
+
 	return {
 		abrEwmaDefaultEstimate: Math.max(MIN_STARTUP_ESTIMATE, measured ? Math.min(networkEstimate, measured) : networkEstimate),
-		// Prefer a crisp HD first frame; the buffer deadline applies a sustainable rung if needed.
-		preferredShortEdge: 720,
+		// Start at a rung that can produce a quick first frame. The playback
+		// controller may raise the cap after bandwidth and buffer stay healthy.
+		preferredShortEdge,
 	};
 }
 
@@ -127,6 +138,88 @@ export function getSustainableReelLevelIndex(levels = [], bandwidthEstimate = 0,
 	return (sustainable[sustainable.length - 1] || usableLevels[0]).index;
 }
 
+export function getReelQualityPromotionLevelIndex(levels = [], bandwidthEstimate = 0, startupLevel = -1, maxShortEdge = 720, safetyFactor = 0.75) {
+	if(! Array.isArray(levels) || levels.length === 0) {
+		return -1;
+	}
+
+	const startupBitrate = Number(levels[startupLevel]?.bitrate || levels[startupLevel]?.maxBitrate || 0);
+	const sustainableBitrate = Number(bandwidthEstimate || 0) * Math.max(0, Number(safetyFactor) || 0);
+	if(sustainableBitrate <= 0) {
+		return -1;
+	}
+
+	const candidates = levels
+		.map((level, index) => ({
+			index,
+			shortEdge: Number(level?.width || 0) > 0 && Number(level?.height || 0) > 0
+				? Math.min(Number(level.width), Number(level.height))
+				: Number(level?.height || 0),
+			bitrate: Number(level?.bitrate || level?.maxBitrate || 0),
+		}))
+		.filter((level) => level.shortEdge > 0 && level.shortEdge <= Number(maxShortEdge) && level.bitrate > startupBitrate && level.bitrate <= sustainableBitrate)
+		.sort((left, right) => left.bitrate - right.bitrate || left.shortEdge - right.shortEdge);
+
+	return candidates[candidates.length - 1]?.index ?? -1;
+}
+
+export function createReelStartupQualityPromoter() {
+	let startupLevel = -1;
+	let stableSince = null;
+	let candidateLevel = -1;
+	let promoted = false;
+
+	return {
+		start(level) {
+			startupLevel = Number.isInteger(level) ? level : -1;
+			stableSince = null;
+			candidateLevel = -1;
+			promoted = false;
+		},
+		reset() {
+			startupLevel = -1;
+			stableSince = null;
+			candidateLevel = -1;
+			promoted = false;
+		},
+		update(hlsInstance, videoElement, now = performance.now()) {
+			if(promoted || startupLevel < 0 || !hlsInstance) {
+				return false;
+			}
+
+			const nextLevel = getReelQualityPromotionLevelIndex(
+				hlsInstance.levels || [],
+				Number(hlsInstance.bandwidthEstimate || hlsInstance.abrEwmaDefaultEstimate || 0),
+				startupLevel
+			);
+			if(nextLevel < 0 || getReelBufferedAheadSeconds(videoElement) < REEL_STARTUP_STABLE_BUFFER_SECONDS) {
+				stableSince = null;
+				candidateLevel = -1;
+				return false;
+			}
+
+			if(candidateLevel !== nextLevel) {
+				candidateLevel = nextLevel;
+				stableSince = now;
+				return false;
+			}
+
+			if(stableSince === null) {
+				stableSince = now;
+				return false;
+			}
+
+			if(now - stableSince < REEL_STARTUP_STABLE_BANDWIDTH_MS) {
+				return false;
+			}
+
+			hlsInstance.autoLevelCapping = nextLevel;
+			promoted = true;
+			return true;
+		},
+	};
+}
+
 export function applyReelStartupQualityPolicy(hlsInstance, preferredShortEdge = 720, bandwidthEstimate = 0) {
 	if(! hlsInstance) {
 		return { preferredLevel: -1, minAutoBitrate: 0 };
@@ -138,10 +231,8 @@ export function applyReelStartupQualityPolicy(hlsInstance, preferredShortEdge = 
 		? Number(levels[preferredLevel]?.bitrate || levels[preferredLevel]?.maxBitrate || 0)
 		: 0;
 	const estimate = Number(bandwidthEstimate || hlsInstance.bandwidthEstimate || hlsInstance.abrEwmaDefaultEstimate || 0);
-	// A 720p-first request is useful on normal/fast networks, but forcing a
-	// rung that needs materially more bandwidth than the measured connection
-	// makes startup slower than the quality gain. Pick the highest sustainable
-	// rung only when the preferred rung cannot be sustained with headroom.
+	// Start at the network-aware 360p/480p rung, then allow a later promotion
+	// once the playback controller observes a stable buffer and bandwidth.
 	const startupLevel = preferredLevel >= 0
 		&& preferredBitrate > 0
 		&& estimate > 0
@@ -152,6 +243,7 @@ export function applyReelStartupQualityPolicy(hlsInstance, preferredShortEdge = 
 
 	if(startupLevel >= 0) {
 		hlsInstance.startLevel = startupLevel;
+		hlsInstance.autoLevelCapping = startupLevel;
 	}
 
 	if(hlsInstance.config) {
@@ -166,7 +258,12 @@ export function applyReelPreloadPolicy(hlsInstance, policy) {
 		return;
 	}
 
-	hlsInstance.autoLevelCapping = policy.autoLevelCapping;
+	// Keep an established startup cap until the active player earns a quality
+	// promotion. Clearing it here would let an activation/preload sync jump
+	// directly to HD before the buffer has stabilized.
+	if(Number(policy.autoLevelCapping) >= 0) {
+		hlsInstance.autoLevelCapping = policy.autoLevelCapping;
+	}
 	if(hlsInstance.config) {
 		hlsInstance.config.maxBufferLength = policy.maxBufferLength;
 		hlsInstance.config.maxMaxBufferLength = policy.maxMaxBufferLength;

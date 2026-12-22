@@ -1,6 +1,10 @@
 import Hls from 'hls.js';
 import { getNetworkProfileSnapshot } from '../../network/index.js';
-import { applyReelStartupQualityPolicy, getReelPlaybackStartupPolicy } from '../reel-preload-policy.js';
+import {
+	applyReelStartupQualityPolicy,
+	createReelStartupQualityPromoter,
+	getReelPlaybackStartupPolicy,
+} from '../reel-preload-policy.js';
 import { canVideoElementPlayNatively, HLS_CONTENT_TYPE, shouldUseHlsJs } from './index.js';
 
 export const hlsOptionsFor = (networkProfile) => ({
@@ -31,8 +35,10 @@ export function createAdaptiveVideoPlaybackController(videoElement, options = {}
 	let nativeErrorHandler = null;
 	let handoffDetached = false;
 	let handoffRetained = false;
+	const startupQualityPromoter = createReelStartupQualityPromoter();
 
 	const releaseHls = () => {
+		startupQualityPromoter.reset();
 		if(! hlsInstance) {
 			return;
 		}
@@ -180,6 +186,7 @@ export function createAdaptiveVideoPlaybackController(videoElement, options = {}
 		if(HlsClass.Events.FRAG_BUFFERED) {
 			instance.on(HlsClass.Events.FRAG_BUFFERED, () => {
 				if(hlsInstance === instance) {
+					startupQualityPromoter.update(instance, videoElement);
 					options.onBuffer?.(videoElement, instance);
 				}
 			});
@@ -200,11 +207,12 @@ export function createAdaptiveVideoPlaybackController(videoElement, options = {}
 			}
 
 			manifestReady = true;
-			applyReelStartupQualityPolicy(
+			const startupQuality = applyReelStartupQualityPolicy(
 				instance,
 				getReelPlaybackStartupPolicy(getNetworkProfile()).preferredShortEdge,
 				instance.abrEwmaDefaultEstimate
 			);
+			startupQualityPromoter.start(startupQuality.preferredLevel);
 
 			if(loadRequested) {
 				startHlsLoad();

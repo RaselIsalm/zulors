@@ -106,6 +106,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 	import {
 		applyReelPreloadPolicy,
 		applyReelStartupQualityPolicy,
+		createReelStartupQualityPromoter,
 		getReelPreloadPolicy,
 		getReelBufferedAheadSeconds,
 		getRequiredStartupBufferSeconds,
@@ -230,6 +231,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			});
 
 			let hlsInstance = null;
+			const startupQualityPromoter = createReelStartupQualityPromoter();
 			let configuredSource = null;
 			const watchClock = createReelWatchClock();
 			let playbackController = null;
@@ -886,6 +888,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			};
 
 			const destroyHlsInstance = () => {
+				startupQualityPromoter.reset();
 				configuredSource = null;
 				hlsManifestReady = false;
 				transferredHlsListeners.forEach(({ event, listener }) => {
@@ -1548,7 +1551,8 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 						}
 
 						hlsManifestReady = true;
-						applyReelStartupQualityPolicy(instance, preloadPolicy.value.preferredShortEdge, instance.abrEwmaDefaultEstimate);
+						const startupQuality = applyReelStartupQualityPolicy(instance, preloadPolicy.value.preferredShortEdge, instance.abrEwmaDefaultEstimate);
+						if(props.active) startupQualityPromoter.start(startupQuality.preferredLevel);
 						if(state.startupQualityFallbackApplied) {
 							chooseSustainableStartupLevel();
 						}
@@ -1564,6 +1568,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 						if (stats?.loaded > 0 && stats.loading?.end - stats.loading?.start >= 50) {
 							recordReelBandwidth(instance.bandwidthEstimate);
 						}
+						if(props.active) startupQualityPromoter.update(instance, videoPlayerRef.value);
 						handlePlaybackBufferProgress();
 						if(preloadPolicy.value.prewarmingNext && bufferedAheadSeconds() >= preloadPolicy.value.nextBufferSeconds) {
 							hlsInstance?.stopLoad();
@@ -1743,6 +1748,9 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					state.manualPaused = false;
 					state.showRetry = false;
 					state.playRequested = true;
+					if(hlsInstance && hlsManifestReady && Number(hlsInstance.autoLevelCapping) >= 0) {
+						startupQualityPromoter.start(Number(hlsInstance.autoLevelCapping));
+					}
 					if(shouldRestorePosition) {
 						applyRememberedResumePosition({ resetBelowThreshold: true });
 					}
