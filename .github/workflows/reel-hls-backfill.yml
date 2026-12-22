@@ -109,6 +109,12 @@ jobs:
               printf 'cgroup_memory_max_bytes='
               cat /sys/fs/cgroup/memory.max
             fi
+            echo '--- largest resident processes (no command arguments) ---'
+            ps -eo pid=,user=,rss=,vsz=,pmem=,etime=,comm= --sort=-rss | head -n 12
+            if command -v vmstat >/dev/null 2>&1; then
+              echo '--- live virtual memory and swap activity ---'
+              vmstat 1 3
+            fi
             echo '--- load average ---'
             cat /proc/loadavg
             echo '--- disk space ---'
