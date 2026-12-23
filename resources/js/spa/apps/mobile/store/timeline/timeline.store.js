@@ -293,33 +293,45 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                 return false;
             }
 
-            await colibriAPI().userTimeline().params({
-                filter: {
-                    onset: latestServerPost.id,
-                    type: this.feedType,
-                    session_id: this.feedSessionId,
-                    refresh_reason: 'update'
-                }
-            }).getFrom('feed').then((response) => {
-                if(viewerScopeGeneration !== this.viewerScopeGeneration) {
-                    return;
-                }
+            try {
+                const response = await colibriAPI().userTimeline().params({
+					filter: {
+						onset: latestServerPost.id,
+						type: this.feedType,
+						session_id: this.feedSessionId,
+						refresh_reason: 'update'
+					}
+				}).getFrom('feed');
 
+                if(viewerScopeGeneration !== this.viewerScopeGeneration) return false;
                 this.update = response.data.data;
-            }).catch((error) => {
-                if(viewerScopeGeneration === this.viewerScopeGeneration && error.response) {
-                    this.update = [];
-                }
-            });
+                return true;
+            }
+            catch(error) {
+                if(viewerScopeGeneration === this.viewerScopeGeneration) this.update = [];
+                throw error;
+            }
         },
-        applyUpdate: function() {
+        applyUpdate: function({ preserveExistingPosts = false } = {}) {
             if(this.pendingSnapshot) {
                 const snapshot = this.pendingSnapshot;
                 this.pendingSnapshot = null;
                 this.feedSessionId = snapshot.sessionId;
                 this.refreshReason = 'open';
                 this.filter.page = 1;
-                this.posts = this.mergeOptimisticPosts(snapshot.posts);
+                const snapshotPostIds = new Set(snapshot.posts.map((postData) => postData.id));
+                const incrementalPosts = [];
+                this.update.forEach((postData) => {
+                    if(!snapshotPostIds.has(postData.id)) {
+                        snapshotPostIds.add(postData.id);
+                        incrementalPosts.push(postData);
+                    }
+                });
+                const snapshotPosts = incrementalPosts.concat(snapshot.posts);
+                if(preserveExistingPosts) {
+                    snapshotPosts.push(...this.posts.filter((postData) => !snapshotPostIds.has(postData.id)));
+                }
+                this.posts = this.mergeOptimisticPosts(snapshotPosts);
                 this.applyFeedMeta(snapshot.meta);
                 this.feedEtag = snapshot.etag;
                 this.feedSnapshotHash = snapshot.snapshotHash;
@@ -941,7 +953,12 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                     etag: responseEtag(response),
                     snapshotHash: responseSnapshotHash(response)
                 };
-                this.update = cachedPosts.filter((postData) => ! this.posts.some((current) => current.id === postData.id));
+                const currentPostIds = new Set(this.posts.map((postData) => postData.id));
+                const snapshotUpdates = cachedPosts.filter((postData) => !currentPostIds.has(postData.id));
+                const snapshotUpdateIds = new Set(snapshotUpdates.map((postData) => postData.id));
+                const incrementalUpdates = this.update.filter((postData) => !currentPostIds.has(postData.id)
+                    && !snapshotUpdateIds.has(postData.id));
+                this.update = incrementalUpdates.concat(snapshotUpdates);
 
                 return cachedPosts;
             }

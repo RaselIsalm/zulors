@@ -66,6 +66,7 @@
 			const heightVersion = ref(0);
 			let resizeObserver = null;
 			let scrollFrame = 0;
+			let isRestoringAnchor = false;
 
 			const rows = computed(() => props.items.map((item, index) => ({
 				item,
@@ -126,7 +127,7 @@
 			};
 
 			const updateWindow = () => {
-				if(! listElement.value || typeof window === 'undefined') {
+				if(isRestoringAnchor || ! listElement.value || typeof window === 'undefined') {
 					return;
 				}
 
@@ -188,46 +189,77 @@
 			const restoreScrollAnchor = async (anchor) => {
 				if(!anchor || !listElement.value || typeof window === 'undefined') return false;
 
-				await nextTick();
-
-				const currentRows = rows.value;
-				const index = currentRows.findIndex((row) => row.key === String(anchor.key));
-				if(index < 0) return false;
-
-				const estimatedHeight = averageItemHeight.value;
-				const heights = currentRows.map((row) => heightByKey.get(row.key) || estimatedHeight);
-				const start = Math.max(0, index - props.overscan);
-				const end = Math.min(currentRows.length - 1, index + props.overscan);
-				const total = heights.reduce((sum, height) => sum + height, 0);
-				const top = heights.slice(0, start).reduce((sum, height) => sum + height, 0);
-				const bottom = heights.slice(end + 1).reduce((sum, height) => sum + height, 0);
-				windowRange.value = { start, end, top, bottom, total };
-
-				for(let attempt = 0; attempt < 12; attempt++) {
+				isRestoringAnchor = true;
+				try {
 					await nextTick();
-					await new Promise((resolve) => window.setTimeout(resolve, 16));
 
-					const element = elementByKey.get(String(anchor.key));
-					if(!element) continue;
+					const currentRows = rows.value;
+					const index = currentRows.findIndex((row) => row.key === String(anchor.key));
+					if(index < 0) return false;
 
-					const currentTop = element.getBoundingClientRect().top;
-					const correction = currentTop - anchor.top;
-					if(Math.abs(correction) <= 1) continue;
+					const estimatedHeight = averageItemHeight.value;
+					const heights = currentRows.map((row) => heightByKey.get(row.key) || estimatedHeight);
+					const start = Math.max(0, index - props.overscan);
+					const end = Math.min(currentRows.length - 1, index + props.overscan);
+					const total = heights.reduce((sum, height) => sum + height, 0);
+					const top = heights.slice(0, start).reduce((sum, height) => sum + height, 0);
+					const bottom = heights.slice(end + 1).reduce((sum, height) => sum + height, 0);
+					windowRange.value = { start, end, top, bottom, total };
 
+					for(let attempt = 0; attempt < 12; attempt++) {
+						await nextTick();
+						await new Promise((resolve) => window.setTimeout(resolve, 16));
+
+						const element = elementByKey.get(String(anchor.key));
+						if(!element) continue;
+
+						const currentTop = element.getBoundingClientRect().top;
+						const correction = currentTop - anchor.top;
+						if(Math.abs(correction) <= 1) continue;
+
+						const scrollElement = getScrollContainer();
+						const currentScrollTop = scrollElement === document.scrollingElement
+							? window.scrollY
+							: scrollElement.scrollTop;
+						const previousScrollBehavior = scrollElement.style.scrollBehavior;
+						scrollElement.style.scrollBehavior = 'auto';
+						scrollElement.scrollTo({ top: Math.max(0, currentScrollTop + correction), left: 0, behavior: 'instant' });
+						scrollElement.style.scrollBehavior = previousScrollBehavior;
+					}
+
+					const restoredElement = elementByKey.get(String(anchor.key));
+					if(!restoredElement) return false;
+
+					const finalTop = restoredElement.getBoundingClientRect().top;
+					if(Math.abs(finalTop - anchor.top) > 1) {
+						const scrollElement = getScrollContainer();
+						const currentScrollTop = scrollElement === document.scrollingElement
+							? window.scrollY
+							: scrollElement.scrollTop;
+						const maxScrollTop = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
+						const targetScrollTop = Math.max(0, Math.min(maxScrollTop, currentScrollTop + finalTop - anchor.top));
+						const previousScrollBehavior = scrollElement.style.scrollBehavior;
+						scrollElement.style.scrollBehavior = 'auto';
+						scrollElement.scrollTo({ top: targetScrollTop, left: 0, behavior: 'instant' });
+						scrollElement.style.scrollBehavior = previousScrollBehavior;
+						await nextTick();
+						await new Promise((resolve) => window.setTimeout(resolve, 16));
+					}
+
+					const restoredTop = restoredElement.getBoundingClientRect().top;
 					const scrollElement = getScrollContainer();
 					const currentScrollTop = scrollElement === document.scrollingElement
 						? window.scrollY
 						: scrollElement.scrollTop;
-					const previousScrollBehavior = scrollElement.style.scrollBehavior;
-					scrollElement.style.scrollBehavior = 'auto';
-					scrollElement.scrollTo({ top: Math.max(0, currentScrollTop + correction), left: 0, behavior: 'instant' });
-					scrollElement.style.scrollBehavior = previousScrollBehavior;
+					const maxScrollTop = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
+					const isAtScrollBoundary = currentScrollTop <= 1 || currentScrollTop >= maxScrollTop - 1;
+					return Math.abs(restoredTop - anchor.top) <= scrollAnchorRestoreTolerancePx
+						|| (isAtScrollBoundary && restoredTop >= 0 && restoredTop < window.innerHeight);
 				}
-
-				const restoredElement = elementByKey.get(String(anchor.key));
-				const restored = Boolean(restoredElement
-					&& Math.abs(restoredElement.getBoundingClientRect().top - anchor.top) <= scrollAnchorRestoreTolerancePx);
-				return restored;
+				finally {
+					isRestoringAnchor = false;
+					scheduleWindowUpdate();
+				}
 			};
 
 			expose({ captureScrollAnchor, restoreScrollAnchor });

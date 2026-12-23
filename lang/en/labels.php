@@ -79,6 +79,7 @@ return array_replace_recursive($apiLabels, [
     'retry' => 'Retry',
     'reels_load_failed' => 'Reels could not be loaded.',
     'home_feed_load_failed' => 'Could not load the Home feed.',
+    'home_feed_refresh_failed' => 'Could not refresh the Home feed.',
     'audio' => 'Audio',
     'file' => 'File',
     'location' => 'Location',

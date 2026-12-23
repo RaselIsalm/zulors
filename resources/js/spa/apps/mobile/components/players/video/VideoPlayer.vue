@@ -106,6 +106,7 @@
 	import { createAdaptiveVideoPlaybackController } from '@/kernel/services/media/adaptive-video/playback.js';
 	import { getRequiredStartupBufferSeconds, getSustainableReelLevelIndex, REEL_STARTUP_BUFFER_SECONDS, REEL_STARTUP_HD_WAIT_MS, REEL_STALL_INDICATOR_DELAY_MS } from '@/kernel/services/media/reel-preload-policy.js';
 	import { queueMetric } from '@/kernel/services/performance/index.js';
+	import { clearTimelineVideoResumePosition, getTimelineVideoResumePosition, rememberTimelineVideoPosition } from '@/kernel/services/media/timeline-video-resume-state.js';
 	import { normalizeReelPlaybackState, retainReelPlaybackHandoff } from '@/kernel/services/media/reel-playback-handoff.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
@@ -161,6 +162,10 @@
 				type: [Number, String],
 				default: null
 			},
+			resumeOnRemount: {
+				type: Boolean,
+				default: false
+			},
 			surfaceClickAction: {
 				type: String,
 				default: 'toggle'
@@ -183,6 +188,9 @@
 				? getDirectPlaybackFallback(props.mediaItem)
 				: null);
 			let playbackController = null;
+			let pendingTimelineResumePosition = props.resumeOnRemount
+				? getTimelineVideoResumePosition(props.mediaId)
+				: 0;
 			let playbackAttached = false;
 			let hasBeenVisible = false;
 			let playbackSuspended = false;
@@ -454,6 +462,21 @@
 			};
 
 			const handleVideoReady = () => {
+				if(pendingTimelineResumePosition > 0 && videoPlayerRef.value?.readyState >= 1) {
+					const duration = Number(videoPlayerRef.value.duration || 0);
+					if(!duration || pendingTimelineResumePosition < duration - 0.5) {
+						try {
+							videoPlayerRef.value.currentTime = pendingTimelineResumePosition;
+							clearTimelineVideoResumePosition(props.mediaId);
+							pendingTimelineResumePosition = 0;
+						}
+						catch(error) {}
+					}
+					else {
+						clearTimelineVideoResumePosition(props.mediaId);
+						pendingTimelineResumePosition = 0;
+					}
+				}
 				state.isLoaded = true;
 				revealVideoAfterDecodedFrame();
 				updatePresentationMetadata();
@@ -503,6 +526,9 @@
 
 			onUnmounted(() => {
 				if(videoPlayerRef.value) {
+					if(props.resumeOnRemount) {
+						rememberTimelineVideoPosition(props.mediaId, videoPlayerRef.value.currentTime);
+					}
 					videoPlayerRef.value.removeEventListener('loadedmetadata', handleVideoReady);
 					videoPlayerRef.value.removeEventListener('canplay', handleVideoReady);
 					videoPlayerRef.value.removeEventListener('durationchange', handleVideoReady);

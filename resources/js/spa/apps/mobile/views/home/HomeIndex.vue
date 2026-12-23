@@ -11,6 +11,10 @@
 	        <Border height="h-2" opacity="opacity-30"></Border>
 			<div class="pb-6">
 				<div v-if="timelinePosts.length">
+                    <p v-if="state.refreshFailed" role="status" class="mx-4 my-3 rounded-lg bg-fill-qt px-3 py-2 text-center text-sm">
+                        {{ $t('labels.home_feed_refresh_failed') }}
+                        <button type="button" class="ml-2 underline" v-on:click="retryHomeRefresh">{{ $t('labels.retry') }}</button>
+                    </p>
                     <p v-if="state.paginationFailed" role="status" class="py-3 text-center text-sm">
                         Could not load more posts.
                         <button type="button" class="underline" @click="retryNextPage">{{ $t('labels.retry') }}</button>
@@ -90,6 +94,8 @@
     const feedLoadTimeoutMs = 10000;
     let hasMountedHomeInSpaSession = false;
     let savedHomeScrollAnchor = null;
+    let savedHomePosts = [];
+    let savedHomeViewerScopeGeneration = null;
     let homeFeedUpdatePromise = null;
     const savedAnchorInteractionEvents = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
     const clearSavedHomeScrollAnchor = () => {
@@ -131,6 +137,7 @@
             const state = reactive({
                 isLoadingContent: true,
                 feedLoadFailed: false,
+                refreshFailed: false,
                 noMoreContent: false,
                 paginationFailed: false,
                 isUpdating: false,
@@ -162,9 +169,18 @@
                     : null;
                 const hasUpdates = Boolean(timelineStore.pendingSnapshot || timelineStore.update.length);
                 if(hasUpdates) {
-                    timelineStore.applyUpdate();
+                    timelineStore.applyUpdate({ preserveExistingPosts: preserveAnchor });
                     state.noMoreContent = false;
                     state.paginationFailed = false;
+                }
+
+                if(preserveAnchor && savedHomePosts.length) {
+                    if(savedHomeViewerScopeGeneration === timelineStore.viewerScopeGeneration) {
+                        const currentIds = new Set(timelineStore.posts.map((postData) => postData.id));
+                        timelineStore.appendPosts(savedHomePosts.filter((postData) => !currentIds.has(postData.id)));
+                    }
+                    savedHomePosts = [];
+                    savedHomeViewerScopeGeneration = null;
                 }
 
                 if(!hasUpdates && !anchor) return false;
@@ -172,6 +188,9 @@
                 await nextTick();
 
                 if(canRestoreAnchor) {
+                    if(anchor) {
+                        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    }
                     const restored = anchor ? await listComponent.restoreScrollAnchor?.(anchor) : false;
                     if(restored) preserveAnchorUntilHomeInteraction();
                 }
@@ -185,12 +204,18 @@
 
                 try {
                     const inFlightRequest = timelineStore.firstPagePromise || timelineStore.warmPromise;
-                    if(inFlightRequest) await inFlightRequest;
-                    else await updateHomeFeed();
+                    if(inFlightRequest) {
+                        await inFlightRequest;
+                        await applyFetchedTimelineUpdates({ preserveAnchor: true });
+                    }
+                    await updateHomeFeed();
                     await applyFetchedTimelineUpdates({ preserveAnchor: true });
                 }
                 catch (error) {
-                    if(!isFeedCancellationError(error)) console.log(error);
+                    if(!isFeedCancellationError(error)) {
+                        state.refreshFailed = timelinePosts.value.length > 0;
+                        console.log(error);
+                    }
                 }
                 finally {
                     isRefreshingOnActivation = false;
@@ -304,12 +329,14 @@
 
                 try {
                     await updateHomeFeed();
+                    state.refreshFailed = false;
                     if(isHomeRouteActive) {
                         await applyFetchedTimelineUpdates({ preserveAnchor: true });
                     }
 
                 } catch (error) {
-                    console.log(error);
+                    state.refreshFailed = timelinePosts.value.length > 0 && !isFeedCancellationError(error);
+                    if(!isFeedCancellationError(error)) console.log(error);
                 } finally {
                     state.isUpdating = false;
                 }
@@ -340,6 +367,8 @@
                 return loadMorePost();
             };
 
+            const retryHomeRefresh = () => refreshLatestFeed();
+
             const handleHomeScrollRefresh = async () => {
                 if(isHomeTapRefreshing) {
                     return;
@@ -348,6 +377,7 @@
                 isHomeTapRefreshing = true;
 
                 try {
+                    state.refreshFailed = false;
                     await scrollWindowToTop();
                     await timelineStore.refreshFirstPage({
                         refreshReason: 'home_tap',
@@ -355,7 +385,8 @@
                     });
                     await applyFetchedTimelineUpdates();
                 } catch (error) {
-                    console.log(error);
+                    state.refreshFailed = timelinePosts.value.length > 0 && !isFeedCancellationError(error);
+                    if(!isFeedCancellationError(error)) console.log(error);
                 } finally {
                     isHomeTapRefreshing = false;
                 }
@@ -365,9 +396,13 @@
                 if(state.isManualRefreshing) return;
                 state.isManualRefreshing = true;
                 try {
+                    state.refreshFailed = false;
                     await nextTick();
                     await timelineStore.refreshFirstPage({ refreshReason: 'pull' });
                     await applyFetchedTimelineUpdates();
+                }
+                catch (error) {
+                    state.refreshFailed = timelinePosts.value.length > 0 && !isFeedCancellationError(error);
                 }
                 finally {
                     state.isManualRefreshing = false;
@@ -455,6 +490,7 @@
                     }
                 } catch (error) {
                     state.feedLoadFailed = !timelinePosts.value.length && !isFeedCancellationError(error);
+                    state.refreshFailed = timelinePosts.value.length > 0 && !isFeedCancellationError(error);
                 } finally {
                     state.isLoadingContent = false;
 
@@ -479,6 +515,10 @@
                 if(typeof listComponent?.captureScrollAnchor === 'function') {
                     const anchor = listComponent.captureScrollAnchor?.();
                     savedHomeScrollAnchor = anchor;
+                    savedHomePosts = anchor
+                        ? timelineStore.posts.filter((postData) => postData.type !== 'ad' || `ad:${postData.id}` === anchor.key)
+                        : [];
+                    savedHomeViewerScopeGeneration = anchor ? timelineStore.viewerScopeGeneration : null;
                     savedAnchorInteractionEvents.forEach((eventName) => window.removeEventListener(eventName, clearSavedHomeScrollAnchor));
                 }
             });
@@ -546,6 +586,7 @@
                 timelinePosts: timelinePosts,
                 getTimelinePostKey: getTimelinePostKey,
                 retryNextPage,
+                retryHomeRefresh,
                 timelineStore: timelineStore,
                 timelineFeedSessionId: timelineFeedSessionId,
                 timelineFeedType: timelineFeedType,

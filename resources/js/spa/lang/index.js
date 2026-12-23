@@ -75,6 +75,7 @@ const fallbackMessages = {
         reels_loading_next: 'Loading more reels…',
         reels_end_of_feed: 'You’re all caught up.',
         reels_load_failed: 'Could not load these reels.',
+        home_feed_refresh_failed: 'Could not refresh the Home feed.',
         reels_more_caption: 'Show full caption',
         reels_less_caption: 'Show less',
         reels_closed_captions: 'Closed captions',
