@@ -50,6 +50,7 @@ class VideoSafetyAdsTest extends TestCase
 
         $loopedPost = $this->createPost($author, 'Looped video #clips', now()->subHour(), ['type' => PostType::VIDEO]);
         $loopedMedia = $this->createVideoMedia($loopedPost, 10);
+        $freshPost = $this->createPost($author, 'Fresh post after video views', now()->subHours(2));
 
         $this->actingAs($viewer)
             ->withoutMiddleware()
@@ -113,14 +114,9 @@ class VideoSafetyAdsTest extends TestCase
 
         $feedIds = array_column($feedResponse->json('data'), 'id');
 
-        $this->assertLessThan(
-            array_search($skippedPost->id, $feedIds, true),
-            array_search($loopedPost->id, $feedIds, true)
-        );
-
-        $loopedPayload = collect($feedResponse->json('data'))->firstWhere('id', $loopedPost->id);
-
-        $this->assertGreaterThan(0, $loopedPayload['meta']['ranking']['signals']['video_intelligence']);
+        $this->assertContains($freshPost->id, $feedIds);
+        $this->assertNotContains($skippedPost->id, $feedIds);
+        $this->assertNotContains($loopedPost->id, $feedIds);
     }
 
     public function test_spam_burst_freezes_posting_and_report_updates_safety_penalty(): void

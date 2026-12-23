@@ -289,7 +289,7 @@ class FeedService
                             ($filter['refresh_reason'] ?? null) === 'manual'
                                 ? [(int) data_get($filter, 'refresh_current_id', 0), ...($continuous ? (array) data_get($filter, 'refresh_seen_ids', []) : [])]
                                 : [],
-                            $fastStart ? $this->candidateGenerationService->recentlySeenReelIds($user) : [],
+                            $this->candidateGenerationService->recentlySeenReelIds($user),
                         )))),
                     ];
                     abort_if($snapshot['seed'] !== $seed || $start > count($snapshot['ranking']), 409, 'Reels session changed.');
@@ -535,36 +535,51 @@ class FeedService
 
     private function latestFastStartIds(User $user, array $filter, int $limit): array
     {
+        $seenIds = $this->candidateGenerationService->recentlySeenPostIds($user);
+        $seenLookup = array_fill_keys($seenIds, true);
+        $unseenIds = [];
+        $repeatIds = [];
+
         if($this->canUsePublicFastStartIds(self::TYPE_FOR_YOU, $filter, 1)) {
             $publicIds = $this->publicFastStartPostIds($limit);
             $visibleIds = $this->candidateGenerationService->visibleHomePostIds($user, $publicIds);
-            $ids = array_slice(array_values(array_intersect($publicIds, $visibleIds)), 0, $limit);
-            if(!empty($ids)) return $this->prioritizeUnseenHomeIds($user, $ids);
-        }
-
-        $ids = $this->candidateGenerationService->latestQuery($user, $filter)
-            ->select('id')->limit($limit)->toBase()->pluck('id')->map(fn($id) => (int) $id)->all();
-
-        return $this->prioritizeUnseenHomeIds($user, $ids);
-    }
-
-    private function prioritizeUnseenHomeIds(User $user, array $ids): array
-    {
-        $seen = array_flip($this->candidateGenerationService->recentlySeenPostIds($user));
-        $unseenIds = [];
-        $seenIds = [];
-        foreach($ids as $id) {
-            if(isset($seen[$id])) {
-                $seenIds[] = $id;
-            }
-            else {
-                $unseenIds[] = $id;
+            foreach(array_values(array_unique(array_intersect($publicIds, $visibleIds))) as $id) {
+                $id = (int) $id;
+                if(isset($seenLookup[$id])) {
+                    $repeatIds[] = $id;
+                }
+                else {
+                    $unseenIds[] = $id;
+                }
             }
         }
 
-        // Keep repeats available when the unseen pool is exhausted, while
-        // freezing this order for subsequent pages in the same session.
-        return [...$unseenIds, ...$seenIds];
+        $query = $this->candidateGenerationService->latestQuery($user, $filter);
+        $missing = max(0, $limit - count($unseenIds));
+        if($missing > 0) {
+            $freshQuery = clone $query;
+            if(!empty($seenIds)) $freshQuery->whereNotIn('id', $seenIds);
+            if(!empty($unseenIds)) $freshQuery->whereNotIn('id', $unseenIds);
+            $unseenIds = [...$unseenIds, ...(clone $freshQuery)
+                ->select('id')->limit($missing)->toBase()->pluck('id')->map(fn($id) => (int) $id)->all()];
+        }
+
+        $unseenIds = array_values(array_unique($unseenIds));
+        if(count($unseenIds) >= $limit) {
+            return array_slice($unseenIds, 0, $limit);
+        }
+
+        // Reuse seen content only after the eligible unseen inventory is exhausted.
+        $missing = $limit - count($unseenIds);
+        if($missing > 0) {
+            $repeatQuery = clone $query;
+            $alreadySelected = array_values(array_unique([...$unseenIds, ...$repeatIds]));
+            if(!empty($alreadySelected)) $repeatQuery->whereNotIn('id', $alreadySelected);
+            $repeatIds = [...$repeatIds, ...(clone $repeatQuery)
+                ->select('id')->limit($missing)->toBase()->pluck('id')->map(fn($id) => (int) $id)->all()];
+        }
+
+        return array_slice(array_values(array_unique([...$unseenIds, ...$repeatIds])), 0, $limit);
     }
 
     private function canUsePublicFastStartIds(string $type, array $filter, int $page): bool

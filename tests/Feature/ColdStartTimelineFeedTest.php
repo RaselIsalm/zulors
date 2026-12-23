@@ -179,6 +179,39 @@ class ColdStartTimelineFeedTest extends TestCase
         $this->assertSame([$seen->id], array_column($second->json('data'), 'id'));
     }
 
+    public function test_fast_home_fills_unseen_posts_beyond_the_public_id_cache_before_repeating_seen_posts(): void
+    {
+        Cache::flush();
+        config(['post.paginate_per' => 2]);
+        $viewer = $this->createUser('fast-unseen-cache-viewer');
+        $author = $this->createUser('fast-unseen-cache-author');
+        $seenNewest = $this->createPost($author, 'Seen newest cached post', now());
+        $seenOlder = $this->createPost($author, 'Seen older cached post', now()->subMinute());
+        $freshNewest = $this->createPost($author, 'Fresh post outside public cache', now()->subMinutes(2));
+        $freshOlder = $this->createPost($author, 'Second fresh post outside public cache', now()->subMinutes(3));
+
+        foreach([$seenNewest, $seenOlder] as $post) {
+            DB::table(Table::FEED_EVENTS)->insert([
+                'user_id' => $viewer->id,
+                'post_id' => $post->id,
+                'event_type' => 'post_impression',
+                'session_id' => 'previous-home-open',
+                'created_at' => now()->subHours(2),
+                'updated_at' => now()->subHours(2),
+            ]);
+        }
+
+        Cache::put('timeline.feed.fast_start.public_post_ids.v1.300', [$seenNewest->id, $seenOlder->id], now()->addSeconds(30));
+
+        $response = $this->actingAs($viewer)->withoutMiddleware()
+            ->getJson('/api/timeline/feed?type=for_you&session_id=fast-unseen-cache&refresh_reason=warm&fast_start=1')
+            ->assertOk();
+
+        $this->assertSame([$freshNewest->id, $freshOlder->id], array_column($response->json('data'), 'id'));
+        $this->assertNotContains($seenNewest->id, array_column($response->json('data'), 'id'));
+        $this->assertNotContains($seenOlder->id, array_column($response->json('data'), 'id'));
+    }
+
     public function test_cached_following_feed_excludes_an_author_immediately_after_unfollow(): void
     {
         Cache::flush();

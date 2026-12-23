@@ -133,7 +133,7 @@ class CandidateGenerationService
 
         if($selected->count() < 8) {
             $this->appendCandidates($selected, $this->recentCandidates(
-                $user, 0, $this->mergeExcludedIds($excluded, $this->selectedIds($selected)), 12, $type, 'fresh_exploration'
+                $user, 0, $this->mergeExcludedIds($seen, $this->selectedIds($selected)), 12, $type, 'fresh_exploration'
             ));
         }
 
@@ -264,9 +264,11 @@ class CandidateGenerationService
         $followedAuthorIds = $this->followedAuthorIds($user);
         $userTopics = $this->positiveUserTopics($user);
         $mix = $this->candidateMixForType($type);
-        $seenExcludeIds = $type === FeedService::TYPE_REELS
-            ? $this->recentlySeenReelIds($user)
-            : [];
+        $seenExcludeIds = match($type) {
+            FeedService::TYPE_REELS => $this->recentlySeenReelIds($user),
+            FeedService::TYPE_FOR_YOU => $this->recentlySeenPostIds($user),
+            default => [],
+        };
         $feedbackExcludeIds = $type === FeedService::TYPE_REELS
             ? $this->mergeExcludedIds($this->feedbackSuppressedReelIds($user), $sessionReelIds)
             : [];
@@ -311,7 +313,7 @@ class CandidateGenerationService
             $this->appendCandidates($selected, $this->recentCandidates(
                 $user,
                 $onset,
-                $this->mergeExcludedIds($this->selectedIds($selected), $feedbackExcludeIds),
+                $this->mergeExcludedIds($this->selectedIds($selected), $baselineExcludeIds),
                 $limit - $selected->count(),
                 $type,
                 'recent'
@@ -347,7 +349,9 @@ class CandidateGenerationService
             $this->appendCandidates($selected, $this->explorationCandidates($user, $onset, $this->mergeExcludedIds($this->selectedIds($selected), $recentSeenPostIds), $limit - $selected->count(), FeedService::TYPE_FOR_YOU, 'exploration'));
 
             if($selected->count() < $limit) {
-                $this->appendCandidates($selected, $this->recentCandidates($user, $onset, $this->selectedIds($selected), $limit - $selected->count(), FeedService::TYPE_FOR_YOU, 'recent_fallback'));
+                $this->appendCandidates($selected, $this->recentCandidates($user, $onset,
+                    $this->mergeExcludedIds($this->selectedIds($selected), $recentSeenPostIds),
+                    $limit - $selected->count(), FeedService::TYPE_FOR_YOU, 'recent_fallback'));
             }
 
             return $selected->unique('id')->take($limit)->values();
@@ -365,7 +369,9 @@ class CandidateGenerationService
         }
 
         if($selected->count() < $limit) {
-            $this->appendCandidates($selected, $this->recentCandidates($user, $onset, $this->selectedIds($selected), $limit - $selected->count(), FeedService::TYPE_FOR_YOU, 'recent_fallback'));
+            $this->appendCandidates($selected, $this->recentCandidates($user, $onset,
+                $this->mergeExcludedIds($this->selectedIds($selected), $recentSeenPostIds),
+                $limit - $selected->count(), FeedService::TYPE_FOR_YOU, 'recent_fallback'));
         }
 
         return $selected->unique('id')->take($limit)->values();
@@ -389,7 +395,9 @@ class CandidateGenerationService
         $this->appendCandidates($selected, $this->oldGoodCandidates($user, $onset, $this->mergeExcludedIds($this->selectedIds($selected), $baselineExcludeIds), $limit - $selected->count(), FeedService::TYPE_REELS, 'recovery_diversity'));
 
         if($selected->count() < $limit) {
-            $this->appendCandidates($selected, $this->recentCandidates($user, $onset, $this->mergeExcludedIds($this->selectedIds($selected), $feedbackExcludeIds), $limit - $selected->count(), FeedService::TYPE_REELS, 'fresh_exploration'));
+            $this->appendCandidates($selected, $this->recentCandidates($user, $onset,
+                $this->mergeExcludedIds($this->selectedIds($selected), $baselineExcludeIds),
+                $limit - $selected->count(), FeedService::TYPE_REELS, 'fresh_exploration'));
         }
 
         return $selected->unique('id')->take($limit)->values();

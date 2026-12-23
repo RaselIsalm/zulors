@@ -277,15 +277,10 @@ class FeedRankingAndInterestGraphTest extends TestCase
 
         $feedIds = array_column($feedResponse->json('data'), 'id');
 
-        $this->assertLessThan(
-            array_search($seenPost->id, $feedIds, true),
-            array_search($freshPost->id, $feedIds, true)
-        );
-
-        $seenPayload = collect($feedResponse->json('data'))->firstWhere('id', $seenPost->id);
-
-        $this->assertLessThan(0, $seenPayload['meta']['ranking']['signals']['seen_penalty']);
-        $this->assertGreaterThan(0, $seenPayload['meta']['ranking']['signals']['session_jitter']);
+        $this->assertContains($freshPost->id, $feedIds);
+        $this->assertNotContains($seenPost->id, $feedIds, 'A recently seen post must not return while fresh inventory exists.');
+        $freshPayload = collect($feedResponse->json('data'))->firstWhere('id', $freshPost->id);
+        $this->assertGreaterThan(0, $freshPayload['meta']['ranking']['signals']['session_jitter']);
     }
 
     public function test_repeat_seen_posts_receive_stronger_repeat_penalty_on_new_sessions(): void
@@ -341,14 +336,55 @@ class FeedRankingAndInterestGraphTest extends TestCase
 
         $feedIds = array_column($feedResponse->json('data'), 'id');
 
-        $this->assertLessThan(
-            array_search($repeatPost->id, $feedIds, true),
-            array_search($alternativePost->id, $feedIds, true)
-        );
+        $this->assertContains($alternativePost->id, $feedIds);
+        $this->assertNotContains($repeatPost->id, $feedIds, 'A recently repeated post must stay out while unseen alternatives exist.');
+    }
 
-        $repeatPayload = collect($feedResponse->json('data'))->firstWhere('id', $repeatPost->id);
+    public function test_home_candidate_fallback_keeps_recently_seen_posts_out_while_unseen_posts_exist(): void
+    {
+        $viewer = $this->createUser('home-seen-fallback-viewer');
+        $author = $this->createUser('home-seen-fallback-author');
+        $seenPost = $this->createPost($author, 'Already seen fallback post', now());
+        $freshPost = $this->createPost($author, 'Unseen fallback post', now()->subMinute());
 
-        $this->assertLessThanOrEqual(-150, $repeatPayload['meta']['ranking']['signals']['seen_penalty']);
+        app(\App\Services\Timeline\FeedTelemetryService::class)->record($viewer, $seenPost, [
+            'event_type' => 'post_impression',
+            'session_id' => 'home-seen-fallback-old-session',
+            'exposure_id' => 'home-seen-fallback-exposure',
+            'feed_type' => 'for_you',
+            'source' => 'home',
+        ]);
+
+        $candidates = app(CandidateGenerationService::class)->getCandidates($viewer, 'for_you');
+        $candidateIds = $candidates->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        $this->assertContains($freshPost->id, $candidateIds);
+        $this->assertNotContains($seenPost->id, $candidateIds);
+    }
+
+    public function test_reel_candidate_fallbacks_keep_recently_seen_reels_out_while_unseen_inventory_exists(): void
+    {
+        $viewer = $this->createUser('reel-seen-fallback-viewer');
+        $author = $this->createUser('reel-seen-fallback-author');
+        $seenReel = $this->createVideoPost($author, 'Already seen fallback Reel', now());
+        $freshReel = $this->createVideoPost($author, 'Unseen fallback Reel', now()->subMinute());
+
+        app(\App\Services\Timeline\FeedTelemetryService::class)->record($viewer, $seenReel, [
+            'event_type' => 'post_impression',
+            'session_id' => 'reel-seen-fallback-old-session',
+            'exposure_id' => 'reel-seen-fallback-exposure',
+            'feed_type' => 'reels',
+            'source' => 'reels',
+        ]);
+
+        $service = app(CandidateGenerationService::class);
+        $rankedCandidates = $service->getCandidates($viewer, 'reels')->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $compactCandidates = $service->compactReelCandidates($viewer, [])->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        $this->assertContains($freshReel->id, $rankedCandidates);
+        $this->assertNotContains($seenReel->id, $rankedCandidates);
+        $this->assertContains($freshReel->id, $compactCandidates);
+        $this->assertNotContains($seenReel->id, $compactCandidates);
     }
 
     public function test_explore_posts_use_session_ranked_feed_and_suppress_seen_posts(): void
@@ -401,14 +437,8 @@ class FeedRankingAndInterestGraphTest extends TestCase
 
         $postIds = array_column($response->json('data'), 'id');
 
-        $this->assertLessThan(
-            array_search($seenPost->id, $postIds, true),
-            array_search($freshPost->id, $postIds, true)
-        );
-
-        $seenPayload = collect($response->json('data'))->firstWhere('id', $seenPost->id);
-
-        $this->assertLessThan(0, $seenPayload['meta']['ranking']['signals']['seen_penalty']);
+        $this->assertContains($freshPost->id, $postIds);
+        $this->assertNotContains($seenPost->id, $postIds, 'Explore must also respect the Home seen cooldown.');
     }
 
     public function test_interest_graph_learns_bangla_and_english_hashtags_and_changes_for_you_feed(): void
@@ -556,6 +586,43 @@ class FeedRankingAndInterestGraphTest extends TestCase
             'reels_resume_ids' => implode(',', array_slice($ids, 0, 200)),
         ])->assertOk()->assertJsonPath('meta.feed.has_more', false);
         $this->assertEqualsCanonicalizing(array_slice($ids, 200), array_column($resumed->json('data'), 'id'));
+    }
+
+    public function test_reels_continuation_keeps_recently_seen_reels_out_without_fast_start(): void
+    {
+        config(['features.reels_smooth_playback.enabled' => true, 'post.paginate_per' => 30]);
+        $viewer = $this->createUser('continuous-seen-viewer');
+        $author = $this->createUser('continuous-seen-author');
+        $seenReel = $this->createVideoPost($author, 'Previously seen Reel', now()->subHours(2));
+        foreach(range(1, 36) as $index) {
+            $this->createVideoPost($author, 'Fresh continuation Reel '.$index, now()->subMinutes(37 - $index));
+        }
+        app(\App\Services\Timeline\FeedTelemetryService::class)->record($viewer, $seenReel, [
+            'event_type' => 'post_impression',
+            'session_id' => 'previous-reels-open',
+            'exposure_id' => 'previous-reels-exposure',
+            'feed_type' => 'reels',
+            'source' => 'reels',
+        ]);
+
+        $this->actingAs($viewer)->withoutMiddleware();
+        $first = $this->getJson('/api/timeline/feed?'.http_build_query([
+            'type' => 'reels',
+            'session_id' => 'continuous-seen-session',
+            'reels_continuation' => 1,
+            'reels_fast_start' => 0,
+        ]))->assertOk();
+        $second = $this->getJson('/api/timeline/feed?'.http_build_query([
+            'type' => 'reels',
+            'session_id' => 'continuous-seen-session',
+            'reels_continuation' => 1,
+            'reels_fast_start' => 0,
+            'cursor' => $first->json('meta.feed.next_cursor'),
+        ]))->assertOk();
+
+        $allIds = [...array_column($first->json('data'), 'id'), ...array_column($second->json('data'), 'id')];
+        $this->assertCount(36, $allIds);
+        $this->assertNotContains($seenReel->id, $allIds);
     }
 
     public function test_reels_cursor_is_opt_in_and_obeys_the_rollout_flag(): void
@@ -1179,14 +1246,8 @@ class FeedRankingAndInterestGraphTest extends TestCase
 
         $feedIds = array_column($feedResponse->json('data'), 'id');
 
-        $this->assertLessThan(
-            array_search($seenReel->id, $feedIds, true),
-            array_search($alternativeReel->id, $feedIds, true)
-        );
-
-        $seenPayload = collect($feedResponse->json('data'))->firstWhere('id', $seenReel->id);
-
-        $this->assertLessThanOrEqual(-180, $seenPayload['meta']['ranking']['signals']['seen_penalty']);
+        $this->assertContains($alternativeReel->id, $feedIds);
+        $this->assertNotContains($seenReel->id, $feedIds, 'Recently seen Reels must stay out while unseen inventory exists.');
         $this->assertGreaterThan(0, $this->interestScore($viewer, 'music'));
     }
 
@@ -1314,18 +1375,13 @@ class FeedRankingAndInterestGraphTest extends TestCase
             ->assertOk();
 
         $postIds = array_column($response->json('data'), 'id');
-        $skippedPayload = collect($response->json('data'))->firstWhere('id', $skippedReel->id);
-
         $this->assertDatabaseHas(Table::FEED_EVENTS, [
             'user_id' => $viewer->id,
             'post_id' => $skippedReel->id,
             'event_type' => 'video_skip',
         ]);
-        $this->assertLessThan(
-            array_search($skippedReel->id, $postIds, true),
-            array_search($replacementReel->id, $postIds, true)
-        );
-        $this->assertLessThanOrEqual(-240, $skippedPayload['meta']['ranking']['signals']['seen_penalty']);
+        $this->assertContains($replacementReel->id, $postIds);
+        $this->assertNotContains($skippedReel->id, $postIds, 'A skipped Reel must stay out while a fresh replacement exists.');
     }
 
     public function test_reels_ranking_limits_single_author_takeover_when_alternatives_exist(): void
