@@ -54,6 +54,14 @@ class FeedService
             abort_if($page > 1 && ! empty(data_get($filter, 'cursor')) && $useStableSession && ! is_array($cachedFastStartRanking),
                 409, 'Feed session expired.');
 
+            // Older releases cached an empty first page for the full session TTL.
+            // Rebuild that snapshot once so the new refill policy can recover it.
+            if($useStableSession && $page === 1 && $cachedFastStartRanking === []) {
+                Cache::forget($fastStartRankingKey);
+                Cache::forget($fastStartSessionKey);
+                $cachedFastStartRanking = null;
+            }
+
             $nextCursor = null;
             $snapshotId = null;
             if($useStableSession) {
@@ -61,12 +69,26 @@ class FeedService
                 // post relations only for the page being returned.
                 if(is_array($cachedFastStartRanking)) {
                     $ids = array_map('intval', array_keys($cachedFastStartRanking));
+                    $needed = ($page * $perPage) + 1;
+                    if(count($ids) < $needed) {
+                        $additional = $this->latestFastStartIds($user, array_merge($filter, [
+                            'resume_post_ids' => array_values(array_unique(array_merge(
+                                (array) ($filter['resume_post_ids'] ?? []), $ids
+                            ))),
+                        ]), $needed - count($ids));
+                        $ids = [...$ids, ...$additional];
+                        $cachedFastStartRanking = array_fill_keys($ids, [
+                            'score' => 0.0, 'signals' => [], 'candidate_source' => 'latest',
+                        ]);
+                        Cache::put($fastStartRankingKey, $cachedFastStartRanking, now()->addMinutes(30));
+                    }
                     $pageIds = array_slice($ids, ($page - 1) * $perPage, $perPage);
                     $timelinePosts = $this->postsFromCachedRanking($user, $type,
                         array_intersect_key($cachedFastStartRanking, array_flip($pageIds)));
                 }
                 else {
-                    $ids = $this->latestFastStartIds($user, $filter, CandidateGenerationService::DEFAULT_CANDIDATE_LIMIT);
+                    $ids = $this->latestFastStartIds($user, $filter,
+                        max(CandidateGenerationService::DEFAULT_CANDIDATE_LIMIT, ($page * $perPage) + 1));
                     Cache::put($fastStartRankingKey, array_fill_keys($ids, ['score' => 0.0, 'signals' => [], 'candidate_source' => 'latest']), now()->addMinutes(30));
                     Cache::put($fastStartSessionKey, true, now()->addMinutes(30));
                     $pageIds = array_slice($ids, ($page - 1) * $perPage, $perPage);
@@ -171,9 +193,29 @@ class FeedService
             }
         }
 
+        if($type === self::TYPE_FOR_YOU && $page === 1 && !is_array($cachedRanking)
+            && $rankedPosts->count() < $perPage) {
+            $excluded = array_values(array_unique(array_merge(
+                (array) ($filter['resume_post_ids'] ?? []),
+                $rankedPosts->pluck('id')->map(fn ($id) => (int) $id)->all()
+            )));
+            $fillIds = $this->latestFastStartIds($user, [
+                'type' => self::TYPE_FOR_YOU,
+                'resume_post_ids' => $excluded,
+            ], $perPage - $rankedPosts->count(), false);
+            if($fillIds) {
+                $fillPosts = $this->postsFromFastStartIds($user, $fillIds);
+                $fillPosts->each(fn (Post $post) => $post->setAttribute('candidate_source', 'latest_refill'));
+                $rankedPosts = $rankedPosts->concat($fillPosts)->unique('id')->values();
+                $candidateCount = max($candidateCount, $rankedPosts->count());
+            }
+        }
+
         $orderedRanking = is_array($cachedRanking) ? $cachedRanking : $this->cacheableRanking($rankedPosts);
-        $policyHome = app(FeedPolicy::class)->enabled($user) && $sessionId
-            && in_array($type, [self::TYPE_FOR_YOU, self::TYPE_FOLLOWING], true);
+        $policyHome = $sessionId && empty(data_get($filter, 'onset')) && (
+            $type === self::TYPE_FOR_YOU
+            || (app(FeedPolicy::class)->enabled($user) && $type === self::TYPE_FOLLOWING)
+        );
         if ($policyHome) {
             $orderedRanking = $this->extendHomeWindow($user, $type, $orderedRanking, $filter, $page * $perPage + 1);
             if ($cacheKey) Cache::put($cacheKey, $orderedRanking, now()->addMinutes(30));
@@ -236,6 +278,20 @@ class FeedService
         $ids = (clone $query)
             ->select('id')->limit($missing)->toBase()->pluck('id')->all();
         foreach ($ids as $id) $ranking[(int) $id] = ['score' => 0.0, 'signals' => [], 'candidate_source' => 'continuation'];
+
+        $missing = $needed - count($ranking);
+        if($type === self::TYPE_FOR_YOU && $missing > 0
+            && count($ranking) >= (int) config('post.paginate_per')) {
+            $refill = $this->candidateGenerationService->latestQuery($user, [
+                'type' => $type,
+                'allow_seen_fallback' => true,
+                'resume_post_ids' => array_values(array_unique([...$excluded, ...array_keys($ranking)])),
+            ]);
+            foreach ((clone $refill)->select('id')->limit($missing)->toBase()->pluck('id') as $id) {
+                $ranking[(int) $id] = ['score' => 0.0, 'signals' => [], 'candidate_source' => 'seen_refill'];
+            }
+        }
+
         return $ranking;
     }
 
@@ -524,8 +580,9 @@ class FeedService
             ->items());
     }
 
-    private function latestFastStartIds(User $user, array $filter, int $limit): array
+    private function latestFastStartIds(User $user, array $filter, int $limit, bool $allowSeenFallback = true): array
     {
+        $limit = max(1, $limit);
         $ids = [];
 
         if($this->canUsePublicFastStartIds(self::TYPE_FOR_YOU, $filter, 1)) {
@@ -539,11 +596,27 @@ class FeedService
 
         $query = $this->candidateGenerationService->latestQuery($user, $filter);
         $missing = max(0, $limit - count($ids));
+        // Keep the recent-seen cycle intact while any unseen item remains.
+        // Refill from older exposures only after the unseen query is exhausted.
         if($missing > 0) {
             $freshQuery = clone $query;
             if(!empty($ids)) $freshQuery->whereNotIn('id', $ids);
             $ids = [...$ids, ...(clone $freshQuery)
                 ->select('id')->limit($missing)->toBase()->pluck('id')->map(fn($id) => (int) $id)->all()];
+        }
+
+        $missing = max(0, $limit - count($ids));
+        if($allowSeenFallback && empty($ids) && $missing > 0) {
+            $excluded = array_values(array_unique(array_merge(
+                (array) ($filter['resume_post_ids'] ?? []), $ids
+            )));
+            $refill = $this->candidateGenerationService->latestQuery($user, array_merge($filter, [
+                'type' => self::TYPE_FOR_YOU,
+                'allow_seen_fallback' => true,
+                'resume_post_ids' => $excluded,
+            ]));
+            $ids = [...$ids, ...(clone $refill)->select('id')->limit($missing)->toBase()
+                ->pluck('id')->map(fn($id) => (int) $id)->all()];
         }
 
         return array_slice(array_values(array_unique(array_map('intval', $ids))), 0, $limit);
@@ -554,6 +627,7 @@ class FeedService
         return $type === self::TYPE_FOR_YOU
             && $page === 1
             && data_get_integer($filter, 'onset', 0) === 0
+            && empty($filter['resume_post_ids'])
             && $this->wantsFastStart($filter);
     }
 
@@ -586,7 +660,7 @@ class FeedService
         $postIdOrder = array_flip($postIds);
 
         return $this->candidateGenerationService
-            ->latestQuery($user)
+            ->latestQuery($user, ['allow_seen_fallback' => true])
             ->whereIn('id', $postIds)
             ->get()
             ->sortBy(fn(Post $post) => $postIdOrder[$post->id] ?? PHP_INT_MAX)
@@ -684,7 +758,9 @@ class FeedService
             return collect();
         }
 
-        $posts = $this->timed('feed-hydration', fn () => $this->candidateGenerationService->visibleRankedPosts($user, $type, $ids))
+        // A cached ranking is an immutable session snapshot. Keep its IDs valid
+        // after exposure telemetry marks an already-delivered post as seen.
+        $posts = $this->timed('feed-hydration', fn () => $this->candidateGenerationService->visibleRankedPosts($user, $type, $ids, false))
             ->keyBy('id');
 
         return collect($ids)->map(function(int $postId) use ($posts, $ranking) {

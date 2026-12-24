@@ -55,20 +55,23 @@ final class FeedSeenService
 
     public function excludeHomeSeen(Builder $query, int $userId): Builder
     {
-        $query->whereNotExists(function ($seen) use ($userId) {
+        $cutoff = now()->subHours(max(0, (int) config('feed.seen_cooldown_hours', 24)));
+        $query->whereNotExists(function ($seen) use ($userId, $cutoff) {
             $seen->selectRaw('1')
                 ->from('feed_seen_summaries as feed_seen')
                 ->whereColumn('feed_seen.post_id', Table::POSTS.'.id')
-                ->where('feed_seen.user_id', $userId);
+                ->where('feed_seen.user_id', $userId)
+                ->where('feed_seen.last_seen_at', '>=', $cutoff);
         });
 
         if(!config('feed.seen_once_backfill_complete')) {
-            $query->whereNotExists(function ($events) use ($userId) {
+            $query->whereNotExists(function ($events) use ($userId, $cutoff) {
                 $events->selectRaw('1')
                     ->from(Table::FEED_EVENTS.' as seen_events')
                     ->whereColumn('seen_events.post_id', Table::POSTS.'.id')
                     ->where('seen_events.user_id', $userId)
-                    ->whereIn('seen_events.event_type', FeedTelemetryService::SEEN_EVENT_TYPES);
+                    ->whereIn('seen_events.event_type', FeedTelemetryService::SEEN_EVENT_TYPES)
+                    ->where('seen_events.created_at', '>=', $cutoff);
             });
         }
 

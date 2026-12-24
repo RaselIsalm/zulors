@@ -63,18 +63,48 @@ class CandidateGenerationService
     public function latestQuery(User $user, array $filter = []): Builder
     {
         $type = data_get($filter, 'type', FeedService::TYPE_FOR_YOU);
-        $query = $this->baseTimelineQuery($user, data_get_integer($filter, 'onset', 0), $type);
+        $allowSeenFallback = filter_var(data_get($filter, 'allow_seen_fallback', false), FILTER_VALIDATE_BOOLEAN);
+        $query = $this->baseTimelineQuery(
+            $user,
+            data_get_integer($filter, 'onset', 0),
+            $type,
+            true,
+            !($type === FeedService::TYPE_FOR_YOU && $allowSeenFallback)
+        );
         $this->applyFeedType($query, $user, $type);
 
-        return $query
-            ->when(!empty($filter['resume_post_ids']), fn ($q) => $q->whereNotIn('id', $filter['resume_post_ids']))
-            ->orderBy('created_at', 'desc')
-            ->orderBy('id', 'desc');
+        $query->when(!empty($filter['resume_post_ids']), fn ($q) => $q->whereNotIn('id', $filter['resume_post_ids']));
+
+        if($type === FeedService::TYPE_FOR_YOU) {
+            $seenRow = fn (string $column) => DB::table('feed_seen_summaries as feed_seen_rank')
+                ->select($column)
+                ->whereColumn('feed_seen_rank.post_id', Table::POSTS.'.id')
+                ->where('feed_seen_rank.user_id', $user->id)
+                ->limit(1);
+
+            // Keep unseen inventory ahead of cooled-down impressions. Once all
+            // unseen posts are consumed, rotate the least recently/least often
+            // seen posts first. The standard query still suppresses impressions
+            // inside the cooldown; the refill query can include them as a final
+            // fallback so it never returns an empty page while valid posts exist.
+            $query->orderBy($seenRow('last_seen_at'))
+                ->orderBy($seenRow('exposures_count'))
+                ->orderByDesc('created_at')
+                ->orderByDesc('comments_count')
+                ->orderByDesc('bookmarks_count')
+                ->orderByDesc('shares_count')
+                ->orderByDesc('views_count')
+                ->orderByDesc('id');
+
+            return $query;
+        }
+
+        return $query->orderBy('created_at', 'desc')->orderBy('id', 'desc');
     }
 
-    public function visibleRankedPosts(User $user, string $type, array $ids): Collection
+    public function visibleRankedPosts(User $user, string $type, array $ids, bool $excludeRecentlySeen = true): Collection
     {
-        $query = $this->baseTimelineQuery($user, 0, $type, false);
+        $query = $this->baseTimelineQuery($user, 0, $type, false, $excludeRecentlySeen);
         $this->applyFeedType($query, $user, $type);
 
         return $query
@@ -197,7 +227,13 @@ class CandidateGenerationService
             ->first();
     }
 
-    private function baseTimelineQuery(User $user, int $onset, string $type = '', bool $shortReelsOnly = true): Builder
+    private function baseTimelineQuery(
+        User $user,
+        int $onset,
+        string $type = '',
+        bool $shortReelsOnly = true,
+        bool $excludeRecentlySeen = true
+    ): Builder
     {
         $query = Post::timelineFormatPosts(false, $type !== FeedService::TYPE_REELS)
             ->with('topics')
@@ -227,7 +263,7 @@ class CandidateGenerationService
         if($type === FeedService::TYPE_REELS) {
             $this->applyReelsFilter($query, $shortReelsOnly);
         }
-        elseif($type === FeedService::TYPE_FOR_YOU) {
+        elseif($type === FeedService::TYPE_FOR_YOU && $excludeRecentlySeen) {
             app(FeedSeenService::class)->excludeHomeSeen($query, $user->id);
         }
 

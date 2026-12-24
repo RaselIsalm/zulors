@@ -77,6 +77,35 @@ class ColdStartTimelineFeedTest extends TestCase
         $this->assertCount(105, array_unique($ids));
     }
 
+    public function test_fast_start_session_continues_through_the_full_historical_inventory(): void
+    {
+        Cache::flush();
+        config(['post.paginate_per' => 25]);
+        $viewer = $this->createUser('fast-history-viewer');
+        $author = $this->createUser('fast-history-author');
+        $expected = [];
+        foreach (range(1, 205) as $index) {
+            $expected[] = $this->createPost($author, "Historical inventory $index", now()->subMinutes($index))->id;
+        }
+
+        $this->actingAs($viewer)->withoutMiddleware();
+        $ids = [];
+        $cursor = null;
+        for ($page = 1; $page <= 12; $page++) {
+            $query = ['type' => 'for_you', 'session_id' => 'fast-history-session', 'page' => $page,
+                'refresh_reason' => 'warm', 'fast_start' => 1];
+            if($cursor) $query['cursor'] = $cursor;
+            $response = $this->getJson('/api/timeline/feed?'.http_build_query($query))->assertOk();
+            $ids = [...$ids, ...array_column($response->json('data'), 'id')];
+            $cursor = $response->json('meta.feed.next_cursor');
+            if(!$cursor) break;
+        }
+
+        $this->assertCount(count($expected), $ids);
+        $this->assertCount(count($expected), array_unique($ids));
+        $this->assertEqualsCanonicalizing($expected, $ids);
+    }
+
     public function test_policy_home_alternates_authors_when_inventory_allows(): void
     {
         config(['feed.enabled' => true]);
@@ -93,9 +122,9 @@ class ColdStartTimelineFeedTest extends TestCase
         foreach (range(1, 7) as $i) $this->assertNotSame($authors[$i - 1], $authors[$i]);
     }
 
-    public function test_general_policy_excludes_confirmed_test_posts_but_qa_can_view_them(): void
+    public function test_general_home_feed_keeps_confirmed_test_posts_in_the_public_inventory(): void
     {
-        // Provenance filtering must remain active outside the gated ranking pilot.
+        // Public feed eligibility must not depend on whether content came from QA.
         config(['feed.enabled' => false, 'feed.pilot_user_ids' => [], 'feed.synthetic_viewer_ids' => []]);
         $viewer = $this->createUser('policy-general');
         $realAuthor = $this->createUser('policy-real');
@@ -108,10 +137,7 @@ class ColdStartTimelineFeedTest extends TestCase
         $first = $this->getJson('/api/timeline/feed?type=for_you&session_id=policy-same-session&refresh_reason=warm&fast_start=1')
             ->assertOk();
         $this->assertContains($real->id, array_column($first->json('data'), 'id'));
-        $this->assertNotContains($synthetic->id, array_column($first->json('data'), 'id'));
-        config(['feed.synthetic_viewer_ids' => [$viewer->id]]);
-        $qa = $this->getJson('/api/timeline/feed?type=for_you&session_id=policy-same-session&refresh_reason=warm&fast_start=1')->assertOk();
-        $this->assertContains($synthetic->id, array_column($qa->json('data'), 'id'));
+        $this->assertContains($synthetic->id, array_column($first->json('data'), 'id'));
     }
 
     public function test_home_resume_excludes_already_displayed_posts(): void
@@ -146,14 +172,14 @@ class ColdStartTimelineFeedTest extends TestCase
         $this->assertNotContains($post->id, app(\App\Services\Timeline\FeedSeenService::class)->recentIds($viewer->id));
     }
 
-    public function test_fast_home_never_repeats_seen_posts_and_pages_through_older_unseen_posts(): void
+    public function test_fast_home_prioritizes_fresh_posts_then_refills_with_older_seen_posts(): void
     {
         Cache::flush();
         config(['post.paginate_per' => 2]);
         $viewer = $this->createUser('unseen-fast-viewer');
         $author = $this->createUser('unseen-fast-author');
         $seen = $this->createPost($author, 'Newest but already seen', now());
-        $oldSeen = $this->createPost($author, 'Seen more than a day ago', now()->subMinute());
+        $oldSeen = $this->createPost($author, 'Seen more than a day ago', now()->subDays(35));
         $unseen = $this->createPost($author, 'Unseen recent post', now()->subMinutes(2));
         $olderUnseen = $this->createPost($author, 'Older unseen post', now()->subMinutes(3));
         $lastUnseen = $this->createPost($author, 'Last unseen post', now()->subMinutes(4));
@@ -173,12 +199,13 @@ class ColdStartTimelineFeedTest extends TestCase
             'type' => 'for_you', 'session_id' => 'unseen-fast',
             'cursor' => $first->json('meta.feed.next_cursor'),
         ]))->assertOk();
-        $this->assertSame([$lastUnseen->id], array_column($second->json('data'), 'id'));
+        $secondIds = array_column($second->json('data'), 'id');
+        $this->assertSame([$lastUnseen->id, $oldSeen->id], $secondIds);
         $this->assertNotContains($seen->id, array_column($first->json('data'), 'id'));
-        $this->assertNotContains($oldSeen->id, array_column($second->json('data'), 'id'));
+        $this->assertNotContains($seen->id, $secondIds, 'Recently viewed posts stay out while older inventory exists.');
     }
 
-    public function test_fast_home_stops_instead_of_refilling_with_seen_posts(): void
+    public function test_fast_home_refills_after_recent_posts_are_exhausted_instead_of_showing_empty(): void
     {
         Cache::flush();
         config(['post.paginate_per' => 2]);
@@ -218,7 +245,19 @@ class ColdStartTimelineFeedTest extends TestCase
         }
         $exhausted = $this->getJson('/api/timeline/feed?type=for_you&session_id=fast-unseen-empty&refresh_reason=return&fast_start=1')
             ->assertOk();
-        $this->assertSame([], array_column($exhausted->json('data'), 'id'));
+        $firstIds = array_column($exhausted->json('data'), 'id');
+        $this->assertNotEmpty($firstIds);
+        $this->assertSame(2, count($firstIds));
+        $continued = $this->getJson('/api/timeline/feed?'.http_build_query([
+            'type' => 'for_you', 'session_id' => 'fast-unseen-empty',
+            'cursor' => $exhausted->json('meta.feed.next_cursor'),
+        ]))->assertOk();
+        $allIds = [...$firstIds, ...array_column($continued->json('data'), 'id')];
+        $this->assertSame(4, count(array_unique($allIds)));
+        $this->assertContains($seenNewest->id, $allIds);
+        $this->assertContains($seenOlder->id, $allIds);
+        $this->assertContains($freshNewest->id, $allIds);
+        $this->assertContains($freshOlder->id, $allIds);
     }
 
     public function test_seen_backfill_includes_retained_events_older_than_thirty_days(): void
@@ -248,7 +287,7 @@ class ColdStartTimelineFeedTest extends TestCase
             ->assertOk();
         $ids = array_column($response->json('data'), 'id');
         $this->assertContains($unseen->id, $ids);
-        $this->assertNotContains($seen->id, $ids);
+        $this->assertContains($seen->id, $ids, 'Older posts remain eligible after the recent-seen window.');
     }
 
     public function test_cached_following_feed_excludes_an_author_immediately_after_unfollow(): void
