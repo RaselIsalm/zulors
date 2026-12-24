@@ -47,13 +47,13 @@ public class StartupNavigationPolicyTest {
     }
 
     @Test
-    public void savedTaskStateRestoresItsRouteAndMarksItAsTaskRestore() {
+    public void recreatedTaskStartsAtFreshHomeInsteadOfRestoringTheOldRoute() {
         String savedRoute = "https://zulors.com/messenger/42";
         StartupNavigationPolicy.LaunchPlan plan =
             StartupNavigationPolicy.forColdStart(HOME, savedRoute, false, true, false);
 
-        assertEquals(savedRoute, plan.initialUrl);
-        assertEquals("task_restore", plan.launchContext);
+        assertEquals(HOME, plan.initialUrl);
+        assertEquals("cold_home", plan.launchContext);
         assertFalse(plan.homeFallbackAvailable);
     }
 
