@@ -146,16 +146,18 @@ class ColdStartTimelineFeedTest extends TestCase
         $this->assertNotContains($post->id, app(\App\Services\Timeline\FeedSeenService::class)->recentIds($viewer->id));
     }
 
-    public function test_fast_home_session_prioritizes_unseen_posts_for_24_hours_and_keeps_pages_stable(): void
+    public function test_fast_home_never_repeats_seen_posts_and_pages_through_older_unseen_posts(): void
     {
         Cache::flush();
         config(['post.paginate_per' => 2]);
         $viewer = $this->createUser('unseen-fast-viewer');
         $author = $this->createUser('unseen-fast-author');
         $seen = $this->createPost($author, 'Newest but already seen', now());
-        $expired = $this->createPost($author, 'Seen more than a day ago', now()->subMinute());
-        $unseen = $this->createPost($author, 'Unseen older post', now()->subMinutes(2));
-        foreach([[$seen->id, now()->subHours(23)], [$expired->id, now()->subHours(25)]] as [$id, $at]) {
+        $oldSeen = $this->createPost($author, 'Seen more than a day ago', now()->subMinute());
+        $unseen = $this->createPost($author, 'Unseen recent post', now()->subMinutes(2));
+        $olderUnseen = $this->createPost($author, 'Older unseen post', now()->subMinutes(3));
+        $lastUnseen = $this->createPost($author, 'Last unseen post', now()->subMinutes(4));
+        foreach([[$seen->id, now()->subHours(23)], [$oldSeen->id, now()->subDays(35)]] as [$id, $at]) {
             DB::table(Table::FEED_EVENTS)->insert([
                 'user_id' => $viewer->id, 'post_id' => $id,
                 'event_type' => 'post_impression', 'session_id' => 'previous-open',
@@ -165,21 +167,18 @@ class ColdStartTimelineFeedTest extends TestCase
         $this->actingAs($viewer)->withoutMiddleware();
         $first = $this->getJson('/api/timeline/feed?type=for_you&page=1&session_id=unseen-fast&refresh_reason=warm&fast_start=1')
             ->assertOk();
-        $this->assertSame([$expired->id, $unseen->id], array_column($first->json('data'), 'id'));
+        $this->assertSame([$unseen->id, $olderUnseen->id], array_column($first->json('data'), 'id'));
 
-        DB::table(Table::FEED_EVENTS)->insert([
-            'user_id' => $viewer->id, 'post_id' => $unseen->id,
-            'event_type' => 'post_impression', 'session_id' => 'unseen-fast',
-            'created_at' => now(), 'updated_at' => now(),
-        ]);
         $second = $this->getJson('/api/timeline/feed?'.http_build_query([
             'type' => 'for_you', 'session_id' => 'unseen-fast',
             'cursor' => $first->json('meta.feed.next_cursor'),
         ]))->assertOk();
-        $this->assertSame([$seen->id], array_column($second->json('data'), 'id'));
+        $this->assertSame([$lastUnseen->id], array_column($second->json('data'), 'id'));
+        $this->assertNotContains($seen->id, array_column($first->json('data'), 'id'));
+        $this->assertNotContains($oldSeen->id, array_column($second->json('data'), 'id'));
     }
 
-    public function test_fast_home_fills_unseen_posts_beyond_the_public_id_cache_before_repeating_seen_posts(): void
+    public function test_fast_home_stops_instead_of_refilling_with_seen_posts(): void
     {
         Cache::flush();
         config(['post.paginate_per' => 2]);
@@ -210,6 +209,46 @@ class ColdStartTimelineFeedTest extends TestCase
         $this->assertSame([$freshNewest->id, $freshOlder->id], array_column($response->json('data'), 'id'));
         $this->assertNotContains($seenNewest->id, array_column($response->json('data'), 'id'));
         $this->assertNotContains($seenOlder->id, array_column($response->json('data'), 'id'));
+
+        foreach([$freshNewest, $freshOlder] as $post) {
+            DB::table('feed_seen_summaries')->insert([
+                'user_id' => $viewer->id, 'post_id' => $post->id,
+                'last_seen_at' => now(), 'exposures_count' => 1,
+            ]);
+        }
+        $exhausted = $this->getJson('/api/timeline/feed?type=for_you&session_id=fast-unseen-empty&refresh_reason=return&fast_start=1')
+            ->assertOk();
+        $this->assertSame([], array_column($exhausted->json('data'), 'id'));
+    }
+
+    public function test_seen_backfill_includes_retained_events_older_than_thirty_days(): void
+    {
+        Cache::flush();
+        $viewer = $this->createUser('seen-backfill-viewer');
+        $author = $this->createUser('seen-backfill-author');
+        $seen = $this->createPost($author, 'Historic seen post', now()->subDays(45));
+        $unseen = $this->createPost($author, 'New unseen post', now());
+        $at = now()->subDays(45);
+        DB::table(Table::FEED_EVENTS)->insert([
+            'user_id' => $viewer->id,
+            'post_id' => $seen->id,
+            'event_type' => 'post_impression',
+            'session_id' => 'historic-session',
+            'created_at' => $at,
+            'updated_at' => $at,
+        ]);
+
+        $this->artisan('feed:backfill-seen --limit=100')->assertSuccessful();
+        $this->assertDatabaseHas('feed_seen_summaries', [
+            'user_id' => $viewer->id, 'post_id' => $seen->id,
+        ]);
+
+        $response = $this->actingAs($viewer)->withoutMiddleware()
+            ->getJson('/api/timeline/feed?type=for_you&session_id=seen-backfill&refresh_reason=warm&fast_start=1')
+            ->assertOk();
+        $ids = array_column($response->json('data'), 'id');
+        $this->assertContains($unseen->id, $ids);
+        $this->assertNotContains($seen->id, $ids);
     }
 
     public function test_cached_following_feed_excludes_an_author_immediately_after_unfollow(): void

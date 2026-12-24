@@ -7,7 +7,7 @@ for(const platform of ['mobile', 'desktop']) {
 		const source = await readFile(new URL(`../../resources/js/spa/apps/${platform}/store/timeline/timeline.store.js`, import.meta.url), 'utf8');
 		const home = await readFile(new URL(`../../resources/js/spa/apps/${platform}/views/home/HomeIndex.vue`, import.meta.url), 'utf8');
 
-		assert.ok(/fast_start:\s*\['initial',\s*'warm',\s*'home_tap'\]\.includes\(refreshReason\)/.test(source), 'Home tap uses fast-start');
+		assert.ok(/fast_start:\s*\['initial',\s*'open',\s*'warm',\s*'return',\s*'home_tap',\s*'pull'\]\.includes\(refreshReason\)/.test(source), 'Home refreshes use the chronological unseen feed');
 		assert.ok(/refreshReason:\s*'home_tap',\s*attempts:\s*3/.test(home), 'Home tap retries transient feed failures');
 	});
 

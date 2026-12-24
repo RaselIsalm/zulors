@@ -186,6 +186,19 @@
 				return document.scrollingElement || document.documentElement;
 			};
 
+			const scrollToTop = () => {
+				if(typeof window === 'undefined') return false;
+
+				const scrollElement = getScrollContainer();
+				const previousScrollBehavior = scrollElement.style.scrollBehavior;
+				scrollElement.style.scrollBehavior = 'auto';
+				scrollElement.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+				scrollElement.style.scrollBehavior = previousScrollBehavior;
+				scheduleWindowUpdate();
+
+				return true;
+			};
+
 			const restoreScrollAnchor = async (anchor) => {
 				if(!anchor || !listElement.value || typeof window === 'undefined') return false;
 
@@ -262,7 +275,7 @@
 				}
 			};
 
-			expose({ captureScrollAnchor, restoreScrollAnchor });
+			expose({ captureScrollAnchor, restoreScrollAnchor, scrollToTop });
 
 			watch(() => props.items.map((item, index) => String(props.getKey(item, index))).join('|'), () => {
 				const currentKeys = new Set(rows.value.map((row) => row.key));
@@ -323,7 +336,8 @@
 				windowRange,
 				setItemElement,
 				captureScrollAnchor,
-				restoreScrollAnchor
+				restoreScrollAnchor,
+				scrollToTop
 			};
 		}
 	});

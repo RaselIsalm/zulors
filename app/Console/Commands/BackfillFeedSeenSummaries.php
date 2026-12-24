@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\FeedEvent;
 use App\Services\Timeline\FeedSeenService;
+use App\Services\Timeline\FeedTelemetryService;
 use Illuminate\Console\Command;
 
 class BackfillFeedSeenSummaries extends Command
@@ -16,10 +17,12 @@ class BackfillFeedSeenSummaries extends Command
         $last = (int) $this->option('after-id');
         $count = 0;
         $limit = max(1, min(100000, (int) $this->option('limit')));
-        FeedEvent::query()->where('id', '>', $last)->where('created_at', '>=', now()->subDays(7))
+        FeedEvent::query()->where('id', '>', $last)
+            ->whereNotNull('user_id')->whereNotNull('post_id')
+            ->whereIn('event_type', FeedTelemetryService::SEEN_EVENT_TYPES)
             ->lazyById(200)
             ->each(function (FeedEvent $event) use ($seen, &$last, &$count, $limit) {
-                $seen->record($event, (array) $event->metadata);
+                $seen->backfill($event);
                 $last = $event->id;
                 $count++;
                 return $count < $limit;

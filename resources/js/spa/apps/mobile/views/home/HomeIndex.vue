@@ -92,19 +92,7 @@
 
     const initialCacheReadTimeoutMs = 120;
     const feedLoadTimeoutMs = 10000;
-    let hasMountedHomeInSpaSession = false;
-    let savedHomeScrollAnchor = null;
-    let savedHomePosts = [];
-    let savedHomeViewerScopeGeneration = null;
     let homeFeedUpdatePromise = null;
-    const savedAnchorInteractionEvents = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
-    const clearSavedHomeScrollAnchor = () => {
-        savedHomeScrollAnchor = null;
-        savedAnchorInteractionEvents.forEach((eventName) => window.removeEventListener(eventName, clearSavedHomeScrollAnchor));
-    };
-    const preserveAnchorUntilHomeInteraction = () => {
-        savedAnchorInteractionEvents.forEach((eventName) => window.addEventListener(eventName, clearSavedHomeScrollAnchor, { once: true, passive: true }));
-    };
 
     const isFeedCancellationError = (error) => error?.name === 'AbortError'
         || error?.name === 'CanceledError'
@@ -127,8 +115,6 @@
     export default defineComponent({
         setup: function() {
             const homeFeedStartedAt = performance.now();
-            const preserveHomeAnchorOnEntry = hasMountedHomeInSpaSession;
-            hasMountedHomeInSpaSession = true;
             let hasActivatedHomeOnce = false;
             let isRefreshingOnActivation = false;
             let firstPostMetricQueued = false;
@@ -161,39 +147,16 @@
                 return timelineStore.posts;
             });
 
-            const applyFetchedTimelineUpdates = async ({ preserveAnchor = false } = {}) => {
-                const listComponent = timelineListRef.value;
-                const canRestoreAnchor = preserveAnchor && typeof listComponent?.restoreScrollAnchor === 'function';
-                const anchor = canRestoreAnchor
-                    ? (savedHomeScrollAnchor || listComponent.captureScrollAnchor?.())
-                    : null;
+            const applyFetchedTimelineUpdates = async () => {
                 const hasUpdates = Boolean(timelineStore.pendingSnapshot || timelineStore.update.length);
-                if(hasUpdates) {
-                    timelineStore.applyUpdate({ preserveExistingPosts: preserveAnchor });
-                    state.noMoreContent = false;
-                    state.paginationFailed = false;
-                }
+                if(!hasUpdates) return false;
 
-                if(preserveAnchor && savedHomePosts.length) {
-                    if(savedHomeViewerScopeGeneration === timelineStore.viewerScopeGeneration) {
-                        const currentIds = new Set(timelineStore.posts.map((postData) => postData.id));
-                        timelineStore.appendPosts(savedHomePosts.filter((postData) => !currentIds.has(postData.id)));
-                    }
-                    savedHomePosts = [];
-                    savedHomeViewerScopeGeneration = null;
-                }
-
-                if(!hasUpdates && !anchor) return false;
+                timelineStore.applyUpdate();
+                state.noMoreContent = timelineStore.feedMeta.hasMore === false || timelinePosts.value.length === 0;
+                state.paginationFailed = false;
 
                 await nextTick();
-
-                if(canRestoreAnchor) {
-                    if(anchor) {
-                        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-                    }
-                    const restored = anchor ? await listComponent.restoreScrollAnchor?.(anchor) : false;
-                    if(restored) preserveAnchorUntilHomeInteraction();
-                }
+                timelineListRef.value?.scrollToTop?.();
 
                 return true;
             };
@@ -203,13 +166,15 @@
                 isRefreshingOnActivation = true;
 
                 try {
-                    const inFlightRequest = timelineStore.firstPagePromise || timelineStore.warmPromise;
-                    if(inFlightRequest) {
-                        await inFlightRequest;
-                        await applyFetchedTimelineUpdates({ preserveAnchor: true });
+                    if(timelineStore.pendingSnapshot) {
+                        await applyFetchedTimelineUpdates();
                     }
-                    await updateHomeFeed();
-                    await applyFetchedTimelineUpdates({ preserveAnchor: true });
+                    else {
+                        const inFlightRequest = timelineStore.firstPagePromise || timelineStore.warmPromise;
+                        if(inFlightRequest) await inFlightRequest;
+                        else await timelineStore.refreshFirstPage({ refreshReason: 'return', attempts: 2 });
+                        await applyFetchedTimelineUpdates();
+                    }
                 }
                 catch (error) {
                     if(!isFeedCancellationError(error)) {
@@ -331,7 +296,7 @@
                     await updateHomeFeed();
                     state.refreshFailed = false;
                     if(isHomeRouteActive) {
-                        await applyFetchedTimelineUpdates({ preserveAnchor: true });
+                        await applyFetchedTimelineUpdates();
                     }
 
                 } catch (error) {
@@ -471,22 +436,20 @@
                 const hasInstantPosts = await hydrateInstantTimeline();
 
                 try {
-                    if(hasInstantPosts) {
-                        if(preserveHomeAnchorOnEntry) {
-                            await refreshHomeAfterActivation();
-                        }
-                        else {
-                            await timelineStore.refreshOnAppVisible({
-                                refreshReason: 'open',
-                                minIntervalMs: 0,
-                                attempts: 2
-                            });
-                            await applyFetchedTimelineUpdates();
-                        }
+                    if(timelineStore.pendingSnapshot) {
+                        await applyFetchedTimelineUpdates();
+                    }
+                    else if(hasInstantPosts) {
+                        await timelineStore.refreshOnAppVisible({
+                            refreshReason: 'open',
+                            minIntervalMs: 0,
+                            attempts: 2
+                        });
+                        await applyFetchedTimelineUpdates();
                     }
                     else {
                         await loadInitialFeed(earlyLoad || timelineStore.initialLoad());
-                        await applyFetchedTimelineUpdates({ preserveAnchor: preserveHomeAnchorOnEntry });
+                        await applyFetchedTimelineUpdates();
                     }
                 } catch (error) {
                     state.feedLoadFailed = !timelinePosts.value.length && !isFeedCancellationError(error);
@@ -511,16 +474,6 @@
 
             onBeforeRouteLeave(() => {
                 isHomeRouteActive = false;
-                const listComponent = timelineListRef.value;
-                if(typeof listComponent?.captureScrollAnchor === 'function') {
-                    const anchor = listComponent.captureScrollAnchor?.();
-                    savedHomeScrollAnchor = anchor;
-                    savedHomePosts = anchor
-                        ? timelineStore.posts.filter((postData) => postData.type !== 'ad' || `ad:${postData.id}` === anchor.key)
-                        : [];
-                    savedHomeViewerScopeGeneration = anchor ? timelineStore.viewerScopeGeneration : null;
-                    savedAnchorInteractionEvents.forEach((eventName) => window.removeEventListener(eventName, clearSavedHomeScrollAnchor));
-                }
             });
 
             onUnmounted(() => {

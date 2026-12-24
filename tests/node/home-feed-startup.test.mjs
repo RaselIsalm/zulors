@@ -6,6 +6,7 @@ for(const platform of ['mobile', 'desktop']) {
     test(`${platform} Home startup shares an in-flight first page and supports recovery`, async () => {
         const store = await readFile(new URL(`../../resources/js/spa/apps/${platform}/store/timeline/timeline.store.js`, import.meta.url), 'utf8');
         const home = await readFile(new URL(`../../resources/js/spa/apps/${platform}/views/home/HomeIndex.vue`, import.meta.url), 'utf8');
+        const router = await readFile(new URL(`../../resources/js/spa/apps/${platform}/router/index.js`, import.meta.url), 'utf8');
 
         assert.match(store, /firstPagePromise\)\s*\{\s*(?:await )?(?:(?:state|this)\.)?firstPagePromise/);
         assert.match(store, /coalesceFirstPageRequest\(this/);
@@ -17,23 +18,19 @@ for(const platform of ['mobile', 'desktop']) {
         assert.doesNotMatch(home, /New posts/, 'fresh posts no longer wait behind a Home button');
         assert.match(home, /refreshOnAppVisible\(\{[\s\S]*?minIntervalMs:\s*0/,
             'cached Home entry always revalidates without the old interval guard');
-        assert.match(home, /onBeforeRouteLeave\(\(\)\s*=>\s*\{[\s\S]*?savedHomeScrollAnchor\s*=\s*anchor/,
-            'Home saves its visible post anchor before router scroll transitions');
-        assert.match(home, /if\(preserveHomeAnchorOnEntry\)\s*\{\s*await refreshHomeAfterActivation\(\)/,
-            'route return fetches incremental posts and keeps the prior reading anchor');
-        assert.match(home, /savedHomePosts\s*=\s*anchor[\s\S]*?timelineStore\.posts\.filter\(\(postData\)\s*=>\s*postData\.type !== 'ad'/,
-            'route return retains the currently displayed batch if a fresh snapshot omits the anchor');
-        assert.match(home, /savedHomeViewerScopeGeneration === timelineStore\.viewerScopeGeneration/,
-            'retained Home posts are restored only for the same viewer session');
+        assert.match(home, /if\(timelineStore\.pendingSnapshot\)\s*\{\s*await applyFetchedTimelineUpdates\(\);\s*\}\s*else if\(hasInstantPosts\)/,
+            'Home applies a route-prefetched first page before starting another open refresh');
+        assert.match(router, /Router\.beforeEach\(\(to, from\)\s*=>\s*\{[\s\S]*?from\.name !== 'home_index'[\s\S]*?refreshReason: 'return'/,
+            'the router starts a fresh Home first-page fetch before the user leaves');
+        assert.match(router, /if\s*\(to\.name === 'home_index' && from\.name !== 'home_index'\)\s*\{\s*return \{ top: 0 \};/,
+            're-entering Home resets router-restored scroll to the new feed top');
+        assert.match(home, /timelineListRef\.value\?\.scrollToTop\?\.\(\)/,
+            'a fetched Home snapshot is displayed from the top on return');
         assert.match(home, /const inFlightRequest = timelineStore\.firstPagePromise \|\| timelineStore\.warmPromise/);
-        assert.match(home, /const updateHomeFeed = async \(\) =>\s*\{\s*if\(homeFeedUpdatePromise\) return homeFeedUpdatePromise/,
-            'route return shares an in-flight incremental update');
-        assert.match(home, /if\(inFlightRequest\)\s*\{\s*await inFlightRequest;\s*await applyFetchedTimelineUpdates\(\{\s*preserveAnchor:\s*true\s*\}\);\s*\}\s*await updateHomeFeed\(\)/,
-            'route return applies an in-flight first page, then fetches fresh incremental posts');
-        assert.match(home, /if\(isHomeRouteActive\)\s*\{\s*await applyFetchedTimelineUpdates\(\{\s*preserveAnchor:\s*true\s*\}\)/,
-            'a background response does not move the reader after leaving Home');
-        assert.match(home, /applyFetchedTimelineUpdates\(\{\s*preserveAnchor:\s*true\s*\}\)/,
-            'background feed updates apply without moving the reader');
+        assert.match(home, /if\(timelineStore\.pendingSnapshot\)[\s\S]*?await applyFetchedTimelineUpdates\(\)[\s\S]*?else await timelineStore\.refreshFirstPage\(\{\s*refreshReason:\s*'return'/,
+            'route return applies its prefetched snapshot or starts a fresh request');
+        assert.match(home, /if\(isHomeRouteActive\)\s*\{\s*await applyFetchedTimelineUpdates\(\)/,
+            'active Home applies a completed fresh feed snapshot');
         assert.match(home, /refreshReason:\s*'pull'[\s\S]*?applyFetchedTimelineUpdates\(\)/,
             'pull-to-refresh immediately applies the response snapshot');
         assert.match(home, /state\.refreshFailed\s*=\s*timelinePosts\.value\.length\s*>\s*0/,
@@ -45,12 +42,14 @@ for(const platform of ['mobile', 'desktop']) {
 
         assert.match(store, /refreshOnAppVisible:\s*async function/);
         assert.match(store, /await inFlightRequest/);
-        assert.match(store, /const incrementalPosts = \[\][\s\S]*?this\.update\.forEach[\s\S]*?incrementalPosts\.concat\(snapshot\.posts\)/,
+        assert.match(store, /const incrementalPosts = \[\][\s\S]*?this\.update\.forEach[\s\S]*?incrementalPosts\.concat\(filterSeenFeedPosts\(getFeedViewerKey\(\), snapshot\.posts\)\)/,
             'a pending first-page response cannot erase newer incremental Home posts');
         assert.match(store, /const snapshotUpdates = [\s\S]*?const incrementalUpdates = this\.update\.filter[\s\S]*?this\.update = incrementalUpdates\.concat\(snapshotUpdates\)/,
             'a warm response merges pending incremental updates instead of replacing them');
         assert.match(store, /refreshFirstPage\(\{[\s\S]*?refreshReason:\s*options\.refreshReason\s*\|\|\s*'open'/,
             'Home entry refresh creates a fresh first-page snapshot');
+        assert.match(store, /filterSeenFeedPosts\(getFeedViewerKey\(\), response\.data\.data\)/,
+            'local seen exposures are filtered from fresh server pages while telemetry is syncing');
     });
 
     test(`${platform} story suggestions expose independent loading and retry state`, async () => {

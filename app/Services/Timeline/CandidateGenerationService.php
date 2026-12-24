@@ -227,6 +227,9 @@ class CandidateGenerationService
         if($type === FeedService::TYPE_REELS) {
             $this->applyReelsFilter($query, $shortReelsOnly);
         }
+        elseif($type === FeedService::TYPE_FOR_YOU) {
+            app(FeedSeenService::class)->excludeHomeSeen($query, $user->id);
+        }
 
         if ($this->retrievingCandidates) {
             $query->setEagerLoads([])->with([
@@ -266,7 +269,6 @@ class CandidateGenerationService
         $mix = $this->candidateMixForType($type);
         $seenExcludeIds = match($type) {
             FeedService::TYPE_REELS => $this->recentlySeenReelIds($user),
-            FeedService::TYPE_FOR_YOU => $this->recentlySeenPostIds($user),
             default => [],
         };
         $feedbackExcludeIds = $type === FeedService::TYPE_REELS
@@ -340,7 +342,9 @@ class CandidateGenerationService
         $followedAuthorIds = $this->followedAuthorIds($user);
         $interactedAuthorIds = $this->interactedAuthorIds($user);
         $userTopics = $this->positiveUserTopics($user);
-        $recentSeenPostIds = $this->recentlySeenPostIds($user);
+        // Home seen posts are excluded directly in the indexed base query so the
+        // full history never needs to be loaded into PHP or truncated to a limit.
+        $recentSeenPostIds = [];
         $isColdUser = ! $this->hasWarmSignals($followedAuthorIds, $interactedAuthorIds, $userTopics);
 
         if($isColdUser) {

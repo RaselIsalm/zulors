@@ -4,6 +4,10 @@ import { Layouts } from '@D/core/constants/layouts.js';
 const Router = createRouter({
 	history: createWebHistory(),
     scrollBehavior(to, from, savedPosition) {
+        if(to.name === 'home_index' && from.name !== 'home_index') {
+            return { top: 0 };
+        }
+
         if (savedPosition) {
             return { top: savedPosition.top };
         }
@@ -568,6 +572,14 @@ Router.beforeEach((to, from) => {
             return { name: 'error_404' };
         }
     }
+});
+
+Router.beforeEach((to, from) => {
+    if(from.name !== 'home_index' || to.name === 'home_index') return;
+
+    import('@D/store/timeline/timeline.store.js')
+        .then(({ useTimelineStore }) => useTimelineStore().refreshFirstPage({ refreshReason: 'return', attempts: 2 }))
+        .catch(() => {});
 });
 
 export default Router;

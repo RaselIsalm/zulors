@@ -94,8 +94,8 @@ async function verifyStartup(browserType, contextOptions, label) {
 
         holdRefresh = true;
         await page.reload({ waitUntil: 'domcontentloaded' });
-        await expect(page.getByText('Home feed startup fixture 1', { exact: true }).first(),
-            `${label}: the actual Home renders its saved post while the refresh response is held`).toBeVisible({ timeout: 15000 });
+        await expect(page.getByText('Home feed startup fixture 1', { exact: true }),
+            `${label}: Home never replays the seen cached post while refresh is held`).toHaveCount(0, { timeout: 15000 });
         assert.deepEqual(pageErrors, [], `${label}: no uncaught browser errors`);
     }
     catch(error) {
@@ -161,7 +161,10 @@ async function verifyHomeTap(browserType, contextOptions, label) {
         }
         const response = await route.fetch();
         const payload = await response.json();
-        payload.data.find(post => post.type !== 'ad').content = 'Home tap updated fixture';
+        const post = payload.data.find(post => post.type !== 'ad');
+        post.id = Number(post.id) + 1000000000;
+        post.hash_id = `home-tap-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+        post.content = 'Home tap updated fixture';
         refreshed++;
         await route.fulfill({ response, json: payload });
     });
@@ -219,7 +222,6 @@ async function verifyHomeReturnRefresh(browserType, contextOptions, label) {
     const context = await browserType.newContext(contextOptions);
     const page = await context.newPage();
     let entryRefreshes = 0;
-    let returningHome = false;
     let returnRefreshClaimed = false;
     let returnPayload = null;
     let initialPayload = null;
@@ -249,8 +251,7 @@ async function verifyHomeReturnRefresh(browserType, contextOptions, label) {
     await page.route('**/api/timeline/feed?**', async route => {
         const params = new URL(route.request().url()).searchParams;
         const reason = params.get('filter[refresh_reason]') || params.get('refresh_reason');
-        const isHomeRoute = new URL(page.url()).pathname === '/';
-        if(!returningHome || !isHomeRoute || !['update', 'warm'].includes(reason)) return route.continue();
+        if(reason !== 'return') return route.continue();
         if(returnRefreshClaimed) {
             await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(returnPayload) });
             return;
@@ -286,27 +287,10 @@ async function verifyHomeReturnRefresh(browserType, contextOptions, label) {
         if(!contextOptions.isMobile) {
             await page.addStyleTag({ content: 'html, body { height: auto !important; min-height: 2000px !important; overflow-y: auto !important; }' });
         }
-        const anchorPost = page.getByText('Home feed startup fixture 2', { exact: true }).first();
-        await anchorPost.evaluate(element => window.scrollTo(0, Math.max(0, window.scrollY + element.getBoundingClientRect().top - 200)));
+        initialPayload = firstPageSnapshots[0];
+        assert.ok(initialPayload, `${label}: initial Home response was captured for a fresh-return fixture`);
+        await page.evaluate(() => window.scrollTo({ top: 800, behavior: 'instant' }));
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-        const visibleAnchor = await page.locator('[data-virtualized-item-key]').evaluateAll(elements => {
-            const visible = elements.map(item => ({
-                key: item.getAttribute('data-virtualized-item-key'),
-                top: item.getBoundingClientRect().top,
-                bottom: item.getBoundingClientRect().bottom
-            })).filter(item => item.bottom > 0 && item.top < window.innerHeight)
-                .sort((left, right) => left.top - right.top)[0];
-            return visible ? { key: visible.key, top: visible.top } : null;
-        });
-        assert.ok(visibleAnchor?.key, `${label}: topmost visible Home post has a stable virtualized key`);
-        await expect.poll(() => firstPageSnapshots.some(payload => {
-            const posts = Array.isArray(payload?.data) ? payload.data : (payload?.data?.data || []);
-            return posts.some(post => String(post.hash_id || post.id) === visibleAnchor.key);
-        }), `${label}: captured first page includes the visible post`).toBe(true);
-        initialPayload = firstPageSnapshots.findLast(payload => {
-            const posts = Array.isArray(payload?.data) ? payload.data : (payload?.data?.data || []);
-            return posts.some(post => String(post.hash_id || post.id) === visibleAnchor.key);
-        });
         if(contextOptions.isMobile) {
             await page.locator('.mobile-safe-navbar .grid > div:nth-child(2) button').click();
         }
@@ -314,38 +298,14 @@ async function verifyHomeReturnRefresh(browserType, contextOptions, label) {
             await page.getByRole('link', { name: 'Explore' }).click();
         }
         await page.waitForURL(url => url.pathname.endsWith('/explore/posts'));
-        await page.waitForTimeout(350);
-
-        returningHome = true;
+        await expect.poll(() => entryRefreshes,
+            `${label}: Home starts the fresh fetch while the user is away (${requestReasons.join(', ')})`).toBe(1);
         await page.getByRole('link', { name: 'Home', exact: true }).filter({ visible: true }).first().click();
         await page.waitForURL(url => url.pathname === '/');
-        await expect.poll(() => entryRefreshes, `${label}: Home route entry fetches fresh posts (${requestReasons.join(', ')})`).toBe(1);
         await page.waitForTimeout(300);
-        const restoredAnchorPosition = await page.locator('[data-virtualized-item-key]').evaluateAll((elements, anchor) => {
-            const item = elements.find(element => element.getAttribute('data-virtualized-item-key') === anchor.key);
-            if(!item) return null;
-            const rect = item.getBoundingClientRect();
-            return rect.bottom > 0 && rect.top < window.innerHeight
-                ? { top: rect.top, scrollY: window.scrollY, maxScrollY: document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight, atScrollBoundary: window.scrollY <= 1 || window.scrollY >= document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight - 1 }
-                : null;
-        }, visibleAnchor);
-        const scrollAncestors = await page.locator('[data-virtualized-item-key]').first().evaluate(element => {
-            const ancestors = [];
-            for(let current = element; current; current = current.parentElement) {
-                const style = getComputedStyle(current);
-                if(current.scrollHeight > current.clientHeight + 1 || ['auto', 'scroll'].includes(style.overflowY)) {
-                    ancestors.push({ tag: current.tagName, id: current.id, className: String(current.className).slice(0, 80), overflowY: style.overflowY, scrollTop: current.scrollTop, scrollHeight: current.scrollHeight, clientHeight: current.clientHeight });
-                }
-            }
-            return ancestors;
-        });
-        assert.ok(restoredAnchorPosition !== null,
-            `${label}: the saved visible post remains in the viewport after Home refresh (anchor=${JSON.stringify(visibleAnchor)}, scrollY=${await page.evaluate(() => window.scrollY)}, scrollAncestors=${JSON.stringify(scrollAncestors)}, mounted=${JSON.stringify(await page.locator('[data-virtualized-item-key]').evaluateAll(elements => elements.map(element => ({ key: element.getAttribute('data-virtualized-item-key'), top: Math.round(element.getBoundingClientRect().top), bottom: Math.round(element.getBoundingClientRect().bottom) }))))})`);
-        assert.ok(Math.abs(restoredAnchorPosition.top - visibleAnchor.top) <= 64 || restoredAnchorPosition.atScrollBoundary,
-            `${label}: the retained post stays within the 64px anchor tolerance unless the document has reached its scroll boundary (${visibleAnchor.top}px -> ${JSON.stringify(restoredAnchorPosition)}, scrollAncestors=${JSON.stringify(scrollAncestors)})`);
-        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+        assert.ok(await page.evaluate(() => window.scrollY <= 1), `${label}: refreshed feed returns at the top`);
         await expect(page.getByText('Home return auto-refresh fixture', { exact: true }).first(),
-            `${label}: the fresh post is available at the top of the feed without a New posts button`).toBeVisible({ timeout: 7000 });
+            `${label}: prefetched new content is visible on return without a New posts button`).toBeVisible({ timeout: 7000 });
     }
     finally {
         await context.close();

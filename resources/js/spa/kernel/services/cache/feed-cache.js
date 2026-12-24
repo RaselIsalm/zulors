@@ -8,6 +8,7 @@ const FEED_CACHE_DB_NAME = 'ZulorsAppCacheDB';
 const FEED_CACHE_DB_VERSION = 1;
 const FEED_SNAPSHOT_STORE = 'feed_snapshots';
 const FEED_CACHE_SCHEMA_VERSION = 1;
+const SEEN_POSTS_LOCAL_LIMIT = 2500;
 
 const feedSnapshotStaleAfterMs = 1000 * 60 * 5;
 const feedSnapshotMaxAgeMs = 1000 * 60 * 60 * 24;
@@ -46,6 +47,59 @@ const localFeedMetaKey = (feedKey) => {
     return `${normalizeFeedKey(feedKey)}.swr_meta`;
 };
 
+const seenPostStorageKey = (viewerKey) => `zulors.feed_seen_posts.v1.${encodeURIComponent(normalizeViewerKey(viewerKey))}`;
+
+const readSeenPostIds = (viewerKey) => {
+    if(! canUseStorage()) return [];
+    try {
+        const value = JSON.parse(storage().getItem(seenPostStorageKey(viewerKey)) || '[]');
+        return Array.isArray(value) ? value.map(String) : [];
+    }
+    catch {
+        return [];
+    }
+};
+
+const filterSeenFeedPosts = (viewerKey, posts = []) => {
+    const seenIds = new Set(readSeenPostIds(viewerKey));
+    return normalizePosts(posts).filter((post) => post?.type === 'ad' || !seenIds.has(String(post?.id)));
+};
+
+const markFeedPostSeen = (viewerKey, postId) => {
+    if(postId === null || postId === undefined || postId === '') return false;
+    const key = seenPostStorageKey(viewerKey);
+    const ids = readSeenPostIds(viewerKey).filter((id) => id !== String(postId));
+    ids.push(String(postId));
+    let persisted = false;
+    if(canUseStorage()) {
+        try {
+            storage().setItem(key, JSON.stringify(ids.slice(-SEEN_POSTS_LOCAL_LIMIT)));
+            persisted = true;
+        }
+        catch {
+            // Cache removal below still protects the currently stored snapshots.
+        }
+    }
+
+    if(canUseStorage()) {
+        knownViewerFeedStorageKeys(viewerKey).forEach((feedKey) => {
+            try {
+                const cached = readLocalFirstSnapshot(feedKey, [], feedSnapshotStaleAfterMs, feedSnapshotMaxAgeMs);
+                const posts = normalizePosts(cached.data, feedSnapshotHotLimit);
+                const filtered = posts.filter((post) => post?.type === 'ad' || String(post?.id) !== String(postId));
+                if(filtered.length !== posts.length) writeLocalFirstSnapshot(feedKey, filtered, now());
+            }
+            catch {
+                // Local cache cleanup is best effort and must not interrupt playback.
+            }
+        });
+    }
+
+    void removeSeenPostFromIndexedSnapshots(viewerKey, postId);
+
+    return persisted;
+};
+
 const normalizePosts = (posts = [], limit = feedSnapshotIdbLimit) => {
     return Array.isArray(posts) ? posts.filter(Boolean).slice(0, limit) : [];
 };
@@ -71,7 +125,7 @@ const responseSnapshotHash = (response) => {
 
 const buildSnapshot = (viewerKey, feedKey, data = {}) => {
     const timestamp = Number(data.timestamp || data.cached_at || now());
-    const posts = normalizePosts(data.posts ?? data.data ?? []);
+    const posts = filterSeenFeedPosts(viewerKey, data.posts ?? data.data ?? []);
 
     return {
         key: snapshotKey(viewerKey, feedKey),
@@ -153,6 +207,29 @@ const openFeedCacheDB = async () => {
     return feedCacheDbPromise;
 };
 
+const removeSeenPostFromIndexedSnapshots = async (viewerKey, postId) => {
+    const db = await openFeedCacheDB();
+    if(!db) return;
+
+    try {
+        const transaction = db.transaction([FEED_SNAPSHOT_STORE], 'readwrite');
+        const store = transaction.objectStore(FEED_SNAPSHOT_STORE);
+        const request = store.index('viewer_key').openCursor(IDBKeyRange.only(normalizeViewerKey(viewerKey)));
+        request.onsuccess = (event) => {
+            const cursor = event.target.result;
+            if(!cursor) return;
+            const snapshot = cursor.value;
+            const posts = normalizePosts(snapshot.posts);
+            const filtered = posts.filter((post) => post?.type === 'ad' || String(post?.id) !== String(postId));
+            if(filtered.length !== posts.length) cursor.update({ ...snapshot, posts: filtered });
+            cursor.continue();
+        };
+    }
+    catch {
+        // The synchronous hot-cache filter remains available when IndexedDB fails.
+    }
+};
+
 const idbRequest = (request) => {
     return new Promise((resolve, reject) => {
         request.onerror = () => reject(request.error);
@@ -167,7 +244,6 @@ const readFeedSnapshotSync = (viewerKey, feedKey, fallbackPosts = []) => {
         feedSnapshotStaleAfterMs,
         feedSnapshotMaxAgeMs
     );
-    const localPosts = normalizePosts(localSnapshot.data, feedSnapshotHotLimit);
     let localMeta = null;
 
     if(canUseStorage()) {
@@ -179,6 +255,12 @@ const readFeedSnapshotSync = (viewerKey, feedKey, fallbackPosts = []) => {
         }
     }
 
+    const normalizedViewerKey = normalizeViewerKey(viewerKey);
+    const localScopeMatches = localMeta?.viewer_key === normalizedViewerKey
+        || (!localMeta && normalizedViewerKey === 'guest');
+    const localPosts = filterSeenFeedPosts(normalizedViewerKey,
+        localScopeMatches ? normalizePosts(localSnapshot.data, feedSnapshotHotLimit) : normalizePosts(fallbackPosts, feedSnapshotHotLimit));
+
     return {
         posts: localPosts,
         meta: localMeta?.meta ?? null,
@@ -188,7 +270,7 @@ const readFeedSnapshotSync = (viewerKey, feedKey, fallbackPosts = []) => {
         isFresh: localSnapshot.isFresh,
         isStale: localSnapshot.isStale,
         isExpired: localSnapshot.isExpired,
-        viewerKey: normalizeViewerKey(viewerKey),
+        viewerKey: normalizedViewerKey,
         feedKey: normalizeFeedKey(feedKey),
     };
 };
@@ -216,6 +298,7 @@ const readFeedSnapshot = async (viewerKey, feedKey, fallbackPosts = []) => {
 
         return {
             ...state,
+            posts: filterSeenFeedPosts(viewerKey, state.posts),
             viewerKey: normalizeViewerKey(viewerKey),
             feedKey: normalizeFeedKey(feedKey),
         };
@@ -363,6 +446,7 @@ const evictViewerFeedSnapshots = async (viewerKey) => {
                 storage().removeItem(key);
                 storage().removeItem(localFeedMetaKey(key));
             });
+            storage().removeItem(seenPostStorageKey(normalizedViewerKey));
         }
         catch (error) {
             //
@@ -405,6 +489,7 @@ const currentFeedViewerKey = () => {
     }
 
     const userId = window.__zulorsBoot?.authUserId
+        ?? window.__zulorsBoot?.serverAuthUserId
         ?? window.__zulorsBoot?.cachedBootstrap?.auth?.user?.id
         ?? null;
 
@@ -444,6 +529,8 @@ export {
     evictViewerFeedSnapshots,
     evictCurrentFeedViewerSnapshots,
     currentFeedViewerKey,
+    filterSeenFeedPosts,
+    markFeedPostSeen,
     buildFeedValidatorHeaders,
     isNotModifiedResponse,
     isAuthCachePurgeError,

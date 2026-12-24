@@ -42,7 +42,7 @@ return [
 		'social_media' => 'There are no social media links yet.'
 	],
 	'home' => [
-		'posts' => 'Seems that there are no post yet.'
+		'posts' => "You're all caught up. New posts will appear here."
 	],
 	'gifs' => [
 		'desc' => 'No gifs found matching your search.'

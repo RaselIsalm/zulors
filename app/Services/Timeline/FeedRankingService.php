@@ -92,11 +92,12 @@ class FeedRankingService
         $ranked = $this->sortRankedPosts($this->applyRepetitionPenalty($ranked, $type));
 
         if (app(FeedPolicy::class)->enabled($user) && $type === FeedService::TYPE_FOR_YOU) {
-            $seen = array_flip(app(CandidateGenerationService::class)->recentlySeenPostIds($user));
-            $unseen = $ranked->reject(fn (Post $p) => isset($seen[$p->id]));
-            $refill = $ranked->filter(fn (Post $p) => isset($seen[$p->id]))
-                ->sortBy(fn (Post $p) => data_get($context, 'seen_stats_by_post.'.$p->id.'.last_seen_at', ''));
-            return $this->applyHomePolicyMix($unseen, $context['followed_author_ids'])->concat($refill)->values();
+            $visibleIds = array_flip(app(CandidateGenerationService::class)->visibleHomePostIds(
+                $user,
+                $ranked->pluck('id')->map(fn ($id) => (int) $id)->all()
+            ));
+            $unseen = $ranked->filter(fn (Post $post) => isset($visibleIds[(int) $post->id]));
+            return $this->applyHomePolicyMix($unseen, $context['followed_author_ids']);
         }
 
         return $this->applyFeedMix($ranked, $type);

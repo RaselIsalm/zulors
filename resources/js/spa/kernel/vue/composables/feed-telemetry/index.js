@@ -1,6 +1,7 @@
 import { computed, onMounted, onUnmounted, watch } from 'vue';
 import { createEventUuid } from '@/kernel/services/events/contract.js';
 import { ingestTimelineTelemetryEvents, flushEventQueue } from '@/kernel/services/events/index.js';
+import { currentFeedViewerKey, markFeedPostSeen } from '@/kernel/services/cache/feed-cache.js';
 
 const impressionDelayMs = 800;
 const minDwellMs = 500;
@@ -66,6 +67,9 @@ export function useFeedPostTelemetry(options = {}) {
         }
 
         enqueueTelemetryEvent(payload(eventType, extra));
+        if(['post_impression', 'post_dwell', 'post_quick_skip', 'post_not_interested', 'post_hide'].includes(eventType)) {
+            markFeedPostSeen(currentFeedViewerKey(), exposurePostId);
+        }
     };
 
     const clearImpressionTimer = function() {

@@ -232,16 +232,9 @@ class FeedService
         if (count($ranking) >= $needed) return $ranking;
         $excluded = array_values(array_unique([...array_keys($ranking), ...($filter['resume_post_ids'] ?? [])]));
         $query = $this->candidateGenerationService->latestQuery($user, ['type' => $type, 'resume_post_ids' => $excluded]);
-        $seen = $type === self::TYPE_FOR_YOU ? $this->candidateGenerationService->recentlySeenPostIds($user) : [];
         $missing = $needed - count($ranking);
-        $ids = (clone $query)->when($seen, fn ($q) => $q->whereNotIn('id', $seen))
+        $ids = (clone $query)
             ->select('id')->limit($missing)->toBase()->pluck('id')->all();
-        // Refill only after unseen inventory is exhausted, with no repeats in this session.
-        if (count($ids) < $missing) {
-            $refill = (clone $query)->whereNotIn('id', $ids)->select('id')
-                ->limit($missing - count($ids))->toBase()->pluck('id')->all();
-            $ids = [...$ids, ...$refill];
-        }
         foreach ($ids as $id) $ranking[(int) $id] = ['score' => 0.0, 'signals' => [], 'candidate_source' => 'continuation'];
         return $ranking;
     }
@@ -472,11 +465,9 @@ class FeedService
             return false;
         }
 
-        if (app(FeedPolicy::class)->enabled($user)) return false;
-
         $refreshReason = strtolower(substr(trim((string) data_get($filter, 'refresh_reason', '')), 0, 32));
 
-        if(! in_array($refreshReason, ['initial', 'open', 'warm', 'resume', 'home_tap'], true)) {
+        if(! in_array($refreshReason, ['initial', 'open', 'warm', 'resume', 'return', 'home_tap', 'pull'], true)) {
             return false;
         }
 
@@ -535,51 +526,27 @@ class FeedService
 
     private function latestFastStartIds(User $user, array $filter, int $limit): array
     {
-        $seenIds = $this->candidateGenerationService->recentlySeenPostIds($user);
-        $seenLookup = array_fill_keys($seenIds, true);
-        $unseenIds = [];
-        $repeatIds = [];
+        $ids = [];
 
         if($this->canUsePublicFastStartIds(self::TYPE_FOR_YOU, $filter, 1)) {
             $publicIds = $this->publicFastStartPostIds($limit);
             $visibleIds = $this->candidateGenerationService->visibleHomePostIds($user, $publicIds);
-            foreach(array_values(array_unique(array_intersect($publicIds, $visibleIds))) as $id) {
-                $id = (int) $id;
-                if(isset($seenLookup[$id])) {
-                    $repeatIds[] = $id;
-                }
-                else {
-                    $unseenIds[] = $id;
-                }
+            $visibleLookup = array_fill_keys(array_map('intval', $visibleIds), true);
+            foreach(array_unique(array_map('intval', $publicIds)) as $id) {
+                if(isset($visibleLookup[$id])) $ids[] = $id;
             }
         }
 
         $query = $this->candidateGenerationService->latestQuery($user, $filter);
-        $missing = max(0, $limit - count($unseenIds));
+        $missing = max(0, $limit - count($ids));
         if($missing > 0) {
             $freshQuery = clone $query;
-            if(!empty($seenIds)) $freshQuery->whereNotIn('id', $seenIds);
-            if(!empty($unseenIds)) $freshQuery->whereNotIn('id', $unseenIds);
-            $unseenIds = [...$unseenIds, ...(clone $freshQuery)
+            if(!empty($ids)) $freshQuery->whereNotIn('id', $ids);
+            $ids = [...$ids, ...(clone $freshQuery)
                 ->select('id')->limit($missing)->toBase()->pluck('id')->map(fn($id) => (int) $id)->all()];
         }
 
-        $unseenIds = array_values(array_unique($unseenIds));
-        if(count($unseenIds) >= $limit) {
-            return array_slice($unseenIds, 0, $limit);
-        }
-
-        // Reuse seen content only after the eligible unseen inventory is exhausted.
-        $missing = $limit - count($unseenIds);
-        if($missing > 0) {
-            $repeatQuery = clone $query;
-            $alreadySelected = array_values(array_unique([...$unseenIds, ...$repeatIds]));
-            if(!empty($alreadySelected)) $repeatQuery->whereNotIn('id', $alreadySelected);
-            $repeatIds = [...$repeatIds, ...(clone $repeatQuery)
-                ->select('id')->limit($missing)->toBase()->pluck('id')->map(fn($id) => (int) $id)->all()];
-        }
-
-        return array_slice(array_values(array_unique([...$unseenIds, ...$repeatIds])), 0, $limit);
+        return array_slice(array_values(array_unique(array_map('intval', $ids))), 0, $limit);
     }
 
     private function canUsePublicFastStartIds(string $type, array $filter, int $page): bool

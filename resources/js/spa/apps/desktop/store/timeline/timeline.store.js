@@ -9,6 +9,7 @@ import {
     feedSnapshotStaleAfterMs,
     isAuthCachePurgeError,
     isNotModifiedResponse,
+    filterSeenFeedPosts,
     readFeedSnapshot,
     readFeedSnapshotSync,
     responseEtag,
@@ -295,7 +296,7 @@ const useTimelineStore = defineStore('timeline_store', {
                 }).getFrom('feed');
 
                 if(viewerScopeGeneration !== this.viewerScopeGeneration) return false;
-                state.update = response.data.data;
+                state.update = filterSeenFeedPosts(getFeedViewerKey(), response.data.data);
                 return true;
             }
             catch(error) {
@@ -319,7 +320,7 @@ const useTimelineStore = defineStore('timeline_store', {
                         incrementalPosts.push(postData);
                     }
                 });
-                const snapshotPosts = incrementalPosts.concat(snapshot.posts);
+                const snapshotPosts = incrementalPosts.concat(filterSeenFeedPosts(getFeedViewerKey(), snapshot.posts));
                 this.posts = preserveExistingPosts
                     ? snapshotPosts.concat(this.posts.filter((postData) => !snapshotPostIds.has(postData.id)))
                     : snapshotPosts;
@@ -513,7 +514,7 @@ const useTimelineStore = defineStore('timeline_store', {
                     type: this.feedType,
                     session_id: sessionId,
                     refresh_reason: refreshReason,
-                    fast_start: ['initial', 'warm', 'home_tap'].includes(refreshReason)
+                    fast_start: ['initial', 'open', 'warm', 'return', 'home_tap', 'pull'].includes(refreshReason)
                 }
             });
             const validatorHeaders = sessionId === this.feedSessionId
@@ -546,7 +547,7 @@ const useTimelineStore = defineStore('timeline_store', {
                     return response;
                 }
 
-                const posts = response.data.data;
+                const posts = filterSeenFeedPosts(getFeedViewerKey(), response.data.data);
 
                 warmHomeFeedMedia(posts);
 
@@ -603,7 +604,7 @@ const useTimelineStore = defineStore('timeline_store', {
         },
         hydrateBootFeed: function(homeFeed) {
             installTimelineScopeEvents(this);
-            const posts = Array.isArray(homeFeed?.posts) ? homeFeed.posts : [];
+            const posts = filterSeenFeedPosts(getFeedViewerKey(), Array.isArray(homeFeed?.posts) ? homeFeed.posts : []);
 
             if(! posts.length) {
                 return false;
@@ -664,7 +665,7 @@ const useTimelineStore = defineStore('timeline_store', {
             return cacheHydrationPromise;
         },
         applyCachedFeedSnapshot: function(snapshot) {
-            const posts = Array.isArray(snapshot?.posts) ? snapshot.posts : [];
+            const posts = filterSeenFeedPosts(getFeedViewerKey(), Array.isArray(snapshot?.posts) ? snapshot.posts : []);
 
             if(! posts.length) {
                 return false;
@@ -692,6 +693,9 @@ const useTimelineStore = defineStore('timeline_store', {
 
             try {
                 const response = await this.load({ signal: requestController?.signal });
+                if(this.feedType === 'for_you' && Array.isArray(response?.data?.data)) {
+                    response.data.data = filterSeenFeedPosts(getFeedViewerKey(), response.data.data);
+                }
                 if(sessionId === this.feedSessionId) {
                     this.applyFeedMeta(response?.data?.meta, false);
                 }
@@ -712,6 +716,9 @@ const useTimelineStore = defineStore('timeline_store', {
                     });
                     if(viewerScopeGeneration !== this.viewerScopeGeneration || sessionId !== this.feedSessionId) {
                         throw new DOMException('Feed changed during resume', 'AbortError');
+                    }
+                    if(this.feedType === 'for_you' && Array.isArray(response?.data?.data)) {
+                        response.data.data = filterSeenFeedPosts(getFeedViewerKey(), response.data.data);
                     }
                     this.feedSessionId = nextSessionId;
                     this.filter.page = 1;
@@ -739,7 +746,8 @@ const useTimelineStore = defineStore('timeline_store', {
         },
         appendPosts: function(posts) {
             const existingIds = new Set(this.posts.map((postData) => postData.id));
-            const nextPosts = posts.filter((postData) => ! existingIds.has(postData.id));
+            const nextPosts = filterSeenFeedPosts(getFeedViewerKey(), posts)
+                .filter((postData) => ! existingIds.has(postData.id));
 
             prefetchTimelineMedia(nextPosts);
             this.posts = this.posts.concat(nextPosts);
@@ -748,6 +756,9 @@ const useTimelineStore = defineStore('timeline_store', {
             return nextPosts.length > 0;
         },
         prependPost: function(postData) {
+            if(this.feedType === 'for_you' && filterSeenFeedPosts(getFeedViewerKey(), [postData]).length === 0) {
+                return this.posts;
+            }
             this.posts = this.posts.filter((item) => {
                 return item.id != postData.id;
             });

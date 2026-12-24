@@ -12,6 +12,10 @@ const isProfileRoute = (route) => String(route?.name || '').startsWith('profile_
 const Router = createRouter({
 	history: createWebHistory(),
     scrollBehavior(to, from, savedPosition) {
+        if (to.name === 'home_index' && from.name !== 'home_index') {
+            return { top: 0 };
+        }
+
         // Entering a profile from another section or opening a different profile
         // should show its header, even when the destination has a saved position.
         const isDifferentProfile = normalizeProfileUsername(to.params?.id) !== normalizeProfileUsername(from.params?.id);
@@ -554,6 +558,14 @@ const Router = createRouter({
             }
         },
 	]
+});
+
+Router.beforeEach((to, from) => {
+    if(from.name !== 'home_index' || to.name === 'home_index') return;
+
+    import('@M/store/timeline/timeline.store.js')
+        .then(({ useTimelineStore }) => useTimelineStore().refreshFirstPage({ refreshReason: 'return', attempts: 2 }))
+        .catch(() => {});
 });
 
 Router.beforeEach((to, from, next) => {

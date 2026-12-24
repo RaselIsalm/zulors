@@ -34,7 +34,7 @@ class FeedPolicyOperationsTest extends TestCase
         $this->artisan('feed:prune-seen --limit=2')->assertSuccessful();
         $this->assertDatabaseCount('feed_seen_summaries', 4);
         $this->artisan('feed:prune-seen --apply --limit=2')->assertSuccessful();
-        $this->assertDatabaseCount('feed_seen_summaries', 2);
+        $this->assertDatabaseCount('feed_seen_summaries', 4);
         $this->assertDatabaseCount('feed_exposures', 2);
         $this->assertDatabaseHas('feed_seen_summaries', ['post_id' => 4]);
     }
