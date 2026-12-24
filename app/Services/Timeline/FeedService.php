@@ -105,18 +105,26 @@ class FeedService
                 $timelinePosts = $this->latestFeedPosts($user, $type, $filter, $perPage, $page);
             }
 
+            if($type === self::TYPE_FOR_YOU && $timelinePosts->isNotEmpty()) {
+                // Keep startup hydration bounded to the requested page. Ranking
+                // and relationship mixing still run for that page, while the
+                // cached candidate window remains a cheap list of IDs.
+                $timelinePosts = $this->feedRankingService->rank($user, $timelinePosts, $type, $filter);
+            }
+
             $posts = $this->withProcessingPosts($user, $page, $timelinePosts, $type);
 
             return new FeedResult($posts, $this->meta($type, [
-                'strategy' => $type === self::TYPE_LATEST ? 'chronological' : $this->fastStartStrategy($user, $filter),
+                'strategy' => $type === self::TYPE_LATEST ? 'chronological' : 'home_recency_bands_v1',
                 'candidate_count' => $timelinePosts->count(),
                 'candidate_limit' => null,
                 'candidate_sources' => ['latest'],
-                'rank_version' => 'chronological_v1',
+                'rank_version' => $type === self::TYPE_FOR_YOU ? 'home_recency_bands_v1' : 'chronological_v1',
                 'feed_family' => $this->feedRankingService->feedFamily($type),
                 're_rank_allowed' => false,
-                'session_window_size' => 0,
-                'scored' => false,
+                'session_window_size' => $useStableSession ? count($ids) : 0,
+                'session_snapshot_size' => $useStableSession ? count($ids) : 0,
+                'scored' => $type === self::TYPE_FOR_YOU,
                 'page' => $page,
                 'per_page' => $perPage,
                 'session_id' => $sessionId,
@@ -280,8 +288,7 @@ class FeedService
         foreach ($ids as $id) $ranking[(int) $id] = ['score' => 0.0, 'signals' => [], 'candidate_source' => 'continuation'];
 
         $missing = $needed - count($ranking);
-        if($type === self::TYPE_FOR_YOU && $missing > 0
-            && count($ranking) >= (int) config('post.paginate_per')) {
+        if($type === self::TYPE_FOR_YOU && $missing > 0) {
             $refill = $this->candidateGenerationService->latestQuery($user, [
                 'type' => $type,
                 'allow_seen_fallback' => true,
@@ -539,15 +546,6 @@ class FeedService
         return filter_var(data_get($filter, 'fast_start', false), FILTER_VALIDATE_BOOLEAN);
     }
 
-    private function fastStartStrategy(User $user, array $filter): string
-    {
-        if($this->wantsFastStart($filter) && $this->hasPersonalizationSignals($user)) {
-            return 'fast_start_chronological';
-        }
-
-        return 'cold_start_chronological';
-    }
-
     private function hasPersonalizationSignals(User $user): bool
     {
         if(DB::table(Table::FOLLOWS)
@@ -606,7 +604,10 @@ class FeedService
         }
 
         $missing = max(0, $limit - count($ids));
-        if($allowSeenFallback && empty($ids) && $missing > 0) {
+        // Fill a short page immediately from the least-recently-seen inventory,
+        // even when a few unseen posts remain. Otherwise a feed with (say) two
+        // unseen items and a page size of twenty would permanently return two.
+        if($allowSeenFallback && $missing > 0) {
             $excluded = array_values(array_unique(array_merge(
                 (array) ($filter['resume_post_ids'] ?? []), $ids
             )));

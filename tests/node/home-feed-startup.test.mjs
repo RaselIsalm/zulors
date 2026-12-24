@@ -49,7 +49,7 @@ for(const platform of ['mobile', 'desktop']) {
         assert.match(store, /refreshFirstPage\(\{[\s\S]*?refreshReason:\s*options\.refreshReason\s*\|\|\s*'open'/,
             'Home entry refresh creates a fresh first-page snapshot');
         assert.match(store, /filterSeenFeedPosts\(getFeedViewerKey\(\), response\.data\.data\)/,
-            'local seen exposures are filtered from fresh server pages while telemetry is syncing');
+            'server-selected rotation is passed through the compatibility normalizer without local seen denial');
     });
 
     test(`${platform} story suggestions expose independent loading and retry state`, async () => {

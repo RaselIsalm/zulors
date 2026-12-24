@@ -193,16 +193,62 @@ class ColdStartTimelineFeedTest extends TestCase
         $this->actingAs($viewer)->withoutMiddleware();
         $first = $this->getJson('/api/timeline/feed?type=for_you&page=1&session_id=unseen-fast&refresh_reason=warm&fast_start=1')
             ->assertOk();
-        $this->assertSame([$unseen->id, $olderUnseen->id], array_column($first->json('data'), 'id'));
+        $this->assertEqualsCanonicalizing([$unseen->id, $olderUnseen->id], array_column($first->json('data'), 'id'));
 
         $second = $this->getJson('/api/timeline/feed?'.http_build_query([
             'type' => 'for_you', 'session_id' => 'unseen-fast',
             'cursor' => $first->json('meta.feed.next_cursor'),
         ]))->assertOk();
         $secondIds = array_column($second->json('data'), 'id');
-        $this->assertSame([$lastUnseen->id, $oldSeen->id], $secondIds);
+        $this->assertEqualsCanonicalizing([$lastUnseen->id, $oldSeen->id], $secondIds);
         $this->assertNotContains($seen->id, array_column($first->json('data'), 'id'));
         $this->assertNotContains($seen->id, $secondIds, 'Recently viewed posts stay out while older inventory exists.');
+    }
+
+    public function test_fast_home_refills_a_partially_unseen_page_with_least_recently_seen_posts(): void
+    {
+        Cache::flush();
+        config(['post.paginate_per' => 3, 'feed.seen_once_backfill_complete' => true]);
+        $viewer = $this->createUser('partial-refill-viewer');
+        $author = $this->createUser('partial-refill-author');
+        $unseen = $this->createPost($author, 'Only unseen post', now());
+        $seenOlder = $this->createPost($author, 'Least recently seen', now()->subDays(2));
+        $seenNewer = $this->createPost($author, 'More recently seen', now()->subDays(3));
+        DB::table('feed_seen_summaries')->insert([
+            ['user_id' => $viewer->id, 'post_id' => $seenOlder->id,
+                'last_seen_at' => now()->subDays(30), 'exposures_count' => 4],
+            ['user_id' => $viewer->id, 'post_id' => $seenNewer->id,
+                'last_seen_at' => now()->subDays(1), 'exposures_count' => 1],
+        ]);
+
+        $response = $this->actingAs($viewer)->withoutMiddleware()
+            ->getJson('/api/timeline/feed?type=for_you&session_id=partial-refill&refresh_reason=warm&fast_start=1')
+            ->assertOk();
+
+        $this->assertSame([$unseen->id, $seenOlder->id, $seenNewer->id], array_column($response->json('data'), 'id'));
+    }
+
+    public function test_home_ranking_keeps_newer_recency_band_ahead_of_followed_archive_posts(): void
+    {
+        Cache::flush();
+        config(['feed.enabled' => false, 'post.paginate_per' => 10]);
+        $viewer = $this->createUser('home-band-viewer');
+        $followedAuthor = $this->createUser('home-band-followed');
+        $newAuthor = $this->createUser('home-band-new');
+        DB::table(Table::FOLLOWS)->insert([
+            'follower_id' => $viewer->id, 'following_id' => $followedAuthor->id,
+            'status' => FollowStatus::FOLLOWING->value, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $archive = $this->createPost($followedAuthor, 'Followed archive post', now()->subDays(2));
+        $recent = $this->createPost($newAuthor, 'Recent discovery post', now()->subHours(2));
+
+        $response = $this->actingAs($viewer)->withoutMiddleware()
+            ->getJson('/api/timeline/feed?type=for_you&session_id=home-band&refresh_reason=warm&fast_start=1')
+            ->assertOk();
+
+        $ids = array_column($response->json('data'), 'id');
+        $this->assertSame($recent->id, $ids[0]);
+        $this->assertContains($archive->id, $ids);
     }
 
     public function test_fast_home_refills_after_recent_posts_are_exhausted_instead_of_showing_empty(): void
@@ -233,7 +279,7 @@ class ColdStartTimelineFeedTest extends TestCase
             ->getJson('/api/timeline/feed?type=for_you&session_id=fast-unseen-cache&refresh_reason=warm&fast_start=1')
             ->assertOk();
 
-        $this->assertSame([$freshNewest->id, $freshOlder->id], array_column($response->json('data'), 'id'));
+        $this->assertEqualsCanonicalizing([$freshNewest->id, $freshOlder->id], array_column($response->json('data'), 'id'));
         $this->assertNotContains($seenNewest->id, array_column($response->json('data'), 'id'));
         $this->assertNotContains($seenOlder->id, array_column($response->json('data'), 'id'));
 
@@ -326,8 +372,10 @@ class ColdStartTimelineFeedTest extends TestCase
         $this->actingAs($viewer)->withoutMiddleware();
         $first = $this->getJson('/api/timeline/feed?type=for_you&page=1&session_id=fast-page&refresh_reason=warm&fast_start=1')
             ->assertOk();
-        $this->assertSame(array_slice($ids, 0, 2), array_column($first->json('data'), 'id'));
-        $this->assertEmpty(array_diff($hydratedIds, array_slice($ids, 0, 2)));
+        $firstIds = array_column($first->json('data'), 'id');
+        $this->assertCount(2, $firstIds);
+        $this->assertEmpty(array_diff($firstIds, $ids));
+        $this->assertEmpty(array_diff($hydratedIds, $firstIds));
         $cursor = $first->json('meta.feed.next_cursor');
         $this->assertNotEmpty($cursor);
 
@@ -338,8 +386,11 @@ class ColdStartTimelineFeedTest extends TestCase
             'cursor' => $cursor,
             'refresh_reason' => 'warm',
         ]))->assertOk();
-        $this->assertSame(array_slice($ids, 2, 2), array_column($second->json('data'), 'id'));
-        $this->assertEmpty(array_diff($hydratedIds, array_slice($ids, 2, 2)));
+        $secondIds = array_column($second->json('data'), 'id');
+        $this->assertCount(2, $secondIds);
+        $this->assertEmpty(array_diff($secondIds, $ids));
+        $this->assertEmpty(array_intersect($firstIds, $secondIds));
+        $this->assertEmpty(array_diff($hydratedIds, $secondIds));
         $this->assertSame($first->json('meta.feed.snapshot_id'), $second->json('meta.feed.snapshot_id'));
     }
 
@@ -356,8 +407,8 @@ class ColdStartTimelineFeedTest extends TestCase
             ->getJson('/api/timeline/feed?type=for_you&refresh_reason=initial')
             ->assertOk()
             ->assertJsonPath('meta.feed.type', 'for_you')
-            ->assertJsonPath('meta.feed.strategy', 'cold_start_chronological')
-            ->assertJsonPath('meta.feed.scored', false);
+            ->assertJsonPath('meta.feed.strategy', 'home_recency_bands_v1')
+            ->assertJsonPath('meta.feed.scored', true);
 
         $postIds = array_column($response->json('data'), 'id');
 
@@ -375,7 +426,7 @@ class ColdStartTimelineFeedTest extends TestCase
             ->withoutMiddleware()
             ->getJson('/api/timeline/feed?type=for_you&refresh_reason=initial')
             ->assertOk()
-            ->assertJsonPath('meta.feed.strategy', 'cold_start_chronological');
+            ->assertJsonPath('meta.feed.strategy', 'home_recency_bands_v1');
 
         $postIds = array_column($response->json('data'), 'id');
 
@@ -407,7 +458,7 @@ class ColdStartTimelineFeedTest extends TestCase
         $this->assertContains($latestPost->id, array_column($response->json('data'), 'id'));
     }
 
-    public function test_fast_start_initial_feed_skips_ranking_for_personalized_users(): void
+    public function test_fast_start_initial_feed_prioritizes_following_inside_the_same_recency_band(): void
     {
         $viewer = $this->createUser('fast-start-viewer');
         $followedAuthor = $this->createUser('fast-start-followed-author');
@@ -428,12 +479,12 @@ class ColdStartTimelineFeedTest extends TestCase
             ->withoutMiddleware()
             ->getJson('/api/timeline/feed?type=for_you&refresh_reason=initial&fast_start=1')
             ->assertOk()
-            ->assertJsonPath('meta.feed.strategy', 'fast_start_chronological')
-            ->assertJsonPath('meta.feed.scored', false);
+            ->assertJsonPath('meta.feed.strategy', 'home_recency_bands_v1')
+            ->assertJsonPath('meta.feed.scored', true);
 
         $postIds = array_column($response->json('data'), 'id');
 
-        $this->assertSame($newerPost->id, $postIds[0]);
+        $this->assertSame($olderPost->id, $postIds[0]);
         $this->assertContains($olderPost->id, $postIds);
     }
 
@@ -447,13 +498,13 @@ class ColdStartTimelineFeedTest extends TestCase
             ->withoutMiddleware()
             ->getJson('/api/timeline/feed?type=for_you&refresh_reason=home_tap')
             ->assertOk()
-            ->assertJsonPath('meta.feed.strategy', 'cold_start_chronological')
+            ->assertJsonPath('meta.feed.strategy', 'home_recency_bands_v1')
             ->assertJsonPath('meta.feed.candidate_sources.0', 'latest');
 
         $this->assertContains($latestPost->id, array_column($response->json('data'), 'id'));
     }
 
-    public function test_home_tap_fast_start_bypasses_personalized_ranking(): void
+    public function test_home_tap_fast_start_keeps_the_latest_recency_band_and_personalizes_within_it(): void
     {
         $viewer = $this->createUser('home-tap-fast-start-viewer');
         $followedAuthor = $this->createUser('home-tap-fast-start-followed-author');
@@ -474,7 +525,7 @@ class ColdStartTimelineFeedTest extends TestCase
             ->withoutMiddleware()
             ->getJson('/api/timeline/feed?type=for_you&refresh_reason=home_tap&fast_start=1')
             ->assertOk()
-            ->assertJsonPath('meta.feed.strategy', 'fast_start_chronological')
+            ->assertJsonPath('meta.feed.strategy', 'home_recency_bands_v1')
             ->assertJsonPath('meta.feed.candidate_sources.0', 'latest');
 
         $this->assertContains($latestPost->id, array_column($response->json('data'), 'id'));
@@ -677,8 +728,8 @@ class ColdStartTimelineFeedTest extends TestCase
             ->assertJsonPath('data.auth.status', true)
             ->assertJsonPath('data.home_feed.type', 'for_you')
             ->assertJsonPath('data.home_feed.refresh_reason', 'initial')
-            ->assertJsonPath('data.home_feed.meta.feed.strategy', 'home_ranking_v2')
-            ->assertJsonPath('data.home_feed.meta.feed.rank_version', 'home_ranking_v2')
+            ->assertJsonPath('data.home_feed.meta.feed.strategy', 'home_recency_bands_v1')
+            ->assertJsonPath('data.home_feed.meta.feed.rank_version', 'home_recency_bands_v1')
             ->assertJsonPath('data.home_feed.meta.feed.feed_family', 'home')
             ->assertJsonPath('data.home_feed.meta.feed.re_rank_allowed', true)
             ->assertJsonPath('data.home_feed.meta.feed.session_window_size', 50)

@@ -55,23 +55,25 @@ final class FeedSeenService
 
     public function excludeHomeSeen(Builder $query, int $userId): Builder
     {
-        $cutoff = now()->subHours(max(0, (int) config('feed.seen_cooldown_hours', 24)));
-        $query->whereNotExists(function ($seen) use ($userId, $cutoff) {
+        // A Home post is unseen only when it has never been exposed to this
+        // viewer. Cooldown-only filtering made older seen posts look new again
+        // and could starve the explicit least-recently-seen refill path.
+        $query->whereNotExists(function ($seen) use ($userId) {
             $seen->selectRaw('1')
                 ->from('feed_seen_summaries as feed_seen')
                 ->whereColumn('feed_seen.post_id', Table::POSTS.'.id')
-                ->where('feed_seen.user_id', $userId)
-                ->where('feed_seen.last_seen_at', '>=', $cutoff);
+                ->where('feed_seen.user_id', $userId);
         });
 
         if(!config('feed.seen_once_backfill_complete')) {
-            $query->whereNotExists(function ($events) use ($userId, $cutoff) {
+            // During backfill, use the legacy event table as the same durable
+            // seen ledger so old impressions do not re-enter the unseen pool.
+            $query->whereNotExists(function ($events) use ($userId) {
                 $events->selectRaw('1')
                     ->from(Table::FEED_EVENTS.' as seen_events')
                     ->whereColumn('seen_events.post_id', Table::POSTS.'.id')
                     ->where('seen_events.user_id', $userId)
-                    ->whereIn('seen_events.event_type', FeedTelemetryService::SEEN_EVENT_TYPES)
-                    ->where('seen_events.created_at', '>=', $cutoff);
+                    ->whereIn('seen_events.event_type', FeedTelemetryService::SEEN_EVENT_TYPES);
             });
         }
 

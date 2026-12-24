@@ -49,7 +49,7 @@ class FeedCursor
             || ($payload['session_id'] ?? null) !== $sessionId
             || ! is_int($payload['page'] ?? null)
             || $payload['page'] < 2
-            || $payload['page'] > 1000) {
+            || $payload['page'] > 100000) {
             return null;
         }
 

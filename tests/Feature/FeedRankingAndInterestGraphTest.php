@@ -33,7 +33,7 @@ class FeedRankingAndInterestGraphTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_for_you_feed_ranks_interacted_posts_above_newer_unrelated_posts(): void
+    public function test_for_you_feed_keeps_recent_recency_band_ahead_of_older_interacted_posts(): void
     {
         $viewer = $this->createUser('rank-viewer');
         $preferredAuthor = $this->createUser('preferred-author');
@@ -76,8 +76,8 @@ class FeedRankingAndInterestGraphTest extends TestCase
         $forYouPostIds = array_column($forYouResponse->json('data'), 'id');
 
         $this->assertLessThan(
-            array_search($newerUnrelatedPost->id, $forYouPostIds, true),
-            array_search($preferredPost->id, $forYouPostIds, true)
+            array_search($preferredPost->id, $forYouPostIds, true),
+            array_search($newerUnrelatedPost->id, $forYouPostIds, true)
         );
 
         $preferredPayload = collect($forYouResponse->json('data'))->firstWhere('id', $preferredPost->id);
@@ -210,7 +210,7 @@ class FeedRankingAndInterestGraphTest extends TestCase
             ->withoutMiddleware()
             ->getJson('/api/timeline/feed?type=for_you&debug_ranking=1')
             ->assertOk()
-            ->assertJsonPath('meta.feed.rank_version', 'home_ranking_v2')
+            ->assertJsonPath('meta.feed.rank_version', 'home_recency_bands_v1')
             ->assertJsonPath('meta.feed.feed_family', 'home')
             ->assertJsonPath('meta.feed.re_rank_allowed', true)
             ->assertJsonPath('meta.feed.session_window_size', 50);
@@ -221,7 +221,7 @@ class FeedRankingAndInterestGraphTest extends TestCase
         $this->assertTrue(
             in_array('topic_match', $candidateSources, true) || in_array('interacted_author', $candidateSources, true)
         );
-        $this->assertSame('home_ranking_v2', data_get($response->json('data.0.meta.ranking'), 'version'));
+        $this->assertSame('home_recency_bands_v1', data_get($response->json('data.0.meta.ranking'), 'version'));
         $this->assertContains($topicOnlyPost->id, array_column($response->json('data'), 'id'));
     }
 
@@ -278,7 +278,11 @@ class FeedRankingAndInterestGraphTest extends TestCase
         $feedIds = array_column($feedResponse->json('data'), 'id');
 
         $this->assertContains($freshPost->id, $feedIds);
-        $this->assertNotContains($seenPost->id, $feedIds, 'A recently seen post must not return while fresh inventory exists.');
+        $this->assertLessThan(
+            array_search($seenPost->id, $feedIds, true),
+            array_search($freshPost->id, $feedIds, true),
+            'Unseen inventory must precede least-recently-seen refill items.'
+        );
         $freshPayload = collect($feedResponse->json('data'))->firstWhere('id', $freshPost->id);
         $this->assertGreaterThan(0, $freshPayload['meta']['ranking']['signals']['session_jitter']);
     }
@@ -337,7 +341,11 @@ class FeedRankingAndInterestGraphTest extends TestCase
         $feedIds = array_column($feedResponse->json('data'), 'id');
 
         $this->assertContains($alternativePost->id, $feedIds);
-        $this->assertNotContains($repeatPost->id, $feedIds, 'A recently repeated post must stay out while unseen alternatives exist.');
+        $this->assertLessThan(
+            array_search($repeatPost->id, $feedIds, true),
+            array_search($alternativePost->id, $feedIds, true),
+            'Unseen alternatives must precede the seen rotation.'
+        );
     }
 
     public function test_home_candidate_fallback_keeps_recently_seen_posts_out_while_unseen_posts_exist(): void
@@ -438,7 +446,11 @@ class FeedRankingAndInterestGraphTest extends TestCase
         $postIds = array_column($response->json('data'), 'id');
 
         $this->assertContains($freshPost->id, $postIds);
-        $this->assertNotContains($seenPost->id, $postIds, 'Explore must also respect the Home seen cooldown.');
+        $this->assertLessThan(
+            array_search($seenPost->id, $postIds, true),
+            array_search($freshPost->id, $postIds, true),
+            'Unseen posts must precede the seen rotation on Explore too.'
+        );
     }
 
     public function test_interest_graph_learns_bangla_and_english_hashtags_and_changes_for_you_feed(): void
@@ -448,7 +460,7 @@ class FeedRankingAndInterestGraphTest extends TestCase
         $viewer = $this->createUser('interest-viewer');
         $author = $this->createUser('interest-author');
 
-        $sportsPost = $this->createPost($author, 'Bangla sports post #Sports #খেলা', now()->subDay());
+        $sportsPost = $this->createPost($author, 'Bangla sports post #Sports #খেলা', now()->subHours(2));
         $techPost = $this->createPost($author, 'Fresh tech post #tech', now());
 
         $topics = app(TopicExtractionService::class)->extractFromText($sportsPost->content);

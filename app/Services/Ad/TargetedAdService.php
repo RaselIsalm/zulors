@@ -20,7 +20,9 @@ use Illuminate\Support\Facades\DB;
 
 class TargetedAdService
 {
-    private const CANDIDATE_SCAN_BATCH_SIZE = 200;
+    // Keep each database round trip small enough that a slow campaign lookup
+    // cannot hold an organic feed request on a large OFFSET scan.
+    private const CANDIDATE_SCAN_BATCH_SIZE = 100;
     private const CANDIDATE_SCAN_LIMIT = 2000;
     private const ELIGIBLE_CANDIDATE_LIMIT = 200;
 
@@ -140,18 +142,38 @@ class TargetedAdService
         }
         foreach ($pools as [$pool, $limit]) {
             $scanned = 0;
+            $lastShowAt = null;
+            $lastAdId = 0;
             $eligibleLimit = min(self::ELIGIBLE_CANDIDATE_LIMIT, $ads->count() + $limit);
-            // Continue within each pool so an ineligible early page cannot hide later campaigns.
+            // Continue within each pool so an ineligible early page cannot hide
+            // later campaigns. Keyset pagination avoids a growing SQL OFFSET.
             while ($scanned < self::CANDIDATE_SCAN_LIMIT && $ads->count() < $eligibleLimit) {
                 if ($policyEnabled && (hrtime(true) - $started) / 1e6 >= config('feed.ad_selection_budget_ms', 100)) {
                     AdDeliveryDiagnostics::record($request, $placement, 'deadline');
                     return null;
                 }
                 $pageSize = min(self::CANDIDATE_SCAN_BATCH_SIZE, self::CANDIDATE_SCAN_LIMIT - $scanned);
-                $page = (clone $pool)->offset($scanned)->limit($pageSize)->get();
+                $pageQuery = clone $pool;
+                if($lastAdId > 0) {
+                    $pageQuery->where(function (Builder $after) use ($lastShowAt, $lastAdId) {
+                        if($lastShowAt === null) {
+                            $after->where(function (Builder $nulls) use ($lastAdId) {
+                                $nulls->whereNull('last_show_at')->where('id', '>', $lastAdId);
+                            })->orWhereNotNull('last_show_at');
+                            return;
+                        }
+                        $after->where('last_show_at', '>', $lastShowAt)
+                            ->orWhere(fn (Builder $sameTime) => $sameTime
+                                ->where('last_show_at', '=', $lastShowAt)->where('id', '>', $lastAdId));
+                    });
+                }
+                $page = $pageQuery->limit($pageSize)->get();
                 if ($page->isEmpty()) break;
                 $candidateCount = $page->count();
                 $scanned += $candidateCount;
+                $lastAd = $page->last();
+                $lastShowAt = $lastAd?->last_show_at;
+                $lastAdId = (int) ($lastAd?->id ?? 0);
 
                 $fixedIds = $page->where('billing_policy_version', BangladeshAdBudget::VERSION)->modelKeys();
                 $pageDailySpend = $fixedIds && $inBangladesh ? DB::table('ad_daily_spend')

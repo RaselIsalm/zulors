@@ -75,7 +75,7 @@ test('feed snapshots keep a hot local copy with validators for instant Home rend
     assert.equal(snapshot.meta.feed.type, 'for_you');
 });
 
-test('seen Home posts are removed from the restored cache and cache data stays viewer scoped', async () => {
+test('server rotation can restore a previously seen post from the viewer-scoped cache', async () => {
     globalThis.localStorage = makeStorage();
     delete globalThis.indexedDB;
 
@@ -83,7 +83,7 @@ test('seen Home posts are removed from the restored cache and cache data stays v
     await writeFeedSnapshot('user:10', key, { posts: [{ id: 10 }, { id: 11 }] });
     markFeedPostSeen('user:10', 10);
 
-    assert.deepEqual(readFeedSnapshotSync('user:10', key).posts.map(post => post.id), [11]);
+    assert.deepEqual(readFeedSnapshotSync('user:10', key).posts.map(post => post.id), [10, 11]);
     assert.deepEqual(readFeedSnapshotSync('user:11', key, [{ id: 99 }]).posts.map(post => post.id), [99]);
 });
 

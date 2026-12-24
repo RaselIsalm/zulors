@@ -36,8 +36,8 @@ class FeedRankingService
             return 'reels_ranking_v2';
         }
 
-        if($type === FeedService::TYPE_FOR_YOU && $this->isHomeRankingV2Enabled()) {
-            return 'home_ranking_v2';
+        if($type === FeedService::TYPE_FOR_YOU) {
+            return 'home_recency_bands_v1';
         }
 
         return 'candidate_ranking_v1';
@@ -91,16 +91,36 @@ class FeedRankingService
         $ranked = $this->sortRankedPosts($ranked);
         $ranked = $this->sortRankedPosts($this->applyRepetitionPenalty($ranked, $type));
 
-        if (app(FeedPolicy::class)->enabled($user) && $type === FeedService::TYPE_FOR_YOU) {
-            $visibleIds = array_flip(app(CandidateGenerationService::class)->visibleHomePostIds(
-                $user,
-                $ranked->pluck('id')->map(fn ($id) => (int) $id)->all()
-            ));
-            $unseen = $ranked->filter(fn (Post $post) => isset($visibleIds[(int) $post->id]));
-            return $this->applyHomePolicyMix($unseen, $context['followed_author_ids']);
+        if ($type === FeedService::TYPE_FOR_YOU) {
+            if (app(FeedPolicy::class)->enabled($user)) {
+                $visibleIds = array_flip(app(CandidateGenerationService::class)->visibleHomePostIds(
+                    $user,
+                    $ranked->pluck('id')->map(fn ($id) => (int) $id)->all()
+                ));
+                $ranked = $ranked->filter(fn (Post $post) => isset($visibleIds[(int) $post->id]));
+            }
+
+            // Keep the three recency cohorts in strict order, then apply the
+            // followed/interest/discovery mix and author-diversity rules inside
+            // each cohort. This keeps a strong affinity signal from promoting a
+            // week-old post above today's inventory.
+            $asOf = now();
+            $cohorts = $ranked->groupBy(fn (Post $post) => $this->homeRecencyBand($post, $asOf));
+            return collect([0, 1, 2])->flatMap(function (int $band) use ($cohorts, $context) {
+                $cohort = $cohorts->get($band, collect())->values();
+                return $this->applyHomePolicyMix($cohort, $context['followed_author_ids']);
+            })->values();
         }
 
         return $this->applyFeedMix($ranked, $type);
+    }
+
+    private function homeRecencyBand(Post $post, Carbon $asOf): int
+    {
+        $createdAt = Carbon::parse($post->getRawOriginal('created_at') ?? $post->created_at);
+        if ($createdAt->greaterThanOrEqualTo($asOf->copy()->subHours(24))) return 0;
+        if ($createdAt->greaterThanOrEqualTo($asOf->copy()->subDays(7))) return 1;
+        return 2;
     }
 
     private function applyHomePolicyMix(Collection $ranked, array $followedIds): Collection

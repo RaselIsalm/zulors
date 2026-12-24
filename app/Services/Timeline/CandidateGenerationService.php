@@ -82,13 +82,27 @@ class CandidateGenerationService
                 ->where('feed_seen_rank.user_id', $user->id)
                 ->limit(1);
 
-            // Keep unseen inventory ahead of cooled-down impressions. Once all
-            // unseen posts are consumed, rotate the least recently/least often
-            // seen posts first. The standard query still suppresses impressions
-            // inside the cooldown; the refill query can include them as a final
-            // fallback so it never returns an empty page while valid posts exist.
-            $query->orderBy($seenRow('last_seen_at'))
-                ->orderBy($seenRow('exposures_count'))
+            // During legacy event backfill, use the event timestamp when a
+            // summary row has not been projected yet. Otherwise every legacy
+            // exposure has a NULL timestamp and newest content would be served
+            // before older, less recently viewed inventory.
+            if($allowSeenFallback && !config('feed.seen_once_backfill_complete')) {
+                $summarySeenAt = $seenRow('last_seen_at');
+                $legacySeenAt = DB::table(Table::FEED_EVENTS.' as feed_seen_legacy')
+                    ->selectRaw('MAX(feed_seen_legacy.created_at)')
+                    ->whereColumn('feed_seen_legacy.post_id', Table::POSTS.'.id')
+                    ->where('feed_seen_legacy.user_id', $user->id)
+                    ->whereIn('feed_seen_legacy.event_type', FeedTelemetryService::SEEN_EVENT_TYPES);
+                $query->orderByRaw(
+                    'COALESCE(('.$summarySeenAt->toSql().'), ('.$legacySeenAt->toSql().')) ASC',
+                    [...$summarySeenAt->getBindings(), ...$legacySeenAt->getBindings()]
+                );
+            }
+            else {
+                $query->orderBy($seenRow('last_seen_at'));
+            }
+
+            $query->orderBy($seenRow('exposures_count'))
                 ->orderByDesc('created_at')
                 ->orderByDesc('comments_count')
                 ->orderByDesc('bookmarks_count')
