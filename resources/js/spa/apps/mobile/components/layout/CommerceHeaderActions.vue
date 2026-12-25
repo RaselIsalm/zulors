@@ -2,6 +2,7 @@
 	<div class="relative" v-outside-click="closeMenu" v-on:keydown.esc="closeMenu">
 		<PrimaryIconButton
 			iconName="plus"
+			iconAreaSize="11"
 			v-bind:aria-label="$t('labels.more')"
 			v-bind:aria-expanded="state.isOpen"
 			aria-haspopup="menu"

@@ -159,6 +159,9 @@ jobs:
           CREATOR_SCREENSHOT_DIR: ${{ runner.temp }}/creator-screenshots
         run: node tests/browser/creator-ui.mjs
 
+      - name: Check mobile Marketplace and Jobs actions
+        run: node tests/browser/mobile-commerce-actions.mjs
+
       - name: Save Creator dashboard screenshots
         if: always()
         uses: actions/upload-artifact@v4
