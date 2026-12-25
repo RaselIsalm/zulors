@@ -296,9 +296,25 @@ class User extends Authenticatable
 
     public function getBirthDateAttribute()
     {
+        if (
+            ! is_numeric($this->birth_day)
+            || ! is_numeric($this->birth_month)
+            || ! is_numeric($this->birth_year)
+        ) {
+            return null;
+        }
 
-        $monthName = __('labels.months.' . $this->birth_month);
-        return "{$this->birth_day} {$monthName}, {$this->birth_year}";
+        $day = (int) $this->birth_day;
+        $month = (int) $this->birth_month;
+        $year = (int) $this->birth_year;
+
+        if (! checkdate($month, $day, $year)) {
+            return null;
+        }
+
+        $monthName = __('labels.months.' . str_pad((string) $month, 2, '0', STR_PAD_LEFT));
+
+        return "{$day} {$monthName}, {$year}";
     }
 
     public function getHasTipsAttribute()

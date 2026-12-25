@@ -17,6 +17,7 @@ namespace App\Http\Controllers\Api\User\Settings;
 
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use App\Http\Controllers\Controller;
 use App\Services\World\WorldService;
 use App\Traits\Http\Api\SupportsApiResponses;
@@ -106,6 +107,12 @@ class PersonalInfoSettingsController extends Controller
             'birth_date.month' => ['required', 'numeric', Rule::in(array_column(year_months(), 'key'))],
             'birth_date.year' => ['required', 'numeric', Rule::in(array_column(birth_years(), 'key'))]
         ]);
+
+        if (! checkdate((int) $birthDate['month'], (int) $birthDate['day'], (int) $birthDate['year'])) {
+            throw ValidationException::withMessages([
+                'birth_date.day' => __('auth.birthdate_required'),
+            ]);
+        }
 
         $this->me->update([
             'birth_day' => $birthDate['day'],
