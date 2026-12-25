@@ -36,9 +36,18 @@ class CreatorMonetizationTest extends TestCase
         $settings->minimum_followers = 500;
         $settings->save();
 
-        $this->actingAs($user)->getJson('/api/creator/status')->assertOk()->assertJsonPath('data.can_apply', false);
+        $this->actingAs($user)->getJson('/api/creator/status')->assertOk()
+            ->assertJsonPath('data.followers', 0)
+            ->assertJsonPath('data.minimum_followers', 500)
+            ->assertJsonPath('data.can_apply', false);
+        $user->update(['followers_count' => 499]);
+        $this->actingAs($user)->getJson('/api/creator/status')->assertOk()
+            ->assertJsonPath('data.followers', 499)
+            ->assertJsonPath('data.can_apply', false);
         $user->update(['followers_count' => 500]);
-        $this->actingAs($user)->getJson('/api/creator/status')->assertOk()->assertJsonPath('data.can_apply', true);
+        $this->actingAs($user)->getJson('/api/creator/status')->assertOk()
+            ->assertJsonPath('data.followers', 500)
+            ->assertJsonPath('data.can_apply', true);
         $this->actingAs($user)->postJson('/api/creator/apply')->assertOk()->assertJsonPath('data.status', 'pending');
 
         CreatorMonetizationApplication::query()->where('user_id', $user->id)->update([
@@ -46,6 +55,28 @@ class CreatorMonetizationTest extends TestCase
         ]);
         $this->actingAs($user)->getJson('/api/creator/dashboard?days=30')->assertOk()
             ->assertJsonPath('data.days', 30)->assertJsonStructure(['data' => ['summary', 'content', 'chart', 'community']]);
+    }
+
+    public function test_creator_status_and_analytics_are_private_to_each_authenticated_user(): void
+    {
+        $settings = app(CreatorMonetizationSettings::class);
+        $settings->enabled = true;
+        $settings->minimum_followers = 500;
+        $settings->save();
+
+        $firstCreator = $this->createUser('creator-private-first');
+        $firstCreator->update(['followers_count' => 42]);
+        $secondCreator = $this->createUser('creator-private-second');
+        $secondCreator->update(['followers_count' => 301]);
+
+        $this->getJson('/api/creator/status')->assertUnauthorized();
+        $this->actingAs($firstCreator)->getJson('/api/creator/status')->assertOk()
+            ->assertJsonPath('data.followers', 42)
+            ->assertJsonPath('data.can_apply', false);
+        $this->actingAs($firstCreator)->getJson('/api/creator/dashboard')->assertForbidden();
+        $this->actingAs($secondCreator)->getJson('/api/creator/status')->assertOk()
+            ->assertJsonPath('data.followers', 301)
+            ->assertJsonPath('data.can_apply', false);
     }
 
     public function test_qualified_post_view_requires_time_and_obeys_the_rolling_24_hour_limit(): void

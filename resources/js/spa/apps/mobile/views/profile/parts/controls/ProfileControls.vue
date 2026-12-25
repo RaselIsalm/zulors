@@ -50,8 +50,8 @@
 				</RouterLink>
 				<template v-if="profileData.meta.is_owner">
 					<ActionSheetItem v-on:click="state.editProfileMenu.open" iconName="pencil-02" v-bind:textLabel="$t('labels.edit_profile')"></ActionSheetItem>
-					<RouterLink v-if="showCreatorEntry" to="/creator">
-						<ActionSheetItem iconName="bar-chart-12" v-bind:textLabel="$t(creatorEntryLabel)"></ActionSheetItem>
+					<RouterLink to="/creator">
+						<ActionSheetItem iconName="bar-chart-12" v-bind:textLabel="$t('creator.dashboard_entry')"></ActionSheetItem>
 					</RouterLink>
 
 					<a v-if="$config('features.business_accounts.enabled')" v-bind:href="$getRoute('business_dashboard_index')">
@@ -85,7 +85,6 @@
 	import NotificationsButton from '@M/components/layout/parts/NotificationsButton.vue';
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
 	import ProfileEditor from '@M/views/profile/parts/controls/ProfileEditor.vue';
-	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 
 	export default defineComponent({
 		setup: function() {
@@ -102,22 +101,9 @@
             const profileData = inject('profileData');
             const relationsStore = useRelationsStore();
             const permissions = computed(() => profileData.value?.meta?.permissions || {});
-			const creatorStatus = ref(null);
-			const refreshCreatorStatus = async (data) => {
-				creatorStatus.value = null;
-				if(! data?.meta?.is_owner) return;
-				try {
-					const response = await colibriAPI().creator().getFrom('status');
-					creatorStatus.value = response.data.data;
-				} catch {}
-			};
-			const showCreatorEntry = computed(() => Boolean(creatorStatus.value?.can_apply || creatorStatus.value?.application));
-			const creatorEntryLabel = computed(() => creatorStatus.value?.application?.status === 'approved' ? 'creator.dashboard_entry'
-				: creatorStatus.value?.application?.status === 'pending' ? 'creator.application' : 'creator.apply');
 			let lastProfileId = profileData.value?.id ? String(profileData.value.id) : null;
 
 			watch(profileData, (data) => {
-				refreshCreatorStatus(data);
 				muteRelationship.value = data?.meta?.relationship?.muting || {};
 				blockRelationship.value = data?.meta?.relationship?.block || {};
 
@@ -137,8 +123,6 @@
 			}, { immediate: true });
 
 			return {
-				showCreatorEntry: showCreatorEntry,
-				creatorEntryLabel: creatorEntryLabel,
 				permissions: permissions,
 				state: state,
 				profileData: profileData,

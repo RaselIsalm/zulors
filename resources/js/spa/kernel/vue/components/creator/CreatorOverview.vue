@@ -1,22 +1,28 @@
 <template>
     <div class="space-y-5 text-lab-pr">
         <div v-if="loading" role="status" class="rounded-xl border border-bord-pr bg-bg-pr p-5 text-par-m text-lab-sc">{{ $t('creator.loading') }}</div>
-        <div v-else-if="error" class="rounded-xl border border-bord-pr bg-bg-pr p-5 text-par-m text-lab-sc" role="status">{{ error }}</div>
-        <template v-else-if="!approved">
+        <div v-else-if="statusError || error" class="rounded-xl border border-bord-pr bg-bg-pr p-5 text-par-m text-lab-sc" role="status">
+            <p>{{ statusError || error }}</p>
+            <WalletButton v-if="statusError" class="mt-4" :label="$t('labels.retry')" secondary @click="retryStatus" />
+        </div>
+        <template v-else>
             <section class="rounded-xl border border-bord-pr bg-bg-pr p-5">
                 <h2 class="text-title-3 font-semibold">{{ $t('creator.monetization') }}</h2>
-                <p class="mt-2 text-par-m text-lab-sc">{{ eligibility.followers }} / {{ eligibility.minimum_followers }} followers</p>
-                <div class="mt-3 h-2 overflow-hidden rounded-full bg-fill-qt">
+                <p class="mt-2 text-par-m text-lab-sc">{{ eligibility.followers }} / {{ eligibility.minimum_followers }} {{ $t('creator.followers').toLowerCase() }}</p>
+                <div class="mt-3 h-2 overflow-hidden rounded-full bg-fill-qt" role="progressbar" :aria-label="$t('creator.monetization')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="progressPercent">
                     <div class="h-full rounded-full bg-brand-900" :style="{ width: `${progress}%` }"></div>
                 </div>
-                <p v-if="eligibility.application?.status === 'pending'" class="mt-4 text-par-m text-lab-pr2">{{ $t('creator.pending_review') }}</p>
-                <p v-else-if="eligibility.application?.status === 'rejected'" class="mt-4 text-par-m text-lab-pr2">{{ eligibility.application.reason || $t('creator.rejected') }}</p>
-                <p v-else-if="!eligibility.enabled" class="mt-4 text-par-m text-lab-sc">{{ $t('creator.program_closed') }}</p>
-                <p v-else class="mt-4 text-par-m text-lab-sc">{{ $t('creator.reach_requirement') }}</p>
+                <p class="mt-2 text-par-s text-lab-sc">{{ $t('creator.follower_progress', { percent: progressPercent }) }}</p>
+                <p v-if="remainingFollowers > 0" class="mt-3 text-par-m text-lab-sc">{{ $t('creator.followers_remaining', { count: remainingFollowers }) }}</p>
+                <p v-else class="mt-3 text-par-m text-lab-sc">{{ $t('creator.follower_target_reached') }}</p>
+                <p v-if="eligibility.application?.status === 'pending'" class="mt-3 text-par-m text-lab-pr2">{{ $t('creator.pending_review') }}</p>
+                <p v-else-if="eligibility.application?.status === 'rejected'" class="mt-3 text-par-m text-lab-pr2">{{ eligibility.application.reason || $t('creator.rejected') }}</p>
+                <p v-else-if="eligibility.application?.status === 'suspended'" class="mt-3 text-par-m text-lab-pr2">{{ $t('creator.suspended') }}</p>
+                <p v-else-if="!eligibility.enabled" class="mt-3 text-par-m text-lab-sc">{{ $t('creator.program_closed') }}</p>
+                <p v-else-if="!approved && !eligibility.can_apply" class="mt-3 text-par-m text-lab-sc">{{ $t('creator.reach_requirement') }}</p>
                 <WalletButton v-if="eligibility.can_apply" class="mt-5" :label="applying ? $t('creator.submitting') : $t('creator.apply')" :busy="applying" @click="apply" />
             </section>
-        </template>
-        <template v-else>
+            <template v-if="approved">
             <p v-if="!eligibility.earning_eligible" class="rounded-xl border border-bord-pr bg-bg-pr p-4 text-par-m text-lab-sc" role="status">
                 {{ !eligibility.enabled ? $t('creator.earnings_paused') : $t('creator.wallet_currency_required', { budget: eligibility.budget_currency, wallet: eligibility.wallet_currency || 'no currency' }) }}
             </p>
@@ -116,6 +122,7 @@
                     <p v-if="appealMessage" class="text-par-s text-lab-sc" role="status">{{ appealMessage }}</p>
                 </form>
             </section>
+            </template>
         </template>
 
         <WalletDialog v-if="insights" :title="$t('creator.post_insights')" icon="bar-chart-12" @close="insights = null">
@@ -189,12 +196,17 @@ const appealSubmitting = ref(false);
 const appealReason = ref('');
 const appealMessage = ref('');
 const error = ref('');
+const statusError = ref('');
 const insights = ref(null);
 const chartNode = ref(null);
 let apexChart = null;
 let apexChartNode = null;
+let statusInterval = null;
+let statusRefreshPromise = null;
 const approved = computed(() => eligibility.value.application?.status === 'approved');
 const progress = computed(() => Math.min(100, eligibility.value.followers / Math.max(1, eligibility.value.minimum_followers) * 100));
+const progressPercent = computed(() => Number(progress.value.toFixed(1)));
+const remainingFollowers = computed(() => Math.max(0, eligibility.value.minimum_followers - eligibility.value.followers));
 const summary = computed(() => dashboard.value.summary || {});
 const content = computed(() => dashboard.value.content || []);
 const contentFilter = ref('all');
@@ -264,10 +276,22 @@ const renderChart = async () => {
     await apexChart.render();
 };
 
-const loadStatus = async () => {
-    const response = await colibriAPI().creator().getFrom('status');
-    eligibility.value = response.data.data;
-    if(approved.value) await load(days.value);
+const loadStatus = async (refreshDashboard = true) => {
+    if(statusRefreshPromise) return statusRefreshPromise;
+
+    statusRefreshPromise = (async () => {
+        const wasApproved = approved.value;
+        const response = await colibriAPI().creator().getFrom('status');
+        eligibility.value = response.data.data;
+        statusError.value = '';
+        if(approved.value && (refreshDashboard || !wasApproved)) await load(days.value);
+    })();
+
+    try {
+        await statusRefreshPromise;
+    } finally {
+        statusRefreshPromise = null;
+    }
 };
 
 const load = async (range = days.value) => {
@@ -310,6 +334,20 @@ const apply = async () => {
     }
 };
 
+const retryStatus = async () => {
+    loading.value = true;
+    statusError.value = '';
+    try {
+        await loadStatus();
+    } catch (requestError) {
+        statusError.value = requestError?.response?.data?.message || __t('creator.status_load_failed');
+    } finally {
+        loading.value = false;
+    }
+};
+
+const refreshStatusAfterFollowChange = () => loadStatus(false).catch(() => {});
+
 const submitAppeal = async () => {
     appealSubmitting.value = true;
     appealMessage.value = '';
@@ -340,9 +378,13 @@ onMounted(async () => {
     try {
         await loadStatus();
     } catch (requestError) {
-        error.value = requestError?.response?.data?.message || __t('creator.status_load_failed');
+        statusError.value = requestError?.response?.data?.message || __t('creator.status_load_failed');
     } finally {
         loading.value = false;
+        window.addEventListener('zulors:follow-state-changed', refreshStatusAfterFollowChange);
+        statusInterval = window.setInterval(() => {
+            if(document.visibilityState === 'visible') refreshStatusAfterFollowChange();
+        }, 30000);
     }
 });
 
@@ -352,6 +394,8 @@ watch([tab, contentFilter, contentSort, days], () => {
 });
 watch(chart, () => renderChart(), { deep: true });
 onUnmounted(() => {
+    window.removeEventListener('zulors:follow-state-changed', refreshStatusAfterFollowChange);
+    if(statusInterval) window.clearInterval(statusInterval);
     apexChart?.destroy();
     apexChart = null;
 });

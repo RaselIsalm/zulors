@@ -33,8 +33,8 @@
 					<RouterLink v-bind:to="{ name: 'profile_info', params: { id: profileData.username } }">
 						<DropdownMenuItem iconName="info-circle" v-bind:textLabel="$t('dd.user.about')"></DropdownMenuItem>
 					</RouterLink>
-					<RouterLink v-if="profileData.meta.is_owner && showCreatorEntry" to="/creator">
-						<DropdownMenuItem iconName="bar-chart-12" v-bind:textLabel="$t(creatorEntryLabel)"></DropdownMenuItem>
+					<RouterLink v-if="profileData.meta.is_owner" to="/creator">
+						<DropdownMenuItem iconName="bar-chart-12" v-bind:textLabel="$t('creator.dashboard_entry')"></DropdownMenuItem>
 					</RouterLink>
 
 					<template v-if="permissions.can_block">
@@ -68,7 +68,7 @@
 </template>
 
 <script>
-	import { computed, defineComponent, reactive, inject, ref, onMounted, watch } from 'vue';
+	import { computed, defineComponent, reactive, inject, ref, onMounted } from 'vue';
 	import { useRouter } from 'vue-router';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
@@ -99,26 +99,11 @@
 
 			const muteRelationship = ref({});
             const blockRelationship = ref({});
-			const creatorStatus = ref(null);
-			const refreshCreatorStatus = async () => {
-				creatorStatus.value = null;
-				if(! profileData.value?.meta?.is_owner) return;
-				try {
-					const response = await colibriAPI().creator().getFrom('status');
-					creatorStatus.value = response.data.data;
-				} catch {}
-			};
-			const showCreatorEntry = computed(() => Boolean(creatorStatus.value?.can_apply || creatorStatus.value?.application));
-			const creatorEntryLabel = computed(() => creatorStatus.value?.application?.status === 'approved' ? 'creator.dashboard_entry'
-				: creatorStatus.value?.application?.status === 'pending' ? 'creator.application' : 'creator.apply');
 
             onMounted(() => {
                 muteRelationship.value = profileData.value.meta.relationship.muting;
                 blockRelationship.value = profileData.value.meta.relationship.block;
-				refreshCreatorStatus();
             });
-
-			watch(profileData, refreshCreatorStatus);
 
 			return {
 				state: state,
@@ -131,8 +116,6 @@
 				permissions: computed(() => {
 					return profileData.value.meta.permissions;
 				}),
-				showCreatorEntry: showCreatorEntry,
-				creatorEntryLabel: creatorEntryLabel,
 				sendMessage: async () => {
                     if(state.sendingMessage) return false;
                     state.sendingMessage = true;

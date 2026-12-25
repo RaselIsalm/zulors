@@ -3,12 +3,9 @@ import { createSSRApp, defineComponent, h, provide, ref } from 'vue';
 import { renderToString } from '@vue/server-renderer';
 import { createRouter, createMemoryHistory } from 'vue-router';
 
-const api = vi.hoisted(() => ({ status: {}, getFrom: vi.fn() }));
-vi.mock('@/kernel/services/api-client/native/index.js', () => ({
-    colibriAPI: () => ({ creator: () => ({ getFrom: api.getFrom }) }),
-}));
 vi.mock('@M/store/relations/relations.store.js', () => ({ useRelationsStore: () => ({}) }));
 vi.mock('@/kernel/events/bus/index.js', () => ({ colibriEventBus: { emit: vi.fn() } }));
+vi.mock('@/kernel/services/api-client/native/index.js', () => ({ colibriAPI: () => ({}) }));
 // Keep the real profile controller/template and router. Shell components only
 // render their slots; their layout and native-back behavior are outside this test.
 vi.mock('@M/components/general/sheets/ActionSheet.vue', async () => {
@@ -27,10 +24,24 @@ vi.mock('@M/components/general/dropdowns/DropdownButton.vue', () => ({ default: 
 vi.mock('@M/components/layout/parts/NotificationsButton.vue', () => ({ default: { render: () => null } }));
 vi.mock('@M/components/inter-ui/buttons/PrimaryIconButton.vue', () => ({ default: { render: () => null } }));
 vi.mock('@M/views/profile/parts/controls/ProfileEditor.vue', () => ({ default: { render: () => null } }));
+vi.mock('@D/store/relations/relations.store.js', () => ({ useRelationsStore: () => ({}) }));
+vi.mock('@D/store/chats/chat.store.js', () => ({ useChatStore: () => ({ primeChatDataFromInbox: vi.fn() }) }));
+vi.mock('@D/components/inter-ui/buttons/follows/FollowPillButton.vue', () => ({ default: { render: () => null } }));
+vi.mock('@D/components/inter-ui/buttons/PrimaryPillButton.vue', () => ({ default: { render: () => null } }));
+vi.mock('@D/components/general/dropdowns/parts/DropdownButton.vue', () => ({ default: { render: () => null } }));
+vi.mock('@D/components/general/dropdowns/parts/DropdownMenu.vue', async () => {
+    const { h } = await import('vue');
+    return { default: { render() { return h('div', this.$slots.default?.()); } } };
+});
+vi.mock('@D/components/general/dropdowns/parts/DropdownMenuItem.vue', async () => {
+    const { h } = await import('vue');
+    return { default: { props: ['textLabel'], render() { return h('span', this.textLabel); } } };
+});
+vi.mock('@D/views/profile/parts/modals/ProfileEditModal.vue', () => ({ default: { render: () => null } }));
 import ProfileControls from '../../resources/js/spa/apps/mobile/views/profile/parts/controls/ProfileControls.vue';
+import DesktopProfileControls from '../../resources/js/spa/apps/desktop/views/profile/parts/controls/ProfileControls.vue';
 
-async function renderMenu(status, owner = true) {
-    api.getFrom.mockReset().mockResolvedValue({ data: { data: status } });
+async function renderMenu(owner = true) {
     const router = createRouter({ history: createMemoryHistory(), routes: [
         { path: '/creator', name: 'creator_dashboard', component: { render: () => null } },
         { path: '/profile/:id/info', name: 'profile_info', component: { render: () => null } },
@@ -61,22 +72,49 @@ async function renderMenu(status, owner = true) {
     return html;
 }
 
-describe('Mobile profile monetization entry', () => {
-    it.each([
-        [{ can_apply: true, application: null }, 'creator.apply'],
-        [{ can_apply: false, application: { status: 'pending' } }, 'creator.application'],
-        [{ can_apply: false, application: { status: 'approved' } }, 'creator.dashboard_entry'],
-    ])('renders the eligible/application entry and its Creator link', async (status, label) => {
-        const html = await renderMenu(status);
+async function renderDesktopMenu(owner = true) {
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+        { path: '/creator', name: 'creator_dashboard', component: { render: () => null } },
+        { path: '/profile/:id/info', name: 'profile_info', component: { render: () => null } },
+    ] });
+    await router.push('/creator');
+    const Subject = defineComponent({ ...DesktopProfileControls, setup() {
+        const bindings = DesktopProfileControls.setup();
+        bindings.toggleMainDropdown();
+        return bindings;
+    } });
+    const app = createSSRApp({ setup() {
+        provide('profileData', ref({ id: 1, username: 'creator', profile_url: '/@creator', meta: {
+            is_owner: owner, permissions: {}, relationship: { follow: {}, muting: {}, block: {} },
+        } }));
+        return () => h(Subject);
+    } });
+    app.use(router);
+    app.config.globalProperties.$t = key => key;
+    app.directive('outside-click', { getSSRProps: () => ({}) });
+    app.component('Border', { render: () => null });
+    const html = await renderToString(app);
+    return html;
+}
+
+describe('Mobile Creator Dashboard profile entry', () => {
+    it('renders for the current profile owner without checking monetization eligibility', async () => {
+        const html = await renderMenu();
         expect(html).toContain('href="/creator"');
-        expect(html).toContain(label);
-        expect(api.getFrom).toHaveBeenCalledWith('status');
+        expect(html).toContain('creator.dashboard_entry');
     });
-    it('hides the entry when applying is unavailable and no application exists', async () => {
-        expect(await renderMenu({ can_apply: false, application: null })).not.toContain('href="/creator"');
+    it('keeps the private dashboard entry off another user’s profile', async () => {
+        expect(await renderMenu(false)).not.toContain('href="/creator"');
     });
-    it('keeps monetization controls off another user’s profile', async () => {
-        expect(await renderMenu({ can_apply: true, application: null }, false)).not.toContain('href="/creator"');
-        expect(api.getFrom).not.toHaveBeenCalled();
+});
+
+describe('Desktop Creator Dashboard profile entry', () => {
+    it('renders for the current profile owner without checking monetization eligibility', async () => {
+        const html = await renderDesktopMenu();
+        expect(html).toContain('href="/creator"');
+        expect(html).toContain('creator.dashboard_entry');
+    });
+    it('keeps the private dashboard entry off another user’s profile', async () => {
+        expect(await renderDesktopMenu(false)).not.toContain('href="/creator"');
     });
 });
