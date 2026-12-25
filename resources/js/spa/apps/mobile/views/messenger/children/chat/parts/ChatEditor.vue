@@ -16,25 +16,28 @@
 
         <div class="chat-composer-shell">
             <div class="chat-composer-pill">
-                <div class="relative shrink-0 self-end">
-                    <PrimaryIconButton v-on:click.stop="openCamera" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line" iconSize="icon-normal"></PrimaryIconButton>
+                <div class="chat-composer-control shrink-0 self-end">
+                    <PrimaryIconButton class="chat-composer-icon" aria-label="Open camera" v-on:click.stop="openCamera" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line" iconSize="icon-normal"></PrimaryIconButton>
                 </div>
 
                 <div class="min-w-0 flex-1">
                     <textarea ref="messageContentField" rows="1" class="chat-composer-field"
-                        v-model.trim="messageContent"
                         v-on:input="messageInputHandler"
+                        v-on:compositionstart="messageInputHandler"
+                        v-on:compositionupdate="messageInputHandler"
+                        v-on:compositionend="messageInputHandler"
+                        v-bind:value="messageContent"
                     v-bind:placeholder="inputPlaceholder"></textarea>
                 </div>
 
-                <div class="shrink-0 self-end">
+                <div class="chat-composer-actions shrink-0 self-end">
                     <div class="inline-flex shrink-0 items-end gap-0.5">
-                        <PrimaryIconButton v-if="hasTyped" :disabled="state.isSubmitting" v-on:click="submitForm" iconName="send-03" iconSize="icon-normal" buttonColor="text-brand-900"></PrimaryIconButton>
+                        <PrimaryIconButton v-if="hasTyped" class="chat-composer-icon" aria-label="Send message" :disabled="state.isSubmitting" v-on:click="submitForm" iconName="send-03" iconSize="icon-normal" buttonColor="text-brand-900"></PrimaryIconButton>
                         <template v-else>
-                            <PrimaryIconButton iconName="microphone-01" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="state.audioRecorder.open = true"></PrimaryIconButton>
-                            <PrimaryIconButton iconName="image-01" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="triggerFileInput(messageImageFileInput)"></PrimaryIconButton>
-                            <div class="relative shrink-0">
-                                <PrimaryIconButton iconName="face-smile" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="toggleQuickEmoji"></PrimaryIconButton>
+                            <PrimaryIconButton class="chat-composer-icon" aria-label="Record voice message" iconName="microphone-01" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="state.audioRecorder.open = true"></PrimaryIconButton>
+                            <PrimaryIconButton class="chat-composer-icon" aria-label="Choose image" iconName="image-01" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="triggerFileInput(messageImageFileInput)"></PrimaryIconButton>
+                            <div class="chat-composer-control relative shrink-0">
+                                <PrimaryIconButton class="chat-composer-icon" aria-label="Choose emoji" iconName="face-smile" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="toggleQuickEmoji"></PrimaryIconButton>
                                 <ChatQuickEmojiPicker
                                     :open="state.quickEmoji.open"
                                     placement="right"
@@ -42,8 +45,8 @@
                                     @close="closeQuickEmoji"
                                 ></ChatQuickEmojiPicker>
                             </div>
-                            <div class="relative shrink-0">
-                                <PrimaryIconButton iconName="plus-circle" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="toggleAttachments"></PrimaryIconButton>
+                            <div class="chat-composer-control relative shrink-0">
+                                <PrimaryIconButton class="chat-composer-icon" aria-label="More attachments" iconName="plus-circle" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="toggleAttachments"></PrimaryIconButton>
                                 <div v-if="state.attachments.open" v-outside-click="closeAttachments" class="popup-background-tr absolute bottom-full right-0 z-[70] mb-2 w-56 overflow-hidden rounded-2xl border border-bord-pr py-1 shadow-2xl backdrop-blur-xl">
                                     <button type="button" v-on:click="triggerFileInput(messageVideoFileInput)" class="flex w-full items-center gap-3 px-4 py-3 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
                                         <span class="size-icon-small shrink-0"><SvgIcon type="line" name="video-recorder" classes="size-full"></SvgIcon></span>
@@ -81,24 +84,48 @@
     .chat-composer-shell {
         position: relative;
         z-index: 20;
-        padding: 0.5rem 0.75rem 0;
-        background: rgba(255, 255, 255, 0.02);
+        min-width: 0;
+        padding: 0.5rem max(0.75rem, var(--mobile-safe-right, env(safe-area-inset-right, 0px))) 0 max(0.75rem, var(--mobile-safe-left, env(safe-area-inset-left, 0px)));
+        background: var(--color-bg-pr, #fff);
     }
 
     .chat-composer-pill {
         display: flex;
         align-items: flex-end;
         min-width: 0;
-        min-height: 3rem;
+        min-height: 3.375rem;
         gap: 0.125rem;
         padding: 0.25rem;
         border: 1px solid var(--color-bord-pr, rgba(127, 127, 127, 0.18));
-        border-radius: 1.5rem;
-        background: var(--color-fill-qt, #f3f4f6);
+        border-radius: 1.75rem;
+        background: var(--color-bg-pr, #fff);
+        box-shadow: 0 1px 2px rgba(18, 28, 45, 0.04);
+        transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
     }
 
     .chat-composer-pill:focus-within {
         border-color: var(--color-brand-900, currentColor);
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-brand-900, #465fff) 10%, transparent), 0 2px 8px rgba(18, 28, 45, 0.06);
+    }
+
+    .chat-composer-control,
+    .chat-composer-actions {
+        display: flex;
+        flex: 0 0 auto;
+        align-items: flex-end;
+    }
+
+    .chat-composer-pill :deep(.chat-composer-icon) {
+        flex: 0 0 2.75rem;
+        min-width: 2.75rem;
+        min-height: 2.75rem;
+        width: 2.75rem;
+        height: 2.75rem;
+        touch-action: manipulation;
+    }
+
+    .chat-composer-icon :deep(svg) {
+        flex: 0 0 auto;
     }
 
     .chat-composer-field {
@@ -113,7 +140,7 @@
         border-radius: 0;
         background: transparent;
         color: var(--color-lab-pr, #111827);
-        font-size: var(--text-par-m, 0.9375rem);
+        font-size: max(16px, var(--text-par-m, 0.9375rem));
         line-height: 1.4;
         padding: 0.5rem;
         overflow-x: hidden;
@@ -125,10 +152,6 @@
         -webkit-appearance: none;
         appearance: none;
         scrollbar-width: thin;
-    }
-
-    .chat-composer-pill :deep(button) {
-        flex-shrink: 0;
     }
 
     .chat-composer-field::placeholder {
@@ -241,7 +264,11 @@
 				colibriEventBus.off('messenger-message:quick-reply', handleQuickReplyEvent);
 			});
 
-			const messageInputHandler = function() {
+			const messageInputHandler = function(event) {
+				if(event?.target) {
+					messageContent.value = event.target.value;
+				}
+
 				resizeChatComposer(messageContentField.value);
 
 				context.emit('typing');
@@ -318,9 +345,10 @@
                     await mediaPublication.submit();
                     return;
                 }
-            const content = messageContent.value;
+            const content = String(messageContentField.value?.value ?? messageContent.value).trim();
+            messageContent.value = content;
 
-            if(! content.length) {
+            if(! content) {
                 return;
             }
 
@@ -533,7 +561,7 @@
 					return repliedMessage.value !== null;
 				}),
                 hasTyped: computed(() => {
-					return messageContent.value.length > 0 || mediaPublication.selections.value.length > 0;
+					return messageContent.value.trim().length > 0 || mediaPublication.selections.value.length > 0;
                 }),
                 sendImage: sendImage,
                 sendVideoFile: sendVideoFile,

@@ -13,10 +13,10 @@
                 <div v-if="isReplaying" class="mb-3">
                     <MessageReplyPreview v-on:cancel="cancelMessageReply" v-bind:key="repliedMessage.id" v-bind:messageData="repliedMessage"></MessageReplyPreview>
                 </div>
-                <div class="chat-composer-pill relative flex min-w-0 items-end gap-3 border border-bord-pr bg-fill-qt rounded-3xl leading-none">
-                    <div class="shrink-0 self-end py-2">
+                <div class="chat-composer-pill relative flex min-w-0 items-end gap-1 border border-bord-pr bg-fill-qt rounded-3xl leading-none">
+                    <div class="chat-composer-control shrink-0 self-end py-1">
                         <div class="relative">
-                            <IconButton class="chat-composer-icon" v-on:click.stop="toggleQuickEmoji" v-bind:disabled="state.isSubmitting" iconName="face-smile" iconType="line"></IconButton>
+                            <IconButton class="chat-composer-icon" aria-label="Choose emoji" v-on:click.stop="toggleQuickEmoji" v-bind:disabled="state.isSubmitting" iconName="face-smile" iconType="line"></IconButton>
                             <ChatQuickEmojiPicker
                                 :open="state.quickEmoji.open"
                                 placement="left"
@@ -27,19 +27,22 @@
                     </div>
 
                     <textarea ref="messageInputField" rows="1" class="chat-composer-field min-w-0 flex-1 resize-none py-2 leading-normal text-lab-pr font-normal text-par-m bg-transparent outline-hidden placeholder:text-par-m placeholder:text-lab-sc placeholder:font-normal"
-                        v-on:input.trim="messageInputHandler"
+                        v-on:input="messageInputHandler"
+                        v-on:compositionstart="messageInputHandler"
+                        v-on:compositionupdate="messageInputHandler"
+                        v-on:compositionend="messageInputHandler"
                         v-on:keydown.enter="submitForm"
-                        v-model.trim="inputMessageText"
+                        v-bind:value="inputMessageText"
                     v-bind:placeholder="isReplaying ? $t('chat.write_reply') : $t('chat.write_message')"></textarea>
 
-                    <div class="shrink-0 self-end py-2">
-                        <div class="flex shrink-0 items-end gap-4">
-                            <IconButton v-if="hasTyped" class="chat-composer-icon" :disabled="state.isSubmitting" v-on:click="submitForm" iconName="send-03" iconType="solid"></IconButton>
+                    <div class="chat-composer-actions shrink-0 self-end py-1">
+                        <div class="flex shrink-0 items-end gap-0.5">
+                            <IconButton v-if="hasTyped" class="chat-composer-icon" aria-label="Send message" :disabled="state.isSubmitting" v-on:click="submitForm" iconName="send-03" iconType="solid"></IconButton>
                             <template v-else>
-                                <IconButton class="chat-composer-icon" v-on:click.stop="openCamera" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line"></IconButton>
-                                <IconButton class="chat-composer-icon" v-on:click.stop="triggerFileInput(messageImageFileInput)" v-bind:disabled="state.isSubmitting" iconName="image-01" iconType="line"></IconButton>
-                                <div class="relative">
-                                    <IconButton class="chat-composer-icon" v-on:click.stop="toggleAttachments" iconName="plus-circle" iconType="line"></IconButton>
+                                <IconButton class="chat-composer-icon" aria-label="Open camera" v-on:click.stop="openCamera" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line"></IconButton>
+                                <IconButton class="chat-composer-icon" aria-label="Choose image" v-on:click.stop="triggerFileInput(messageImageFileInput)" v-bind:disabled="state.isSubmitting" iconName="image-01" iconType="line"></IconButton>
+                                <div class="chat-composer-control relative">
+                                    <IconButton class="chat-composer-icon" aria-label="More attachments" v-on:click.stop="toggleAttachments" iconName="plus-circle" iconType="line"></IconButton>
                                     <div v-if="state.attachments.open" v-outside-click="closeAttachments" class="popup-background-tr absolute bottom-8 right-0 z-50 w-56 overflow-hidden rounded-2xl border border-bord-pr py-1 shadow-2xl backdrop-blur-xl">
                                         <button type="button" v-on:click="triggerFileInput(messageVideoFileInput)" class="flex w-full items-center gap-3 px-4 py-3 text-left text-par-s font-medium text-lab-pr2 hover:bg-fill-qt">
                                             <SvgIcon type="line" name="video-recorder" classes="size-icon-small"></SvgIcon>
@@ -55,7 +58,7 @@
                                         </button>
                                     </div>
                                 </div>
-                                <IconButton class="chat-composer-icon" v-on:click.stop="state.audioRecorder.open = true" iconName="microphone-01" iconType="line"></IconButton>
+                                <IconButton class="chat-composer-icon" aria-label="Record voice message" v-on:click.stop="state.audioRecorder.open = true" iconName="microphone-01" iconType="line"></IconButton>
                             </template>
                         </div>
                     </div>
@@ -77,15 +80,30 @@
 
 <style scoped>
     .chat-composer-pill {
-        padding: 0 0.75rem;
+        padding: 0 0.5rem;
+        box-shadow: 0 1px 2px rgba(18, 28, 45, 0.04);
+        transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
     }
 
     .chat-composer-pill:focus-within {
         border-color: var(--color-brand-900);
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-brand-900, #465fff) 10%, transparent), 0 2px 8px rgba(18, 28, 45, 0.06);
     }
 
-    .chat-composer-pill :deep(button) {
-        flex-shrink: 0;
+    .chat-composer-control,
+    .chat-composer-actions {
+        display: flex;
+        flex: 0 0 auto;
+        align-items: flex-end;
+    }
+
+    .chat-composer-pill :deep(.chat-composer-icon) {
+        flex: 0 0 2.75rem;
+        min-width: 2.75rem;
+        min-height: 2.75rem;
+        width: 2.75rem;
+        height: 2.75rem;
+        touch-action: manipulation;
     }
 
     .chat-composer-field::placeholder {
@@ -98,6 +116,9 @@
 		min-height: 40px;
 		height: 40px;
 		max-height: 132px;
+		padding-inline: 0.5rem;
+		font-size: max(16px, 1rem);
+		line-height: 1.4;
 		overflow-x: hidden;
 		overflow-y: hidden;
 		overflow-wrap: anywhere;
@@ -164,7 +185,11 @@
 				retry: null,
 			});
 
-            const messageInputHandler = function() {
+            const messageInputHandler = function(event) {
+                if(event?.target) {
+                    inputMessageText.value = event.target.value;
+                }
+
                 resizeChatComposer(messageInputField.value);
 
 				context.emit('typing');
@@ -290,6 +315,7 @@
             };
 
 			const submitForm = async function(event) {
+                if(event?.isComposing || event?.keyCode === 229) return;
                 if (state.isSubmitting || mediaPublication.selecting.value) return;
                 if (!event?.shiftKey && mediaPublication.selections.value.length) {
                     event?.preventDefault();
@@ -297,12 +323,13 @@
                     return;
                 }
 				if(! state.isSubmitting) {
-					if (event.shiftKey) {
+					if (event?.shiftKey) {
 						messageInputHandler();
 					}
 					else{
-						event.preventDefault();
-						const submittedText = inputMessageText.value;
+						event?.preventDefault();
+						const submittedText = String(messageInputField.value?.value ?? inputMessageText.value).trim();
+						inputMessageText.value = submittedText;
 						if(! submittedText) {
 							return;
 						}
@@ -311,6 +338,7 @@
 							? state.retry.client_uid
 							: createChatClientUid();
 						state.isSubmitting = true;
+						inputMessageText.value = '';
 
 						sendMessage({ content: submittedText, client_uid: clientUid })
 							.then(() => { state.retry = null; })
@@ -495,7 +523,7 @@
                 messageDocumentFileInput: messageDocumentFileInput,
                 inputMessageText: inputMessageText,
 				hasTyped: computed(() => {
-					return inputMessageText.value.length > 0 || mediaPublication.selections.value.length > 0;
+					return inputMessageText.value.trim().length > 0 || mediaPublication.selections.value.length > 0;
 				}),
 				isReplaying: computed(() => {
 					return (repliedMessage.value !== null);
