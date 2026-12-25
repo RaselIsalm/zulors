@@ -1,41 +1,49 @@
 <template>
-    <div class="space-y-5 text-lab-pr">
-        <div v-if="loading" role="status" class="rounded-xl border border-bord-pr bg-bg-pr p-5 text-par-m text-lab-sc">{{ $t('creator.loading') }}</div>
-        <div v-else-if="statusError || error" class="rounded-xl border border-bord-pr bg-bg-pr p-5 text-par-m text-lab-sc" role="status">
+    <div class="space-y-6 font-sans text-lab-pr sm:space-y-7">
+        <div v-if="loading" role="status" class="rounded-2xl border border-bord-pr bg-bg-pr p-5 text-par-m leading-relaxed text-lab-sc shadow-sm sm:p-6">{{ $t('creator.loading') }}</div>
+        <div v-else-if="statusError || error" class="rounded-2xl border border-bord-pr bg-bg-pr p-5 text-par-m leading-relaxed text-lab-sc shadow-sm sm:p-6" role="status">
             <p>{{ statusError || error }}</p>
             <WalletButton v-if="statusError" class="mt-4" :label="$t('labels.retry')" secondary @click="retryStatus" />
         </div>
         <template v-else>
-            <section class="rounded-xl border border-bord-pr bg-bg-pr p-5">
-                <h2 class="text-title-3 font-semibold">{{ $t('creator.monetization') }}</h2>
-                <p class="mt-2 text-par-m text-lab-sc">{{ eligibility.followers }} / {{ eligibility.minimum_followers }} {{ $t('creator.followers').toLowerCase() }}</p>
-                <div class="mt-3 h-2 overflow-hidden rounded-full bg-fill-qt" role="progressbar" :aria-label="$t('creator.monetization')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="progressPercent">
+            <section class="rounded-2xl border border-bord-pr bg-bg-pr p-4 shadow-sm sm:p-5">
+                <div class="flex items-start gap-3">
+                    <span class="flex size-10 shrink-0 items-center justify-center rounded-xl border border-bord-pr bg-fill-fv text-lab-pr2" aria-hidden="true">
+                        <SvgIcon name="users-01" type="line" classes="size-5" />
+                    </span>
+                    <div class="min-w-0 flex-1">
+                        <h2 class="text-title-3 font-medium leading-snug">{{ $t('creator.monetization') }}</h2>
+                        <p class="mt-1 text-par-s leading-relaxed text-lab-sc">{{ eligibility.followers }} / {{ eligibility.minimum_followers }} {{ $t('creator.followers').toLowerCase() }}</p>
+                    </div>
+                </div>
+                <div class="mt-4 h-2 overflow-hidden rounded-full bg-fill-qt" role="progressbar" :aria-label="$t('creator.monetization')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="progressPercent">
                     <div class="h-full rounded-full bg-brand-900" :style="{ width: `${progress}%` }"></div>
                 </div>
-                <p class="mt-2 text-par-s text-lab-sc">{{ $t('creator.follower_progress', { percent: progressPercent }) }}</p>
-                <p v-if="remainingFollowers > 0" class="mt-3 text-par-m text-lab-sc">{{ $t('creator.followers_remaining', { count: remainingFollowers }) }}</p>
-                <p v-else class="mt-3 text-par-m text-lab-sc">{{ $t('creator.follower_target_reached') }}</p>
-                <p v-if="eligibility.application?.status === 'pending'" class="mt-3 text-par-m text-lab-pr2">{{ $t('creator.pending_review') }}</p>
-                <p v-else-if="eligibility.application?.status === 'rejected'" class="mt-3 text-par-m text-lab-pr2">{{ eligibility.application.reason || $t('creator.rejected') }}</p>
-                <p v-else-if="eligibility.application?.status === 'suspended'" class="mt-3 text-par-m text-lab-pr2">{{ $t('creator.suspended') }}</p>
-                <p v-else-if="!eligibility.enabled" class="mt-3 text-par-m text-lab-sc">{{ $t('creator.program_closed') }}</p>
-                <p v-else-if="!approved && !eligibility.can_apply" class="mt-3 text-par-m text-lab-sc">{{ $t('creator.reach_requirement') }}</p>
-                <WalletButton v-if="eligibility.can_apply" class="mt-5" :label="applying ? $t('creator.submitting') : $t('creator.apply')" :busy="applying" @click="apply" />
+                <p class="mt-2 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.follower_progress', { percent: progressPercent }) }}</p>
+                <p v-if="remainingFollowers > 0" class="mt-3 text-par-m leading-relaxed text-lab-pr2">{{ $t('creator.followers_remaining', { count: remainingFollowers }) }}</p>
+                <p v-else class="mt-3 text-par-m leading-relaxed text-lab-pr2">{{ $t('creator.follower_target_reached') }}</p>
+                <p v-if="eligibility.application?.status === 'pending'" class="mt-3 rounded-xl bg-fill-fv px-3 py-2.5 text-par-s leading-relaxed text-lab-pr2">{{ $t('creator.pending_review') }}</p>
+                <p v-else-if="eligibility.application?.status === 'rejected'" class="mt-3 rounded-xl bg-fill-fv px-3 py-2.5 text-par-s leading-relaxed text-lab-pr2">{{ eligibility.application.reason || $t('creator.rejected') }}</p>
+                <p v-else-if="eligibility.application?.status === 'suspended'" class="mt-3 rounded-xl bg-fill-fv px-3 py-2.5 text-par-s leading-relaxed text-lab-pr2">{{ $t('creator.suspended') }}</p>
+                <p v-else-if="!eligibility.enabled" class="mt-3 rounded-xl bg-fill-fv px-3 py-2.5 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.program_closed') }}</p>
+                <p v-else-if="!approved && !eligibility.can_apply" class="mt-3 rounded-xl bg-fill-fv px-3 py-2.5 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.reach_requirement') }}</p>
+                <WalletButton v-if="eligibility.can_apply" class="mt-5" :label="applying ? $t('creator.submitting') : $t('creator.apply')" icon="arrow-up-right" :busy="applying" @click="apply" />
             </section>
             <template v-if="approved">
-            <div v-if="!eligibility.earning_eligible" class="rounded-xl border border-bord-pr bg-bg-pr p-4 text-par-m text-lab-sc" role="status">
-                <p>{{ earningGateMessage }}</p>
-                <WalletButton v-if="tab !== 'monetize'" class="mt-3" :label="$t('creator.payout_setup')" secondary @click="tab = 'monetize'" />
+            <div v-if="!eligibility.earning_eligible" class="flex flex-wrap items-start gap-3 rounded-2xl border border-bord-pr bg-bg-pr p-3 shadow-sm sm:flex-nowrap sm:p-4" role="status">
+                <span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-fill-fv text-lab-sc" aria-hidden="true"><SvgIcon name="alert-triangle" type="line" classes="size-5" /></span>
+                <p class="min-w-0 flex-1 self-center text-par-s leading-relaxed text-lab-pr2">{{ earningGateMessage }}</p>
+                <WalletButton v-if="tab !== 'monetize'" class="shrink-0" :label="$t('creator.payout_setup')" secondary @click="tab = 'monetize'" />
             </div>
             <nav class="flex gap-2 overflow-x-auto pb-1" aria-label="Creator dashboard sections">
-                <button v-for="item in tabs" :key="item.key" type="button" class="min-h-10 shrink-0 rounded-full border px-4 text-par-s font-medium" :class="tab === item.key ? 'border-brand-900 bg-brand-900 text-white' : 'border-bord-pr bg-bg-pr text-lab-pr2'" @click="tab = item.key">{{ $t(item.label) }}</button>
+                <button v-for="item in tabs" :key="item.key" type="button" class="min-h-11 shrink-0 rounded-xl border px-4 text-par-s font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-900" :class="tab === item.key ? 'border-brand-900/20 bg-brand-900/5 text-brand-900' : 'border-bord-pr bg-bg-pr text-lab-pr2 hover:bg-fill-fv'" :aria-pressed="tab === item.key" @click="tab = item.key">{{ $t(item.label) }}</button>
             </nav>
 
             <section v-if="tab === 'home' || tab === 'analytics'" class="space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-3">
-                    <h2 class="text-title-3 font-semibold">{{ tab === 'home' ? $t('creator.overview') : $t('creator.analytics') }}</h2>
-                    <div class="flex gap-1 rounded-full bg-fill-qt p-1">
-                        <button v-for="range in [30, 14, 7]" :key="range" type="button" class="min-h-11 whitespace-nowrap rounded-full px-3 py-2 text-par-s" :class="days === range ? 'bg-bg-pr font-medium text-lab-pr shadow-sm' : 'text-lab-sc'" @click="load(range)">{{ range }} {{ $t('creator.days') }}</button>
+                    <h2 class="text-title-3 font-medium leading-snug">{{ tab === 'home' ? $t('creator.overview') : $t('creator.analytics') }}</h2>
+                    <div class="flex gap-1 rounded-xl border border-bord-pr bg-fill-fv p-1">
+                        <button v-for="range in [30, 14, 7]" :key="range" type="button" class="min-h-11 whitespace-nowrap rounded-lg px-3 py-2 text-par-s transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-900" :class="days === range ? 'bg-bg-pr font-medium text-lab-pr shadow-sm' : 'text-lab-sc hover:text-lab-pr2'" :aria-pressed="days === range" @click="load(range)">{{ range }} {{ $t('creator.days') }}</button>
                     </div>
                 </div>
                 <div class="grid grid-cols-2 gap-3 lg:grid-cols-3">
@@ -46,86 +54,92 @@
                     <MetricCard :label="$t('creator.qualified_views')" :value="summary.qualified_views" icon="check-verified-02" />
                     <MetricCard :label="$t('creator.this_month_estimate')" :value="money(summary.estimated_earnings_cents)" icon="coins-stacked-01" />
                 </div>
-                <section class="rounded-xl border border-bord-pr bg-bg-pr p-4">
-                    <h3 class="text-par-l font-semibold">{{ $t('creator.views') }}</h3>
+                <section class="rounded-2xl border border-bord-pr bg-bg-pr p-4 shadow-sm sm:p-5">
+                    <h3 class="text-par-l font-medium leading-snug">{{ $t('creator.views') }}</h3>
                     <div v-if="chart.length" ref="chartNode" class="mt-3 min-h-44" role="img" :aria-label="$t('creator.views_chart')"></div>
-                    <p v-else class="mt-4 text-par-s text-lab-sc">{{ $t('creator.no_view_data') }}</p>
+                    <p v-else class="mt-4 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.no_view_data') }}</p>
                 </section>
             </section>
 
             <section v-if="tab === 'home' || tab === 'content'" class="space-y-3">
-                <div class="flex items-center justify-between gap-3">
-                    <h2 class="text-title-3 font-semibold">{{ $t('creator.content') }}</h2>
-                    <div class="flex gap-2">
-                        <WalletButton :label="$t('creator.post_video')" secondary @click="$emit('create-post')" />
-                        <WalletButton :label="$t('creator.create_story')" secondary @click="$emit('create-story')" />
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h2 class="text-title-3 font-medium leading-snug">{{ $t('creator.content') }}</h2>
+                    <div class="flex flex-wrap justify-end gap-1">
+                        <WalletButton :label="$t('creator.post_video')" icon="plus-circle" secondary @click="$emit('create-post')" />
+                        <WalletButton :label="$t('creator.create_story')" icon="image-01" secondary @click="$emit('create-story')" />
                     </div>
                 </div>
                 <div v-if="tab === 'content'" class="flex flex-wrap gap-2">
-                    <label class="text-par-s text-lab-sc">{{ $t('creator.type') }}
-                        <select v-model="contentFilter" class="ml-2 min-h-10 rounded-lg border border-bord-pr bg-bg-pr px-3 text-lab-pr">
+                    <label class="text-par-s leading-relaxed text-lab-sc">{{ $t('creator.type') }}
+                        <select v-model="contentFilter" class="ml-2 min-h-11 rounded-xl border border-bord-pr bg-bg-pr px-3 text-par-m text-lab-pr focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-900">
                             <option value="all">{{ $t('creator.all_content') }}</option><option value="image">{{ $t('creator.images') }}</option><option value="video">{{ $t('creator.videos') }}</option><option value="text">{{ $t('creator.text') }}</option><option value="story">{{ $t('creator.stories') }}</option>
                         </select>
                     </label>
-                    <label class="text-par-s text-lab-sc">{{ $t('creator.sort') }}
-                        <select v-model="contentSort" class="ml-2 min-h-10 rounded-lg border border-bord-pr bg-bg-pr px-3 text-lab-pr">
+                    <label class="text-par-s leading-relaxed text-lab-sc">{{ $t('creator.sort') }}
+                        <select v-model="contentSort" class="ml-2 min-h-11 rounded-xl border border-bord-pr bg-bg-pr px-3 text-par-m text-lab-pr focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-900">
                             <option value="recent">{{ $t('creator.newest') }}</option><option value="views">{{ $t('creator.most_viewed') }}</option><option value="engagement">{{ $t('creator.most_engaged') }}</option>
                         </select>
                     </label>
                 </div>
-                <p v-if="tab === 'content' && libraryLoading" role="status" class="text-par-s text-lab-sc">{{ $t('creator.loading_content') }}</p>
-                <p v-if="tab === 'content' && libraryError" class="text-par-s text-red-600" role="alert">{{ libraryError }}</p>
-                <article v-for="post in displayedContent" :key="`${post.content_type}-${post.id}`" class="flex gap-3 rounded-xl border border-bord-pr bg-bg-pr p-3">
-                    <img v-if="post.preview_url" :src="post.preview_url" alt="" class="size-20 shrink-0 rounded-lg object-cover">
+                <p v-if="tab === 'content' && libraryLoading" role="status" class="rounded-xl bg-fill-fv px-3 py-2 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.loading_content') }}</p>
+                <p v-if="tab === 'content' && libraryError" class="rounded-xl border border-red-900/20 bg-red-900/5 px-3 py-2 text-par-s leading-relaxed text-red-900" role="alert">{{ libraryError }}</p>
+                <article v-for="post in displayedContent" :key="`${post.content_type}-${post.id}`" class="flex gap-3 rounded-2xl border border-bord-pr bg-bg-pr p-3 shadow-sm sm:gap-4 sm:p-4">
+                    <img v-if="post.preview_url" :src="post.preview_url" alt="" class="size-20 shrink-0 rounded-xl object-cover sm:size-24">
                     <div class="min-w-0 flex-1">
-                        <p class="line-clamp-2 text-par-m text-lab-pr">{{ post.caption || post.type }}</p>
-                        <p class="mt-2 text-par-s text-lab-sc">{{ post.views }} views · {{ post.engagement }} engagement</p>
-                        <p class="mt-1 text-par-s text-lab-sc">{{ post.qualified_views }} qualified views · {{ post.content_type === 'story' ? 'Story' : post.type }}</p>
-                        <p class="mt-1 text-par-s text-lab-sc">This month estimate: {{ money(post.estimated_earnings_cents) }}</p>
+                        <p class="line-clamp-2 text-par-m font-medium leading-snug text-lab-pr">{{ post.caption || post.type }}</p>
+                        <p class="mt-2 text-par-s leading-relaxed text-lab-sc">{{ post.views }} {{ $t('creator.views').toLowerCase() }} · {{ post.engagement }} {{ $t('creator.engagement').toLowerCase() }}</p>
+                        <p class="mt-1 text-par-s leading-relaxed text-lab-sc">{{ post.qualified_views }} {{ $t('creator.qualified_views').toLowerCase() }} · {{ post.content_type === 'story' ? $t('creator.stories') : post.type }}</p>
+                        <p class="mt-1 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.this_month_estimate') }}: <span class="font-medium text-lab-pr2">{{ money(post.estimated_earnings_cents) }}</span></p>
                     </div>
-                    <WalletButton class="self-center" :label="$t('creator.insights')" secondary @click="showInsights(post)" />
+                    <WalletButton class="self-center" :label="$t('creator.insights')" icon="bar-chart-12" secondary @click="showInsights(post)" />
                 </article>
-                <p v-if="!displayedContent.length && !libraryLoading" class="rounded-xl border border-bord-pr bg-bg-pr p-5 text-par-m text-lab-sc">{{ tab === 'home' ? $t('creator.content_empty') : $t('creator.no_content') }}</p>
+                <p v-if="!displayedContent.length && !libraryLoading" class="rounded-2xl border border-bord-pr bg-bg-pr p-5 text-par-m leading-relaxed text-lab-sc shadow-sm">{{ tab === 'home' ? $t('creator.content_empty') : $t('creator.no_content') }}</p>
                 <WalletButton v-if="tab === 'content' && libraryHasMore" :label="$t('creator.load_more')" secondary :busy="libraryLoading" @click="loadLibrary(libraryPage + 1)" />
             </section>
 
             <section v-if="tab === 'community'" class="space-y-3">
-                <h2 class="text-title-3 font-semibold">{{ $t('creator.community') }}</h2>
-                <article v-for="(comment, index) in community.comments" :key="`comment-${index}`" class="rounded-xl border border-bord-pr bg-bg-pr p-4">
-                    <p class="text-par-m font-medium">{{ comment.author || $t('creator.a_viewer') }}</p>
-                    <p class="mt-1 text-par-m text-lab-pr2">{{ comment.content }}</p>
-                    <RouterLink v-if="comment.post_url" :to="comment.post_url" class="mt-2 block line-clamp-1 text-par-s text-brand-900 hover:underline">{{ $t('creator.on_post', { post: comment.post }) }}</RouterLink>
-                    <p v-else class="mt-2 line-clamp-1 text-par-s text-lab-sc">{{ $t('creator.on_post', { post: comment.post }) }}</p>
+                <h2 class="text-title-3 font-medium leading-snug">{{ $t('creator.community') }}</h2>
+                <article v-for="(comment, index) in community.comments" :key="`comment-${index}`" class="rounded-2xl border border-bord-pr bg-bg-pr p-4 shadow-sm">
+                    <p class="text-par-m font-medium leading-snug">{{ comment.author || $t('creator.a_viewer') }}</p>
+                    <p class="mt-1.5 text-par-m leading-relaxed text-lab-pr2">{{ comment.content }}</p>
+                    <RouterLink v-if="comment.post_url" :to="comment.post_url" class="mt-2 block line-clamp-1 text-par-s leading-relaxed text-brand-900 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-900">{{ $t('creator.on_post', { post: comment.post }) }}</RouterLink>
+                    <p v-else class="mt-2 line-clamp-1 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.on_post', { post: comment.post }) }}</p>
                 </article>
-                <p v-if="!community.comments?.length" class="rounded-xl border border-bord-pr bg-bg-pr p-5 text-par-m text-lab-sc">{{ $t('creator.community_empty') }}</p>
-                <h3 class="text-par-l font-semibold">{{ $t('creator.new_followers') }}</h3>
-                <p v-for="(follower, index) in community.followers" :key="`follower-${index}`" class="rounded-xl border border-bord-pr bg-bg-pr p-3 text-par-m">{{ follower.name || follower.username }}</p>
+                <p v-if="!community.comments?.length" class="rounded-2xl border border-bord-pr bg-bg-pr p-5 text-par-m leading-relaxed text-lab-sc shadow-sm">{{ $t('creator.community_empty') }}</p>
+                <h3 class="pt-2 text-par-l font-medium leading-snug">{{ $t('creator.new_followers') }}</h3>
+                <div v-for="(follower, index) in community.followers" :key="`follower-${index}`" class="flex min-h-14 items-center gap-3 rounded-2xl border border-bord-pr bg-bg-pr px-3 py-2.5 shadow-sm">
+                    <span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-fill-fv text-lab-sc" aria-hidden="true"><SvgIcon name="user-01" type="line" classes="size-5" /></span>
+                    <span class="min-w-0 flex-1 truncate text-par-m font-medium text-lab-pr">{{ follower.name || follower.username }}</span>
+                </div>
             </section>
 
             <section v-if="tab === 'monetize'" class="space-y-4">
-                <h2 class="text-title-3 font-semibold">{{ $t('creator.monetize') }}</h2>
-                <section class="rounded-xl border border-bord-pr bg-bg-pr p-4">
-                    <h3 class="text-par-l font-semibold">{{ $t('creator.payout_account') }}</h3>
-                    <p v-if="eligibility.payout_account?.status === 'pending'" class="mt-2 text-par-m text-lab-sc">{{ $t('creator.payout_pending') }}</p>
+                <h2 class="text-title-3 font-medium leading-snug">{{ $t('creator.monetize') }}</h2>
+                <section class="rounded-2xl border border-bord-pr bg-bg-pr p-4 shadow-sm sm:p-5">
+                    <div class="flex items-start gap-3">
+                        <span class="flex size-10 shrink-0 items-center justify-center rounded-xl border border-bord-pr bg-fill-fv text-lab-pr2" aria-hidden="true"><SvgIcon name="wallet-02" type="line" classes="size-5" /></span>
+                        <h3 class="min-w-0 flex-1 pt-1 text-par-l font-medium leading-snug">{{ $t('creator.payout_account') }}</h3>
+                    </div>
+                    <p v-if="eligibility.payout_account?.status === 'pending'" class="mt-3 rounded-xl bg-fill-fv px-3 py-2.5 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.payout_pending') }}</p>
                     <template v-else-if="eligibility.payout_account?.status === 'verified' && !payoutEditOpen">
-                        <p class="mt-2 text-par-m text-lab-sc">{{ $t('creator.payout_verified', { method: eligibility.payout_account.payment_method }) }}</p>
-                        <WalletButton class="mt-3" :label="$t('creator.update_payout_account')" secondary @click="payoutEditOpen = true" />
+                        <p class="mt-3 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.payout_verified', { method: eligibility.payout_account.payment_method }) }}</p>
+                        <WalletButton class="mt-3" :label="$t('creator.update_payout_account')" icon="pencil-line" secondary @click="payoutEditOpen = true" />
                     </template>
                     <template v-else>
-                        <p v-if="eligibility.payout_account?.status === 'rejected'" class="mt-2 text-par-m text-lab-sc">{{ $t('creator.payout_rejected', { reason: eligibility.payout_account.review_reason || $t('creator.payout_rejected_default') }) }}</p>
-                        <form v-if="eligibility.payout_methods?.length" class="mt-3 space-y-2" @submit.prevent="savePayoutAccount">
-                            <label class="text-par-s text-lab-sc">{{ $t('creator.payout_method') }}
-                                <select v-model="payoutMethod" required class="ml-2 min-h-10 rounded-lg border border-bord-pr bg-bg-pr px-3 text-lab-pr">
+                        <p v-if="eligibility.payout_account?.status === 'rejected'" class="mt-3 rounded-xl bg-fill-fv px-3 py-2.5 text-par-s leading-relaxed text-lab-pr2">{{ $t('creator.payout_rejected', { reason: eligibility.payout_account.review_reason || $t('creator.payout_rejected_default') }) }}</p>
+                        <form v-if="eligibility.payout_methods?.length" class="mt-4 space-y-3" @submit.prevent="savePayoutAccount">
+                            <label class="block text-par-s leading-relaxed text-lab-sc">{{ $t('creator.payout_method') }}
+                                <select v-model="payoutMethod" required class="mt-1 min-h-11 w-full rounded-xl border border-bord-pr bg-bg-pr px-3 text-par-m text-lab-pr focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-900">
                                     <option v-for="method in eligibility.payout_methods" :key="method" :value="method">{{ method }}</option>
                                 </select>
                             </label>
-                            <label class="block text-par-s text-lab-sc">{{ $t('creator.payout_details') }}
-                                <textarea v-model.trim="payoutDetails" required minlength="10" maxlength="4000" class="mt-1 min-h-24 w-full rounded-lg border border-bord-pr bg-input-pr px-3 py-2 text-par-m text-lab-pr" :placeholder="$t('creator.payout_details_hint')"></textarea>
+                            <label class="block text-par-s leading-relaxed text-lab-sc">{{ $t('creator.payout_details') }}
+                                <textarea v-model.trim="payoutDetails" required minlength="10" maxlength="4000" class="mt-1 min-h-24 w-full rounded-xl border border-bord-pr bg-bg-pr px-3 py-2 text-par-m leading-relaxed text-lab-pr focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-900" :placeholder="$t('creator.payout_details_hint')"></textarea>
                             </label>
-                            <p v-if="payoutError" class="text-par-s text-red-600" role="alert">{{ payoutError }}</p>
+                            <p v-if="payoutError" class="rounded-xl border border-red-900/20 bg-red-900/5 px-3 py-2 text-par-s leading-relaxed text-red-900" role="alert">{{ payoutError }}</p>
                             <WalletButton type="submit" :label="payoutSubmitting ? $t('creator.submitting') : $t('creator.submit_payout_account')" :busy="payoutSubmitting" />
                         </form>
-                        <p v-else class="mt-2 text-par-s text-lab-sc">{{ $t('creator.payout_methods_unavailable') }}</p>
+                        <p v-else class="mt-3 rounded-xl bg-fill-fv px-3 py-2.5 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.payout_methods_unavailable') }}</p>
                     </template>
                 </section>
                 <div class="grid gap-3 sm:grid-cols-2">
@@ -134,26 +148,28 @@
                     <MetricCard :label="$t('creator.wallet_balance')" :value="walletMoney" icon="wallet-02" />
                     <MetricCard :label="$t('creator.settled_earnings')" :value="money(summary.settled_earnings_cents)" icon="credit-card-up" />
                 </div>
-                <WalletButton :label="$t('creator.open_wallet')" @click="router.push('/wallet')" />
-                <WalletButton class="ml-2" :label="$t('creator.withdraw')" secondary @click="openWithdraw" />
-                <section v-if="Object.keys(summary.rejection_reasons || {}).length" class="mt-4 rounded-xl border border-bord-pr bg-bg-pr p-4">
-                    <h3 class="text-par-l font-semibold">{{ $t('creator.excluded_views') }}</h3>
-                    <p v-for="(count, reason) in summary.rejection_reasons" :key="reason" class="mt-2 text-par-s text-lab-sc">{{ reason }} · {{ count }}</p>
+                <div class="flex flex-wrap gap-2">
+                    <WalletButton :label="$t('creator.open_wallet')" icon="wallet-02" @click="router.push('/wallet')" />
+                    <WalletButton :label="$t('creator.withdraw')" icon="arrow-up-right" secondary @click="openWithdraw" />
+                </div>
+                <section v-if="Object.keys(summary.rejection_reasons || {}).length" class="mt-4 rounded-2xl border border-bord-pr bg-bg-pr p-4 shadow-sm">
+                    <h3 class="text-par-l font-medium leading-snug">{{ $t('creator.excluded_views') }}</h3>
+                    <p v-for="(count, reason) in summary.rejection_reasons" :key="reason" class="mt-2 text-par-s leading-relaxed text-lab-sc">{{ reason }} · {{ count }}</p>
                 </section>
-                <form class="mt-4 space-y-2 rounded-xl border border-bord-pr bg-bg-pr p-4" @submit.prevent="submitAppeal">
-                    <h3 class="text-par-l font-semibold">{{ $t('creator.appeal_title') }}</h3>
-                    <textarea v-model.trim="appealReason" required minlength="10" maxlength="4000" class="min-h-24 w-full rounded-lg border border-bord-pr bg-input-pr px-3 py-2 text-par-m text-lab-pr" :placeholder="$t('creator.appeal_reason')"></textarea>
+                <form class="mt-4 space-y-3 rounded-2xl border border-bord-pr bg-bg-pr p-4 shadow-sm sm:p-5" @submit.prevent="submitAppeal">
+                    <h3 class="text-par-l font-medium leading-snug">{{ $t('creator.appeal_title') }}</h3>
+                    <textarea v-model.trim="appealReason" required minlength="10" maxlength="4000" class="min-h-24 w-full rounded-xl border border-bord-pr bg-bg-pr px-3 py-2 text-par-m leading-relaxed text-lab-pr focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-900" :placeholder="$t('creator.appeal_reason')"></textarea>
                     <WalletButton type="submit" :label="$t('creator.submit_appeal')" :busy="appealSubmitting" />
-                    <p v-if="appealMessage" class="text-par-s text-lab-sc" role="status">{{ appealMessage }}</p>
+                    <p v-if="appealMessage" class="rounded-xl bg-fill-fv px-3 py-2 text-par-s leading-relaxed text-lab-sc" role="status">{{ appealMessage }}</p>
                 </form>
             </section>
             </template>
         </template>
 
         <WalletDialog v-if="insights" :title="$t('creator.post_insights')" icon="bar-chart-12" @close="insights = null">
-                <div class="mt-4 flex gap-3">
-                    <img v-if="insights.preview_url" :src="insights.preview_url" alt="" class="size-20 rounded-lg object-cover">
-                    <div><p class="line-clamp-2 text-par-m">{{ insights.caption || insights.type }}</p><p v-if="insights.published_at" class="mt-1 text-par-s text-lab-sc">{{ new Date(insights.published_at).toLocaleString() }}</p></div>
+                <div class="mt-4 flex gap-3 rounded-xl border border-bord-pr bg-fill-fv p-3">
+                    <img v-if="insights.preview_url" :src="insights.preview_url" alt="" class="size-20 shrink-0 rounded-xl object-cover">
+                    <div class="min-w-0 self-center"><p class="line-clamp-2 text-par-m font-medium leading-snug">{{ insights.caption || insights.type }}</p><p v-if="insights.published_at" class="mt-1 text-par-s leading-relaxed text-lab-sc">{{ new Date(insights.published_at).toLocaleString() }}</p></div>
                 </div>
                 <div class="mt-4 grid grid-cols-2 gap-3">
                     <MetricCard v-if="insights.reach !== undefined" :label="$t('creator.reach')" :value="insights.reach" icon="users-01" />
@@ -166,8 +182,8 @@
                     <MetricCard :label="$t('creator.comments')" :value="insights.comments" icon="message-circle-02" />
                     <MetricCard v-if="insights.saves !== undefined" :label="$t('creator.saves')" :value="insights.saves" icon="bookmark" />
                 </div>
-                <div v-if="insights.traffic?.length" class="mt-4"><h3 class="text-par-l font-semibold">{{ $t('creator.traffic') }}</h3><p v-for="source in insights.traffic" :key="source.source" class="mt-2 text-par-m text-lab-sc">{{ source.source }} · {{ source.views }} {{ $t('creator.views').toLowerCase() }}</p></div>
-                <div v-if="insights.share_sources?.length" class="mt-4"><h3 class="text-par-l font-semibold">{{ $t('creator.share_sources') }}</h3><p v-for="source in insights.share_sources" :key="source.source" class="mt-2 text-par-m text-lab-sc">{{ source.source }} · {{ source.shares }} {{ $t('creator.shares').toLowerCase() }}</p></div>
+                <div v-if="insights.traffic?.length" class="mt-4 rounded-xl border border-bord-pr p-3"><h3 class="text-par-l font-medium leading-snug">{{ $t('creator.traffic') }}</h3><p v-for="source in insights.traffic" :key="source.source" class="mt-2 text-par-s leading-relaxed text-lab-sc">{{ source.source }} · {{ source.views }} {{ $t('creator.views').toLowerCase() }}</p></div>
+                <div v-if="insights.share_sources?.length" class="mt-4 rounded-xl border border-bord-pr p-3"><h3 class="text-par-l font-medium leading-snug">{{ $t('creator.share_sources') }}</h3><p v-for="source in insights.share_sources" :key="source.source" class="mt-2 text-par-s leading-relaxed text-lab-sc">{{ source.source }} · {{ source.shares }} {{ $t('creator.shares').toLowerCase() }}</p></div>
                 <div v-if="insights.audience" class="mt-4 grid grid-cols-2 gap-3">
                     <MetricCard :label="$t('creator.followers_audience')" :value="insights.audience.followers" icon="user-01" />
                     <MetricCard :label="$t('creator.non_followers_audience')" :value="insights.audience.non_followers" icon="users-01" />
@@ -178,9 +194,9 @@
                     <MetricCard :label="$t('creator.completions')" :value="insights.video_metrics.completions" icon="check-verified-02" />
                     <MetricCard :label="$t('creator.completion_rate')" :value="`${Math.round(insights.video_metrics.completion_rate * 100)}%`" icon="check-verified-02" />
                 </div>
-                <div v-if="insights.demographics" class="mt-4"><h3 class="text-par-l font-semibold">{{ $t('creator.demographics') }}</h3><p class="mt-2 text-par-s text-lab-sc">{{ demographicText(insights.demographics) }}</p></div>
-                <div class="mt-4"><h3 class="text-par-l font-semibold">{{ $t('creator.reactions') }}</h3><p class="mt-2 text-par-m text-lab-sc">{{ insights.reactions?.map((reaction) => `${reactionEmoji(reaction.id)} ${reaction.count}`).join(' · ') || $t('creator.no_reactions') }}</p></div>
-                <p class="mt-4 text-par-s text-lab-sc">{{ $t('creator.qualified_view_note') }}</p>
+                <div v-if="insights.demographics" class="mt-4 rounded-xl border border-bord-pr p-3"><h3 class="text-par-l font-medium leading-snug">{{ $t('creator.demographics') }}</h3><p class="mt-2 text-par-s leading-relaxed text-lab-sc">{{ demographicText(insights.demographics) }}</p></div>
+                <div class="mt-4 rounded-xl border border-bord-pr p-3"><h3 class="text-par-l font-medium leading-snug">{{ $t('creator.reactions') }}</h3><p class="mt-2 text-par-s leading-relaxed text-lab-sc">{{ insights.reactions?.map((reaction) => `${reactionEmoji(reaction.id)} ${reaction.count}`).join(' · ') || $t('creator.no_reactions') }}</p></div>
+                <p class="mt-4 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.qualified_view_note') }}</p>
         </WalletDialog>
     </div>
 </template>
@@ -200,12 +216,14 @@ defineEmits(['create-post', 'create-story']);
 const MetricCard = defineComponent({
     props: { label: String, value: [String, Number], icon: String },
     setup(props) {
-        return () => h('article', { class: 'min-w-0 rounded-xl border border-bord-pr bg-bg-pr p-3 sm:p-4' }, [
-            h('div', { class: 'flex items-center gap-2 text-par-s text-lab-sc' }, [
-                h(SvgIcon, { name: props.icon, type: UIIconsMap.line[props.icon] ? 'line' : 'solid', classes: 'size-4 shrink-0' }),
-                h('span', { class: 'min-w-0 wrap-anywhere' }, props.label),
+        return () => h('article', { class: 'min-w-0 rounded-2xl border border-bord-pr bg-bg-pr p-3 shadow-sm sm:p-4' }, [
+            h('div', { class: 'flex items-start gap-2.5' }, [
+                h('span', { class: 'flex size-9 shrink-0 items-center justify-center rounded-lg border border-bord-pr bg-fill-fv text-lab-pr2', 'aria-hidden': 'true' }, [
+                    h(SvgIcon, { name: props.icon, type: UIIconsMap.line[props.icon] ? 'line' : 'solid', classes: 'size-4' }),
+                ]),
+                h('span', { class: 'min-w-0 pt-0.5 text-par-s leading-relaxed text-lab-sc' }, props.label),
             ]),
-            h('p', { class: 'mt-2 wrap-anywhere text-title-3 font-semibold tabular-nums text-lab-pr' }, String(props.value ?? 0)),
+            h('p', { class: 'mt-3 wrap-anywhere text-title-3 font-medium leading-tight tabular-nums text-lab-pr' }, String(props.value ?? 0)),
         ]);
     },
 });
