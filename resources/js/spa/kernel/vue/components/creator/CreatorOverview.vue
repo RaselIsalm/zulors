@@ -23,9 +23,10 @@
                 <WalletButton v-if="eligibility.can_apply" class="mt-5" :label="applying ? $t('creator.submitting') : $t('creator.apply')" :busy="applying" @click="apply" />
             </section>
             <template v-if="approved">
-            <p v-if="!eligibility.earning_eligible" class="rounded-xl border border-bord-pr bg-bg-pr p-4 text-par-m text-lab-sc" role="status">
-                {{ !eligibility.enabled ? $t('creator.earnings_paused') : $t('creator.wallet_currency_required', { budget: eligibility.budget_currency, wallet: eligibility.wallet_currency || 'no currency' }) }}
-            </p>
+            <div v-if="!eligibility.earning_eligible" class="rounded-xl border border-bord-pr bg-bg-pr p-4 text-par-m text-lab-sc" role="status">
+                <p>{{ earningGateMessage }}</p>
+                <WalletButton v-if="tab !== 'monetize'" class="mt-3" :label="$t('creator.payout_setup')" secondary @click="tab = 'monetize'" />
+            </div>
             <nav class="flex gap-2 overflow-x-auto pb-1" aria-label="Creator dashboard sections">
                 <button v-for="item in tabs" :key="item.key" type="button" class="min-h-10 shrink-0 rounded-full border px-4 text-par-s font-medium" :class="tab === item.key ? 'border-brand-900 bg-brand-900 text-white' : 'border-bord-pr bg-bg-pr text-lab-pr2'" @click="tab = item.key">{{ $t(item.label) }}</button>
             </nav>
@@ -103,6 +104,30 @@
 
             <section v-if="tab === 'monetize'" class="space-y-4">
                 <h2 class="text-title-3 font-semibold">{{ $t('creator.monetize') }}</h2>
+                <section class="rounded-xl border border-bord-pr bg-bg-pr p-4">
+                    <h3 class="text-par-l font-semibold">{{ $t('creator.payout_account') }}</h3>
+                    <p v-if="eligibility.payout_account?.status === 'pending'" class="mt-2 text-par-m text-lab-sc">{{ $t('creator.payout_pending') }}</p>
+                    <template v-else-if="eligibility.payout_account?.status === 'verified' && !payoutEditOpen">
+                        <p class="mt-2 text-par-m text-lab-sc">{{ $t('creator.payout_verified', { method: eligibility.payout_account.payment_method }) }}</p>
+                        <WalletButton class="mt-3" :label="$t('creator.update_payout_account')" secondary @click="payoutEditOpen = true" />
+                    </template>
+                    <template v-else>
+                        <p v-if="eligibility.payout_account?.status === 'rejected'" class="mt-2 text-par-m text-lab-sc">{{ $t('creator.payout_rejected', { reason: eligibility.payout_account.review_reason || $t('creator.payout_rejected_default') }) }}</p>
+                        <form v-if="eligibility.payout_methods?.length" class="mt-3 space-y-2" @submit.prevent="savePayoutAccount">
+                            <label class="text-par-s text-lab-sc">{{ $t('creator.payout_method') }}
+                                <select v-model="payoutMethod" required class="ml-2 min-h-10 rounded-lg border border-bord-pr bg-bg-pr px-3 text-lab-pr">
+                                    <option v-for="method in eligibility.payout_methods" :key="method" :value="method">{{ method }}</option>
+                                </select>
+                            </label>
+                            <label class="block text-par-s text-lab-sc">{{ $t('creator.payout_details') }}
+                                <textarea v-model.trim="payoutDetails" required minlength="10" maxlength="4000" class="mt-1 min-h-24 w-full rounded-lg border border-bord-pr bg-input-pr px-3 py-2 text-par-m text-lab-pr" :placeholder="$t('creator.payout_details_hint')"></textarea>
+                            </label>
+                            <p v-if="payoutError" class="text-par-s text-red-600" role="alert">{{ payoutError }}</p>
+                            <WalletButton type="submit" :label="payoutSubmitting ? $t('creator.submitting') : $t('creator.submit_payout_account')" :busy="payoutSubmitting" />
+                        </form>
+                        <p v-else class="mt-2 text-par-s text-lab-sc">{{ $t('creator.payout_methods_unavailable') }}</p>
+                    </template>
+                </section>
                 <div class="grid gap-3 sm:grid-cols-2">
                     <MetricCard :label="$t('creator.qualified_views')" :value="summary.qualified_views" icon="check-verified-02" />
                     <MetricCard :label="$t('creator.this_month_estimate')" :value="money(summary.estimated_earnings_cents)" icon="coins-stacked-01" />
@@ -192,6 +217,11 @@ const days = ref(30);
 const tab = ref('home');
 const loading = ref(true);
 const applying = ref(false);
+const payoutSubmitting = ref(false);
+const payoutMethod = ref('');
+const payoutDetails = ref('');
+const payoutError = ref('');
+const payoutEditOpen = ref(false);
 const appealSubmitting = ref(false);
 const appealReason = ref('');
 const appealMessage = ref('');
@@ -204,6 +234,17 @@ let apexChartNode = null;
 let statusInterval = null;
 let statusRefreshPromise = null;
 const approved = computed(() => eligibility.value.application?.status === 'approved');
+const earningGateMessage = computed(() => {
+    if(!eligibility.value.enabled) return __t('creator.earnings_paused');
+    const payout = eligibility.value.payout_account;
+    if(payout?.status === 'pending') return __t('creator.payout_pending');
+    if(payout?.status === 'rejected') return __t('creator.payout_rejected', { reason: payout.review_reason || __t('creator.payout_rejected_default') });
+    if(payout?.status !== 'verified') return __t('creator.payout_required');
+    if(eligibility.value.wallet_currency !== eligibility.value.budget_currency) {
+        return __t('creator.wallet_currency_required', { budget: eligibility.value.budget_currency, wallet: eligibility.value.wallet_currency || 'no currency' });
+    }
+    return __t('creator.earnings_paused');
+});
 const progress = computed(() => Math.min(100, eligibility.value.followers / Math.max(1, eligibility.value.minimum_followers) * 100));
 const progressPercent = computed(() => Number(progress.value.toFixed(1)));
 const remainingFollowers = computed(() => Math.max(0, eligibility.value.minimum_followers - eligibility.value.followers));
@@ -283,6 +324,7 @@ const loadStatus = async (refreshDashboard = true) => {
         const wasApproved = approved.value;
         const response = await colibriAPI().creator().getFrom('status');
         eligibility.value = response.data.data;
+        if(!payoutMethod.value) payoutMethod.value = eligibility.value.payout_methods?.[0] || '';
         statusError.value = '';
         if(approved.value && (refreshDashboard || !wasApproved)) await load(days.value);
     })();
@@ -331,6 +373,21 @@ const apply = async () => {
         error.value = requestError?.response?.data?.message || __t('creator.application_failed');
     } finally {
         applying.value = false;
+    }
+};
+
+const savePayoutAccount = async () => {
+    payoutSubmitting.value = true;
+    payoutError.value = '';
+    try {
+        await colibriAPI().creator().with({ payment_method: payoutMethod.value, details: payoutDetails.value }).sendTo('payout-account');
+        payoutDetails.value = '';
+        payoutEditOpen.value = false;
+        await loadStatus();
+    } catch (requestError) {
+        payoutError.value = requestError?.response?.data?.message || __t('creator.payout_submit_failed');
+    } finally {
+        payoutSubmitting.value = false;
     }
 };
 

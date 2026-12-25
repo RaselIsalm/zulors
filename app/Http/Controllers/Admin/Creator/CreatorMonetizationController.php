@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin\Creator;
 
 use App\Http\Controllers\Controller;
 use App\Models\CreatorMonetizationApplication;
+use App\Models\CreatorPayoutAccount;
 use App\Settings\CreatorMonetizationSettings;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -20,6 +21,7 @@ class CreatorMonetizationController extends Controller
         return view('apps.mpa.admin.creator-monetization.index', [
             'settings' => app(CreatorMonetizationSettings::class),
             'applications' => CreatorMonetizationApplication::query()->with('user')->latest('applied_at')->paginate(25),
+            'payoutAccounts' => CreatorPayoutAccount::query()->with('user')->where('status', 'pending')->latest('submitted_at')->paginate(25, ['*'], 'payout_page'),
             'appeals' => DB::table('creator_earning_appeals')->where('status', 'pending')->latest()->limit(25)->get(),
             'trafficFlags' => DB::table('creator_traffic_flags')->where('status', 'open')->latest()->limit(25)->get(),
         ]);
@@ -64,6 +66,25 @@ class CreatorMonetizationController extends Controller
         ]);
 
         return redirect()->route('admin.creator-monetization.index')->with('status', 'Application review saved.');
+    }
+
+    public function reviewPayoutAccount(Request $request, CreatorPayoutAccount $payoutAccount)
+    {
+        $data = $request->validate([
+            'status' => ['required', Rule::in(['verified', 'rejected'])],
+            'review_reason' => [Rule::requiredIf($request->input('status') === 'rejected'), 'nullable', 'string', 'max:2000'],
+        ]);
+
+        abort_unless($payoutAccount->status === 'pending', 409);
+        $payoutAccount->update([
+            'status' => $data['status'],
+            'review_reason' => $data['review_reason'] ?? null,
+            'reviewed_by' => $request->user()->id,
+            'reviewed_at' => now(),
+            'verified_at' => $data['status'] === 'verified' ? now() : null,
+        ]);
+
+        return redirect()->route('admin.creator-monetization.index')->with('status', 'Payout account review saved.');
     }
 
     public function reviewAppeal(Request $request, int $appealId)

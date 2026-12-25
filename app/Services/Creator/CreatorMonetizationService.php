@@ -3,6 +3,7 @@
 namespace App\Services\Creator;
 
 use App\Models\CreatorMonetizationApplication;
+use App\Models\CreatorPayoutAccount;
 use App\Models\CreatorQualifiedView;
 use App\Models\Post;
 use App\Models\StoryFrame;
@@ -24,6 +25,7 @@ class CreatorMonetizationService
     {
         $settings = $this->settings();
         $application = CreatorMonetizationApplication::query()->where('user_id', $user->id)->first();
+        $payoutAccount = CreatorPayoutAccount::query()->where('creator_id', $user->id)->first();
         $followers = (int) $user->followers_count;
         $walletCurrency = strtoupper((string) $user->wallet?->currency);
 
@@ -34,7 +36,17 @@ class CreatorMonetizationService
             'wallet_currency' => $walletCurrency ?: null,
             'budget_currency' => strtoupper($settings->currency),
             'earning_eligible' => $settings->enabled && $application?->status === 'approved'
-                && $walletCurrency === strtoupper($settings->currency),
+                && $walletCurrency === strtoupper($settings->currency)
+                && $payoutAccount?->status === 'verified' && $payoutAccount?->verified_at !== null,
+            'payout_methods' => array_values(array_filter(array_map('strval', (array) config('wallet.cashout.methods', [])))),
+            'payout_account' => $payoutAccount ? [
+                'status' => $payoutAccount->status,
+                'payment_method' => $payoutAccount->payment_method,
+                'review_reason' => $payoutAccount->review_reason,
+                'submitted_at' => $payoutAccount->submitted_at?->toIso8601String(),
+                'reviewed_at' => $payoutAccount->reviewed_at?->toIso8601String(),
+                'verified_at' => $payoutAccount->verified_at?->toIso8601String(),
+            ] : null,
             'can_apply' => $settings->enabled && $followers >= $settings->minimum_followers
                 && (! $application || in_array($application->status, ['rejected', 'cancelled'], true)),
             'application' => $application ? [
@@ -69,6 +81,10 @@ class CreatorMonetizationService
             ->first();
         if (! $application) {
             $this->recordRejection((int) $post->user_id, $viewerId, 'post', $post->id, 'creator_not_approved', $metadata, $occurredAt);
+            return false;
+        }
+        if (! $this->hasVerifiedPayoutAccountAt((int) $post->user_id, $occurredAt)) {
+            $this->recordRejection((int) $post->user_id, $viewerId, 'post', $post->id, 'payout_account_not_verified', $metadata, $occurredAt);
             return false;
         }
 
@@ -120,6 +136,7 @@ class CreatorMonetizationService
                 'currency' => strtoupper($settings->currency),
                 'view_date' => $occurredAt->toDateString(),
                 'source' => mb_substr((string) ($metadata['source'] ?? 'feed'), 0, 32),
+                'earning_eligible' => true,
                 'qualified_at' => $occurredAt,
                 'created_at' => now(),
                 'updated_at' => now(),
@@ -154,6 +171,10 @@ class CreatorMonetizationService
             $this->recordRejection($creatorId, $viewerId, 'story', $frame->id, 'creator_not_approved', ['watch_time_ms' => $watchTimeMs], $occurredAt);
             return false;
         }
+        if (! $this->hasVerifiedPayoutAccountAt($creatorId, $occurredAt)) {
+            $this->recordRejection($creatorId, $viewerId, 'story', $frame->id, 'payout_account_not_verified', ['watch_time_ms' => $watchTimeMs], $occurredAt);
+            return false;
+        }
 
         return DB::transaction(function () use ($creatorId, $viewerId, $frame, $occurredAt, $settings): bool {
             StoryFrame::query()->whereKey($frame->id)->lockForUpdate()->first();
@@ -175,6 +196,7 @@ class CreatorMonetizationService
                 'currency' => strtoupper($settings->currency),
                 'view_date' => $occurredAt->toDateString(),
                 'source' => 'story',
+                'earning_eligible' => true,
                 'qualified_at' => $occurredAt,
                 'created_at' => now(),
                 'updated_at' => now(),
@@ -189,7 +211,8 @@ class CreatorMonetizationService
             || ! in_array($frame->type->value, ['image', 'video'], true)
             || User::activeTestAccounts()->whereKey($viewer->id)->exists()
             || ! $this->walletMatchesCurrency($creatorId, $this->settings()->currency)
-            || ! CreatorMonetizationApplication::query()->where('user_id', $creatorId)->where('status', 'approved')->exists()) {
+            || ! CreatorMonetizationApplication::query()->where('user_id', $creatorId)->where('status', 'approved')->exists()
+            || ! $this->hasVerifiedPayoutAccountAt($creatorId, now())) {
             return null;
         }
 
@@ -245,10 +268,22 @@ class CreatorMonetizationService
             ->where('currency', $currency)->first();
         if (! $period || $period->settled_at) return 0;
 
-        $totalViews = CreatorQualifiedView::query()->where('currency', $currency)
+        $totalViews = $this->monetizableViewsQuery()->where('currency', $currency)
             ->where('qualified_at', '>=', now()->startOfMonth())->count();
 
         return $totalViews > 0 ? (int) $period->budget_cents / $totalViews : 0;
+    }
+
+    public function monetizableViewsQuery(): \Illuminate\Database\Eloquent\Builder
+    {
+        return CreatorQualifiedView::query()->where('earning_eligible', true);
+    }
+
+    public function hasVerifiedPayoutAccountAt(int $creatorId, CarbonInterface $occurredAt): bool
+    {
+        return CreatorPayoutAccount::query()->where('creator_id', $creatorId)
+            ->where('status', 'verified')->whereNotNull('verified_at')->where('verified_at', '<=', $occurredAt)
+            ->exists();
     }
 
     private function settlePeriod(int $periodId): int
@@ -262,7 +297,7 @@ class CreatorMonetizationService
 
             $start = Carbon::parse($period->period_start)->startOfMonth();
             $end = $start->copy()->addMonth();
-            $creatorViews = CreatorQualifiedView::query()
+            $creatorViews = $this->monetizableViewsQuery()
                 ->where('currency', strtoupper($period->currency))
                 ->where('qualified_at', '>=', $start)
                 ->where('qualified_at', '<', $end)

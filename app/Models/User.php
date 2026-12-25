@@ -226,6 +226,11 @@ class User extends Authenticatable
         return $this->hasMany(Follow::class, 'follower_id', 'id')->with('following');
     }
 
+    public function creatorPayoutAccount()
+    {
+        return $this->hasOne(CreatorPayoutAccount::class, 'creator_id', 'id');
+    }
+
     public function cashouts()
     {
         return $this->hasMany(Cashout::class, 'user_id', 'id');

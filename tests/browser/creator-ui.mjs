@@ -25,6 +25,7 @@ try {
     const post = { id: 101, content_type: 'post', type: 'image', caption: 'Creator visual regression content', published_at: '2026-12-20T10:00:00Z', views: 10000, viewers: 47, qualified_views: 2500, engagement: 3, estimated_earnings_cents: 2500 };
     for (const width of [320, 360, 390, 430, 1024, 1280, 1440]) {
         for (const theme of ['light', 'dark']) {
+            let payoutStatus = 'verified';
             const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: theme });
             page.setDefaultTimeout(15000);
             const errors = [];
@@ -43,7 +44,9 @@ try {
             });
             await page.route('**/api/creator/**', async route => {
                 const endpoint = new URL(route.request().url()).pathname;
-                const data = endpoint.endsWith('/status') ? { enabled: true, earning_eligible: true, followers: 500, minimum_followers: 500, application: { status: 'approved' } }
+                if (endpoint.endsWith('/payout-account') && route.request().method() === 'POST') payoutStatus = 'pending';
+                const data = endpoint.endsWith('/status') ? { enabled: true, earning_eligible: payoutStatus === 'verified', followers: 500, minimum_followers: 500, payout_methods: ['bKash', 'Nagad', 'Bank Transfer'], payout_account: { status: payoutStatus, payment_method: 'bKash' }, application: { status: 'approved' } }
+                    : endpoint.endsWith('/payout-account') ? { status: 'pending', payment_method: 'bKash' }
                     : endpoint.endsWith('/dashboard') ? { summary: { views: 10000, viewers: 47, engagement: 3, followers: 500, qualified_views: 2500, estimated_earnings_cents: 2500, wallet_balance: 25, wallet_currency: 'USD' }, content: [post], chart: [{ date: '2026-12-20', views: 10 }, { date: '2026-12-21', views: 20 }], community: { comments: [], followers: [] } }
                     : endpoint.endsWith('/content') ? { items: [post], has_more: false }
                     : { ...post, reach: 100, earnings_cents: 2500, reactions: [], traffic: [] };
@@ -67,6 +70,12 @@ try {
             await page.getByRole('heading', { name: 'Post insights', exact: true }).waitFor({ state: 'hidden' });
             await page.getByRole('button', { name: 'Monetize', exact: true }).click();
             await fits('Monetize');
+            await page.getByText('Verified payout method: bKash').waitFor();
+            await page.getByRole('button', { name: 'Update payout details', exact: true }).click();
+            await page.getByLabel('Payout details').fill('01700000000 updated payout account');
+            await page.getByRole('button', { name: 'Submit for verification', exact: true }).click();
+            await page.getByText('Payout details are waiting for admin verification. Qualified views will not earn until verified.').first().waitFor();
+            await fits('Payout verification');
             assert.deepEqual(errors.slice(0, 3), [], `Browser errors at ${width}/${theme}`);
             assert.deepEqual(await page.evaluate(() => window.creatorUiErrors), [], 'Vue rendering errors');
             await page.close();

@@ -65,6 +65,35 @@
         <div class="mt-4">{{ $applications->links() }}</div>
 
         <section class="mt-10">
+            <h2 class="mb-4 text-head-m text-lab-pr">{{ __('admin/creator.payout_accounts') }}</h2>
+            <div class="space-y-3">
+                @forelse($payoutAccounts as $payoutAccount)
+                    <article class="rounded-xl border border-bord-pr p-4">
+                        <div class="flex flex-wrap items-start justify-between gap-3">
+                            <div class="min-w-0 flex-1">
+                                <a class="font-medium text-lab-pr hover:underline" href="{{ $payoutAccount->user->profile_url }}" target="_blank" rel="noreferrer">{{ $payoutAccount->user->name }}</a>
+                                <p class="mt-1 text-par-s text-lab-sc">{{ '@'.$payoutAccount->user->username }} · {{ __('admin/creator.payout_method', ['method' => $payoutAccount->payment_method]) }} · {{ $payoutAccount->submitted_at->format('M j, Y g:i A') }}</p>
+                                <pre class="mt-3 whitespace-pre-wrap break-words rounded-lg border border-bord-pr bg-bg-pr p-3 font-sans text-par-m text-lab-pr">{{ $payoutAccount->details }}</pre>
+                            </div>
+                            <form method="POST" action="{{ route('admin.creator-monetization.payout-accounts.review', $payoutAccount) }}" class="flex min-w-64 flex-1 flex-wrap justify-end gap-2 sm:flex-none">
+                                @csrf
+                                <input class="min-h-10 min-w-48 flex-1 rounded-lg border border-bord-pr bg-input-pr px-3 text-par-s text-lab-pr sm:flex-none" name="review_reason" maxlength="2000" placeholder="{{ __('admin/creator.review_note') }}">
+                                <select class="min-h-10 rounded-lg border border-bord-pr bg-input-pr px-3 text-par-s text-lab-pr" name="status" aria-label="{{ __('admin/creator.payout_accounts') }}">
+                                    <option value="verified">{{ __('admin/creator.verify_payout_account') }}</option>
+                                    <option value="rejected">{{ __('admin/creator.reject_payout_account') }}</option>
+                                </select>
+                                <button class="min-h-10 rounded-lg border border-bord-pr bg-fill-qt px-3 text-par-s text-lab-pr" type="submit">{{ __('admin/creator.save') }}</button>
+                            </form>
+                        </div>
+                    </article>
+                @empty
+                    <p class="rounded-xl border border-bord-pr p-5 text-par-m text-lab-sc">{{ __('admin/creator.payout_accounts_empty') }}</p>
+                @endforelse
+            </div>
+            <div class="mt-4">{{ $payoutAccounts->links() }}</div>
+        </section>
+
+        <section class="mt-10">
             <h2 class="mb-4 text-head-m text-lab-pr">Creator appeals</h2>
             <div class="space-y-3">
                 @forelse($appeals as $appeal)

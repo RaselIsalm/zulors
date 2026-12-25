@@ -20,4 +20,10 @@ return [
     'suspend' => 'Suspend',
     'save' => 'Save',
     'empty' => 'No monetization applications.',
+    'payout_accounts' => 'Payout account verification',
+    'payout_details' => 'Payout details',
+    'payout_method' => 'Method: :method',
+    'verify_payout_account' => 'Verify payout account',
+    'reject_payout_account' => 'Reject payout account',
+    'payout_accounts_empty' => 'No payout accounts are waiting for review.',
 ];

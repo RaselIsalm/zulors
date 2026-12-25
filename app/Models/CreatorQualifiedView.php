@@ -10,6 +10,7 @@ class CreatorQualifiedView extends Model
 
     protected $casts = [
         'view_date' => 'date',
+        'earning_eligible' => 'boolean',
         'qualified_at' => 'datetime',
     ];
 }

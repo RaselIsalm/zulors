@@ -6,6 +6,7 @@ use App\Enums\Post\PostStatus;
 use App\Http\Controllers\Controller;
 use App\Models\CreatorMonetizationApplication;
 use App\Models\CreatorMonetizationEarning;
+use App\Models\CreatorPayoutAccount;
 use App\Models\Comment;
 use App\Models\Follow;
 use App\Models\Post;
@@ -16,6 +17,7 @@ use App\Services\Creator\CreatorPostAnalyticsService;
 use App\Traits\Http\Api\SupportsApiResponses;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class CreatorDashboardController extends Controller
@@ -49,6 +51,39 @@ class CreatorDashboardController extends Controller
         );
 
         return $this->responseSuccess(['data' => ['status' => $application->status]]);
+    }
+
+    public function savePayoutAccount(Request $request)
+    {
+        $user = $request->user();
+        $this->ensureApproved($user);
+        $methods = array_values(array_filter(array_map('strval', (array) config('wallet.cashout.methods', []))));
+        $data = $request->validate([
+            'payment_method' => ['required', 'string', Rule::in($methods)],
+            'details' => ['required', 'string', 'min:10', 'max:4000'],
+        ]);
+
+        $existing = CreatorPayoutAccount::query()->where('creator_id', $user->id)->first();
+        if ($existing && $existing->status === 'verified'
+            && $existing->payment_method === $data['payment_method'] && hash_equals((string) $existing->details, $data['details'])) {
+            return $this->responseSuccess(['data' => ['status' => $existing->status, 'payment_method' => $existing->payment_method]]);
+        }
+
+        $account = CreatorPayoutAccount::query()->updateOrCreate(
+            ['creator_id' => $user->id],
+            [
+                'payment_method' => $data['payment_method'],
+                'details' => $data['details'],
+                'status' => 'pending',
+                'review_reason' => null,
+                'reviewed_by' => null,
+                'submitted_at' => now(),
+                'reviewed_at' => null,
+                'verified_at' => null,
+            ],
+        );
+
+        return $this->responseSuccess(['data' => ['status' => $account->status, 'payment_method' => $account->payment_method]]);
     }
 
     public function submitAppeal(Request $request)
@@ -97,7 +132,7 @@ class CreatorDashboardController extends Controller
 
         $viewSummary = $analytics->overallSummary($user->id, $start);
         $postViews = $analytics->byPost($user->id, $start);
-        $qualifiedViews = \App\Models\CreatorQualifiedView::query()->where('creator_id', $user->id)->where('qualified_at', '>=', $start)->count();
+        $qualifiedViews = $service->monetizableViewsQuery()->where('creator_id', $user->id)->where('qualified_at', '>=', $start)->count();
 
         $posts = Post::query()->where('user_id', $user->id)->where('status', PostStatus::ACTIVE)
             ->with(['reactions', 'media'])->latest('created_at')->limit(30)->get();
@@ -106,11 +141,11 @@ class CreatorDashboardController extends Controller
         $follows = Follow::query()->where('following_id', $user->id)->where('status', 'following')->where('created_at', '>=', $start)->count();
 
         $earnings = CreatorMonetizationEarning::query()->where('creator_id', $user->id)->whereHas('period', fn ($query) => $query->where('period_start', '>=', $start->toDateString()))->sum('amount_cents');
-        $pendingEarnings = \App\Models\CreatorQualifiedView::query()->where('creator_id', $user->id)
+        $pendingEarnings = $service->monetizableViewsQuery()->where('creator_id', $user->id)
             ->where('qualified_at', '>=', now()->startOfMonth())->count();
         $estimatedRate = $service->estimatedRateCents($user);
 
-        $content = $posts->map(function (Post $post) use ($postViews, $start, $estimatedRate): array {
+        $content = $posts->map(function (Post $post) use ($postViews, $start, $estimatedRate, $service): array {
             $viewMetrics = $postViews[$post->id] ?? null;
             return [
                 'id' => $post->id,
@@ -122,8 +157,8 @@ class CreatorDashboardController extends Controller
                 'preview_url' => $post->media->first()?->thumbnail_url ?: $post->media->first()?->source_url,
                 'views' => (int) ($viewMetrics?->views ?? 0),
                 'viewers' => (int) ($viewMetrics?->viewers ?? 0),
-                'qualified_views' => \App\Models\CreatorQualifiedView::query()->where('content_type', 'post')->where('content_id', $post->id)->where('qualified_at', '>=', $start)->count(),
-                'estimated_earnings_cents' => (int) round(\App\Models\CreatorQualifiedView::query()->where('content_type', 'post')
+                'qualified_views' => $service->monetizableViewsQuery()->where('content_type', 'post')->where('content_id', $post->id)->where('qualified_at', '>=', $start)->count(),
+                'estimated_earnings_cents' => (int) round($service->monetizableViewsQuery()->where('content_type', 'post')
                     ->where('content_id', $post->id)->where('qualified_at', '>=', now()->startOfMonth())->count() * $estimatedRate),
                 'engagement' => (int) $post->comments_count + (int) $post->shares_count + (int) $post->bookmarks_count + (int) $post->reactions->sum('reactions_count'),
                 'comments' => (int) $post->comments_count,
@@ -141,8 +176,8 @@ class CreatorDashboardController extends Controller
                 'preview_url' => $frame->media->first()?->thumbnail_url ?: $frame->media->first()?->source_url,
                 'views' => (int) $frame->views_count,
                 'viewers' => (int) $frame->views_count,
-                'qualified_views' => \App\Models\CreatorQualifiedView::query()->where('content_type', 'story')->where('content_id', $frame->id)->where('qualified_at', '>=', $start)->count(),
-                'estimated_earnings_cents' => (int) round(\App\Models\CreatorQualifiedView::query()->where('content_type', 'story')
+                'qualified_views' => $service->monetizableViewsQuery()->where('content_type', 'story')->where('content_id', $frame->id)->where('qualified_at', '>=', $start)->count(),
+                'estimated_earnings_cents' => (int) round($service->monetizableViewsQuery()->where('content_type', 'story')
                     ->where('content_id', $frame->id)->where('qualified_at', '>=', now()->startOfMonth())->count() * $estimatedRate),
                 'engagement' => (int) $frame->reactions->sum('reactions_count'),
                 'comments' => 0,
@@ -194,7 +229,7 @@ class CreatorDashboardController extends Controller
         $post = Post::query()->where('user_id', $user->id)->where('status', PostStatus::ACTIVE)->with(['reactions', 'media'])->findOrFail($postId);
         $start = now()->subDays($days - 1)->startOfDay();
         $views = $analytics->summary($user->id, $start, $post->id);
-        $qualified = \App\Models\CreatorQualifiedView::query()->where('content_type', 'post')->where('content_id', $post->id);
+        $qualified = $service->monetizableViewsQuery()->where('content_type', 'post')->where('content_id', $post->id);
         $reactions = $post->reactions->map(fn ($reaction): array => [
             'id' => $reaction->unified_id,
             'count' => (int) $reaction->reactions_count,
@@ -251,8 +286,8 @@ class CreatorDashboardController extends Controller
                 ->orderByDesc('published_at')->limit(24)->get();
 
             return $this->responseSuccess(['data' => [
-                'items' => $frames->getCollection()->map(fn (StoryFrame $frame) => $this->storyItem($frame, $start, $estimatedRate))
-                    ->concat($archived->map(fn ($story) => $this->archivedStoryItem($story, $start, $estimatedRate)))
+                'items' => $frames->getCollection()->map(fn (StoryFrame $frame) => $this->storyItem($frame, $start, $estimatedRate, $service))
+                    ->concat($archived->map(fn ($story) => $this->archivedStoryItem($story, $start, $estimatedRate, $service)))
                     ->sortByDesc('published_at')->values()->all(),
                 'page' => $page,
                 'has_more' => $frames->hasMorePages(),
@@ -279,17 +314,17 @@ class CreatorDashboardController extends Controller
         }
         $posts->orderByDesc('posts.created_at')->orderByDesc('posts.id');
         $posts = $posts->paginate(24, ['*'], 'page', $page);
-        $items = $posts->getCollection()->map(fn (Post $post) => $this->postItem($post, $start, $estimatedRate))->values();
+        $items = $posts->getCollection()->map(fn (Post $post) => $this->postItem($post, $start, $estimatedRate, $service))->values();
 
         if ($type === 'all' && $page === 1) {
             $stories = StoryFrame::query()->whereHas('story', fn ($query) => $query->where('user_id', $user->id))
                 ->relevantStories()->where('created_at', '>=', $start)->with(['media', 'reactions'])
-                ->latest('created_at')->limit(24)->get()->map(fn (StoryFrame $frame) => $this->storyItem($frame, $start, $estimatedRate));
+                ->latest('created_at')->limit(24)->get()->map(fn (StoryFrame $frame) => $this->storyItem($frame, $start, $estimatedRate, $service));
             $items = $items->concat($stories)->sortByDesc('published_at')->values();
             $archived = DB::table('creator_story_contents')->where('creator_id', $user->id)
                 ->where('published_at', '>=', $start)->where('expires_at', '<', now())
                 ->latest('published_at')->limit(24)->get()
-                ->map(fn ($story) => $this->archivedStoryItem($story, $start, $estimatedRate));
+                ->map(fn ($story) => $this->archivedStoryItem($story, $start, $estimatedRate, $service));
             $items = $items->concat($archived)->sortByDesc('published_at')->values();
         }
 
@@ -308,7 +343,7 @@ class CreatorDashboardController extends Controller
             ->with('reactions')->first();
         if (! $frame) {
             $archived = DB::table('creator_story_contents')->where('creator_id', $user->id)->where('frame_id', $frameId)->firstOrFail();
-            $qualified = \App\Models\CreatorQualifiedView::query()->where('content_type', 'story')->where('content_id', $frameId);
+            $qualified = $service->monetizableViewsQuery()->where('content_type', 'story')->where('content_id', $frameId);
             return $this->responseSuccess(['data' => [
                 'id' => (int) $archived->frame_id,
                 'type' => 'story',
@@ -320,7 +355,7 @@ class CreatorDashboardController extends Controller
                 'engagement' => 0, 'comments' => 0, 'shares' => 0, 'reactions' => [],
             ]]);
         }
-        $qualified = \App\Models\CreatorQualifiedView::query()->where('content_type', 'story')->where('content_id', $frame->id);
+        $qualified = $service->monetizableViewsQuery()->where('content_type', 'story')->where('content_id', $frame->id);
 
         return $this->responseSuccess(['data' => [
             'id' => $frame->id,
@@ -343,7 +378,7 @@ class CreatorDashboardController extends Controller
         abort_unless(CreatorMonetizationApplication::query()->where('user_id', $user->id)->where('status', 'approved')->exists(), 403);
     }
 
-    private function postItem(Post $post, $start, float $estimatedRate): array
+    private function postItem(Post $post, $start, float $estimatedRate, CreatorMonetizationService $service): array
     {
         return [
             'id' => $post->id,
@@ -355,16 +390,16 @@ class CreatorDashboardController extends Controller
             'preview_url' => $post->media->first()?->thumbnail_url ?: $post->media->first()?->source_url,
             'views' => (int) $post->creator_views,
             'viewers' => (int) $post->creator_viewers,
-            'qualified_views' => \App\Models\CreatorQualifiedView::query()->where('content_type', 'post')
+            'qualified_views' => $service->monetizableViewsQuery()->where('content_type', 'post')
                 ->where('content_id', $post->id)->where('qualified_at', '>=', $start)->count(),
-            'estimated_earnings_cents' => (int) round(\App\Models\CreatorQualifiedView::query()->where('content_type', 'post')
+            'estimated_earnings_cents' => (int) round($service->monetizableViewsQuery()->where('content_type', 'post')
                 ->where('content_id', $post->id)->where('qualified_at', '>=', now()->startOfMonth())->count() * $estimatedRate),
             'engagement' => (int) $post->comments_count + (int) $post->shares_count + (int) $post->bookmarks_count
                 + (int) $post->reactions->sum('reactions_count'),
         ];
     }
 
-    private function storyItem(StoryFrame $frame, $start, float $estimatedRate): array
+    private function storyItem(StoryFrame $frame, $start, float $estimatedRate, CreatorMonetizationService $service): array
     {
         return [
             'id' => $frame->id,
@@ -375,17 +410,17 @@ class CreatorDashboardController extends Controller
             'preview_url' => $frame->media->first()?->thumbnail_url ?: $frame->media->first()?->source_url,
             'views' => (int) $frame->views_count,
             'viewers' => (int) $frame->views_count,
-            'qualified_views' => \App\Models\CreatorQualifiedView::query()->where('content_type', 'story')
+            'qualified_views' => $service->monetizableViewsQuery()->where('content_type', 'story')
                 ->where('content_id', $frame->id)->where('qualified_at', '>=', $start)->count(),
-            'estimated_earnings_cents' => (int) round(\App\Models\CreatorQualifiedView::query()->where('content_type', 'story')
+            'estimated_earnings_cents' => (int) round($service->monetizableViewsQuery()->where('content_type', 'story')
                 ->where('content_id', $frame->id)->where('qualified_at', '>=', now()->startOfMonth())->count() * $estimatedRate),
             'engagement' => (int) $frame->reactions->sum('reactions_count'),
         ];
     }
 
-    private function archivedStoryItem(object $story, $start, float $estimatedRate): array
+    private function archivedStoryItem(object $story, $start, float $estimatedRate, CreatorMonetizationService $service): array
     {
-        $qualified = \App\Models\CreatorQualifiedView::query()->where('content_type', 'story')
+        $qualified = $service->monetizableViewsQuery()->where('content_type', 'story')
             ->where('content_id', $story->frame_id)->where('qualified_at', '>=', $start);
         $views = DB::table('creator_story_views')->where('frame_id', $story->frame_id)->count();
 

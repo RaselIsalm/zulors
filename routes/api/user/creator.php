@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('/status', [CreatorDashboardController::class, 'status']);
 Route::post('/apply', [CreatorDashboardController::class, 'apply']);
+Route::post('/payout-account', [CreatorDashboardController::class, 'savePayoutAccount']);
 Route::post('/appeals', [CreatorDashboardController::class, 'submitAppeal']);
 Route::get('/appeals', [CreatorDashboardController::class, 'appeals']);
 Route::get('/adjustments', [CreatorDashboardController::class, 'adjustments']);

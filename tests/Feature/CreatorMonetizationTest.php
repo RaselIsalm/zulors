@@ -8,6 +8,7 @@ use App\Enums\User\UserRole;
 use App\Enums\User\UserStatus;
 use App\Enums\User\UserType;
 use App\Models\CreatorMonetizationApplication;
+use App\Models\CreatorPayoutAccount;
 use App\Models\CreatorQualifiedView;
 use App\Models\FeedEvent;
 use App\Models\Follow;
@@ -39,7 +40,9 @@ class CreatorMonetizationTest extends TestCase
         $this->actingAs($user)->getJson('/api/creator/status')->assertOk()
             ->assertJsonPath('data.followers', 0)
             ->assertJsonPath('data.minimum_followers', 500)
-            ->assertJsonPath('data.can_apply', false);
+            ->assertJsonPath('data.can_apply', false)
+            ->assertJsonPath('data.earning_eligible', false)
+            ->assertJsonPath('data.payout_account', null);
         $user->update(['followers_count' => 499]);
         $this->actingAs($user)->getJson('/api/creator/status')->assertOk()
             ->assertJsonPath('data.followers', 499)
@@ -98,6 +101,10 @@ class CreatorMonetizationTest extends TestCase
             'applied_at' => $now->copy()->subDay(),
             'approved_at' => $now->copy()->subDay(),
         ]);
+        CreatorPayoutAccount::query()->create([
+            'creator_id' => $creator->id, 'payment_method' => 'bKash', 'details' => '01700000000',
+            'status' => 'verified', 'submitted_at' => $now->copy()->subDay(), 'verified_at' => $now->copy()->subDay(),
+        ]);
         $post = Post::query()->create([
             'user_id' => $creator->id,
             'title' => '',
@@ -146,13 +153,20 @@ class CreatorMonetizationTest extends TestCase
                 'currency' => 'USD',
                 'view_date' => $monthStart->toDateString(),
                 'source' => 'feed',
+                'earning_eligible' => true,
                 'qualified_at' => $monthStart->copy()->addDays(4),
             ]);
         }
+        CreatorQualifiedView::query()->create([
+            'creator_id' => $firstCreator->id, 'viewer_id' => $this->createUser('settlement-unverified-viewer')->id,
+            'content_type' => 'post', 'content_id' => 200, 'currency' => 'USD',
+            'view_date' => $monthStart->toDateString(), 'source' => 'feed',
+            'earning_eligible' => false, 'qualified_at' => $monthStart->copy()->addDays(5),
+        ]);
 
         $service = app(CreatorMonetizationService::class);
         $this->assertDatabaseHas('creator_monetization_periods', ['period_start' => $monthStart->toDateString(), 'currency' => 'USD']);
-        $this->assertSame(3, CreatorQualifiedView::query()->where('currency', 'USD')
+        $this->assertSame(3, $service->monetizableViewsQuery()->where('currency', 'USD')
             ->where('qualified_at', '>=', $monthStart)->where('qualified_at', '<', $monthStart->copy()->addMonth())->count());
         $this->assertSame(2, $service->settlePreviousMonth());
         $this->assertSame(6.67, (float) $firstCreator->wallet->fresh()->balance->getAmount());
@@ -233,6 +247,10 @@ class CreatorMonetizationTest extends TestCase
             'user_id' => $creator->id, 'status' => 'approved', 'followers_at_application' => 500,
             'applied_at' => now()->subDay(), 'approved_at' => now()->subDay(),
         ]);
+        CreatorPayoutAccount::query()->create([
+            'creator_id' => $creator->id, 'payment_method' => 'Bank Transfer', 'details' => 'Test bank account 12345678',
+            'status' => 'verified', 'submitted_at' => now()->subDay(), 'verified_at' => now()->subDay(),
+        ]);
         $post = Post::query()->create([
             'user_id' => $creator->id, 'title' => '', 'content' => 'Video',
             'status' => PostStatus::ACTIVE, 'type' => PostType::VIDEO,
@@ -261,6 +279,10 @@ class CreatorMonetizationTest extends TestCase
             'user_id' => $creator->id, 'status' => 'approved', 'followers_at_application' => 500,
             'applied_at' => now()->subDay(), 'approved_at' => now()->subDay(),
         ]);
+        CreatorPayoutAccount::query()->create([
+            'creator_id' => $creator->id, 'payment_method' => 'bKash', 'details' => '01700000000',
+            'status' => 'verified', 'submitted_at' => now()->subDay(), 'verified_at' => now()->subDay(),
+        ]);
         $post = Post::query()->create(['user_id' => $creator->id, 'title' => '', 'content' => 'Audit', 'status' => PostStatus::ACTIVE, 'type' => PostType::IMAGE]);
         $service = app(CreatorMonetizationService::class);
         $this->assertFalse($service->recordQualifiedPostView($viewer, $post, ['visible_ms' => 1000], 'post_dwell', now()));
@@ -273,6 +295,75 @@ class CreatorMonetizationTest extends TestCase
         $this->actingAs($viewer)->withoutMiddleware()->postJson('/api/timeline/post/share/add', ['id' => $post->id, 'source' => 'profile', 'session_id' => 'audit-session'])
             ->assertOk();
         $this->assertDatabaseHas('creator_post_interactions', ['post_id' => $post->id, 'interaction_type' => 'share', 'source' => 'profile']);
+    }
+
+    public function test_payout_account_must_be_verified_before_qualified_views_can_earn(): void
+    {
+        config(['wallet.cashout.methods' => ['bKash', 'Nagad', 'Bank Transfer']]);
+        $creator = $this->createUser('payout-gate-creator');
+        $viewer = $this->createUser('payout-gate-viewer');
+        Wallet::query()->create(['user_id' => $creator->id, 'balance' => 0, 'currency' => 'USD', 'wallet_number' => 'ZLR-PAYOUT-GATE']);
+        $settings = app(CreatorMonetizationSettings::class);
+        $settings->enabled = true; $settings->currency = 'USD'; $settings->save();
+        CreatorMonetizationApplication::query()->create([
+            'user_id' => $creator->id, 'status' => 'approved', 'followers_at_application' => 500,
+            'applied_at' => now()->subDay(), 'approved_at' => now()->subDay(),
+        ]);
+        $post = Post::query()->create([
+            'user_id' => $creator->id, 'title' => '', 'content' => 'Payout gate',
+            'status' => PostStatus::ACTIVE, 'type' => PostType::IMAGE,
+        ]);
+        $service = app(CreatorMonetizationService::class);
+
+        $this->actingAs($creator)->getJson('/api/creator/status')->assertOk()
+            ->assertJsonPath('data.earning_eligible', false)
+            ->assertJsonPath('data.payout_methods.0', 'bKash');
+        $beforeVerification = now();
+        $this->assertFalse($service->recordQualifiedPostView($viewer, $post, ['visible_ms' => 3000], 'post_dwell', $beforeVerification));
+        $this->assertDatabaseHas('creator_view_rejections', ['creator_id' => $creator->id, 'reason_code' => 'payout_account_not_verified']);
+
+        $this->actingAs($creator)->postJson('/api/creator/payout-account', [
+            'payment_method' => 'bKash', 'details' => '01700000000 personal payout',
+        ])->assertOk()->assertJsonPath('data.status', 'pending')->assertJsonMissingPath('data.details');
+        $account = CreatorPayoutAccount::query()->where('creator_id', $creator->id)->firstOrFail();
+        $this->assertSame('01700000000 personal payout', $account->details);
+        $this->assertNotSame('01700000000 personal payout', DB::table('creator_payout_accounts')->where('id', $account->id)->value('details'));
+
+        $admin = $this->createUser('payout-gate-admin');
+        $admin->update(['role' => UserRole::ADMIN]);
+        $controller = app(\App\Http\Controllers\Admin\Creator\CreatorMonetizationController::class);
+        $rejectRequest = \Illuminate\Http\Request::create('/payout-accounts/'.$account->id.'/review', 'POST', [
+            'status' => 'rejected', 'review_reason' => 'The payout details do not identify an account owner.',
+        ]);
+        $rejectRequest->setUserResolver(fn () => $admin);
+        $controller->reviewPayoutAccount($rejectRequest, $account);
+        $this->actingAs($creator)->getJson('/api/creator/status')->assertOk()
+            ->assertJsonPath('data.payout_account.status', 'rejected')
+            ->assertJsonPath('data.payout_account.review_reason', 'The payout details do not identify an account owner.');
+
+        $this->actingAs($creator)->postJson('/api/creator/payout-account', [
+            'payment_method' => 'bKash', 'details' => '01700000000 verified personal payout',
+        ])->assertOk()->assertJsonPath('data.status', 'pending');
+        $account->refresh();
+        $verifyRequest = \Illuminate\Http\Request::create('/payout-accounts/'.$account->id.'/review', 'POST', ['status' => 'verified']);
+        $verifyRequest->setUserResolver(fn () => $admin);
+        $controller->reviewPayoutAccount($verifyRequest, $account);
+        $account->refresh();
+        $this->assertSame('verified', $account->status);
+        $this->actingAs($creator)->getJson('/api/creator/status')->assertOk()
+            ->assertJsonPath('data.earning_eligible', true)
+            ->assertJsonMissingPath('data.payout_account.details');
+
+        $afterVerification = now()->addSecond();
+        $this->assertTrue($service->recordQualifiedPostView($viewer, $post, ['visible_ms' => 3000], 'post_dwell', $afterVerification));
+        $qualifiedView = CreatorQualifiedView::query()->where('content_id', $post->id)->firstOrFail();
+        $this->assertTrue($qualifiedView->earning_eligible);
+
+        $this->actingAs($creator)->postJson('/api/creator/payout-account', [
+            'payment_method' => 'Nagad', 'details' => '01800000000 updated payout account',
+        ])->assertOk()->assertJsonPath('data.status', 'pending');
+        $this->assertSame('pending', $account->fresh()->status);
+        $this->assertTrue($qualifiedView->fresh()->earning_eligible, 'A previously eligible view remains payable after account details change.');
     }
 
     public function test_admin_adjustment_and_audit_commit_once_and_conflicting_retries_fail(): void
