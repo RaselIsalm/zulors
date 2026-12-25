@@ -495,6 +495,18 @@ const Router = createRouter({
             name: 'marketplace_show'
         },
         {
+            path: '/saved/products',
+            component: () => import('@M/views/bookmarks/CommerceBookmarks.vue'),
+            props: { kind: 'market' },
+            meta: {
+                layout: Layouts.MAIN,
+                auth: true,
+                hideHeader: true,
+                feature: 'marketplace',
+            },
+            name: 'saved_products',
+        },
+        {
             path: '/jobs',
             component: function() {
                 return import('@M/views/jobs/JobsIndex.vue');
@@ -505,6 +517,18 @@ const Router = createRouter({
                 hideHeader: true
             },
             name: 'jobs_index'
+        },
+        {
+            path: '/saved/jobs',
+            component: () => import('@M/views/bookmarks/CommerceBookmarks.vue'),
+            props: { kind: 'job' },
+            meta: {
+                layout: Layouts.MAIN,
+                auth: true,
+                hideHeader: true,
+                feature: 'jobs',
+            },
+            name: 'saved_jobs',
         },
         {
             path: '/jobs/:job_id',

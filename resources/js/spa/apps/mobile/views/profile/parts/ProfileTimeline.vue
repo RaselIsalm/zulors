@@ -1,47 +1,60 @@
 <template>
 	<template v-if="state.isLoading">
 		<div class="block">
-			<TimelinePublicationSkeleton v-for="i in 3"></TimelinePublicationSkeleton>
+			<TimelinePublicationSkeleton v-for="i in 3" v-bind:key="i"></TimelinePublicationSkeleton>
+		</div>
+	</template>
+	<template v-else-if="profilePosts.length">
+		<div v-if="state.error" role="status" class="flex items-center justify-between gap-4 border-b border-b-bord-pr px-4 py-3 text-par-s text-lab-sc">
+			<span>{{ $t('labels.profile_posts_load_failed') }}</span>
+			<button type="button" class="shrink-0 font-semibold text-brand-900" v-on:click="retryFirstPage">{{ $t('labels.retry') }}</button>
+		</div>
+		<VirtualizedPostList
+			class="block"
+			v-bind:items="profilePosts"
+			v-bind:getKey="getProfilePostKey"
+			v-bind:estimatedItemHeight="640"
+			v-bind:threshold="8"
+			v-bind:overscan="2"
+		>
+			<template v-slot:default="{ item: postData, index }">
+				<TimelinePublication
+					v-bind:postData="postData"
+					v-bind:position="index + 1"
+					v-on:delete="handleDeletePost(postData)"
+				></TimelinePublication>
+			</template>
+		</VirtualizedPostList>
+
+		<div v-if="state.isLoadingContent" role="status" class="flex justify-center my-4">
+			<div class="colibri-primary-animation"></div>
+		</div>
+		<div v-else-if="state.loadMoreError" role="alert" class="flex items-center justify-between gap-4 border-t border-t-bord-pr px-4 py-4 text-par-s text-lab-sc">
+			<span>{{ $t('labels.profile_posts_load_failed') }}</span>
+			<button type="button" class="shrink-0 font-semibold text-brand-900" v-on:click="retryLoadMore">{{ $t('labels.retry') }}</button>
+		</div>
+	</template>
+	<template v-else-if="state.error">
+		<div role="alert" class="block py-24 text-center">
+			<p class="mb-4 text-par-m text-lab-sc">{{ $t('labels.profile_posts_load_failed') }}</p>
+			<button type="button" class="font-semibold text-brand-900" v-on:click="retryFirstPage">{{ $t('labels.retry') }}</button>
 		</div>
 	</template>
 	<template v-else>
-		<template v-if="profilePosts.length"> 
-			<VirtualizedPostList class="block" v-bind:items="profilePosts" v-bind:getKey="getProfilePostKey" v-bind:estimatedItemHeight="640">
-				<template v-slot:default="{ item: postData }">
-					<TimelinePublication
-						v-bind:postData="postData"
-						v-on:delete="handleDeletePost(postData)"
-					></TimelinePublication>
-				</template>
-			</VirtualizedPostList>
-
-			<div v-if="state.isLoadingContent">
-				<div class="flex justify-center my-4">
-					<div class="colibri-primary-animation"></div>
-				</div>
-			</div>
-		</template>
-		<template v-else>
-			<div class="block py-40">
-				<TimelineEmptyState v-if="contentType == 'posts'" v-bind:desc="$t('empty_state.profile.posts.desc')"></TimelineEmptyState>
-				<TimelineEmptyState v-else v-bind:desc="$t('empty_state.profile.media.desc')"></TimelineEmptyState>
-			</div>
-		</template>
+		<div class="block py-40">
+			<TimelineEmptyState v-if="contentType == 'posts'" v-bind:desc="$t('empty_state.profile.posts.desc')"></TimelineEmptyState>
+			<TimelineEmptyState v-else v-bind:desc="$t('empty_state.profile.media.desc')"></TimelineEmptyState>
+		</div>
 	</template>
 </template>
 
 <script>
-	import { defineComponent, ref, reactive, onMounted, onUnmounted, inject, watch } from 'vue';
-	import { useInfiniteScroll } from '@/kernel/vue/composables/infinite-scroll/index.js';
-	import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
-	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
-	import { useDeletePost } from '@/kernel/vue/composables/delete-post/index.js';
-	import { colibriEventBus } from '@/kernel/events/bus/index.js';
-	import BRD from '@/kernel/websockets/brd/index.js';
+	import { defineComponent } from 'vue';
+	import { useProfileTimeline } from '@/kernel/vue/composables/profile-timeline/index.js';
 
 	import TimelinePublicationSkeleton from '@M/components/timeline/feed/TimelinePublicationSkeleton.vue';
 	import TimelinePublication from '@M/components/timeline/feed/TimelinePublication.vue';
-    import TimelineEmptyState from '@M/components/timeline/state/TimelineEmptyState.vue';
+	import TimelineEmptyState from '@M/components/timeline/state/TimelineEmptyState.vue';
 	import VirtualizedPostList from '@/kernel/vue/components/lists/VirtualizedPostList.vue';
 
 	export default defineComponent({
@@ -49,160 +62,16 @@
 			contentType: {
 				type: String,
 				default: 'posts'
-			}
+			},
 		},
 		setup(props) {
-			const profileData = inject('profileData');
-			const profilePosts = ref([]);
-			const getProfilePostKey = (postData, index) => postData?.hash_id || postData?.id || index;
-			const { postDeleter } = useDeletePost();
-			let realtimeChannel = null;
-			
-			const state = reactive({
-                noMoreContent: false,
-                isLoading: true,
-                isLoadingContent: false
-            });
-
-			const fetchPosts = async (options = {}) => {
-				try {
-					const reset = options.reset || false;
-
-					if(! state.isLoadingContent && (reset || ! state.noMoreContent) && profileData.value?.id) {
-						state.isLoadingContent = true;
-
-						let cursorId = 0;
-
-						if(! reset && profilePosts.value.length) {
-							cursorId = profilePosts.value.at(-1).id;
-						}
-
-						await colibriAPI().userProfile().params({
-							id: profileData.value.id,
-							filter: {
-								type: props.contentType,
-								cursor: cursorId
-							}
-						}).getFrom('profile/posts').then(function(response) {
-							let content = response.data.data;
-
-							if(reset) {
-								profilePosts.value = content;
-								state.noMoreContent = ! content.length;
-							}
-							else if(content.length) {
-								profilePosts.value = profilePosts.value.concat(content);
-							}
-							else{
-								state.noMoreContent = true;
-							}
-						}).catch((error) => {
-							if(error.response) {
-								state.noMoreContent = true;
-							}
-						});
-
-						state.isLoadingContent = false;
-					}
-				} catch (error) {
-					console.log(error);
-				}
-			}
-
-			useInfiniteScroll({
-				callback: fetchPosts
-			});
-
-			const refreshPosts = async () => {
-				state.noMoreContent = false;
-				await fetchPosts({ reset: true });
-				state.isLoading = false;
-			};
-
-			const handlePostCreated = (event) => {
-				if(event?.data?.user_id == profileData.value?.id) {
-					refreshPosts();
-				}
-			};
-
-			const setupRealtimeProfileUpdates = () => {
-				if(window.ColibriBRD && ! realtimeChannel) {
-					realtimeChannel = window.ColibriBRD.channel(BRD.getChannel('PUBLIC_TIMELINE'));
-					realtimeChannel.listen(BRD.getEvent('TIMELINE_POST_CREATED'), handlePostCreated);
-				}
-			};
-
-			useInstantRevalidation(refreshPosts, {
-				minDelay: 2000
-			});
-
-				onMounted(async () => {
-					await refreshPosts();
-
-					colibriEventBus.on('timeline:post-updated', handlePostUpdated);
-					setupRealtimeProfileUpdates();
-				});
-
-				onUnmounted(() => {
-					colibriEventBus.off('timeline:post-updated', handlePostUpdated);
-
-					if(realtimeChannel) {
-						realtimeChannel.stopListening(BRD.getEvent('TIMELINE_POST_CREATED'));
-					}
-				});
-
-				watch(() => `${profileData.value?.id || ''}:${props.contentType}`, async () => {
-					if(profileData.value?.id) {
-						state.isLoading = true;
-						profilePosts.value = [];
-						state.noMoreContent = false;
-
-						await refreshPosts();
-					}
-				});
-
-				const handleDeletePost = (postData) => {
-					postDeleter(postData, (postId) => {
-						const postIndex = profilePosts.value.findIndex((item) => {
-							return item.id == postId;
-						});
-
-						if(postIndex !== -1) {
-							const deletedPost = profilePosts.value[postIndex];
-
-							profilePosts.value.splice(postIndex, 1);
-
-							return () => {
-								if(! profilePosts.value.some((item) => item.id == postId)) {
-									profilePosts.value.splice(Math.min(postIndex, profilePosts.value.length), 0, deletedPost);
-								}
-							};
-						}
-					});
-				}
-
-				const handlePostUpdated = (postData) => {
-					const postIndex = profilePosts.value.findIndex((item) => {
-						return item.id == postData.id;
-					});
-
-					if(postIndex !== -1) {
-						profilePosts.value.splice(postIndex, 1, postData);
-					}
-				}
-				
-				return {
-				state: state,
-				profilePosts: profilePosts,
-				getProfilePostKey: getProfilePostKey,
-				handleDeletePost: handleDeletePost
-			};
+			return useProfileTimeline(props, 'mobile');
 		},
 		components: {
-            TimelinePublication: TimelinePublication,
-			VirtualizedPostList: VirtualizedPostList,
-			TimelinePublicationSkeleton: TimelinePublicationSkeleton,
-            TimelineEmptyState: TimelineEmptyState,
-		}
+			TimelinePublication,
+			TimelinePublicationSkeleton,
+			TimelineEmptyState,
+			VirtualizedPostList,
+		},
 	});
 </script>

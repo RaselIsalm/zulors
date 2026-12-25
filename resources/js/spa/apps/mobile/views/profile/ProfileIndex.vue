@@ -1,7 +1,5 @@
 <template>
-	<template v-if="state.isLoading && !profileData.id">
-		<HeaderSkeleton></HeaderSkeleton>
-	</template>
+	<HeaderSkeleton v-if="state.isLoading && !profileData.id"></HeaderSkeleton>
 	<template v-else>
 		<div class="mobile-safe-page-start sticky top-0 z-30 bg-bg-pr transition-transform duration-300 will-change-transform"
 			v-bind:class="{ '-translate-y-full pointer-events-none': isHeaderHidden }">
@@ -39,10 +37,10 @@
 				</TabsLink>
 			</ContentTabs>
 		</div>
-		<div class="block border-t border-t-bord-pr">
-			<RouterView></RouterView>
-		</div>
 	</template>
+	<div class="block border-t border-t-bord-pr">
+		<RouterView v-if="!state.isLoading || isTimelineRoute"></RouterView>
+	</div>
 </template>
 
 <script>
@@ -73,6 +71,7 @@
 		setup: function(props) {
 			const route = useRoute();
 			const router = useRouter();
+			const isTimelineRoute = computed(() => ['profile_posts', 'profile_media'].includes(route.name));
 			const authStore = useAuthStore();
 			const { isHeaderHidden } = useAutoHideHeader();
 			let profileRequestId = 0;
@@ -187,7 +186,8 @@
 			return {
 				isHeaderHidden: isHeaderHidden,
 				state: state,
-				profileData: profileData
+				profileData: profileData,
+				isTimelineRoute: isTimelineRoute
 			};
 		},
 		components: {

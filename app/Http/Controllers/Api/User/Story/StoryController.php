@@ -21,6 +21,7 @@ use App\Database\Configs\Table;
 use App\Enums\Media\MediaStatus;
 use App\Enums\Story\StoryStatus;
 use App\Events\User\Story\StoryCreatedEvent;
+use App\Events\User\Creator\CreatorDashboardUpdatedEvent;
 use App\Jobs\User\Story\ProcessStoryVideo;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\User\Story\FeedCollection;
@@ -330,6 +331,7 @@ class StoryController extends Controller
             }
 
             event(new StoryCreatedEvent($this->draftStoryFrame));
+            CreatorDashboardUpdatedEvent::dispatchSafely((int) $request->user()->id);
 
             $myStory = $this->draftStoryFrame->story()->with($this->storyFeedRelations())->first();
 
@@ -347,7 +349,9 @@ class StoryController extends Controller
             $frameData = $this->findVisibleStoryFrame($storyFrameId);
 
             if($frameData) {
-                $this->ensureStoryFrameViewed($frameData);
+                if($this->ensureStoryFrameViewed($frameData)) {
+                    CreatorDashboardUpdatedEvent::dispatchSafely((int) $frameData->story()->value('user_id'));
+                }
 
                 return $this->responseSuccess([
                    'data' => null
@@ -382,6 +386,10 @@ class StoryController extends Controller
 
         $qualified = app(\App\Services\Creator\CreatorMonetizationService::class)->completeStoryViewSession(
             me(), $frame, $data['token']);
+
+        if ($qualified) {
+            CreatorDashboardUpdatedEvent::dispatchSafely((int) $frame->story->user_id);
+        }
 
         return $this->responseSuccess(['data' => ['qualified' => $qualified]]);
     }
@@ -471,6 +479,7 @@ class StoryController extends Controller
                 }
 
                 $frameData->load('reactions');
+                CreatorDashboardUpdatedEvent::dispatchSafely((int) $frameData->story->user_id);
 
                 if($hasReacted) {
                     $frameData->story->user?->notify(new StoryLikedNotification($frameData, $reactionUnifiedId));
@@ -500,8 +509,10 @@ class StoryController extends Controller
                 $this->authorize('delete', $frameData);
 
                 $storyId = $frameData->story_id;
+                $creatorId = (int) $frameData->story->user_id;
 
                 (new DeleteStoryFrameAction($frameData))->execute();
+                CreatorDashboardUpdatedEvent::dispatchSafely($creatorId);
 
                 $updatedStory = $this->visibleStoriesQuery()->where('id', $storyId)->with($this->storyFeedRelations())->first();
 

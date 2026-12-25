@@ -20,6 +20,7 @@ use App\Models\Post;
 use App\Support\Num;
 use App\Rules\X\XRule;
 use App\Models\Comment;
+use App\Events\User\Creator\CreatorDashboardUpdatedEvent;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
 use App\Services\Reaction\ReactionService;
@@ -66,6 +67,7 @@ class CommentController extends Controller
         }
 
         $comment = app(CreateCommentAction::class)->execute($postData, me(), $commentContent, $commentParentData ?? null);
+        CreatorDashboardUpdatedEvent::dispatchSafely((int) $postData->user_id);
 
         return $this->responseSuccess([
             'data' => [
@@ -109,6 +111,7 @@ class CommentController extends Controller
         }
 
         $comment->load(['post:id,user_id', 'user:id,first_name,last_name,avatar,username', 'parent.user:id,first_name,last_name,username', 'reactions', 'media']);
+        CreatorDashboardUpdatedEvent::dispatchSafely((int) $comment->post->user_id);
         return $this->responseSuccess(['data' => ['comment' => CommentResource::make($comment)]]);
     }
 
@@ -126,6 +129,7 @@ class CommentController extends Controller
                     $postData->comments_count = (int) $postData->comments()->count();
                     $postData->save();
                 });
+                CreatorDashboardUpdatedEvent::dispatchSafely((int) $postData->user_id);
         
                 return $this->responseSuccess([
                     'data' => [
@@ -173,6 +177,8 @@ class CommentController extends Controller
                     ->setReactable($commentData)
                     ->setUnifiable(strtolower($reactionUnifiedId))
                     ->handleReaction();
+
+                CreatorDashboardUpdatedEvent::dispatchSafely((int) $commentData->post->user_id);
 
                 if(! $commentData->is_owner && $isReactionAdded) {
                     $commentData->user->notify(new CommentReactedNotification($commentData, strtolower($reactionUnifiedId)));

@@ -2,6 +2,7 @@
 
 namespace App\Services\Creator;
 
+use App\Events\User\Creator\CreatorDashboardUpdatedEvent;
 use App\Models\CreatorMonetizationApplication;
 use App\Models\CreatorPayoutAccount;
 use App\Models\CreatorQualifiedView;
@@ -388,6 +389,8 @@ class CreatorMonetizationService
                 'credited_at' => now(),
                 'updated_at' => now(),
             ]);
+            $creatorId = (int) $earning->creator_id;
+            DB::afterCommit(fn () => CreatorDashboardUpdatedEvent::dispatchSafely($creatorId));
             $credited++;
         }
     }

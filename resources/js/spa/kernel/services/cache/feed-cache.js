@@ -346,7 +346,24 @@ const knownViewerFeedStorageKeys = (viewerKey) => {
     if(canUseStorage()) {
         for(let index = 0; index < storage().length; index++) {
             const key = storage().key(index);
-            if(key && keys.some(base => key.startsWith(base + '.'))) keys.push(key);
+            if(!key) continue;
+
+            if(keys.some(base => key.startsWith(base + '.'))) {
+                keys.push(key);
+                continue;
+            }
+
+            if(key.endsWith('.swr_meta')) {
+                try {
+                    const metadata = JSON.parse(storage().getItem(key));
+                    if(metadata?.viewer_key === normalizedViewerKey) {
+                        keys.push(key.slice(0, -'.swr_meta'.length));
+                    }
+                }
+                catch (error) {
+                    // Malformed metadata is ignored; it cannot identify a viewer safely.
+                }
+            }
         }
     }
 

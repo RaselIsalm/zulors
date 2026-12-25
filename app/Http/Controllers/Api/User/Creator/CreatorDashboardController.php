@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\User\Creator;
 
+use App\Events\User\Creator\CreatorDashboardUpdatedEvent;
 use App\Enums\Post\PostStatus;
 use App\Http\Controllers\Controller;
 use App\Models\CreatorMonetizationApplication;
@@ -49,6 +50,7 @@ class CreatorDashboardController extends Controller
                 'approved_at' => null,
             ],
         );
+        CreatorDashboardUpdatedEvent::dispatchSafely((int) $user->id);
 
         return $this->responseSuccess(['data' => ['status' => $application->status]]);
     }
@@ -82,6 +84,7 @@ class CreatorDashboardController extends Controller
                 'verified_at' => null,
             ],
         );
+        CreatorDashboardUpdatedEvent::dispatchSafely((int) $user->id);
 
         return $this->responseSuccess(['data' => ['status' => $account->status, 'payment_method' => $account->payment_method]]);
     }
@@ -105,6 +108,7 @@ class CreatorDashboardController extends Controller
             'status' => 'pending',
             'created_at' => now(), 'updated_at' => now(),
         ]);
+        CreatorDashboardUpdatedEvent::dispatchSafely((int) $user->id);
         return $this->responseSuccess(['data' => ['id' => $appeal, 'status' => 'pending']]);
     }
 

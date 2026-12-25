@@ -14,6 +14,7 @@ import {
     readFeedSnapshotSync,
     writeFeedSnapshot,
 } from '../../resources/js/spa/kernel/services/cache/feed-cache.js';
+import { profileFeedCacheKey } from '../../resources/js/spa/kernel/services/cache/profile-feed-cache.js';
 
 const makeStorage = () => {
     const store = new Map();
@@ -45,12 +46,19 @@ test('logout evicts policy-specific feed caches without removing another viewer'
     delete globalThis.indexedDB;
     const keys = ['colibri.mobile.timeline.public_feed.first_page.v3.10.legacy',
         'colibri.mobile.timeline.public_feed.first_page.v3.10.home-reels-v3:general',
-        'colibri.mobile.timeline.public_feed.first_page.v3.100.home-reels-v3:general'];
+        'colibri.mobile.timeline.public_feed.first_page.v3.100.home-reels-v3:general',
+        'colibri.desktop.profile_posts.first_page.v1.founder.posts.10',
+        'colibri.desktop.profile_posts.first_page.v1.other.posts.10'];
     keys.forEach(key => globalThis.localStorage.setItem(key, '{}'));
+    globalThis.localStorage.setItem(`${keys[3]}.swr_meta`, JSON.stringify({ viewer_key: 'user:10' }));
+    globalThis.localStorage.setItem(`${keys[4]}.swr_meta`, JSON.stringify({ viewer_key: 'user:11' }));
     await evictViewerFeedSnapshots('user:10');
     assert.equal(globalThis.localStorage.getItem(keys[0]), null);
     assert.equal(globalThis.localStorage.getItem(keys[1]), null);
     assert.equal(globalThis.localStorage.getItem(keys[2]), '{}');
+    assert.equal(globalThis.localStorage.getItem(keys[3]), null);
+    assert.equal(globalThis.localStorage.getItem(`${keys[3]}.swr_meta`), null);
+    assert.equal(globalThis.localStorage.getItem(keys[4]), '{}');
 });
 
 test('feed snapshots keep a hot local copy with validators for instant Home render', async () => {
@@ -73,6 +81,24 @@ test('feed snapshots keep a hot local copy with validators for instant Home rend
     assert.equal(snapshot.etag, '"zulors-home-feed-abc"');
     assert.equal(snapshot.snapshotHash, 'abc');
     assert.equal(snapshot.meta.feed.type, 'for_you');
+});
+
+test('profile post snapshots are separated by viewer, profile, platform, and content type', async () => {
+    globalThis.localStorage = makeStorage();
+    delete globalThis.indexedDB;
+
+    const postsKey = profileFeedCacheKey('desktop', 'founder', 'posts');
+    const mediaKey = profileFeedCacheKey('desktop', 'founder', 'media');
+    const otherProfileKey = profileFeedCacheKey('desktop', 'another-user', 'posts');
+    const mobileKey = profileFeedCacheKey('mobile', 'founder', 'posts');
+
+    await writeFeedSnapshot('user:10', postsKey, { posts: [{ id: 10 }] });
+
+    assert.deepEqual(readFeedSnapshotSync('user:10', postsKey).posts.map(post => post.id), [10]);
+    assert.deepEqual(readFeedSnapshotSync('user:11', postsKey).posts, []);
+    assert.deepEqual(readFeedSnapshotSync('user:10', mediaKey).posts, []);
+    assert.deepEqual(readFeedSnapshotSync('user:10', otherProfileKey).posts, []);
+    assert.deepEqual(readFeedSnapshotSync('user:10', mobileKey).posts, []);
 });
 
 test('server rotation can restore a previously seen post from the viewer-scoped cache', async () => {

@@ -33,7 +33,7 @@
 					<RouterLink v-bind:to="{ name: 'profile_info', params: { id: profileData.username } }">
 						<DropdownMenuItem iconName="info-circle" v-bind:textLabel="$t('dd.user.about')"></DropdownMenuItem>
 					</RouterLink>
-					<RouterLink v-if="profileData.meta.is_owner" to="/creator">
+					<RouterLink v-if="profileData.meta.is_owner" to="/creator" @pointerdown="preloadCreatorDashboard" @pointerenter="preloadCreatorDashboard" @focus="preloadCreatorDashboard">
 						<DropdownMenuItem iconName="bar-chart-12" v-bind:textLabel="$t('creator.dashboard_entry')"></DropdownMenuItem>
 					</RouterLink>
 
@@ -68,7 +68,7 @@
 </template>
 
 <script>
-	import { computed, defineComponent, reactive, inject, ref, onMounted } from 'vue';
+	import { computed, defineComponent, reactive, inject, ref, onMounted, onUnmounted } from 'vue';
 	import { useRouter } from 'vue-router';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
@@ -83,12 +83,36 @@
 
 	import ProfileEditModal from '@D/views/profile/parts/modals/ProfileEditModal.vue';
 
+	let creatorDashboardPreload = null;
+	const preloadCreatorDashboard = () => {
+		creatorDashboardPreload ||= import('@D/views/creator/CreatorIndex.vue').catch(() => {
+			creatorDashboardPreload = null;
+			return null;
+		});
+		return creatorDashboardPreload;
+	};
+
 	export default defineComponent({
 		setup: function() {
 			const router = useRouter();
 			const profileData = inject('profileData');
 			const relationsStore = useRelationsStore();
 			const chatStore = useChatStore();
+			let prefetchHandle = null;
+
+			onMounted(() => {
+				if(!profileData.value?.meta?.is_owner) return;
+				if(window.requestIdleCallback) {
+					prefetchHandle = window.requestIdleCallback(() => preloadCreatorDashboard(), { timeout: 1500 });
+				} else {
+					prefetchHandle = window.setTimeout(() => preloadCreatorDashboard(), 700);
+				}
+			});
+			onUnmounted(() => {
+				if(prefetchHandle === null) return;
+				if(window.cancelIdleCallback) window.cancelIdleCallback(prefetchHandle);
+				else window.clearTimeout(prefetchHandle);
+			});
 			const state = reactive({
                 isDropdownOpen: false,
 				sendingMessage: false,
@@ -108,6 +132,7 @@
 			return {
 				state: state,
 				profileData: profileData,
+				preloadCreatorDashboard: preloadCreatorDashboard,
                 muteRelationship: muteRelationship,
                 blockRelationship: blockRelationship,
 				toggleMainDropdown: () => {

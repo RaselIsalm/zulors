@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin\Creator;
 
+use App\Events\User\Creator\CreatorDashboardUpdatedEvent;
 use App\Http\Controllers\Controller;
 use App\Models\CreatorMonetizationApplication;
 use App\Models\CreatorPayoutAccount;
@@ -64,6 +65,7 @@ class CreatorMonetizationController extends Controller
             'review_reason' => $data['review_reason'] ?? null,
             'approved_at' => $data['status'] === 'approved' ? ($application->approved_at ?: now()) : null,
         ]);
+        CreatorDashboardUpdatedEvent::dispatchSafely((int) $application->user_id);
 
         return redirect()->route('admin.creator-monetization.index')->with('status', 'Application review saved.');
     }
@@ -83,6 +85,7 @@ class CreatorMonetizationController extends Controller
             'reviewed_at' => now(),
             'verified_at' => $data['status'] === 'verified' ? now() : null,
         ]);
+        CreatorDashboardUpdatedEvent::dispatchSafely((int) $payoutAccount->creator_id);
 
         return redirect()->route('admin.creator-monetization.index')->with('status', 'Payout account review saved.');
     }
@@ -137,6 +140,7 @@ class CreatorMonetizationController extends Controller
                 'idempotency_key' => $data['idempotency_key'], 'created_at' => now(), 'updated_at' => now(),
             ]);
         }, 3);
+        CreatorDashboardUpdatedEvent::dispatchSafely((int) $creator->id);
         return back()->with('status', 'Creator earnings adjustment posted.');
     }
 }

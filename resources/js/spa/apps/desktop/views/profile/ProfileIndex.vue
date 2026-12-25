@@ -43,9 +43,7 @@
                     </ContentTabs>
                 </div>
                 <div class="block border-t border-t-bord-pr">
-                    <template v-if="! state.isLoading">
-                        <RouterView></RouterView>
-                    </template>
+                    <RouterView v-if="! state.isLoading || isTimelineRoute"></RouterView>
                     <template v-else>
                         <TimelinePublicationSkeleton v-for="i in 3" v-bind:key="i"></TimelinePublicationSkeleton>
                     </template>
@@ -69,7 +67,7 @@
 </template>
 
 <script>
-    import { defineComponent, ref, reactive, provide, onMounted, watch} from 'vue';
+    import { defineComponent, ref, reactive, provide, onMounted, watch, computed} from 'vue';
     import { useRoute, useRouter } from 'vue-router';
     import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
     import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
@@ -102,6 +100,7 @@
             const route = useRoute();
             const router = useRouter();
             const authStore = useAuthStore();
+            const isTimelineRoute = computed(() => ['profile_posts', 'profile_media'].includes(route.name));
             let profileRequestId = 0;
             const state = reactive({
                 isLoading: true
@@ -190,7 +189,8 @@
 
             return {
                 state: state,
-                profileData: profileData
+                profileData: profileData,
+                isTimelineRoute: isTimelineRoute
             };
         },
         components: {

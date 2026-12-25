@@ -3,8 +3,10 @@
 namespace App\Services\Relations;
 
 use App\Enums\User\FollowStatus;
+use App\Events\User\Creator\CreatorDashboardUpdatedEvent;
 use App\Models\{Follow, User};
 use Exception;
+use Illuminate\Support\Facades\DB;
 
 class FollowService
 {
@@ -52,11 +54,14 @@ class FollowService
             $this->followingData->increment('followers_count', 1);
             $this->followerData->increment('following_count', 1);
 
-            return Follow::create([
+            $follow = Follow::create([
                 'follower_id' => $this->followerData->id,
                 'following_id' => $this->followingData->id,
                 'status' => FollowStatus::FOLLOWING
             ]);
+            $this->notifyCreatorDashboard();
+
+            return $follow;
         }
     }
 
@@ -75,6 +80,7 @@ class FollowService
 
             $this->followingData->increment('followers_count', 1);
             $this->followerData->increment('following_count', 1);
+            $this->notifyCreatorDashboard();
         }
     }
 
@@ -95,6 +101,7 @@ class FollowService
         if ($following) {
             User::where('id', $this->followingData->id)->where('followers_count', '>', 0)->decrement('followers_count');
             User::where('id', $this->followerData->id)->where('following_count', '>', 0)->decrement('following_count');
+            $this->notifyCreatorDashboard();
         }
     }
 
@@ -116,5 +123,11 @@ class FollowService
         }
 
         return $this->followerData->id !== $this->followingData->id;
+    }
+
+    private function notifyCreatorDashboard(): void
+    {
+        $creatorId = (int) $this->followingData->id;
+        DB::afterCommit(fn () => CreatorDashboardUpdatedEvent::dispatchSafely($creatorId));
     }
 }

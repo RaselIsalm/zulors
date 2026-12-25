@@ -176,10 +176,12 @@ class ProfileController extends Controller
     public function getProfilePosts(Request $request)
     {
         $validator = Validator::make([
-            'id' => $request->integer('id', 0),
+            'id' => $request->input('id'),
+            'username' => $request->input('username'),
             'filter' => $request->input('filter', []),
         ], [
-            'id' => ['required', 'integer', 'min:1'],
+            'id' => ['nullable', 'integer', 'min:1', 'required_without:username'],
+            'username' => ['nullable', 'string', 'regex:/^[a-zA-Z0-9._]+$/', 'required_without:id'],
             'filter' => ['required', 'array'],
             'filter.cursor' => ['nullable', 'integer', 'min:0'],
             'filter.type' => ['required', 'string', 'in:posts,media,activity']
@@ -190,15 +192,18 @@ class ProfileController extends Controller
         }
 
         $profileId = $request->integer('id');
+        $username = $request->input('username');
         $filter = $request->input('filter');
 
         $contentType = $filter['type'];
         $cursorId = (empty($filter['cursor'])) ? 0 : $filter['cursor'];
 
-        $profileData = User::activeById($profileId)->first();
+        $profileData = $username
+            ? User::activeByUsername($username)->first()
+            : User::activeById($profileId)->first();
 
         if(empty($profileData)) {
-            return $this->responseResourceNotFoundError('User', $profileId);
+            return $this->responseResourceNotFoundError('User', $username ?: $profileId);
         }
 
         $blockService = new BlockService(me(), $profileData);
@@ -216,7 +221,7 @@ class ProfileController extends Controller
                 $query->where('id', '<', $cursorId);
             })->when(($contentType == 'media'), function($query) {
                 $query->whereNot('type', PostType::TEXT);
-            })->latest()->take(config('post.paginate_per'))->get();
+            })->latest()->take(config('post.profile_paginate_per', 10))->get();
             $timelinePosts = app(TimelineFollowRelationshipEnricher::class)->enrich([
                 'data' => TimelineCollection::make($profilePosts)
                     ->response($request)

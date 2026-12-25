@@ -1,12 +1,24 @@
 <template>
-    <div class="space-y-6 font-sans text-lab-pr sm:space-y-7">
-        <div v-if="loading" role="status" class="rounded-2xl border border-bord-pr bg-bg-pr p-5 text-par-m leading-relaxed text-lab-sc shadow-sm sm:p-6">{{ $t('creator.loading') }}</div>
-        <div v-else-if="statusError || error" class="rounded-2xl border border-bord-pr bg-bg-pr p-5 text-par-m leading-relaxed text-lab-sc shadow-sm sm:p-6" role="status">
+    <div class="min-w-0 space-y-6 font-sans text-lab-pr sm:space-y-7">
+        <div v-if="loading" role="status" :aria-label="$t('creator.loading')" class="space-y-4">
+            <div class="h-28 rounded-2xl border border-bord-pr bg-fill-fv"></div>
+            <div class="h-14 rounded-2xl border border-bord-pr bg-fill-fv"></div>
+            <div class="h-11 rounded-xl border border-bord-pr bg-fill-fv"></div>
+            <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <div v-for="item in 6" :key="`creator-skeleton-${item}`" class="h-24 rounded-2xl border border-bord-pr bg-fill-fv"></div>
+            </div>
+        </div>
+        <div v-else-if="statusError && !statusLoaded" class="rounded-2xl border border-bord-pr bg-bg-pr p-5 text-par-m leading-relaxed text-lab-sc sm:p-6" role="status">
             <p>{{ statusError || error }}</p>
             <WalletButton v-if="statusError" class="mt-4" :label="$t('labels.retry')" secondary @click="retryStatus" />
         </div>
         <template v-else>
-            <section class="rounded-2xl border border-bord-pr bg-bg-pr p-4 shadow-sm sm:p-5">
+            <div v-if="statusError || error || dashboardError" class="flex flex-wrap items-center gap-2 rounded-xl border border-bord-pr bg-fill-fv px-3 py-2 text-par-s leading-relaxed text-lab-sc" role="status">
+                <span class="min-w-0 flex-1">{{ statusError || error || dashboardError }}</span>
+                <WalletButton v-if="statusError" :label="$t('labels.retry')" secondary @click="retryStatus" />
+                <WalletButton v-else-if="dashboardError" :label="$t('labels.retry')" secondary @click="load(days)" />
+            </div>
+            <section class="rounded-2xl border border-bord-pr bg-bg-pr p-4 sm:p-5">
                 <div class="flex items-start gap-3">
                     <span class="flex size-10 shrink-0 items-center justify-center rounded-xl border border-bord-pr bg-fill-fv text-lab-pr2" aria-hidden="true">
                         <SvgIcon name="users-01" type="line" classes="size-5" />
@@ -30,7 +42,7 @@
                 <WalletButton v-if="eligibility.can_apply" class="mt-5" :label="applying ? $t('creator.submitting') : $t('creator.apply')" icon="arrow-up-right" :busy="applying" @click="apply" />
             </section>
             <template v-if="approved">
-            <div v-if="!eligibility.earning_eligible" class="flex flex-wrap items-start gap-3 rounded-2xl border border-bord-pr bg-bg-pr p-3 shadow-sm sm:flex-nowrap sm:p-4" role="status">
+            <div v-if="!eligibility.earning_eligible" class="flex flex-wrap items-start gap-3 rounded-2xl border border-bord-pr bg-bg-pr p-3 sm:flex-nowrap sm:p-4" role="status">
                 <span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-fill-fv text-lab-sc" aria-hidden="true"><SvgIcon name="alert-triangle" type="line" classes="size-5" /></span>
                 <p class="min-w-0 flex-1 self-center text-par-s leading-relaxed text-lab-pr2">{{ earningGateMessage }}</p>
                 <WalletButton v-if="tab !== 'monetize'" class="shrink-0" :label="$t('creator.payout_setup')" secondary @click="tab = 'monetize'" />
@@ -43,10 +55,14 @@
                 <div class="flex flex-wrap items-center justify-between gap-3">
                     <h2 class="text-title-3 font-medium leading-snug">{{ tab === 'home' ? $t('creator.overview') : $t('creator.analytics') }}</h2>
                     <div class="flex gap-1 rounded-xl border border-bord-pr bg-fill-fv p-1">
-                        <button v-for="range in [30, 14, 7]" :key="range" type="button" class="min-h-11 whitespace-nowrap rounded-lg px-3 py-2 text-par-s transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-900" :class="days === range ? 'bg-bg-pr font-medium text-lab-pr shadow-sm' : 'text-lab-sc hover:text-lab-pr2'" :aria-pressed="days === range" @click="load(range)">{{ range }} {{ $t('creator.days') }}</button>
+                        <button v-for="range in [30, 14, 7]" :key="range" type="button" class="min-h-11 whitespace-nowrap rounded-lg px-3 py-2 text-par-s transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-900" :class="days === range ? 'bg-bg-pr font-medium text-lab-pr' : 'text-lab-sc hover:text-lab-pr2'" :aria-pressed="days === range" @click="load(range)">{{ range }} {{ $t('creator.days') }}</button>
                     </div>
                 </div>
-                <div class="grid grid-cols-2 gap-3 lg:grid-cols-3">
+                <div v-if="!dashboardLoaded && !dashboardError" class="grid grid-cols-2 gap-3 lg:grid-cols-3" role="status" :aria-label="$t('creator.loading')">
+                    <div v-for="item in 6" :key="`metric-skeleton-${item}`" class="h-24 rounded-2xl border border-bord-pr bg-fill-fv"></div>
+                </div>
+                <p v-else-if="dashboardError && !dashboardLoaded" class="rounded-xl border border-bord-pr bg-fill-fv px-3 py-2 text-par-s leading-relaxed text-lab-sc" role="alert">{{ dashboardError }}</p>
+                <div v-else class="grid grid-cols-2 gap-3 lg:grid-cols-3">
                     <MetricCard :label="$t('creator.views')" :value="summary.views" icon="eye" />
                     <MetricCard :label="$t('creator.viewers')" :value="summary.viewers" icon="users-01" />
                     <MetricCard :label="$t('creator.engagement')" :value="summary.engagement" icon="heart-rounded" />
@@ -54,9 +70,11 @@
                     <MetricCard :label="$t('creator.qualified_views')" :value="summary.qualified_views" icon="check-verified-02" />
                     <MetricCard :label="$t('creator.this_month_estimate')" :value="money(summary.estimated_earnings_cents)" icon="coins-stacked-01" />
                 </div>
-                <section class="rounded-2xl border border-bord-pr bg-bg-pr p-4 shadow-sm sm:p-5">
+                <section class="rounded-2xl border border-bord-pr bg-bg-pr p-4 sm:p-5">
                     <h3 class="text-par-l font-medium leading-snug">{{ $t('creator.views') }}</h3>
-                    <div v-if="chart.length" ref="chartNode" class="mt-3 min-h-44" role="img" :aria-label="$t('creator.views_chart')"></div>
+                    <div v-if="chart.length && dashboardLoaded" ref="chartNode" class="mt-3 min-h-44" role="img" :aria-label="$t('creator.views_chart')"></div>
+                    <div v-else-if="!dashboardLoaded && !dashboardError" class="mt-3 h-44 rounded-xl bg-fill-fv" role="status" :aria-label="$t('creator.loading')"></div>
+                    <p v-else-if="dashboardError && !dashboardLoaded" class="mt-4 text-par-s leading-relaxed text-lab-sc" role="alert">{{ dashboardError }}</p>
                     <p v-else class="mt-4 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.no_view_data') }}</p>
                 </section>
             </section>
@@ -64,58 +82,67 @@
             <section v-if="tab === 'home' || tab === 'content'" class="space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <h2 class="text-title-3 font-medium leading-snug">{{ $t('creator.content') }}</h2>
-                    <div class="flex flex-wrap justify-end gap-1">
+                    <div class="flex w-full flex-wrap gap-1 sm:w-auto sm:justify-end">
                         <WalletButton :label="$t('creator.post_video')" icon="plus-circle" secondary @click="$emit('create-post')" />
                         <WalletButton :label="$t('creator.create_story')" icon="image-01" secondary @click="$emit('create-story')" />
                     </div>
                 </div>
-                <div v-if="tab === 'content'" class="flex flex-wrap gap-2">
-                    <label class="text-par-s leading-relaxed text-lab-sc">{{ $t('creator.type') }}
-                        <select v-model="contentFilter" class="ml-2 min-h-11 rounded-xl border border-bord-pr bg-bg-pr px-3 text-par-m text-lab-pr focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-900">
+                <div v-if="tab === 'content'" class="flex flex-wrap gap-3">
+                    <label class="grid min-w-0 flex-1 gap-1 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.type') }}
+                        <select v-model="contentFilter" class="min-h-11 min-w-0 rounded-xl border border-bord-pr bg-bg-pr px-3 text-par-m text-lab-pr focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-900">
                             <option value="all">{{ $t('creator.all_content') }}</option><option value="image">{{ $t('creator.images') }}</option><option value="video">{{ $t('creator.videos') }}</option><option value="text">{{ $t('creator.text') }}</option><option value="story">{{ $t('creator.stories') }}</option>
                         </select>
                     </label>
-                    <label class="text-par-s leading-relaxed text-lab-sc">{{ $t('creator.sort') }}
-                        <select v-model="contentSort" class="ml-2 min-h-11 rounded-xl border border-bord-pr bg-bg-pr px-3 text-par-m text-lab-pr focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-900">
+                    <label class="grid min-w-0 flex-1 gap-1 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.sort') }}
+                        <select v-model="contentSort" class="min-h-11 min-w-0 rounded-xl border border-bord-pr bg-bg-pr px-3 text-par-m text-lab-pr focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-900">
                             <option value="recent">{{ $t('creator.newest') }}</option><option value="views">{{ $t('creator.most_viewed') }}</option><option value="engagement">{{ $t('creator.most_engaged') }}</option>
                         </select>
                     </label>
                 </div>
-                <p v-if="tab === 'content' && libraryLoading" role="status" class="rounded-xl bg-fill-fv px-3 py-2 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.loading_content') }}</p>
+                <div v-if="((tab === 'content' && libraryLoading) || (tab === 'home' && !dashboardLoaded && !dashboardError)) && !displayedContent.length" role="status" :aria-label="$t('creator.loading_content')" class="space-y-3">
+                    <div v-for="item in 3" :key="`content-skeleton-${item}`" class="h-28 rounded-2xl border border-bord-pr bg-fill-fv"></div>
+                </div>
                 <p v-if="tab === 'content' && libraryError" class="rounded-xl border border-red-900/20 bg-red-900/5 px-3 py-2 text-par-s leading-relaxed text-red-900" role="alert">{{ libraryError }}</p>
-                <article v-for="post in displayedContent" :key="`${post.content_type}-${post.id}`" class="flex gap-3 rounded-2xl border border-bord-pr bg-bg-pr p-3 shadow-sm sm:gap-4 sm:p-4">
+                <article v-for="post in displayedContent" :key="`${post.content_type}-${post.id}`" class="flex min-w-0 flex-col gap-3 rounded-2xl border border-bord-pr bg-bg-pr p-3 sm:flex-row sm:items-center sm:gap-4 sm:p-4">
                     <img v-if="post.preview_url" :src="post.preview_url" alt="" class="size-20 shrink-0 rounded-xl object-cover sm:size-24">
                     <div class="min-w-0 flex-1">
-                        <p class="line-clamp-2 text-par-m font-medium leading-snug text-lab-pr">{{ post.caption || post.type }}</p>
+                        <p class="line-clamp-2 break-words text-par-m font-medium leading-snug text-lab-pr">{{ post.caption || post.type }}</p>
                         <p class="mt-2 text-par-s leading-relaxed text-lab-sc">{{ post.views }} {{ $t('creator.views').toLowerCase() }} · {{ post.engagement }} {{ $t('creator.engagement').toLowerCase() }}</p>
                         <p class="mt-1 text-par-s leading-relaxed text-lab-sc">{{ post.qualified_views }} {{ $t('creator.qualified_views').toLowerCase() }} · {{ post.content_type === 'story' ? $t('creator.stories') : post.type }}</p>
                         <p class="mt-1 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.this_month_estimate') }}: <span class="font-medium text-lab-pr2">{{ money(post.estimated_earnings_cents) }}</span></p>
                     </div>
-                    <WalletButton class="self-center" :label="$t('creator.insights')" icon="bar-chart-12" secondary @click="showInsights(post)" />
+                    <WalletButton class="w-full sm:w-auto sm:self-center" :label="$t('creator.insights')" icon="bar-chart-12" secondary @click="showInsights(post)" />
                 </article>
-                <p v-if="!displayedContent.length && !libraryLoading" class="rounded-2xl border border-bord-pr bg-bg-pr p-5 text-par-m leading-relaxed text-lab-sc shadow-sm">{{ tab === 'home' ? $t('creator.content_empty') : $t('creator.no_content') }}</p>
+                <p v-if="!displayedContent.length && !libraryLoading && !(tab === 'home' && !dashboardLoaded)" class="rounded-2xl border border-bord-pr bg-bg-pr p-5 text-par-m leading-relaxed text-lab-sc">{{ tab === 'home' ? $t('creator.content_empty') : $t('creator.no_content') }}</p>
                 <WalletButton v-if="tab === 'content' && libraryHasMore" :label="$t('creator.load_more')" secondary :busy="libraryLoading" @click="loadLibrary(libraryPage + 1)" />
             </section>
 
             <section v-if="tab === 'community'" class="space-y-3">
                 <h2 class="text-title-3 font-medium leading-snug">{{ $t('creator.community') }}</h2>
-                <article v-for="(comment, index) in community.comments" :key="`comment-${index}`" class="rounded-2xl border border-bord-pr bg-bg-pr p-4 shadow-sm">
+                <div v-if="!dashboardLoaded && !dashboardError" class="space-y-3" role="status" :aria-label="$t('creator.loading')">
+                    <div class="h-28 rounded-2xl border border-bord-pr bg-fill-fv"></div>
+                    <div class="h-16 rounded-2xl border border-bord-pr bg-fill-fv"></div>
+                </div>
+                <p v-else-if="dashboardError && !dashboardLoaded" class="rounded-xl border border-bord-pr bg-fill-fv px-3 py-2 text-par-s leading-relaxed text-lab-sc" role="alert">{{ dashboardError }}</p>
+                <template v-else>
+                <article v-for="(comment, index) in community.comments" :key="`comment-${index}`" class="min-w-0 rounded-2xl border border-bord-pr bg-bg-pr p-4">
                     <p class="text-par-m font-medium leading-snug">{{ comment.author || $t('creator.a_viewer') }}</p>
-                    <p class="mt-1.5 text-par-m leading-relaxed text-lab-pr2">{{ comment.content }}</p>
+                    <p class="mt-1.5 break-words text-par-m leading-relaxed text-lab-pr2">{{ comment.content }}</p>
                     <RouterLink v-if="comment.post_url" :to="comment.post_url" class="mt-2 block line-clamp-1 text-par-s leading-relaxed text-brand-900 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-900">{{ $t('creator.on_post', { post: comment.post }) }}</RouterLink>
                     <p v-else class="mt-2 line-clamp-1 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.on_post', { post: comment.post }) }}</p>
                 </article>
-                <p v-if="!community.comments?.length" class="rounded-2xl border border-bord-pr bg-bg-pr p-5 text-par-m leading-relaxed text-lab-sc shadow-sm">{{ $t('creator.community_empty') }}</p>
+                <p v-if="dashboardLoaded && !community.comments?.length" class="rounded-2xl border border-bord-pr bg-bg-pr p-5 text-par-m leading-relaxed text-lab-sc">{{ $t('creator.community_empty') }}</p>
                 <h3 class="pt-2 text-par-l font-medium leading-snug">{{ $t('creator.new_followers') }}</h3>
-                <div v-for="(follower, index) in community.followers" :key="`follower-${index}`" class="flex min-h-14 items-center gap-3 rounded-2xl border border-bord-pr bg-bg-pr px-3 py-2.5 shadow-sm">
+                <div v-for="(follower, index) in community.followers" :key="`follower-${index}`" class="flex min-h-14 items-center gap-3 rounded-2xl border border-bord-pr bg-bg-pr px-3 py-2.5">
                     <span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-fill-fv text-lab-sc" aria-hidden="true"><SvgIcon name="user-01" type="line" classes="size-5" /></span>
                     <span class="min-w-0 flex-1 truncate text-par-m font-medium text-lab-pr">{{ follower.name || follower.username }}</span>
                 </div>
+                </template>
             </section>
 
             <section v-if="tab === 'monetize'" class="space-y-4">
                 <h2 class="text-title-3 font-medium leading-snug">{{ $t('creator.monetize') }}</h2>
-                <section class="rounded-2xl border border-bord-pr bg-bg-pr p-4 shadow-sm sm:p-5">
+                <section class="rounded-2xl border border-bord-pr bg-bg-pr p-4 sm:p-5">
                     <div class="flex items-start gap-3">
                         <span class="flex size-10 shrink-0 items-center justify-center rounded-xl border border-bord-pr bg-fill-fv text-lab-pr2" aria-hidden="true"><SvgIcon name="wallet-02" type="line" classes="size-5" /></span>
                         <h3 class="min-w-0 flex-1 pt-1 text-par-l font-medium leading-snug">{{ $t('creator.payout_account') }}</h3>
@@ -142,7 +169,11 @@
                         <p v-else class="mt-3 rounded-xl bg-fill-fv px-3 py-2.5 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.payout_methods_unavailable') }}</p>
                     </template>
                 </section>
-                <div class="grid gap-3 sm:grid-cols-2">
+                <div v-if="!dashboardLoaded && !dashboardError" class="grid grid-cols-2 gap-3" role="status" :aria-label="$t('creator.loading')">
+                    <div v-for="item in 4" :key="`monetize-skeleton-${item}`" class="h-24 rounded-2xl border border-bord-pr bg-fill-fv"></div>
+                </div>
+                <div v-else-if="dashboardError && !dashboardLoaded" class="rounded-xl border border-bord-pr bg-fill-fv px-3 py-2 text-par-s leading-relaxed text-lab-sc" role="alert">{{ dashboardError }}</div>
+                <div v-else class="grid grid-cols-2 gap-3">
                     <MetricCard :label="$t('creator.qualified_views')" :value="summary.qualified_views" icon="check-verified-02" />
                     <MetricCard :label="$t('creator.this_month_estimate')" :value="money(summary.estimated_earnings_cents)" icon="coins-stacked-01" />
                     <MetricCard :label="$t('creator.wallet_balance')" :value="walletMoney" icon="wallet-02" />
@@ -152,11 +183,11 @@
                     <WalletButton :label="$t('creator.open_wallet')" icon="wallet-02" @click="router.push('/wallet')" />
                     <WalletButton :label="$t('creator.withdraw')" icon="arrow-up-right" secondary @click="openWithdraw" />
                 </div>
-                <section v-if="Object.keys(summary.rejection_reasons || {}).length" class="mt-4 rounded-2xl border border-bord-pr bg-bg-pr p-4 shadow-sm">
+                <section v-if="Object.keys(summary.rejection_reasons || {}).length" class="mt-4 rounded-2xl border border-bord-pr bg-bg-pr p-4">
                     <h3 class="text-par-l font-medium leading-snug">{{ $t('creator.excluded_views') }}</h3>
                     <p v-for="(count, reason) in summary.rejection_reasons" :key="reason" class="mt-2 text-par-s leading-relaxed text-lab-sc">{{ reason }} · {{ count }}</p>
                 </section>
-                <form class="mt-4 space-y-3 rounded-2xl border border-bord-pr bg-bg-pr p-4 shadow-sm sm:p-5" @submit.prevent="submitAppeal">
+                <form class="mt-4 space-y-3 rounded-2xl border border-bord-pr bg-bg-pr p-4 sm:p-5" @submit.prevent="submitAppeal">
                     <h3 class="text-par-l font-medium leading-snug">{{ $t('creator.appeal_title') }}</h3>
                     <textarea v-model.trim="appealReason" required minlength="10" maxlength="4000" class="min-h-24 w-full rounded-xl border border-bord-pr bg-bg-pr px-3 py-2 text-par-m leading-relaxed text-lab-pr focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-900" :placeholder="$t('creator.appeal_reason')"></textarea>
                     <WalletButton type="submit" :label="$t('creator.submit_appeal')" :busy="appealSubmitting" />
@@ -166,11 +197,18 @@
             </template>
         </template>
 
-        <WalletDialog v-if="insights" :title="$t('creator.post_insights')" icon="bar-chart-12" @close="insights = null">
+        <WalletDialog v-if="insightsOpen" flat :title="$t('creator.post_insights')" icon="bar-chart-12" @close="closeInsights">
                 <div class="mt-4 flex gap-3 rounded-xl border border-bord-pr bg-fill-fv p-3">
                     <img v-if="insights.preview_url" :src="insights.preview_url" alt="" class="size-20 shrink-0 rounded-xl object-cover">
                     <div class="min-w-0 self-center"><p class="line-clamp-2 text-par-m font-medium leading-snug">{{ insights.caption || insights.type }}</p><p v-if="insights.published_at" class="mt-1 text-par-s leading-relaxed text-lab-sc">{{ new Date(insights.published_at).toLocaleString() }}</p></div>
                 </div>
+                <p v-if="insightsError" class="mt-3 rounded-xl border border-red-900/20 bg-red-900/5 px-3 py-2 text-par-s leading-relaxed text-red-900" role="alert">{{ insightsError }}</p>
+                <WalletButton v-if="insightsError && insightsPost" class="mt-2" :label="$t('labels.retry')" secondary @click="requestInsights(insightsPost, false)" />
+                <p v-else-if="insightsLoading" class="mt-3 text-par-s leading-relaxed text-lab-sc" role="status">{{ $t('creator.loading') }}</p>
+                <div v-if="!insightsLoaded && !insightsError" class="mt-4 grid grid-cols-2 gap-3" role="status" :aria-label="$t('creator.loading')">
+                    <div v-for="item in 8" :key="`insight-skeleton-${item}`" class="h-24 rounded-2xl border border-bord-pr bg-fill-fv"></div>
+                </div>
+                <template v-else-if="insightsLoaded">
                 <div class="mt-4 grid grid-cols-2 gap-3">
                     <MetricCard v-if="insights.reach !== undefined" :label="$t('creator.reach')" :value="insights.reach" icon="users-01" />
                     <MetricCard :label="$t('creator.views')" :value="insights.views" icon="eye" />
@@ -189,7 +227,7 @@
                     <MetricCard :label="$t('creator.non_followers_audience')" :value="insights.audience.non_followers" icon="users-01" />
                 </div>
                 <div v-if="insights.video_metrics" class="mt-4 grid grid-cols-2 gap-3">
-                    <MetricCard :label="$t('creator.three_second_views')" :value="insights.video_metrics.three_second_views" icon="play" />
+                    <MetricCard :label="$t('creator.three_second_views')" :value="insights.video_metrics.three_second_views" icon="clock-check" />
                     <MetricCard :label="$t('creator.average_watch_time')" :value="`${insights.video_metrics.average_watch_time_seconds}s`" icon="clock-check" />
                     <MetricCard :label="$t('creator.completions')" :value="insights.video_metrics.completions" icon="check-verified-02" />
                     <MetricCard :label="$t('creator.completion_rate')" :value="`${Math.round(insights.video_metrics.completion_rate * 100)}%`" icon="check-verified-02" />
@@ -197,6 +235,7 @@
                 <div v-if="insights.demographics" class="mt-4 rounded-xl border border-bord-pr p-3"><h3 class="text-par-l font-medium leading-snug">{{ $t('creator.demographics') }}</h3><p class="mt-2 text-par-s leading-relaxed text-lab-sc">{{ demographicText(insights.demographics) }}</p></div>
                 <div class="mt-4 rounded-xl border border-bord-pr p-3"><h3 class="text-par-l font-medium leading-snug">{{ $t('creator.reactions') }}</h3><p class="mt-2 text-par-s leading-relaxed text-lab-sc">{{ insights.reactions?.map((reaction) => `${reactionEmoji(reaction.id)} ${reaction.count}`).join(' · ') || $t('creator.no_reactions') }}</p></div>
                 <p class="mt-4 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.qualified_view_note') }}</p>
+                </template>
         </WalletDialog>
     </div>
 </template>
@@ -204,22 +243,33 @@
 <script setup>
 import { computed, defineComponent, h, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import ApexCharts from 'apexcharts';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
+import { clearCreatorSnapshots, readCreatorSnapshot, writeCreatorSnapshot } from '@/kernel/services/cache/creator-dashboard-cache.js';
+import BRD from '@/kernel/websockets/brd/index.js';
 import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
-import { UIIconsMap } from '@/assets/icons/index.js';
 import WalletButton from '@/kernel/vue/components/wallet/WalletButton.vue';
 import WalletDialog from '@/kernel/vue/components/wallet/WalletDialog.vue';
 
 defineEmits(['create-post', 'create-story']);
 
+const authUserId = String(typeof window === 'undefined'
+    ? 'guest'
+    : (window.__zulorsBoot?.authUserId ?? window.__zulorsBoot?.serverAuthUserId ?? 'guest'));
+const readSnapshot = (key) => readCreatorSnapshot(authUserId, key);
+const writeSnapshot = (key, data) => writeCreatorSnapshot(authUserId, key, data);
+const clearSnapshots = () => clearCreatorSnapshots(authUserId);
+const emptyDashboard = () => ({ summary: {}, content: [], chart: [], community: { comments: [], followers: [] } });
+const cachedStatus = readSnapshot('status');
+const cachedDashboard = readSnapshot('dashboard:30');
+const cachedHomeLibrary = readSnapshot('content:30:all:recent:1');
+
 const MetricCard = defineComponent({
     props: { label: String, value: [String, Number], icon: String },
     setup(props) {
-        return () => h('article', { class: 'min-w-0 rounded-2xl border border-bord-pr bg-bg-pr p-3 shadow-sm sm:p-4' }, [
+        return () => h('article', { class: 'min-w-0 rounded-2xl border border-bord-pr bg-bg-pr p-3 sm:p-4' }, [
             h('div', { class: 'flex items-start gap-2.5' }, [
                 h('span', { class: 'flex size-9 shrink-0 items-center justify-center rounded-lg border border-bord-pr bg-fill-fv text-lab-pr2', 'aria-hidden': 'true' }, [
-                    h(SvgIcon, { name: props.icon, type: UIIconsMap.line[props.icon] ? 'line' : 'solid', classes: 'size-4' }),
+                    h(SvgIcon, { name: props.icon, type: 'line', classes: 'size-4' }),
                 ]),
                 h('span', { class: 'min-w-0 pt-0.5 text-par-s leading-relaxed text-lab-sc' }, props.label),
             ]),
@@ -228,12 +278,16 @@ const MetricCard = defineComponent({
     },
 });
 
-const eligibility = ref({ enabled: false, minimum_followers: 500, followers: 0, can_apply: false, application: null });
+const eligibility = ref(cachedStatus || { enabled: false, minimum_followers: 500, followers: 0, can_apply: false, application: null });
 const router = useRouter();
-const dashboard = ref({ summary: {}, content: [], chart: [], community: { comments: [], followers: [] } });
+const dashboard = ref(cachedDashboard || emptyDashboard());
 const days = ref(30);
 const tab = ref('home');
-const loading = ref(true);
+const loading = ref(!cachedStatus);
+const statusLoaded = ref(Boolean(cachedStatus));
+const dashboardLoaded = ref(Boolean(cachedDashboard));
+const dashboardLoading = ref(false);
+const dashboardError = ref('');
 const applying = ref(false);
 const payoutSubmitting = ref(false);
 const payoutMethod = ref('');
@@ -245,12 +299,30 @@ const appealReason = ref('');
 const appealMessage = ref('');
 const error = ref('');
 const statusError = ref('');
-const insights = ref(null);
+const insights = ref({});
+const insightsPost = ref(null);
+const insightsOpen = ref(false);
+const insightsLoaded = ref(false);
+const insightsLoading = ref(false);
+const insightsError = ref('');
 const chartNode = ref(null);
 let apexChart = null;
 let apexChartNode = null;
+let apexChartConstructor = null;
+let apexChartModulePromise = null;
 let statusInterval = null;
 let statusRefreshPromise = null;
+let dashboardRequestId = 0;
+let libraryRequestId = 0;
+let insightsRequestId = 0;
+let libraryPendingKey = null;
+let insightsPendingKey = null;
+let dashboardRefreshQueued = false;
+let libraryRefreshQueued = false;
+let insightsRefreshQueued = false;
+let realtimeRefreshTimer = null;
+let creatorEventChannel = null;
+let disposed = false;
 const approved = computed(() => eligibility.value.application?.status === 'approved');
 const earningGateMessage = computed(() => {
     if(!eligibility.value.enabled) return __t('creator.earnings_paused');
@@ -270,9 +342,9 @@ const summary = computed(() => dashboard.value.summary || {});
 const content = computed(() => dashboard.value.content || []);
 const contentFilter = ref('all');
 const contentSort = ref('recent');
-const libraryItems = ref([]);
-const libraryPage = ref(0);
-const libraryHasMore = ref(false);
+const libraryItems = ref(cachedHomeLibrary?.items || []);
+const libraryPage = ref(cachedHomeLibrary ? 1 : 0);
+const libraryHasMore = ref(Boolean(cachedHomeLibrary?.has_more));
 const libraryLoading = ref(false);
 const libraryError = ref('');
 const displayedContent = computed(() => {
@@ -308,12 +380,25 @@ const themeColor = (className) => {
 
 const renderChart = async () => {
     await nextTick();
+    if(disposed) return;
     if(apexChart && apexChartNode !== chartNode.value) {
         apexChart.destroy();
         apexChart = null;
         apexChartNode = null;
     }
     if(! chartNode.value || ! chart.value.length) return;
+    const node = chartNode.value;
+    if(!apexChartConstructor) {
+        apexChartModulePromise ||= import('apexcharts').then((module) => {
+            apexChartConstructor = module.default;
+            return apexChartConstructor;
+        }).catch(() => {
+            apexChartModulePromise = null;
+            return null;
+        });
+        await apexChartModulePromise;
+    }
+    if(disposed || !apexChartConstructor || node !== chartNode.value) return;
     const options = {
         chart: { type: 'area', height: 190, toolbar: { show: false }, zoom: { enabled: false }, fontFamily: 'inherit', foreColor: themeColor('text-lab-sc'), background: 'transparent' },
         series: [{ name: 'Views', data: chart.value.map((point) => point.views) }],
@@ -330,9 +415,26 @@ const renderChart = async () => {
         await apexChart.updateOptions(options);
         return;
     }
-    apexChart = new ApexCharts(chartNode.value, options);
-    apexChartNode = chartNode.value;
+    apexChart = new apexChartConstructor(node, options);
+    apexChartNode = node;
     await apexChart.render();
+};
+
+const clearProtectedData = () => {
+    clearSnapshots();
+    dashboardRequestId++;
+    libraryRequestId++;
+    dashboard.value = emptyDashboard();
+    dashboardLoaded.value = false;
+    dashboardLoading.value = false;
+    dashboardError.value = '';
+    libraryItems.value = [];
+    libraryLoading.value = false;
+    libraryPendingKey = null;
+    dashboardRefreshQueued = false;
+    libraryRefreshQueued = false;
+    insightsRefreshQueued = false;
+    if(insightsOpen.value) closeInsights();
 };
 
 const loadStatus = async (refreshDashboard = true) => {
@@ -341,10 +443,15 @@ const loadStatus = async (refreshDashboard = true) => {
     statusRefreshPromise = (async () => {
         const wasApproved = approved.value;
         const response = await colibriAPI().creator().getFrom('status');
-        eligibility.value = response.data.data;
+        const nextEligibility = response.data.data;
+        const approvalRevoked = wasApproved && nextEligibility.application?.status !== 'approved';
+        if(approvalRevoked) clearProtectedData();
+        eligibility.value = nextEligibility;
+        statusLoaded.value = true;
+        writeSnapshot('status', eligibility.value);
         if(!payoutMethod.value) payoutMethod.value = eligibility.value.payout_methods?.[0] || '';
         statusError.value = '';
-        if(approved.value && (refreshDashboard || !wasApproved)) await load(days.value);
+        if(approved.value && (refreshDashboard || !wasApproved)) void load(days.value);
     })();
 
     try {
@@ -355,29 +462,91 @@ const loadStatus = async (refreshDashboard = true) => {
 };
 
 const load = async (range = days.value) => {
+    if(dashboardLoading.value && range === days.value) {
+        dashboardRefreshQueued = true;
+        return;
+    }
     days.value = range;
+    const requestId = ++dashboardRequestId;
+    const cached = readSnapshot(`dashboard:${range}`);
+    if(cached) {
+        dashboard.value = cached;
+        dashboardLoaded.value = true;
+    } else {
+        dashboardLoaded.value = false;
+    }
+    dashboardLoading.value = true;
+    dashboardError.value = '';
     try {
         const response = await colibriAPI().creator().params({ days: range }).getFrom('dashboard');
+        if(requestId !== dashboardRequestId || range !== days.value) return;
         dashboard.value = response.data.data;
-        renderChart();
-    } catch {
-        error.value = __t('creator.dashboard_load_failed');
+        dashboardLoaded.value = true;
+        writeSnapshot(`dashboard:${range}`, dashboard.value);
+        dashboardError.value = '';
+    } catch (requestError) {
+        if(requestId !== dashboardRequestId) return;
+        dashboardError.value = __t('creator.dashboard_load_failed');
+        if([401, 403, 419].includes(Number(requestError?.response?.status || 0))) {
+            clearProtectedData();
+            statusLoaded.value = false;
+            statusError.value = requestError?.response?.data?.message || __t('creator.status_load_failed');
+        }
+    } finally {
+        if(requestId === dashboardRequestId) {
+            dashboardLoading.value = false;
+            if(dashboardRefreshQueued) {
+                dashboardRefreshQueued = false;
+                if(approved.value && !disposed) void load(days.value);
+            }
+        }
     }
 };
 
 const loadLibrary = async (page = 1) => {
-    libraryLoading.value = true;
+    const queryKey = `content:${days.value}:${contentFilter.value}:${contentSort.value}:${page}`;
+    if(libraryPendingKey === queryKey) {
+        libraryRefreshQueued = true;
+        return;
+    }
+    const requestId = ++libraryRequestId;
+    const cached = page === 1 ? readSnapshot(queryKey) : null;
+    if(cached) {
+        libraryItems.value = cached.items || [];
+        libraryPage.value = 1;
+        libraryHasMore.value = Boolean(cached.has_more);
+    } else if(page === 1) {
+        libraryItems.value = [];
+        libraryPage.value = 0;
+        libraryHasMore.value = false;
+    }
+    libraryLoading.value = !cached || page > 1;
+    libraryPendingKey = queryKey;
     libraryError.value = '';
     try {
         const response = await colibriAPI().creator().params({ days: days.value, type: contentFilter.value, sort: contentSort.value, page }).getFrom('content');
+        if(requestId !== libraryRequestId) return;
         const result = response.data.data;
         libraryItems.value = page === 1 ? result.items : [...libraryItems.value, ...result.items];
         libraryPage.value = page;
         libraryHasMore.value = result.has_more;
-    } catch {
+        if(page === 1) writeSnapshot(queryKey, result);
+    } catch (requestError) {
+        if(requestId !== libraryRequestId) return;
         libraryError.value = __t('creator.content_load_failed');
+        if([401, 403, 419].includes(Number(requestError?.response?.status || 0))) {
+            clearProtectedData();
+            void loadStatus(false).catch(handleStatusFailure);
+        }
     } finally {
-        libraryLoading.value = false;
+        if(requestId === libraryRequestId) {
+            libraryLoading.value = false;
+            libraryPendingKey = null;
+            if(libraryRefreshQueued) {
+                libraryRefreshQueued = false;
+                if(approved.value && tab.value === 'content' && !disposed) void loadLibrary(1);
+            }
+        }
     }
 };
 
@@ -410,18 +579,43 @@ const savePayoutAccount = async () => {
 };
 
 const retryStatus = async () => {
-    loading.value = true;
     statusError.value = '';
+    if(!statusLoaded.value) loading.value = true;
     try {
         await loadStatus();
     } catch (requestError) {
-        statusError.value = requestError?.response?.data?.message || __t('creator.status_load_failed');
+        handleStatusFailure(requestError);
     } finally {
         loading.value = false;
     }
 };
 
-const refreshStatusAfterFollowChange = () => loadStatus(false).catch(() => {});
+const handleStatusFailure = (requestError) => {
+    statusError.value = requestError?.response?.data?.message || __t('creator.status_load_failed');
+    if([401, 403, 419].includes(Number(requestError?.response?.status || 0))) {
+        clearProtectedData();
+        eligibility.value = { enabled: false, minimum_followers: 500, followers: 0, can_apply: false, application: null };
+        statusLoaded.value = false;
+    }
+};
+
+const refreshCreatorData = () => {
+    if(document.visibilityState !== 'visible' || !navigator.onLine) return;
+    void loadStatus(false).catch(handleStatusFailure);
+    if(approved.value) {
+        void load(days.value);
+        if(tab.value === 'content') void loadLibrary(1);
+        if(insightsOpen.value && insightsPost.value) void requestInsights(insightsPost.value, false);
+    }
+};
+
+const queueCreatorRefresh = () => {
+    if(realtimeRefreshTimer) window.clearTimeout(realtimeRefreshTimer);
+    realtimeRefreshTimer = window.setTimeout(() => {
+        realtimeRefreshTimer = null;
+        refreshCreatorData();
+    }, 150);
+};
 
 const submitAppeal = async () => {
     appealSubmitting.value = true;
@@ -437,40 +631,101 @@ const submitAppeal = async () => {
     }
 };
 
-const showInsights = async (post) => {
+const insightCacheKey = (post) => `insights:${post.content_type}:${post.id}:${days.value}`;
+
+const requestInsights = async (post, openDialog = true) => {
+    if(openDialog) {
+        insightsOpen.value = true;
+        insightsPost.value = post;
+        const cached = readSnapshot(insightCacheKey(post));
+        insights.value = cached || post;
+        insightsLoaded.value = Boolean(cached);
+    }
+    const queryKey = insightCacheKey(post);
+    if(insightsLoading.value && insightsPendingKey === queryKey) {
+        insightsRefreshQueued = true;
+        return;
+    }
+    const requestId = ++insightsRequestId;
+    insightsPendingKey = queryKey;
+    insightsLoading.value = true;
+    insightsError.value = '';
     try {
         const endpoint = post.content_type === 'story' ? `stories/${post.id}/insights` : `posts/${post.id}/insights`;
         const response = await colibriAPI().creator().params({ days: days.value }).getFrom(endpoint);
+        if(requestId !== insightsRequestId) return;
         insights.value = response.data.data;
-    } catch {
-        error.value = __t('creator.insights_load_failed');
+        insightsLoaded.value = true;
+        writeSnapshot(queryKey, insights.value);
+    } catch (requestError) {
+        if(requestId !== insightsRequestId) return;
+        insightsError.value = __t('creator.insights_load_failed');
+        if([401, 403, 419].includes(Number(requestError?.response?.status || 0))) {
+            clearProtectedData();
+            void loadStatus(false).catch(handleStatusFailure);
+        }
+    } finally {
+        if(requestId === insightsRequestId) {
+            insightsLoading.value = false;
+            insightsPendingKey = null;
+            if(insightsRefreshQueued) {
+                insightsRefreshQueued = false;
+                if(insightsOpen.value && !disposed) void requestInsights(post, false);
+            }
+        }
     }
+};
+
+const showInsights = (post) => { void requestInsights(post, true); };
+const closeInsights = () => {
+    insightsOpen.value = false;
+    insightsRequestId++;
+    insightsLoading.value = false;
+    insightsPendingKey = null;
+    insightsRefreshQueued = false;
+    insightsError.value = '';
 };
 
 const money = (cents = 0) => `${summary.value.wallet_currency || ''} ${(Number(cents || 0) / 100).toFixed(2)}`.trim();
 
-onMounted(async () => {
-    try {
-        await loadStatus();
-    } catch (requestError) {
-        statusError.value = requestError?.response?.data?.message || __t('creator.status_load_failed');
-    } finally {
-        loading.value = false;
-        window.addEventListener('zulors:follow-state-changed', refreshStatusAfterFollowChange);
-        statusInterval = window.setInterval(() => {
-            if(document.visibilityState === 'visible') refreshStatusAfterFollowChange();
-        }, 30000);
+const onVisibilityChange = () => {
+    if(document.visibilityState === 'visible') refreshCreatorData();
+};
+const onConnectionState = (event) => {
+    const state = event?.detail?.current || event?.detail?.state;
+    if(state === BRD.connectionStates.CONNECTED || event?.detail?.connected === true) {
+        if(!creatorEventChannel && authUserId !== 'guest') {
+            creatorEventChannel = BRD.listen('AUTH_USER', [authUserId], 'CREATOR_DASHBOARD_UPDATED', onCreatorDashboardUpdate);
+        }
+        refreshCreatorData();
     }
+};
+const onCreatorDashboardUpdate = () => queueCreatorRefresh();
+
+onMounted(() => {
+    window.addEventListener('zulors:follow-state-changed', queueCreatorRefresh);
+    window.addEventListener('online', refreshCreatorData);
+    window.addEventListener(BRD.connectionEvent, onConnectionState);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    if(authUserId !== 'guest') creatorEventChannel = BRD.listen('AUTH_USER', [authUserId], 'CREATOR_DASHBOARD_UPDATED', onCreatorDashboardUpdate);
+    void loadStatus().catch(handleStatusFailure).finally(() => { loading.value = false; });
+    statusInterval = window.setInterval(refreshCreatorData, 15000);
 });
 
 watch([tab, loading], () => renderChart());
 watch([tab, contentFilter, contentSort, days], () => {
     if(tab.value === 'content') loadLibrary(1);
-});
+}, { flush: 'sync' });
 watch(chart, () => renderChart(), { deep: true });
 onUnmounted(() => {
-    window.removeEventListener('zulors:follow-state-changed', refreshStatusAfterFollowChange);
+    disposed = true;
+    window.removeEventListener('zulors:follow-state-changed', queueCreatorRefresh);
+    window.removeEventListener('online', refreshCreatorData);
+    window.removeEventListener(BRD.connectionEvent, onConnectionState);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
     if(statusInterval) window.clearInterval(statusInterval);
+    if(realtimeRefreshTimer) window.clearTimeout(realtimeRefreshTimer);
+    if(authUserId !== 'guest') BRD.stopListening('AUTH_USER', [authUserId], 'CREATOR_DASHBOARD_UPDATED', onCreatorDashboardUpdate);
     apexChart?.destroy();
     apexChart = null;
 });

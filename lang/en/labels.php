@@ -80,6 +80,7 @@ return array_replace_recursive($apiLabels, [
     'reels_load_failed' => 'Reels could not be loaded.',
     'home_feed_load_failed' => 'Could not load the Home feed.',
     'home_feed_refresh_failed' => 'Could not refresh the Home feed.',
+    'profile_posts_load_failed' => 'Could not load these profile items.',
     'audio' => 'Audio',
     'file' => 'File',
     'location' => 'Location',

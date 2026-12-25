@@ -1,8 +1,6 @@
 <template>
 	<Toolbar v-on:close="$router.back" v-bind:title="$t('job.jobs_title')">
-		<a v-if="$config('features.business_accounts.enabled')" v-bind:href="$getRoute('business_jobs_create')">
-			<PrimaryIconButton iconName="plus" iconType="line"></PrimaryIconButton>
-		</a>
+		<CommerceHeaderActions kind="job"></CommerceHeaderActions>
 	</Toolbar>
 
 	<div class="px-4 pb-24">
@@ -103,7 +101,7 @@
 	import { useInfiniteScroll } from '@/kernel/vue/composables/infinite-scroll/index.js';
 
 	import Toolbar from '@M/components/layout/Toolbar.vue';
-	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
+	import CommerceHeaderActions from '@M/components/layout/CommerceHeaderActions.vue';
 
 	export default defineComponent({
 		setup: function() {
@@ -190,7 +188,7 @@
 		components: {
             AdListingSlot,
 			Toolbar: Toolbar,
-			PrimaryIconButton: PrimaryIconButton
+			CommerceHeaderActions
 		}
 	});
 </script>

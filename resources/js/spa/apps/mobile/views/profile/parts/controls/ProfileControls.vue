@@ -50,7 +50,7 @@
 				</RouterLink>
 				<template v-if="profileData.meta.is_owner">
 					<ActionSheetItem v-on:click="state.editProfileMenu.open" iconName="pencil-02" v-bind:textLabel="$t('labels.edit_profile')"></ActionSheetItem>
-					<RouterLink to="/creator">
+					<RouterLink to="/creator" @pointerdown="preloadCreatorDashboard" @pointerenter="preloadCreatorDashboard" @focus="preloadCreatorDashboard">
 						<ActionSheetItem iconName="bar-chart-12" v-bind:textLabel="$t('creator.dashboard_entry')"></ActionSheetItem>
 					</RouterLink>
 
@@ -72,7 +72,7 @@
 </template>
 
 <script>
-	import { defineComponent, reactive, ref, computed, watch, inject } from 'vue';
+	import { defineComponent, reactive, ref, computed, watch, inject, onMounted, onUnmounted } from 'vue';
 	import { useRouter } from 'vue-router';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { useMenu } from '@/kernel/vue/composables/menu/index.js';
@@ -85,6 +85,15 @@
 	import NotificationsButton from '@M/components/layout/parts/NotificationsButton.vue';
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
 	import ProfileEditor from '@M/views/profile/parts/controls/ProfileEditor.vue';
+
+	let creatorDashboardPreload = null;
+	const preloadCreatorDashboard = () => {
+		creatorDashboardPreload ||= import('@M/views/creator/CreatorIndex.vue').catch(() => {
+			creatorDashboardPreload = null;
+			return null;
+		});
+		return creatorDashboardPreload;
+	};
 
 	export default defineComponent({
 		setup: function() {
@@ -101,6 +110,21 @@
             const profileData = inject('profileData');
             const relationsStore = useRelationsStore();
             const permissions = computed(() => profileData.value?.meta?.permissions || {});
+			let prefetchHandle = null;
+
+			onMounted(() => {
+				if(!profileData.value?.meta?.is_owner) return;
+				if(window.requestIdleCallback) {
+					prefetchHandle = window.requestIdleCallback(() => preloadCreatorDashboard(), { timeout: 1500 });
+				} else {
+					prefetchHandle = window.setTimeout(() => preloadCreatorDashboard(), 700);
+				}
+			});
+			onUnmounted(() => {
+				if(prefetchHandle === null) return;
+				if(window.cancelIdleCallback) window.cancelIdleCallback(prefetchHandle);
+				else window.clearTimeout(prefetchHandle);
+			});
 			let lastProfileId = profileData.value?.id ? String(profileData.value.id) : null;
 
 			watch(profileData, (data) => {
@@ -126,6 +150,7 @@
 				permissions: permissions,
 				state: state,
 				profileData: profileData,
+				preloadCreatorDashboard: preloadCreatorDashboard,
 				muteRelationship: muteRelationship,
 				blockRelationship: blockRelationship,
 				goBack: function() {

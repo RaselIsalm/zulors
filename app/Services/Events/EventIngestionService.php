@@ -9,6 +9,7 @@ use App\Models\PlatformEvent;
 use App\Models\Media;
 use App\Models\Post;
 use App\Models\User;
+use App\Events\User\Creator\CreatorDashboardUpdatedEvent;
 use App\Services\Timeline\FeedTelemetryService;
 use App\Services\Timeline\VideoIntelligenceService;
 use Illuminate\Support\Carbon;
@@ -65,15 +66,15 @@ class EventIngestionService
 
     public function process(EventIngest $ingest): void
     {
-        DB::transaction(function () use ($ingest): void {
+        $creatorId = DB::transaction(function () use ($ingest): ?int {
             $locked = EventIngest::query()->whereKey($ingest->id)->lockForUpdate()->first();
 
             if (! $locked || $locked->status === 'processed') {
-                return;
+                return null;
             }
 
             if ($locked->status === 'dead') {
-                return;
+                return null;
             }
 
             $payload = (array) $locked->payload;
@@ -111,12 +112,25 @@ class EventIngestionService
 
             $this->projectToTimeline($locked, $payload, $hasPriorPlaybackEvent);
 
+            $creatorId = null;
+            if (($payload['object_type'] ?? null) === 'post'
+                && is_numeric($payload['object_id'] ?? null)
+                && in_array($locked->event_name, ['view_start', 'view_3s', 'completion', 'like', 'comment', 'share', 'save'], true)) {
+                $creatorId = Post::query()->whereKey((int) $payload['object_id'])->value('user_id');
+            }
+
             $locked->forceFill([
                 'status' => 'processed',
                 'processed_at' => now(),
                 'last_error' => null,
             ])->save();
+
+            return $creatorId ? (int) $creatorId : null;
         }, 3);
+
+        if ($creatorId) {
+            CreatorDashboardUpdatedEvent::dispatchSafely($creatorId);
+        }
     }
 
     public function markDead(EventIngest $ingest, \Throwable $exception): void
