@@ -203,6 +203,9 @@ $horizon = [
         'supervisor-high' => [
             'connection' => 'redis',
             'queue' => ['high'],
+            // Interactive journal/call notifications should not wait through
+            // the default three-second idle poll interval.
+            'sleep' => 1,
             'balance' => 'simple',
             'maxProcesses' => (int) env('QUEUE_HIGH_MAX_PROCESSES', 3),
             'maxTime' => 0,
@@ -247,6 +250,11 @@ $horizon = [
             'tries' => 1,
             'timeout' => (int) env('MEDIA_VIDEO_HIGH_TIMEOUT', env('MEDIA_VIDEO_TIMEOUT', 3600)),
             'nice' => 3,
+        ],
+        'supervisor-chat-media' => [
+            'connection' => 'redis-chat', 'queue' => ['chat-media'], 'balance' => 'simple',
+            'maxProcesses' => 1, 'maxTime' => 0, 'maxJobs' => 100, 'memory' => 512,
+            'tries' => 3, 'timeout' => 1260, 'nice' => 3,
         ],
         'supervisor-campaign-creative' => [
             'connection' => 'redis',
@@ -312,6 +320,7 @@ $horizon = [
 
     'environments' => [
         'media' => [
+            'supervisor-chat-media' => [],
             'supervisor-campaign-creative' => [],
             'supervisor-campaign-library' => [],
             'supervisor-media-video' => [],
@@ -326,6 +335,7 @@ $horizon = [
             'supervisor-low' => [],
         ],
         'production' => [
+            'supervisor-chat-media' => [],
             'supervisor-campaign-creative' => [],
             'supervisor-default' => [
                 'maxProcesses' => (int) env('QUEUE_DEFAULT_MAX_PROCESSES', 6),
@@ -356,6 +366,7 @@ $horizon = [
         // The testing site runs with APP_ENV=staging. Give it an explicit
         // Horizon profile so its isolated Redis queues are actually consumed.
         'staging' => [
+            'supervisor-chat-media' => [],
             'supervisor-campaign-creative' => [],
             'supervisor-campaign-library' => [],
             'supervisor-default' => [
@@ -385,6 +396,7 @@ $horizon = [
         ],
 
         'local' => [
+            'supervisor-chat-media' => [],
             'supervisor-campaign-creative' => [],
             'supervisor-campaign-library' => [],
             'supervisor-default' => [

@@ -1,6 +1,6 @@
 <template>
-	<div data-testid="chat-message" ref="messageRoot" class="px-4 select-none [-webkit-user-select:none] [-webkit-touch-callout:none]" v-bind:class="[isCompacted ? 'py-0.5' : 'py-1.5']" v-longpress="openMainMenu" v-on:dblclick.stop="reply" v-bind:title="$t('chat.double_click_to_reply')">
-		<div class="flex-1 group">
+	<div data-testid="chat-message" ref="messageRoot" class="px-4 select-text" v-bind:class="[isCompacted ? 'py-0.5' : 'py-1.5']"  v-on:dblclick.stop="reply" v-bind:title="$t('chat.double_click_to_reply')">
+		<div class="flex-1 group"><button v-if="isNotDeleted && !isPendingOutgoingMessage" type="button" class="float-right min-h-10 min-w-10 text-lab-sc" data-testid="message-actions-dropdown" :aria-label="$t('chat.message_actions')" @click.stop="openMainMenu" @keydown.esc="state.mainMenu.close()">⋯</button>
 			<div class="flex gap-2.5 items-end" v-bind:class="{ 'flex-row-reverse': isSender }">
 				<div v-if="! isSender" class="shrink-0" v-bind:class="{ 'opacity-0 pointer-events-none': isCompacted }">
 					<Avatar2ExtraSmall class="chat-message-avatar" v-bind:avatarSrc="messageUser.avatar_url"></Avatar2ExtraSmall>
@@ -75,7 +75,7 @@
 
 							<template v-if="messageData.has_parent">
 								<div v-if="replyData" class="mb-1">
-								    <button v-if="replyData.id && ['image', 'video', 'video_circle'].includes(replyData.type)"
+								    <button v-if="replyData.id"
 								        type="button" aria-label="Show original media message" class="block max-w-full text-left"
 								        @click.stop="jumpToChatMediaReply($event, replyData.id)">
 								        <ChatMessageReply :reply-data="replyData" />
@@ -99,17 +99,20 @@
 									</template>
 								</p>
 							</div>
-							<div v-if="isSender" class="leading-none flex items-center justify-end px-1">
+							<OutgoingTextState v-if="isPendingOutgoingMessage && !hasMedia" :pending="messageData.meta.local_outgoing" @retry="retryOutgoing" @cancel="cancelOutgoing" />
+                <time v-if="!isPendingOutgoingMessage" :datetime="messageData.date.iso" :title="new Date(messageData.date.iso).toLocaleString()" class="block px-1 text-[11px]" :class="isSender ? 'text-white/80' : 'text-lab-sc'">{{ new Date(messageData.date.iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }}</time>
+                <span v-if="isSender && !isPendingOutgoingMessage" class="px-1 text-[10px] opacity-80">{{ isMessageSeen ? $t('chat.status_seen') : isMessageDelivered ? $t('chat.status_delivered') : $t('chat.status_sent') }}</span>
+                <div v-if="isSender" class="leading-none flex items-center justify-end px-1">
 				<span v-if="isSender && isPendingOutgoingMessage" class="size-4 text-white opacity-70" v-bind:aria-label="isQueuedOutgoingMessage ? $t('chat.queued_for_send') : $t('chat.sending_message')">
 					<SvgIcon type="line" v-bind:name="isQueuedOutgoingMessage ? 'clock' : 'message-check'"></SvgIcon>
 								</span>
-								<span v-else-if="isSender && isMessageSeen" class="size-4 text-sky-300">
+								<span :title="$t('chat.status_seen')" :aria-label="$t('chat.status_seen')" role="img" v-else-if="isSender && isMessageSeen" class="size-4 text-sky-300">
 									<SvgIcon type="line" name="message-double-check"></SvgIcon>
 								</span>
-					<span v-else-if="isSender && isMessageDelivered" class="size-4 text-white opacity-70">
+					<span :title="$t('chat.status_delivered')" :aria-label="$t('chat.status_delivered')" role="img" v-else-if="isSender && isMessageDelivered" class="size-4 text-white opacity-70">
 						<SvgIcon type="line" name="message-double-check"></SvgIcon>
 					</span>
-									<span v-else-if="isSender" class="size-4 text-white opacity-70">
+									<span :title="$t('chat.status_sent')" :aria-label="$t('chat.status_sent')" role="img" v-else-if="isSender" class="size-4 text-white opacity-70">
 										<SvgIcon type="line" name="message-check"></SvgIcon>
 									</span>
 							</div>
@@ -141,6 +144,7 @@
 </template>
 
 <script>
+import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vue';
 	import { defineComponent, toRef, computed, reactive, defineAsyncComponent, ref } from 'vue';
     import { isPendingAudioMessage as isPendingAudioMessageHelper } from '@/kernel/helpers/chat/pending-audio-message.js';
 	import { useChatStore } from '@M/store/chats/chat.store';
@@ -243,6 +247,8 @@
 					return messageData.value.meta?.local_outgoing?.pending === true;
 				}),
 				removePendingMedia: uid => chatStore.removeOptimisticMediaByUid(uid),
+                retryOutgoing: uid => chatStore.retryPendingTextMessage(uid).catch(error => toastError(error.message)),
+                cancelOutgoing: uid => chatStore.cancelPendingTextMessage(uid).catch(error => toastError(error.message)),
                 pendingAudioProgress: computed(() => {
                     return Number(messageData.value.meta?.local_audio?.upload_progress || messageData.value.meta?.local_outgoing?.progress || 0);
                 }),
@@ -321,6 +327,7 @@
 			};
 		},
 		components: {
+            OutgoingTextState,
             AdMessageCard,
 			Avatar2ExtraSmall: Avatar2ExtraSmall,
 			PrimaryIconButton: PrimaryIconButton,

@@ -21,7 +21,7 @@ use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 
-class MessageDeletedEvent implements ShouldBroadcastNow
+class MessageDeletedEvent
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 

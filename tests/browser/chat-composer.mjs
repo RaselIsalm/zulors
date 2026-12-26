@@ -23,7 +23,7 @@ const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
 let browser;
 try {
     browser = process.env.COMPOSER_WEBKIT === '1'
-        ? await webkit.launch() : await chromium.launch({ channel: 'chrome' });
+        ? await webkit.launch() : await chromium.launch({ channel: process.env.CI ? undefined : 'chrome' });
     for (const platform of ['mobile', 'desktop']) {
         const page = await browser.newPage({ viewport: { width: platform === 'mobile' ? 390 : 1280, height: 844 } });
         await page.route('**/api/**', route => route.fulfill({ json: { data: {} } }));
@@ -39,7 +39,7 @@ try {
                 height: box.height, scrollHeight: element.scrollHeight,
                 overflow: getComputedStyle(element).overflowY,
                 fieldWidth: box.width, width: outer.width, left: outer.left, right: outer.right,
-                buttons: [...pill.querySelectorAll('button')].map(button => {
+                buttons: [...pill.querySelectorAll('button')].filter(button => button.getBoundingClientRect().width > 0).map(button => {
                     const rect = button.getBoundingClientRect();
                     return { width: rect.width, bottom: outer.bottom - rect.bottom,
                         inside: rect.left >= outer.left && rect.right <= outer.right };
@@ -48,7 +48,7 @@ try {
         });
         const checkLayout = async () => {
             const layout = await measure();
-            assert.ok(layout.fieldWidth > 20, `${platform} input remains usable`);
+            assert.ok(layout.fieldWidth >= 100, `${platform} input remains usable`);
             assert.ok(layout.left >= 0 && layout.right <= page.viewportSize().width, JSON.stringify(layout));
             assert.ok(layout.buttons.every(button => button.inside && button.width > 16 && button.bottom < 12), JSON.stringify(layout));
             return layout;

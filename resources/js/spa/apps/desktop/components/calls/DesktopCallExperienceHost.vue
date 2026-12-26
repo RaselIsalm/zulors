@@ -15,15 +15,28 @@
 			const authStore = useAuthStore();
 			const callStore = useCallStore();
 			const route = useRoute();
-			let isListening = false;
+			let notificationChannel = null;
+            let notificationActor = null;
 
 			const authChannel = () => BRD.getChannel('AUTH_USER', [authStore.userData.id]);
 
 			const handleAuthNotification = (event = {}) => {
-				if(event.type === 'call.notification') {
+				if(String(authStore.userData?.id) === notificationActor && event.type === 'call.notification') {
 					callStore.handleNotification(event.data);
 				}
 			};
+
+            const bindAuthNotifications = () => {
+                const actor = authStore.userData?.id ? String(authStore.userData.id) : null;
+                if (notificationChannel && notificationActor === actor) return;
+                notificationChannel?.stopListeningForNotification(handleAuthNotification);
+                notificationChannel = null;
+                notificationActor = actor;
+                if (actor && window.ColibriBRD) {
+                    notificationChannel = window.ColibriBRD.private(authChannel());
+                    notificationChannel.notification(handleAuthNotification);
+                }
+            };
 
 			const syncCallFromRoute = () => {
 				const chatId = ['messenger_chat', 'messenger_group'].includes(route.name)
@@ -46,6 +59,8 @@
 
 			const handleWSStatus = (event) => {
 				if(event?.detail?.connected) {
+                    bindAuthNotifications();
+                    syncCallFromRoute();
 					reconcileVisibleCall();
 				}
 			};
@@ -57,10 +72,7 @@
 			};
 
 			onMounted(() => {
-				if(window.ColibriBRD && authStore.userData?.id) {
-					ColibriBRD.private(authChannel()).notification(handleAuthNotification);
-					isListening = true;
-				}
+                bindAuthNotifications();
 
 				syncCallFromRoute();
 				window.addEventListener('colibri:ws-status', handleWSStatus);
@@ -70,15 +82,15 @@
 			});
 
 			onUnmounted(() => {
-				if(isListening && window.ColibriBRD && authStore.userData?.id) {
-					ColibriBRD.private(authChannel()).stopListeningForNotification(handleAuthNotification);
-				}
+                notificationChannel?.stopListeningForNotification(handleAuthNotification);
 
 				window.removeEventListener('colibri:ws-status', handleWSStatus);
 				window.removeEventListener('focus', reconcileVisibleCall);
 				window.removeEventListener('zulors:app-resume', reconcileVisibleCall);
 				document.removeEventListener('visibilitychange', handleVisibilityChange);
 			});
+
+            watch(() => authStore.userData?.id, bindAuthNotifications);
 
 			watch(() => route.fullPath, () => {
 				syncCallFromRoute();

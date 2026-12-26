@@ -47,7 +47,7 @@ class ChatMessageIdempotencyAndForwardingTest extends TestCase
         $this->assertSame($first->json('data.id'), $second->json('data.id'));
         $this->assertSame(1, $chat->messages()->where('client_uid', $payload['client_uid'])->count());
         Event::assertDispatched(MessageReceivedEvent::class, 1);
-        Notification::assertSentToTimes($recipient, MessageReceivedNotification::class, 1);
+        Notification::assertNothingSent(); // Delivery happens in the durable worker.
     }
 
     public function test_reusing_client_uid_for_different_content_is_rejected(): void
@@ -104,7 +104,7 @@ class ChatMessageIdempotencyAndForwardingTest extends TestCase
         $this->assertSame($sourceRecipient->id, $first->json('data.meta.forwarded_from.user.id'));
         $this->assertSame(1, $destinationChat->messages()->where('client_uid', $payload['client_uid'])->count());
         Event::assertDispatched(MessageReceivedEvent::class, 1);
-        Notification::assertSentToTimes($destinationRecipient, MessageReceivedNotification::class, 1);
+        Notification::assertNothingSent(); // Delivery happens in the durable worker.
     }
 
     public function test_forwarded_media_survives_deleting_the_source_message_media(): void

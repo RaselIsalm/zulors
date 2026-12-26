@@ -67,7 +67,8 @@ const refreshCsrfCookie = (() => {
                 credentials: 'include',
                 headers: {
                     'X-Requested-With': 'XMLHttpRequest'
-                }
+                },
+                signal: AbortSignal.timeout(15000),
             }).finally(() => {
                 pendingRefresh = null;
             });
@@ -103,6 +104,7 @@ if(window.ColibriBRD) {
 // Create an Axios instance
 const AxiosAuth = Axios.create({
     baseURL: `${resolveApiBaseUrl()}/`,
+    timeout: 30000,
     headers: AxiosAuthHeaders,
     validateStatus: (status) => {
         return (status >= 200 && status < 300) || status === 304;

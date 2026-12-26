@@ -367,10 +367,7 @@ class PushNotificationsTest extends TestCase
             'content' => 'Reply from shade',
         ]);
 
-        $this->assertSame(
-            Message::query()->latest('id')->value('id'),
-            $chat->participants()->where('user_id', $recipient->id)->value('last_read_message_id')
-        );
+        $this->assertSame(0, (int) $chat->participants()->where('user_id', $recipient->id)->value('last_read_message_id'));
     }
 
     public function test_reply_push_still_notifies_the_recipient_when_realtime_delivery_fails(): void
@@ -389,6 +386,7 @@ class PushNotificationsTest extends TestCase
         ])->assertOk();
 
         NotificationFacade::assertSentToTimes($recipient, MessageReceivedNotification::class, 1);
+        $this->assertSame(1, \App\Models\ChatChange::where('kind', 'chat.message.received')->count());
     }
 
     public function test_signed_push_read_and_mute_actions_update_chat_state(): void

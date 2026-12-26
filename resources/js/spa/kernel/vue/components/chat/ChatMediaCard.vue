@@ -16,7 +16,7 @@
             loading="lazy"
             decoding="async"
             v-on:load="handleImageLoad"
-            v-on:error="imageFailed = true"
+            v-on:error="handleImageError"
         >
         <img
             v-else-if="mediaType === 'video' && posterSource && !imageFailed"
@@ -26,7 +26,7 @@
             class="chat-media-card__asset"
             v-on:error="imageFailed = true"
         >
-        <span v-else class="chat-media-card__placeholder" aria-hidden="true"></span>
+        <span v-else class="chat-media-card__placeholder" aria-hidden="true">{{ imageFailed ? $t('chat.preview_unavailable') : '' }}</span>
 
         <span v-if="mediaType === 'video' && canOpen" class="chat-media-card__play" aria-hidden="true">
             <span></span>
@@ -60,9 +60,15 @@ const media = computed(() => props.messageData?.relations?.media || {});
 const mediaType = computed(() => props.messageData?.type === 'video' ? 'video' : 'image');
 const messageUser = computed(() => props.messageData?.relations?.user || {});
 const imageSource = computed(() => media.value.thumbnail_url || media.value.poster_url || media.value.source_url || media.value.preview_url || '');
-const displaySource = computed(() => imageFailed.value ? '' : imageSource.value);
+const useOriginal = ref(false);
+const displaySource = computed(() => imageFailed.value ? '' : useOriginal.value ? (media.value.source_url || media.value.preview_url || '') : imageSource.value);
+const handleImageError = () => {
+    const original = media.value.source_url || media.value.preview_url;
+    if (!useOriginal.value && original && original !== imageSource.value) useOriginal.value = true;
+    else imageFailed.value = true;
+};
 const posterSource = computed(() => media.value.thumbnail_url || media.value.poster_url || '');
-watch([imageSource, posterSource], () => { imageFailed.value = false; });
+watch([imageSource, posterSource], () => { imageFailed.value = false; useOriginal.value = false; });
 const frameStyle = computed(() => chatMediaFrameStyle(media.value, props.variant, detectedRatio.value));
 const durationLabel = computed(() => chatMediaDurationLabel(media.value));
 const isPending = computed(() => Boolean(props.messageData?.meta?.local_outgoing?.pending));
@@ -72,7 +78,7 @@ const pendingLabel = computed(() => {
     if(['failed', 'expired', 'cancelled', 'auth_required'].includes(props.messageData?.meta?.local_outgoing?.stage)) return '';
     return progress.value ? `Sending ${progress.value}%` : 'Sending';
 });
-const viewerSource = computed(() => media.value.source_url || media.value.preview_url || '');
+const viewerSource = computed(() => media.value.playback_url || media.value.source_url || media.value.preview_url || '');
 const canOpen = computed(() => Boolean(viewerSource.value));
 const ariaLabel = computed(() => mediaType.value === 'video'
     ? (canOpen.value ? 'Open video preview' : 'Video is being prepared')
@@ -103,6 +109,7 @@ const openViewer = () => {
             id: media.value.id,
             type: mediaType.value,
             sourceUrl: viewerSource.value,
+            originalUrl: media.value.source_url || viewerSource.value,
             thumbnailUrl: posterSource.value,
             dimensions: media.value?.metadata?.dimensions || null,
             aspectRatio: media.value?.metadata?.aspect_ratio || detectedRatio.value,

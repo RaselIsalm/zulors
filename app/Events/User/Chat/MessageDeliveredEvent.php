@@ -8,7 +8,7 @@ use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 
-class MessageDeliveredEvent implements ShouldBroadcastNow
+class MessageDeliveredEvent
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 

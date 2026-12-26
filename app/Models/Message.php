@@ -12,6 +12,10 @@ class Message extends Model
 {
     public $guarded = [];
 
+    // Match the database default before a newly inserted model is reloaded,
+    // so HTTP acknowledgements and launcher/ad sends include a valid type.
+    protected $attributes = ['type' => 'text'];
+
     public $casts = [
         'is_deleted' => 'boolean',
         'forwarded_from' => 'array',

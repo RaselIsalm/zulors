@@ -58,6 +58,7 @@ use App\Rules\X\XRule;
 use App\Services\Reaction\ReactionService;
 use App\Services\Media\Cloudflare\R2DirectUploadService;
 use App\Services\Chat\ForwardMessageMediaService;
+use App\Services\Chat\ConversationAccess;
 use App\Services\Relations\BlockService;
 use App\Services\Relations\FollowService;
 use App\Support\Num;
@@ -238,41 +239,8 @@ class ChatController extends Controller
 
     private function notifyChatParticipants(Message $messageData, $otherParticipants, ?string $clientUid = null): void
     {
-        try {
-            event(new MessageReceivedEvent($messageData, $clientUid));
-        } catch (Throwable $th) {
-            logger()->warning('Chat message realtime dispatch failed.', [
-                'message_id' => $messageData->id,
-                'chat_id' => $messageData->chat_id,
-                'exception' => $th::class,
-                'message' => $th->getMessage(),
-            ]);
-        }
-
-        $otherParticipants->each(function ($participantData) use ($messageData) {
-            $recipient = $participantData->user;
-            if(! $recipient) return;
-
-            try {
-                $recipient->notify(new MessageReceivedNotification($messageData, false));
-            } catch (Throwable $th) {
-                logger()->channel('chat')->warning('Chat notification broadcast failed.', [
-                    'message_id' => $messageData->id, 'recipient_id' => $recipient->id,
-                    'exception' => $th::class,
-                ]);
-            }
-
-            // Push dispatch is independent of both realtime transports.
-            try {
-                SendChatPushNotificationJob::dispatch($messageData->id, (int) $recipient->id)
-                    ->afterCommit();
-            } catch (Throwable $th) {
-                logger()->channel('push')->warning('Chat push job dispatch failed.', [
-                    'message_id' => $messageData->id, 'recipient_id' => $recipient->id,
-                    'exception' => $th::class,
-                ]);
-            }
-        });
+        // Domain event writes a durable journal entry in the message transaction.
+        event(new MessageReceivedEvent($messageData, $clientUid));
     }
 
     private function touchChatAfterMessage(Chat $chatData): void
@@ -498,50 +466,58 @@ class ChatController extends Controller
         ]);
     }
 
-    public function markAsRead(string $chatId)
+    public function markAsRead(Request $request, string $chatId)
     {
-        if(Str::isUuid($chatId)) {
-
-            $chatData = Chat::participatedChats()->with(['interlocutor.user', 'group'])->where('chat_id', $chatId)->first();
-
-            if($chatData) {
-                $userParticipant = $chatData->participants()->where('user_id', me()->id)->first();
-                $lastMessageData = $chatData->messages()->latest()->first();
-                $statusUpdated = false;
-
-                if($lastMessageData && $userParticipant) {
-                    $needsReadUpdate = (int) $userParticipant->last_read_message_id < (int) $lastMessageData->id;
-                    $needsDeliveryUpdate = (int) ($userParticipant->last_delivered_message_id ?? 0) < (int) $lastMessageData->id;
-
-                    if($needsReadUpdate || $needsDeliveryUpdate) {
-                        $statusUpdated = true;
-                        $userParticipant->update([
-                            'last_read_message_id' => max((int) $userParticipant->last_read_message_id, (int) $lastMessageData->id),
-                            'last_delivered_message_id' => max((int) $userParticipant->last_delivered_message_id, (int) $lastMessageData->id),
-                            'last_read_at' => now()
-                        ]);
-
-                        try {
-                            event(new MessageReadEvent([
-                                'chat_uuid' => $chatId,
-                                'user_id' => me()->id,
-                                'last_read_message_id' => $lastMessageData->id
-                            ]));
-                        } catch (Throwable $th) {
-                            // Pass
-                        }
-                    }
-                }
-
-                return $this->responseSuccess([
-                    'data' => [
-                        'status_updated' => $statusUpdated
-                    ]
-                ]);
-            }
+        $chat = Str::isUuid($chatId) ? Chat::participatedChats()->where('chat_id', $chatId)->first() : null;
+        if (! $chat) return $this->responseResourceNotFoundError('Chat', $chatId);
+        // Legacy GET is deliberately read-only. A visible cursor requires POST.
+        if ($request->isMethod('GET')) return $this->responseSuccess(['data' => ['status_updated' => false]]);
+        $validated = $request->validate(['message_id' => ['required', 'integer', 'min:1']]);
+        $message = $chat->messages()->excludeDeleted()->whereKey($validated['message_id'])->first();
+        if (! $message) return $this->responseResourceNotFoundError('Message', $validated['message_id']);
+        $participant = $chat->participants()->where('user_id', me()->id)->lockForUpdate()->firstOrFail();
+        $updated = (int) $participant->last_read_message_id < (int) $message->id;
+        if ($updated) {
+            $participant->update([
+                'last_read_message_id' => $message->id,
+                'last_delivered_message_id' => max((int) $participant->last_delivered_message_id, (int) $message->id),
+                'last_read_at' => now(),
+            ]);
+            event(new MessageReadEvent(['chat_uuid' => $chatId, 'user_id' => me()->id, 'last_read_message_id' => $message->id]));
         }
+        return $this->responseSuccess(['data' => ['status_updated' => $updated, 'last_read_message_id' => $participant->last_read_message_id]]);
+    }
 
-        return $this->responseResourceNotFoundError('Chat', $chatId);
+    public function typing(Request $request, string $chatId)
+    {
+        app(ConversationAccess::class)->assertExpectedActor($request);
+        $data = $request->validate(['data.is_typing' => ['required', 'boolean'], 'data.session_id' => ['nullable', 'string', 'max:100']]);
+        $chat = Chat::participatedChats()->where('chat_id', $chatId)->firstOrFail();
+        app(ConversationAccess::class)->assertMaySend($chat, me());
+        $payload = ['chat_uuid' => $chatId, 'data' => [
+            'user' => ['id' => me()->id, 'name' => me()->name],
+            'is_typing' => (bool) $data['data']['is_typing'], 'session_id' => $data['data']['session_id'] ?? null,
+            'sent_at' => (int) round(microtime(true) * 1000), 'ttl_ms' => 3500,
+        ]];
+        try { event(new \App\Events\User\Chat\ChatTypingEvent($chat->id, me()->id, $payload)); }
+        catch (\Throwable $error) { logger()->debug('Typing transport unavailable.', ['chat_id' => $chat->id]); }
+        return $this->responseSuccess(['data' => ['accepted' => true]]);
+    }
+
+    public function syncChanges(Request $request, string $chatId)
+    {
+        $validated = $request->validate(['cursor' => ['required', 'integer', 'min:0'], 'limit' => ['sometimes', 'integer', 'between:1,100']]);
+        $chat = Str::isUuid($chatId) ? Chat::participatedChats()->where('chat_id', $chatId)->first() : null;
+        if (! $chat) return $this->responseResourceNotFoundError('Chat', $chatId);
+        $limit = (int) ($validated['limit'] ?? 100);
+        $changes = \App\Models\ChatChange::where('chat_id', $chat->id)->where('id', '>', $validated['cursor'])
+            ->where(fn ($q) => $q->whereNull('viewer_id')->orWhere('viewer_id', me()->id))
+            ->oldest('id')->limit($limit + 1)->get();
+        $page = $changes->take($limit);
+        return $this->responseSuccess([
+            'data' => $page->map(fn ($change) => app(\App\Services\Chat\ChatChangeJournal::class)->envelope($change, me()))->values(),
+            'meta' => ['cursor' => $page->last()?->id ?? (int) $validated['cursor'], 'has_more' => $changes->count() > $limit],
+        ]);
     }
 
     public function markAsDelivered(Request $request, string $chatId)
@@ -559,7 +535,7 @@ class ChatController extends Controller
         }
 
         $message = $chatData->messages()->whereKey($validated['message_id'])->first();
-        $participant = $chatData->participants()->where('user_id', me()->id)->first();
+        $participant = $chatData->participants()->where('user_id', me()->id)->lockForUpdate()->first();
 
         if(! $message || ! $participant || (int) $message->user_id === (int) me()->id) {
             return $this->responseSuccess(['data' => ['status_updated' => false]]);
@@ -572,16 +548,11 @@ class ChatController extends Controller
 
         $participant->update(['last_delivered_message_id' => $message->id]);
 
-        try {
-            event(new MessageDeliveredEvent([
-                'chat_uuid' => $chatId,
-                'user_id' => me()->id,
-                'last_delivered_message_id' => $message->id,
-            ]));
-        }
-        catch(Throwable $exception) {
-            // Delivery is persisted even when realtime publication is temporarily unavailable.
-        }
+        event(new MessageDeliveredEvent([
+            'chat_uuid' => $chatId,
+            'user_id' => me()->id,
+            'last_delivered_message_id' => $message->id,
+        ]));
 
         return $this->responseSuccess([
             'data' => [
@@ -655,11 +626,19 @@ class ChatController extends Controller
 
     public function getChatMessages(Request $request, string $chatId)
     {
+        $request->validate([
+            'limit' => ['sometimes', 'integer', 'between:1,50'],
+            'before_id' => ['sometimes', 'integer', 'min:1', 'prohibits:after_id,around_message_id'],
+            'after_id' => ['sometimes', 'integer', 'min:1', 'prohibits:before_id,around_message_id'],
+            'around_message_id' => ['sometimes', 'integer', 'min:1', 'prohibits:before_id,after_id'],
+        ]);
         if(Str::isUuid($chatId)) {
             $chatData = Chat::participatedChats()->where('chat_id', $chatId)->first();
 
             if($chatData) {
                 $limit = min(50, max(1, $request->integer('limit', 30)));
+                $syncCursor = (int) \App\Models\ChatChange::max('id');
+                $afterId = $request->integer('after_id');
                 $beforeId = $request->integer('before_id');
                 $aroundMessageId = $request->integer('around_message_id');
                 $chatMessagesQuery = $chatData->messages()->excludeDeleted()->with([
@@ -709,6 +688,15 @@ class ChatController extends Controller
                         'target_message_id' => $targetMessage->id,
                     ];
                 }
+                else if ($afterId > 0) {
+                    $fetched = (clone $chatMessagesQuery)->where('id', '>', $afterId)->oldest('id')->take($limit + 1)->get();
+                    $chatMessages = $fetched->take($limit)->values();
+                    $pagination = [
+                        'limit' => $limit, 'has_more' => false, 'next_before_id' => null,
+                        'has_more_newer' => $fetched->count() > $limit,
+                        'next_after_id' => $chatMessages->last()?->id ?? $afterId,
+                    ];
+                }
                 else if($beforeId > 0) {
                     $chatMessagesQuery->where('id', '<', $beforeId);
                 }
@@ -727,7 +715,7 @@ class ChatController extends Controller
 
                 return $this->responseSuccess([
                     'data' => MessageCollection::make($chatMessages),
-                    'meta' => ['pagination' => $pagination]
+                    'meta' => ['pagination' => $pagination, 'sync_cursor' => $syncCursor]
                 ]);
             }
         }
@@ -884,6 +872,7 @@ class ChatController extends Controller
 
         [$message, $created] = DB::transaction(function () use ($data, $context, $viewerId, $content, $clientUid, $hash, $messenger) {
             $chat = Chat::participatedChats()->where('chat_id', $data['chat_id'])->lockForUpdate()->firstOrFail();
+            app(ConversationAccess::class)->assertMaySend($chat, me());
             $recipient = $chat->participants()->where('user_id', $context['recipient_id'])->first();
             abort_unless($chat->type->isDirect() && $recipient && $recipient->user_id !== $viewerId, 403);
             $existing = $this->findIdempotentMessage($chat->id, $viewerId, $clientUid);
@@ -931,8 +920,6 @@ class ChatController extends Controller
             if (! $firstMessageId || ! $previous) {
                 $messenger->attribution($ad->id, $viewerId)->update(['first_message_id' => $message->id]);
             }
-
-            $participant->update(['last_read_message_id' => $message->id, 'last_read_at' => now()]);
             $this->touchChatAfterMessage($chat);
 
             return [$message, true];
@@ -1082,6 +1069,10 @@ class ChatController extends Controller
                     ]
                 ];
 
+                $chatInfo['relations']['participants'] = $chatData->participants()->whereNot('user_id', me()->id)
+                    ->get(['user_id', 'last_read_message_id', 'last_delivered_message_id', 'last_read_at'])->toArray();
+                $chatInfo['meta']['read_cursor'] = (int) ($viewerParticipant?->last_read_message_id ?? 0);
+
                 // Check if the user is a participant and the chat is a direct chat.
 
                 if ($chatData->type == ChatType::DIRECT) {
@@ -1165,6 +1156,7 @@ class ChatController extends Controller
 
     public function sendMessage(Request $request)
     {
+        app(ConversationAccess::class)->assertExpectedActor($request);
         if($request->hasFile('media')) $this->rejectServerMediaUpload();
 
         $validator = Validator::make([
@@ -1197,16 +1189,17 @@ class ChatController extends Controller
             $messageContent = $request->input('content');
             $parentId = $request->integer('parent_id');
             $clientUid = $request->input('client_uid');
-            $chatData = Chat::participatedChats()->where('chat_id', $chatId)->first();
+            $chatData = Chat::participatedChats()->where('chat_id', $chatId)->lockForUpdate()->first();
 
             if($chatData) {
                 $payloadHash = filled($clientUid) ? $this->messagePayloadHash($request) : null;
+                app(ConversationAccess::class)->assertMaySend($chatData, me());
 
                 if(filled($clientUid)) {
                     $existingMessage = $this->findIdempotentMessage($chatData->id, me()->id, $clientUid);
 
                     if($existingMessage) {
-                        if(! hash_equals((string) $existingMessage->client_payload_hash, (string) $payloadHash)) {
+                        if(! $this->sameTextPayload($existingMessage, $request, $payloadHash)) {
                             return $this->idempotencyConflictResponse();
                         }
 
@@ -1239,7 +1232,7 @@ class ChatController extends Controller
                 }
 
                 if($parentId) {
-                    $replayableMessageExists = $chatData->messages()->where('id', $parentId)->exists();
+                    $replayableMessageExists = $chatData->messages()->excludeDeleted()->where('is_deleted', false)->where('id', $parentId)->exists();
 
                     if(empty($replayableMessageExists)) {
                         return $this->responseResourceNotFoundError('Message', $parentId);
@@ -1259,7 +1252,7 @@ class ChatController extends Controller
                         throw $exception;
                     }
 
-                    if(! hash_equals((string) $existingMessage->client_payload_hash, (string) $payloadHash)) {
+                    if(! $this->sameTextPayload($existingMessage, $request, $payloadHash)) {
                         return $this->idempotencyConflictResponse();
                     }
 
@@ -1267,11 +1260,6 @@ class ChatController extends Controller
                         'data' => MessageResource::make($this->loadMessageRealtimeRelations($existingMessage))
                     ]);
                 }
-
-                $participantData->update([
-                    'last_read_message_id' => $messageData->id,
-                    'last_read_at' => now()
-                ]);
 
                 // Handle media upload.
                 if($request->hasFile('media')) {
@@ -1313,6 +1301,7 @@ class ChatController extends Controller
 
     public function forwardMessage(Request $request, int $messageId, ForwardMessageMediaService $mediaForwarder)
     {
+        app(ConversationAccess::class)->assertExpectedActor($request);
         $validator = Validator::make($request->all(), [
             'destination_chat_id' => ['required', 'uuid'],
             'client_uid' => ['required', 'uuid'],
@@ -1323,13 +1312,14 @@ class ChatController extends Controller
         }
 
         $destinationChatId = $request->string('destination_chat_id')->toString();
-        $destinationChat = Chat::participatedChats()->where('chat_id', $destinationChatId)->first();
+        $destinationChat = Chat::participatedChats()->where('chat_id', $destinationChatId)->lockForUpdate()->first();
 
         if(! $destinationChat) {
             return $this->responseResourceNotFoundError('Chat', $destinationChatId);
         }
 
         $clientUid = $request->string('client_uid')->toString();
+        app(ConversationAccess::class)->assertMaySend($destinationChat, me());
         $payloadHash = hash('sha256', json_encode([
             'source_message_id' => $messageId,
             'destination_chat_id' => $destinationChatId,
@@ -1348,6 +1338,7 @@ class ChatController extends Controller
 
         $sourceMessage = Message::query()
             ->whereKey($messageId)
+            ->excludeDeleted()
             ->where('is_deleted', false)
             ->whereHas('chat.participants', function ($query): void {
                 $query->where('user_id', me()->id);
@@ -1422,11 +1413,6 @@ class ChatController extends Controller
                     ]);
                 }
 
-                $destinationParticipant->update([
-                    'last_read_message_id' => $message->id,
-                    'last_read_at' => now(),
-                ]);
-
                 $this->touchChatAfterMessage($destinationChat);
 
                 return $this->loadMessageRealtimeRelations($message);
@@ -1478,6 +1464,17 @@ class ChatController extends Controller
             'media_duration' => $request->input('media_duration'),
             'message_type' => $request->input('message_type'),
         ], JSON_THROW_ON_ERROR));
+    }
+
+    private function sameTextPayload(Message $message, Request $request, ?string $payloadHash): bool
+    {
+        if (hash_equals((string) $message->client_payload_hash, (string) $payloadHash)) return true;
+        // A pre-release outbox omitted the default text type. Keep its stable UID
+        // retry interoperable with the explicit text type used by the new outbox.
+        if ($message->type !== MessageType::TEXT || !in_array($request->input('message_type'), [null, 'text'], true)) return false;
+        $legacy = clone $request;
+        $legacy->merge(['message_type' => $request->input('message_type') === 'text' ? null : 'text']);
+        return hash_equals((string) $message->client_payload_hash, $this->messagePayloadHash($legacy));
     }
 
     private function idempotencyConflictResponse()
@@ -1584,11 +1581,6 @@ class ChatController extends Controller
 
                 return $this->existingDirectVideoUploadResponse($existingMessage);
             }
-
-            $participantData->update([
-                'last_read_message_id' => $messageData->id,
-                'last_read_at' => now()
-            ]);
 
             $videoPublicDisk = $this->chatDirectVideoPublicDisk($r2DirectUploadService);
             $messageData->media()->create([
@@ -1966,11 +1958,6 @@ class ChatController extends Controller
             ]);
         }
 
-        $participantData->update([
-            'last_read_message_id' => $messageData->id,
-            'last_read_at' => now()
-        ]);
-
         $this->createPendingAudioMedia($messageData, [
             'duration_seconds' => $request->integer('duration_seconds'),
             'extension' => $request->input('extension'),
@@ -2067,6 +2054,7 @@ class ChatController extends Controller
 
     public function launcherSendMessage(Request $request)
     {
+        app(ConversationAccess::class)->assertExpectedActor($request);
         $validator = Validator::make([
             'chat_id' => $request->input('chat_id'),
             'content' => $request->input('content'),
@@ -2082,9 +2070,10 @@ class ChatController extends Controller
             $messageContent = $request->input('content');
             $payload = $request->input('payload');
 
-            $chatData = Chat::participatedChats()->where('chat_id', $chatId)->first();
+            $chatData = Chat::participatedChats()->where('chat_id', $chatId)->lockForUpdate()->first();
 
             if($chatData) {
+                app(ConversationAccess::class)->assertMaySend($chatData, me());
                 $participantData = $chatData->participants()->where('user_id', me()->id)->first();
 
                 $messageInsertData = [
@@ -2200,23 +2189,28 @@ class ChatController extends Controller
         $reactionUnifiedId = $request->get('unified_id');
         $messageId = $request->get('message_id');
 
-        try {
-            $messageData = Message::find($messageId);
+        $messageData = Message::query()->excludeDeleted()->where('is_deleted', false)
+            ->whereHas('chat.participants', fn ($query) => $query->where('user_id', me()->id))
+            ->find($messageId);
+        if (! $messageData) {
+            return $this->responseResourceNotFoundError('Message', $messageId);
+        }
+        Chat::whereKey($messageData->chat_id)->lockForUpdate()->firstOrFail();
+        $messageData = Message::whereKey($messageData->id)->where('is_deleted', false)->lockForUpdate()->firstOrFail();
+        app(ConversationAccess::class)->assertMaySend($messageData->chat, me());
 
+        try {
             if ($messageData) {
                 $isReactionAdded = $reactionService
+                    ->useLockingReads()
                     ->setUserId(me()->id)
                     ->setReactable($messageData)
                     ->setUnifiable(strtolower($reactionUnifiedId))
                     ->handleReaction();
 
-                $messageData->load('reactions');
+                $messageData->setRelation('reactions', $messageData->reactions()->lockForUpdate()->get());
 
-                try {
-                    event(new MessageReactionsUpdatedEvent($messageData, me()->id));
-                } catch (Throwable $th) {
-                    // Pass
-                }
+                event(new MessageReactionsUpdatedEvent($messageData, me()->id));
 
                 return $this->responseSuccess([
                     'data' => ReactionCollection::make($messageData->reactions)
@@ -2243,6 +2237,7 @@ class ChatController extends Controller
         ]);
 
         $messageId = $request->get('message_id');
+        $messageData = null;
 
         $chatData = Chat::participatedChats()->whereHas('messages', function ($query) use ($messageId) {
             $query->where('id', $messageId);
@@ -2265,8 +2260,6 @@ class ChatController extends Controller
                 else {
                     (new MessagesLocalDeleteAction(new Collection([$messageData])))->execute();
                 }
-
-                $messageData->linkSnapshot()->delete();
 
                 return $this->responseSuccess([
                     'data' => [
@@ -2294,7 +2287,7 @@ class ChatController extends Controller
             if($chatData) {
                 $batchSize = 1000;
 
-                $chatData->messages()->excludeDeleted()->chunk($batchSize, function ($messagesChunkList) {
+                $chatData->messages()->excludeDeleted()->chunkById($batchSize, function ($messagesChunkList) {
                     (new MessagesLocalDeleteAction($messagesChunkList))->execute();
                 });
 
@@ -2348,7 +2341,7 @@ class ChatController extends Controller
             if($chatData) {
                 $batchSize = 1000;
 
-                $chatData->messages()->excludeDeleted()->chunk($batchSize, function ($messagesChunkList) {
+                $chatData->messages()->excludeDeleted()->chunkById($batchSize, function ($messagesChunkList) {
                     (new MessagesLocalDeleteAction($messagesChunkList))->execute();
                 });
 

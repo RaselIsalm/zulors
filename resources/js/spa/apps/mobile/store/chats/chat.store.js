@@ -1,3 +1,8 @@
+import { reconcileHistoryWindow } from '@/kernel/helpers/chat/history-window.js';
+import { readMessengerCache, writeMessengerCache, removeMessengerCache } from '@/kernel/services/cache/messenger-cache.js';
+import { cachePagination, normalizeHistoryPagination } from '@/kernel/helpers/chat/history-cursor.js';
+import { syncActions } from '@/kernel/services/chat/store-sync.js';
+import { outgoingActions } from '@/kernel/services/chat/store-outgoing.js';
 import { defineStore } from 'pinia';
 import { AxiosAuth } from '@/kernel/services/axios/index.js';
 import { directVideoUpload } from '@/kernel/services/media/r2-direct-video-upload.js';
@@ -21,7 +26,7 @@ import { pendingTextMessagesForChat, queuePendingTextMessage, removePendingTextM
 import { findMatchingMessageIndex, inheritMessageOrder, isLocalMessage, mergeMessageLists, messageClientUid, movePendingMediaToEnd, revokeOptimisticMedia } from '@/kernel/helpers/chat/message-identity.js';
 
 const CHAT_CACHE_TTL = 1000 * 60 * 60;
-const CHAT_CACHE_NAMESPACE = 'colibri:mobile:messenger-chat:v2:';
+const CHAT_CACHE_NAMESPACE = 'colibri:mobile:messenger-chat:v3:';
 const LEGACY_CHAT_CACHE_NAMESPACE = 'colibri:mobile:messenger-chat:';
 const MESSAGE_PAGE_SIZE = 30;
 const messengerPrefetchRequests = new Map();
@@ -64,43 +69,15 @@ function chatCacheKey(chatId) {
 }
 
 function readChatCache(chatId) {
-	const storageKey = chatCacheKey(chatId);
-
-	if(typeof window === 'undefined' || ! window.localStorage || ! storageKey) {
-		return null;
-	}
-
-	try {
-		let payload = JSON.parse(window.localStorage.getItem(storageKey));
-
-		if(! payload || ! Object.prototype.hasOwnProperty.call(payload, 'data')) {
-			return null;
-		}
-
-		return payload;
-	}
-	catch(error) {
-		return null;
-	}
+    return readMessengerCache('viewer-' + currentViewerId() + ':mobile-chat', chatId);
 }
 
 function writeChatCache(chatId, data) {
-	const storageKey = chatCacheKey(chatId);
-
-	if(typeof window === 'undefined' || ! window.localStorage || ! storageKey) {
-		return;
-	}
-
-	try {
-		window.localStorage.setItem(storageKey, JSON.stringify({
-			timestamp: Date.now(),
-			data: data
-		}));
-	}
-	catch(error) {}
+    return writeMessengerCache('viewer-' + currentViewerId() + ':mobile-chat', chatId, data);
 }
 
 function clearChatCache(chatId) {
+    removeMessengerCache('viewer-' + currentViewerId() + ':mobile-chat', chatId);
 	const storageKey = chatCacheKey(chatId);
 
 	if(typeof window === 'undefined' || ! window.localStorage || ! storageKey) {
@@ -127,7 +104,11 @@ function isTemporaryMessageSendError(error) {
 const useChatStore = defineStore('mobile_chats_chat', {
 	state: () => {
 		return {
-			cacheViewerId: currentViewerId(),
+			chatChangeVersion: 0,
+            messageChangeVersions: {},
+            chatSyncCursors: {},
+            chatReadCursors: {},
+            cacheViewerId: currentViewerId(),
 			chatId: null,
 			chatData: {},
 			chatDataChatId: null,
@@ -155,6 +136,9 @@ const useChatStore = defineStore('mobile_chats_chat', {
 		}
 	},
 	actions: {
+        clearChatCache: function(chatId = this.chatId) { clearChatCache(chatId); },
+        ...outgoingActions(() => useAuthStore().userData, colibriAPI),
+        ...syncActions(() => useAuthStore().userData, colibriAPI),
 		ensureViewerScope: function() {
 			if(this.cacheViewerId !== currentViewerId()) {
 				this.chatMessages.forEach(revokeOptimisticMedia);
@@ -218,58 +202,9 @@ const useChatStore = defineStore('mobile_chats_chat', {
 			if(primeChatData?.chat_id === chatId && ! this.chatData?.chat_info) {
 				this.primeChatDataFromInbox(primeChatData);
 			}
-			this.restorePendingTextMessages(chatId);
+			this.restorePendingTextMessages(chatId).catch(() => {});
 
 			return hasCachedChat || Boolean(primeChatData?.chat_id === chatId);
-		},
-		restorePendingTextMessages: function(chatId = this.chatId) {
-			const viewerId = currentViewerId();
-			if(!viewerId || !chatId || this.chatId !== chatId) return 0;
-
-			let restored = 0;
-			pendingTextMessagesForChat(viewerId, chatId).forEach((pendingMessage) => {
-				const alreadyPresent = this.chatMessages.some((message) => messageClientUid(message) === pendingMessage.client_uid);
-				if(alreadyPresent) return;
-
-				const optimisticMessage = createOptimisticOutgoingMessage({
-					chatId,
-					userData: useAuthStore().userData || {},
-					content: pendingMessage.content,
-					parentMessage: pendingMessage.parent_message || null,
-					parentId: pendingMessage.parent_id || null,
-					clientUid: pendingMessage.client_uid,
-				});
-				optimisticMessage.meta.local_outgoing.stage = 'queued';
-				optimisticMessage.meta.local_outgoing.retryable = true;
-				this.appendMessage(optimisticMessage);
-				restored++;
-			});
-
-			return restored;
-		},
-		flushPendingTextMessages: async function(chatId = this.chatId) {
-			const viewerId = currentViewerId();
-			if(!viewerId || !chatId || this.chatId !== chatId || (typeof navigator !== 'undefined' && navigator.onLine === false)) return 0;
-
-			let sentCount = 0;
-			for(const pendingMessage of pendingTextMessagesForChat(viewerId, chatId)) {
-				try {
-					await this.sendMessage({
-						chat_id: chatId,
-						content: pendingMessage.content,
-						parent_id: pendingMessage.parent_id || null,
-						...(pendingMessage.message_type ? { message_type: pendingMessage.message_type } : {}),
-						client_uid: pendingMessage.client_uid,
-						...(pendingMessage.parent_message ? { parent_message: pendingMessage.parent_message } : {}),
-					});
-					sentCount++;
-				}
-				catch(error) {
-					if(isTemporaryMessageSendError(error)) break;
-				}
-			}
-
-			return sentCount;
 		},
 		prefetchChatForRoute: function(chatId) {
 			this.ensureViewerScope();
@@ -297,7 +232,7 @@ const useChatStore = defineStore('mobile_chats_chat', {
 				writeChatCache(chatId, {
 					chatData: chatResponse.data.data,
 					messages: messagesResponse.data.data || [],
-					pagination: messagesResponse.data.meta?.pagination || createMessagesPagination(),
+					pagination: normalizeHistoryPagination(messagesResponse.data.meta?.pagination || {}),
 				});
 
 				return true;
@@ -328,11 +263,12 @@ const useChatStore = defineStore('mobile_chats_chat', {
 					: [];
 			}
 			this.chatMessagesChatId = chatId;
+            this.chatSyncCursors[chatId] = payload.data?.syncCursor || 0;
 			this.chatMessagesLoaded = true;
 			this.chatMessagesFetchedAt = payload.timestamp || Date.now();
 			this.chatMessagesPagination = {
 				...createMessagesPagination(),
-				...(payload.data?.pagination || {})
+				...normalizeHistoryPagination(payload.data?.pagination || {})
 			};
 
 			return true;
@@ -356,8 +292,9 @@ const useChatStore = defineStore('mobile_chats_chat', {
 
 			writeChatCache(chatData.chat_id, {
 				chatData: chatData,
-				messages: messages.filter(message => !isLocalMessage(message)).slice(-50),
-				pagination: payload?.data?.pagination || createMessagesPagination()
+				messages: messages.filter(message => !isLocalMessage(message)).slice(-100),
+                pagination: cachePagination(messages, payload?.data?.pagination || createMessagesPagination(), 100),
+                syncCursor: payload?.data?.syncCursor || 0
 			});
 
 			return true;
@@ -382,20 +319,22 @@ const useChatStore = defineStore('mobile_chats_chat', {
 
 			writeChatCache(chatId, {
 				chatData: chatData,
-				messages: messages.filter(message => !isLocalMessage(message)).slice(-50),
-				pagination: pagination
+				messages: messages.filter(message => !isLocalMessage(message)).slice(-100),
+                syncCursor: this.chatSyncCursors[chatId] || 0,
+                pagination: cachePagination(messages, pagination, 100)
 			});
 		},
 		fetchChatData: async function(chatId) {
 			const targetChatId = chatId || this.chatId;
-			const requestToken = ++this.chatDataRequestToken;
+			const actorAtRequest = useAuthStore().userData?.id;
+            const requestToken = ++this.chatDataRequestToken;
 
 			if(! targetChatId) {
 				return this.chatData;
 			}
 
 			await colibriAPI().messenger().getFrom(`chat/${targetChatId}`).then((response) => {
-				if(requestToken !== this.chatDataRequestToken || this.chatId !== targetChatId) {
+				if(useAuthStore().userData?.id !== actorAtRequest || requestToken !== this.chatDataRequestToken || this.chatId !== targetChatId) {
 					return;
 				}
 
@@ -471,12 +410,17 @@ const useChatStore = defineStore('mobile_chats_chat', {
 				preferCache = true,
 				beforeId = null,
 				aroundMessageId = null,
+                replace = false,
 				limit = MESSAGE_PAGE_SIZE
 			} = options;
 			const targetChatId = this.chatId;
 			const isLoadingOlder = Boolean(beforeId);
 			const isTargetJump = Boolean(aroundMessageId);
-			const requestToken = isLoadingOlder ? ++this.chatOlderMessagesRequestToken : ++this.chatMessagesRequestToken;
+            const versionAtStart = this.chatChangeVersion;
+            const knownIdsAtStart = new Set(this.chatMessages.filter(message => !isLocalMessage(message)).map(message => String(message.id)));
+            if (isTargetJump || replace) ++this.chatOlderMessagesRequestToken;
+			const actorAtRequest = useAuthStore().userData?.id;
+            const requestToken = isLoadingOlder ? ++this.chatOlderMessagesRequestToken : ++this.chatMessagesRequestToken;
 			let hasCache = false;
 
 			if(! targetChatId) {
@@ -502,15 +446,19 @@ const useChatStore = defineStore('mobile_chats_chat', {
 				...(beforeId ? { before_id: beforeId } : {}),
 				...(isTargetJump ? { around_message_id: aroundMessageId } : {})
 			}).getFrom(`chat/${targetChatId}/messages`).then((response) => {
-				if(requestToken !== (isLoadingOlder ? this.chatOlderMessagesRequestToken : this.chatMessagesRequestToken) || this.chatId !== targetChatId) {
+				if(useAuthStore().userData?.id !== actorAtRequest || requestToken !== (isLoadingOlder ? this.chatOlderMessagesRequestToken : this.chatMessagesRequestToken) || this.chatId !== targetChatId) {
 					return this.chatMessages;
 				}
 
 				const responseMessages = response.data.data || [];
 				const responsePagination = response.data.meta?.pagination || {};
-				const updatePagination = isLoadingOlder || (!this.chatMessagesPagination.isLoadingOlder && this.chatMessagesPagination.nextBeforeId === cursorAtStart);
+                if(this.chatSyncCursors[targetChatId] === undefined) this.chatSyncCursors[targetChatId] = Number(response.data.meta?.sync_cursor || 0);
+				const updatePagination = isTargetJump || replace || isLoadingOlder || (!this.chatMessagesPagination.isLoadingOlder && this.chatMessagesPagination.nextBeforeId === cursorAtStart);
 
-				this.chatMessages = mergeMessageLists((isLoadingOlder || isTargetJump) ? responseMessages : this.chatMessages, (isLoadingOlder || isTargetJump) ? this.chatMessages : responseMessages);
+				this.chatMessages = reconcileHistoryWindow(this.chatMessages, responseMessages, {
+                    knownIds: knownIdsAtStart, changes: this.messageChangeVersions, version: versionAtStart,
+                    beforeId, replace: isTargetJump || replace, hasMore: Boolean(responsePagination.has_more),
+                });
 				this.chatMessagesChatId = targetChatId;
 				this.chatMessagesLoaded = true;
 				this.chatMessagesFetchedAt = Date.now();
@@ -552,92 +500,20 @@ const useChatStore = defineStore('mobile_chats_chat', {
 				beforeId: beforeId
 			});
 		},
-		deleteMessage: async function(messageId, deleteForAll = false) {
-			await colibriAPI().messenger().with({
-				message_id: messageId,
-				payload: {
-					delete_for_all: deleteForAll
-				}
-			}).delete('chat/message/delete').then((response) => {
-				if(! response.data.data.is_global_delete) {
-					let messageIndex = this.chatMessages.findIndex((item) => {
-						return item.id == messageId;
-					});
-
-					if(messageIndex !== -1) {
-						this.chatMessages.splice(messageIndex, 1);
-						this.persistChatMessagesCache();
-					}
-				}
-			}).catch(function(error) {
-				if(error.response) {
-					alert(error.response.data.message);
-				}
-			});
-		},
-		sendMessage: async function(messageData = {}) {
-			const targetChatId = this.chatId;
-			const clientUid = messageData.client_uid || createChatClientUid();
-			const authUser = useAuthStore().userData || {};
-			const queuedPayload = {
-				chat_id: targetChatId,
-				content: String(messageData.content || ''),
-				parent_id: messageData.parent_id || null,
-				client_uid: clientUid,
-				...(messageData.message_type ? { message_type: messageData.message_type } : {}),
-				...(messageData.parent_message ? { parent_message: buildReplySnapshot(messageData.parent_message) } : {}),
-			};
-			const isQueueableText = (messageData.message_type || messageData.type || 'text') === 'text' && !messageData.media;
-			const outboxSaved = isQueueableText && queuePendingTextMessage(authUser.id, queuedPayload);
-			const existingOptimisticMessage = this.chatMessages.find((message) => isLocalMessage(message) && messageClientUid(message) === clientUid);
-			const optimisticMessage = existingOptimisticMessage || createOptimisticOutgoingMessage({
-				chatId: targetChatId,
-				userData: authUser,
-				content: messageData.content || '',
-				messageType: messageData.message_type || messageData.type || 'text',
-				parentMessage: messageData.parent_message || null,
-				parentId: messageData.parent_id || null,
-				clientUid: clientUid,
-			});
-
-			if(!existingOptimisticMessage) this.appendMessage(optimisticMessage);
-
-			try {
-				const response = await colibriAPI().messenger().with({
-					chat_id: targetChatId,
-					...messageData,
-					client_uid: clientUid,
-				}).sendTo('send');
-
-				if(response.data.data) {
-					if(isQueueableText) removePendingTextMessage(authUser.id, clientUid);
-					if(this.chatId === targetChatId) {
-						this.upsertMessage(response.data.data);
-					}
-					else {
-						this.inboxStore.updateChatFromMessage(response.data.data, useAuthStore().userData.id, targetChatId);
-					}
-				}
-			}
-			catch(error) {
-				const canQueueForRetry = isQueueableText && outboxSaved && isTemporaryMessageSendError(error);
-				if(isQueueableText && !canQueueForRetry) removePendingTextMessage(authUser.id, clientUid);
-
-				if(canQueueForRetry) {
-					optimisticMessage.meta.local_outgoing.stage = 'queued';
-					optimisticMessage.meta.local_outgoing.retryable = true;
-				}
-				else if(this.chatId === targetChatId) {
-					this.removeMessage(optimisticMessage.id);
-				}
-
-				if(error.response) {
-					throw new Error(error.response.data.message);
-				}
-
-				throw error;
-			}
-		},
+        deleteMessage: async function(messageId, deleteForAll = false) {
+            const chatId = this.chatId;
+            const actor = useAuthStore().userData?.id;
+            const response = await colibriAPI().messenger().with({ message_id: messageId, expected_actor_id: actor,
+                payload: { delete_for_all: deleteForAll } }).delete('chat/message/delete');
+            if (useAuthStore().userData?.id !== actor) return false;
+            if (this.chatId === chatId) {
+                if (response.data.data.is_global_delete) this.markMessageAsDeleted(messageId);
+                else this.removeMessage(messageId);
+                this.persistChatMessagesCache();
+            }
+            this.clearChatCache?.(chatId);
+            return true;
+        },
 		appendOptimisticMediaMessage: function(mediaData = {}) {
 			const clientUid = mediaData.clientUid || createChatClientUid();
 			if(this.chatMessages.some(message => messageClientUid(message) === clientUid)) return false;
@@ -680,14 +556,17 @@ const useChatStore = defineStore('mobile_chats_chat', {
 			}
 
 			const targetChatId = destinationChatId;
+            const actor = useAuthStore().userData?.id;
 			const clientUid = createChatClientUid();
 
 			try {
 				const response = await colibriAPI().messenger().with({
 					destination_chat_id: targetChatId,
+                    expected_actor_id: actor,
 					client_uid: clientUid,
 				}).sendTo(`chat/message/${sourceMessage.id}/forward`);
 				const forwardedMessage = response.data.data;
+                if (useAuthStore().userData?.id !== actor) return forwardedMessage;
 
 				if(this.chatId === targetChatId) {
 					this.upsertMessage(forwardedMessage);
@@ -702,7 +581,7 @@ const useChatStore = defineStore('mobile_chats_chat', {
 				return forwardedMessage;
 			} catch(error) {
 				if(error.response) {
-					throw new Error(error.response.data.message);
+					throw error;
 				}
 
 				throw error;
@@ -1038,6 +917,8 @@ const useChatStore = defineStore('mobile_chats_chat', {
 			this.persistChatMessagesCache();
 		},
 		markMessageAsDeleted: async function(messageId) {
+            this.messageChangeVersions[String(messageId)] = ++this.chatChangeVersion;
+            for (const message of this.chatMessages) if (Number(message.relations?.parent?.id) === Number(messageId)) message.relations.parent = null;
 			let messageIndex = this.chatMessages.findIndex((item) => {
 				return item.id == messageId;
 			});
@@ -1083,15 +964,6 @@ const useChatStore = defineStore('mobile_chats_chat', {
 				}
 			});
 		},
-		markMessagesAsRead: function() {
-			this.inboxStore.markChatAsRead(this.chatId);
-
-			colibriAPI().messenger().getFrom(`chat/${this.chatId}/read`).then(() => {
-				this.inboxStore.fetchUnreadCount();
-			}).catch(function(error) {
-				alert(error.response.data.message);
-			});
-		},
 		addReaction: function(reactionId, messageId) {
 			colibriAPI().messenger().with({
 				unified_id: reactionId,
@@ -1112,28 +984,29 @@ const useChatStore = defineStore('mobile_chats_chat', {
 				}
 			});
 		},
-		clearChat: async function() {
-			await colibriAPI().messenger().delete(`chat/${this.chatId}/clear`).then((response) => {
-				this.chatMessages = [];
-				this.persistChatMessagesCache();
-			}).catch((error) => {
-				if(error.response) {
-					throw new Error(error.response.data.message);
-				}
-			});
-		},
-		deleteChat: async function() {
-			await colibriAPI().messenger().delete(`chat/${this.chatId}/delete`).then((response) => {
-				this.chatMessages = [];
-				clearChatCache(this.chatId);
-
-				this.inboxStore.removeChatFromHistory(this.chatId);
-			}).catch(function(error) {
-				if(error.response) {
-					throw new Error(error.response.data.message);
-				}
-			});
-		},
+        clearChat: async function() {
+            const chatId = this.chatId;
+            const actor = useAuthStore().userData?.id;
+            await colibriAPI().messenger().delete('chat/' + chatId + '/clear');
+            if (useAuthStore().userData?.id !== actor) return false;
+            this.clearChatCache?.(chatId);
+            if (this.chatId === chatId) {
+                this.chatMessages = [];
+                this.chatMessagesPagination = createMessagesPagination();
+                this.persistChatMessagesCache();
+            }
+            return true;
+        },
+        deleteChat: async function() {
+            const chatId = this.chatId;
+            const actor = useAuthStore().userData?.id;
+            await colibriAPI().messenger().delete('chat/' + chatId + '/delete');
+            if (useAuthStore().userData?.id !== actor) return false;
+            this.clearChatCache?.(chatId);
+            this.inboxStore.removeChatFromHistory(chatId);
+            if (this.chatId === chatId) this.resetChatState();
+            return true;
+        },
 		archiveChat: async function(chatId) {
 			await colibriAPI().messenger().delete(`chat/${chatId}/archive`).then((response) => {
 				this.inboxStore.removeChatFromHistory(chatId);

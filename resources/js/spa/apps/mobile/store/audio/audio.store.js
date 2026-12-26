@@ -10,7 +10,8 @@ const useAudioStore = defineStore('mobile_audio_store', {
 	},
     actions: {
         add: function(audioData, label = null) {
-            if(this.audioData === null || (this.audioData !== null && this.audioData.id !== audioData.id)) {
+            if(this.audioData === null || this.audioData.id !== audioData.id
+                || (this.audioData.playback_url || this.audioData.source_url) !== (audioData.playback_url || audioData.source_url)) {
                 this.audioData = audioData;
                 this.label = label;
                 this.refreshState();

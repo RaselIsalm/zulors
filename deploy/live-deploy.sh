@@ -212,9 +212,9 @@ fi
 ensure_shared_public_storage
 ensure_shared_sessions_storage
 link_public_storage
-if [ ! -s storage/frontend/build.num ]; then
-	date +%s > storage/frontend/build.num
-fi
+# A promoted release must change the web/service-worker version even when the
+# previous release's runtime directories were preserved.
+date +%s > storage/frontend/build.num
 normalize_permissions
 
 if [ "$INSTALL_DEPS" = "1" ]; then
@@ -260,6 +260,15 @@ php artisan optimize
 if [ "${RESTART_HORIZON:-1}" = "1" ]; then
 	echo "Restarting Horizon workers..."
 	php artisan horizon:terminate || true
+fi
+if [ "${RESTART_REVERB:-1}" = "1" ]; then
+    echo "Restarting Reverb from the current release..."
+    php artisan reverb:restart
+    # Its process manager must restart through the stable live path.
+    if [ "$(uname -s)" = "Linux" ] && command -v python3 >/dev/null 2>&1; then
+        sleep 2
+        python3 deploy/check-reverb-release.py "$(pwd -P)"
+    fi
 fi
 
 normalize_permissions

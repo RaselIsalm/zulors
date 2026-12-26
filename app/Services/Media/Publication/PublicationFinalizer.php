@@ -89,7 +89,13 @@ class PublicationFinalizer
                     }
                 }
 
-                if ($publication->kind !== 'comment') {
+                if ($publication->kind === 'chat') {
+                    // Membership denial keeps the existing API contract; contact
+                    // policy changes are recorded as a terminal failure by createMessage.
+                    abort_unless(Chat::where('chat_id', $payload['chat_id'])
+                        ->whereHas('participants', fn ($q) => $q->where('user_id', $actor->id))->exists(), 403, 'Chat membership is required.');
+                }
+                if (! in_array($publication->kind, ['comment', 'chat'], true)) {
                     app(PublicationService::class)->assertMayPublish($actor, array_merge($payload, ['kind' => $publication->kind]));
                 }
                 $safety = app(SafetyService::class);
@@ -125,6 +131,17 @@ class PublicationFinalizer
                         'order' => $item->position,
                         'metadata' => $this->mediaMetadata($publication, $item, $output),
                     ]));
+
+                    if ($entity instanceof Message && in_array($item->type, ['video', 'audio'], true)
+                        && app(\App\Services\Features\FeatureRolloutService::class)->enabled('messenger_playback', $actor->id)) {
+                        $metadata = $media->metadata ?? [];
+                        $metadata['chat_compatibility'] = ['state' => 'queued', 'updated_at' => now()->toIso8601String()];
+                        $media->update(['metadata' => $metadata]);
+                        DB::afterCommit(function () use ($media): void {
+                            try { \App\Jobs\User\Chat\PrepareChatPlayback::dispatch($media->id); }
+                            catch (\Throwable $error) { logger()->warning('Chat playback awaiting recovery.', ['media_id' => $media->id]); }
+                        });
+                    }
 
                     if ($needsCanonicalVideo) {
                         $metadata = $media->metadata ?? [];
@@ -511,7 +528,6 @@ class PublicationFinalizer
                 default => 'image',
             },
         ]);
-        $participant->update(['last_read_message_id' => $message->id, 'last_read_at' => now()]);
         $chat->update(['last_activity' => now()]);
         if ($chat->type->isDirect()) {
             HiddenChat::where('chat_id', $chat->id)->delete();

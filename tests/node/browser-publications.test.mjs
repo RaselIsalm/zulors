@@ -470,6 +470,27 @@ test('stale capability responses cannot restore a previous account', async () =>
     assert.equal(manager.account, null); assert.equal(manager.capability, null);
 });
 
+test('duplicate bootstrap of the same account preserves a pending attachment capability check', async () => {
+    let answer, requests = 0;
+    const manager = makeManager(async (method, path) => {
+        if (path !== '/capabilities') return [];
+        requests++;
+        if (requests > 1) return capability;
+        return new Promise(resolve => { answer = resolve; });
+    });
+    manager.account = null; manager.capability = null;
+    const first = manager.setAccount(1);
+    const epoch = manager.epoch;
+    const second = manager.setAccount(1);
+    const picking = manager.enabled('chat');
+    assert.equal(manager.epoch, epoch);
+    assert.equal(requests, 1);
+    answer(capability);
+    await Promise.all([first, second]);
+    assert.equal(await picking, true);
+    assert.equal(manager.account, '1');
+});
+
 test('lease loss prevents any API request', async () => {
     let requests = 0;
     const manager = makeManager(async () => { requests++; });

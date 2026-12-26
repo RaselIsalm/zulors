@@ -2,7 +2,7 @@
     <div v-if="isOpen" class="fixed inset-0 z-[120] flex items-center justify-center p-3 sm:p-6">
         <button type="button" class="absolute inset-0 bg-black/50" aria-label="Close forward dialog" v-on:click="$emit('close')"></button>
 
-        <section class="relative flex max-h-[min(680px,90dvh)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-bord-card bg-bg-pr shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="forward-message-title">
+        <section ref="dialog" class="relative flex max-h-[min(680px,90dvh)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-bord-card bg-bg-pr shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="forward-message-title">
             <header class="flex items-center justify-between border-b border-bord-card px-5 py-4">
                 <div class="min-w-0">
                     <h2 id="forward-message-title" class="text-par-l font-semibold text-lab-pr">{{ $t('chat.forward_message') }}</h2>
@@ -33,7 +33,9 @@
                     <span v-if="selectedChatId === chat.chat_id" class="text-brand-900" aria-hidden="true">✓</span>
                 </button>
 
-                <p v-if="! filteredChats.length" class="px-4 py-10 text-center text-par-m text-lab-sc">{{ $t('chat.no_conversations') }}</p>
+                <p v-if="searchError" class="px-4 py-3 text-par-s text-lab-sc" role="alert">{{ searchError }}</p>
+                <p v-else-if="searching" class="px-4 py-3 text-par-s text-lab-sc" role="status">{{ $t('labels.loading') }}…</p>
+                <p v-else-if="! filteredChats.length" class="px-4 py-10 text-center text-par-m text-lab-sc">{{ $t('chat.no_conversations') }}</p>
             </div>
 
             <footer class="flex justify-end gap-3 border-t border-bord-card px-4 py-3 sm:px-5">
@@ -47,7 +49,8 @@
 </template>
 
 <script>
-import { computed, defineComponent, ref, watch } from 'vue';
+import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
+import { computed, defineComponent, ref, watch, nextTick, onBeforeUnmount } from 'vue';
 
 export default defineComponent({
     props: {
@@ -57,25 +60,65 @@ export default defineComponent({
         isSubmitting: { type: Boolean, default: false },
     },
     emits: ['close', 'confirm'],
-    setup(props) {
+    setup(props, { emit }) {
+        const dialog = ref(null);
+        let previousFocus;
+        const keydown = event => {
+            if (!props.isOpen) return;
+            if (event.key === 'Escape') { event.preventDefault(); emit('close'); return; }
+            if (event.key !== 'Tab') return;
+            const items = [...(dialog.value?.querySelectorAll('button:not(:disabled), input:not(:disabled), [tabindex="0"]') || [])];
+            const first = items[0], last = items.at(-1);
+            if (!dialog.value?.contains(document.activeElement) || (event.shiftKey && document.activeElement === first)) {
+                event.preventDefault(); (event.shiftKey ? last : first)?.focus();
+            } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+        };
+        watch(() => props.isOpen, async open => {
+            if (open) {
+                previousFocus = document.activeElement;
+                window.addEventListener('keydown', keydown, true);
+                await nextTick(); dialog.value?.querySelector('input')?.focus();
+            } else {
+                window.removeEventListener('keydown', keydown, true);
+                if (previousFocus?.isConnected) previousFocus.focus();
+            }
+        }, { immediate: true });
+        onBeforeUnmount(() => window.removeEventListener('keydown', keydown, true));
         const searchQuery = ref('');
         const selectedChatId = ref(null);
+        const remoteChats = ref(null), searchError = ref(''), searching = ref(false);
+        let searchTimer, searchVersion = 0;
+        watch(searchQuery, query => {
+            clearTimeout(searchTimer); selectedChatId.value = null; remoteChats.value = null; searchError.value = '';
+            const token = ++searchVersion;
+            if (!query) { searching.value = false; return; }
+            searching.value = true;
+            searchTimer = setTimeout(async () => {
+                try {
+                    const response = await colibriAPI().messenger().params({ q: query }).getFrom('search');
+                    if (token === searchVersion && props.isOpen) remoteChats.value = response.data.data.chats || [];
+                } catch (error) { if (token === searchVersion) searchError.value = error.response?.data?.message || error.message; }
+                finally { if (token === searchVersion) searching.value = false; }
+            }, 250);
+        });
+        onBeforeUnmount(() => { clearTimeout(searchTimer); searchVersion++; });
 
         watch(() => props.isOpen, (isOpen) => {
             if(isOpen) {
-                searchQuery.value = '';
+                searchQuery.value = ''; remoteChats.value = null; searchError.value = '';
                 selectedChatId.value = null;
             }
         });
 
         return {
+            dialog, searchError, searching,
             searchQuery,
             selectedChatId,
             sourceAuthor: computed(() => props.sourceMessage?.relations?.user?.name || props.sourceMessage?.forwarded_from?.user?.name || 'Unknown'),
             filteredChats: computed(() => {
                 const query = searchQuery.value.toLocaleLowerCase();
 
-                return props.chats.filter((chat) => {
+                return (remoteChats.value || props.chats).filter((chat) => {
                     return String(chat.chat_info?.name || '').toLocaleLowerCase().includes(query);
                 });
             }),

@@ -188,6 +188,14 @@ export function useAudioRecorder({ maxDuration = 120 } = {}) {
             resolveFinalizeRecording = null;
         };
 
+        recorder.onerror = event => {
+            setRecorderError('recording-failed', 'Recording stopped. Please try again.', event.error);
+            isRecording.value = false;
+            clearInterval(timer);
+            resolveFinalizeRecording?.(null);
+            resolveFinalizeRecording = null;
+            stopMic();
+        };
         recorder.start(200);
         isRecording.value = true;
         startTime = Date.now();
@@ -218,6 +226,8 @@ export function useAudioRecorder({ maxDuration = 120 } = {}) {
 
             return await finalizeRecordingPromise;
         }
+
+        if (finalizeRecordingPromise) return await finalizeRecordingPromise;
 
         if (blob.value) {
             return {

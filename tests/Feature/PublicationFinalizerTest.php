@@ -637,7 +637,7 @@ class PublicationFinalizerTest extends TestCase
         $this->assertSame('video', $message->type->value);
         $this->assertSame($parent->id, $message->parent_id);
         $this->assertSame(MediaStatus::PROCESSED, $message->media->status);
-        $this->assertSame($message->id, $chat->participants()->where('user_id', $actor->id)->value('last_read_message_id'));
+        $this->assertSame(0, (int) $chat->participants()->where('user_id', $actor->id)->value('last_read_message_id'));
         $this->deliverAll();
         $this->replayAll();
         $this->assertSame(0, DB::table('media_publication_events')->where('type', 'chat_push')->count());

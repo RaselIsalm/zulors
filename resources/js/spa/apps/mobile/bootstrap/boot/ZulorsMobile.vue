@@ -19,6 +19,8 @@
 </template>
 
 <script>
+import { useMessengerSync } from '@/kernel/vue/composables/chat/use-messenger-sync.js';
+import { useChatStore as useMessengerChatStore } from '@M/store/chats/chat.store.js';
 	import { defineComponent, computed, ref, onMounted, onUnmounted, nextTick, watch, defineAsyncComponent } from 'vue';
 	import { useAppStore } from '@M/store/app/app.store.js';
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
@@ -46,6 +48,7 @@
 			const router = useRouter();
 			const appStore = useAppStore();
 			const authStore = useAuthStore();
+            useMessengerSync(authStore, useMessengerChatStore());
 			const hasCachedBootstrap = appStore.hydrateCachedBootstrap();
 			const timelineStore = useTimelineStore();
 			// Keep the boot shell visible until the initial async route has resolved.

@@ -61,6 +61,9 @@ class SendChatPushNotificationJob implements ShouldQueue
         }
 
         $notification = new MessageReceivedNotification($message);
+        if (! $message->user || ! app(\App\Services\Chat\ConversationAccess::class)->maySend($message->chat, $message->user)) {
+            return;
+        }
         $skipReason = $notification->pushSkipReason($recipient);
 
         if($skipReason) {

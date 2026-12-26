@@ -1,6 +1,10 @@
 <?php
 
 return [
+    'messenger_playback' => [
+        'enabled' => (bool) env('MESSENGER_PLAYBACK_ENABLED', true),
+        'qa_user_ids' => array_filter(explode(',', (string) env('MESSENGER_QA_USER_IDS', ''))),
+    ],
 	'marketplace' => [
 		'enabled' => true,
 	],

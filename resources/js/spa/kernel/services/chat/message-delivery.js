@@ -11,7 +11,7 @@ const acknowledgeIncomingChatMessage = async (messageData, currentUserId) => {
         return false;
     }
 
-    const key = `${chatId}:${messageId}`;
+    const key = String(currentUserId) + ':' + chatId + ':' + messageId;
     if(acknowledgedMessageIds.has(key)) {
         return false;
     }
@@ -22,7 +22,7 @@ const acknowledgeIncomingChatMessage = async (messageData, currentUserId) => {
     }
 
     try {
-        await colibriAPI().messenger().with({ message_id: messageId }).sendTo(`chat/${chatId}/delivered`);
+        await colibriAPI().messenger().with({ message_id: messageId, expected_actor_id: currentUserId }).sendTo(`chat/${chatId}/delivered`);
         return true;
     }
     catch(error) {

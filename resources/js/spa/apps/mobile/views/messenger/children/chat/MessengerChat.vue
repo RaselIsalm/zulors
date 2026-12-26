@@ -14,8 +14,9 @@
 		</div>
 		<div class="chat-messages-container" ref="messagesHistoryContainer" v-on:scroll.passive="handleHistoryScroll" v-on:wheel.passive="cancelPendingBottom" v-on:touchstart.passive="cancelPendingBottom" v-on:load.capture="handleMediaSettled" v-on:loadedmetadata.capture="handleMediaSettled" v-on:canplay.capture="handleMediaSettled">
 			<div v-if="chatMessages.length" class="flex min-h-full flex-col justify-end py-4">
-				<div v-for="(messageData, messageIndex) in chatMessages" v-bind:key="messageData.id" class="block" :data-chat-message-id="messageData.id">
-					<ChatDateSeparator
+				<VirtualChatHistory :key="historyChatId" ref="virtualHistory" :messages="chatMessages" :scroll-container="messagesHistoryContainer" v-slot="{ message: messageData, index: messageIndex }">
+					<div v-if="messageData.id === firstUnreadId" class="my-3 border-y border-bord-pr py-2 text-center text-xs text-brand-900" role="status">{{ $t('chat.unread_messages') }}</div>
+                                        <ChatDateSeparator
 						v-if="showDateSeparator(messageIndex)"
 						v-bind:dateValue="messageData.date.iso"
 					></ChatDateSeparator>
@@ -25,7 +26,7 @@
 						v-bind:isCompacted="isCompacted(messageIndex)"
 					v-bind:messageData="messageData"
 					></ChatMessage>
-				</div>
+				</VirtualChatHistory>
 				<ChatMessageTyping v-bind:typingUser="state.typing"></ChatMessageTyping>
 			</div>
 			<div v-else-if="state.isLoading" class="flex h-full items-center justify-center py-4">
@@ -41,7 +42,8 @@
 				</p>
 			</div>
 		</div>
-		<div class="chat-input-footer shrink-0">
+		<button v-if="!shouldStickToBottom || hasMoreNewer" type="button" class="absolute right-4 bottom-24 z-30 rounded-full border border-bord-pr bg-bg-pr px-4 py-3 text-par-s text-lab-pr shadow-lg" @click="jumpToLatest">{{ $t('chat.jump_latest') }} ↓</button>
+                <div class="chat-input-footer shrink-0">
             <ChatEditorLock v-if="isEditorBlocked"></ChatEditorLock>
 			<AdMessageComposer v-else-if="canRenderEditor && adMessageEntry" :key="adMessageEntry.adId" :entry="adMessageEntry"
                 @dismiss="dismissAdMessage" @sent="receiveAdMessage" />
@@ -117,6 +119,7 @@
 </style>
 
 <script>
+import VirtualChatHistory from '@/kernel/vue/components/chat/VirtualChatHistory.vue';
 	import { defineComponent, reactive, ref, computed, onMounted, nextTick, onUnmounted, watch } from 'vue';
 
 	import AdMessageComposer from '@/kernel/vue/components/ads/AdMessageComposer.vue';
@@ -167,10 +170,12 @@
             });
 			const router = useRouter();
 			const messagesHistoryContainer = ref(null);
+            const virtualHistory = ref(null);
 			const authStore = useAuthStore();
 			const callStore = useCallStore();
 
 			const chatStore = useChatStore();
+            const inboxStore = chatStore.inboxStore;
 
 			const chatChannel = ref(null);
 			const shouldStickToBottom = ref(true);
@@ -204,8 +209,10 @@
 				forwardSource: null,
 				isForwarding: false
             });
+            watch(() => inboxStore.typingByChat[chatStore.chatId], value => { if (value) state.typing = value; });
 			const remoteTyping = BRD.createIncomingTypingController((nextState) => {
 				state.typing = nextState;
+                inboxStore.typingByChat[chatStore.chatId] = nextState;
 			});
 
 			const initializeRouteChat = () => {
@@ -385,6 +392,7 @@
 			}
 
 			const scrollToMessage = async (messageId) => {
+                await virtualHistory.value?.scrollToMessage(messageId);
 				await nextTick();
 				await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
 
@@ -399,6 +407,14 @@
 				container.scrollTo({ top: container.scrollTop + offset - (container.clientHeight - target.clientHeight) / 2, behavior: 'smooth' });
 				return true;
 			}
+            const revealReply = async ({ messageId }) => {
+                const chatId = chatStore.chatId;
+                if (!chatStore.chatMessages.some(message => Number(message.id) === Number(messageId))) {
+                    try { await chatStore.fetchChatMessages({ preferCache: false, aroundMessageId: messageId }); }
+                    catch { toastError(__t('chat.notification_message_unavailable')); return; }
+                }
+                if (chatStore.chatId === chatId) await scrollToMessage(messageId);
+            };
 
 			const clearNotificationMessageQuery = () => {
 				if(!route.query.message_id) return;
@@ -422,6 +438,7 @@
 			}
 
 			const handleHistoryScroll = () => {
+                requestAnimationFrame(() => chatStore.markMessagesAsRead());
 				const wasNearBottom = shouldStickToBottom.value;
 				syncBottomAffinity();
 
@@ -476,7 +493,7 @@
             }
 
 			const outgoingTyping = BRD.createOutgoingTypingController((payload) => {
-				whisperToChat(payload);
+				chatStore.publishTyping(payload);
 			});
 
 			const detachRealtimeListeners = () => {
@@ -663,7 +680,8 @@
 
 				bindRealtimeChannel(chatData.value?.chat_id || chatId);
 				observeHistorySize();
-				chatStore.flushPendingTextMessages(chatId);
+				chatStore.flushPendingTextMessages(chatId).catch(() => {});
+                chatStore.syncChatChanges().catch(() => {});
 				if(notificationMessageId) {
 					const foundTarget = messagesResult.status === 'fulfilled' && await scrollToMessage(notificationMessageId);
 
@@ -725,14 +743,16 @@
 			};
 
 			onMounted(async function() {
-			    colibriEventBus.on('messenger-message:scroll-to-reply', scrollToViewerReply);
+			    colibriEventBus.on('messenger-history:reveal', revealReply);
+                colibriEventBus.on('messenger-message:scroll-to-reply', scrollToViewerReply);
 				window.addEventListener('colibri:ws-status', handleWSStatus);
 				window.addEventListener('online', handleNetworkOnline);
 				await loadChat(route.params.chat_id);
 			});
 
 			onUnmounted(() => {
-			    colibriEventBus.off('messenger-message:scroll-to-reply', scrollToViewerReply);
+			    colibriEventBus.off('messenger-history:reveal', revealReply);
+                colibriEventBus.off('messenger-message:scroll-to-reply', scrollToViewerReply);
 				window.removeEventListener('colibri:ws-status', handleWSStatus);
 				window.removeEventListener('online', handleNetworkOnline);
 				++activeLoadToken;
@@ -772,6 +792,7 @@
 				});
 
 				const latestMessage = chatMessages.value.at(-1);
+                nextTick(() => requestAnimationFrame(() => chatStore.markMessagesAsRead()));
 
 				if(shouldStickToBottom.value) {
 					scrollHistoryDownSettled();
@@ -787,6 +808,18 @@
 			});
 
 			return {
+                historyChatId: computed(() => chatStore.chatId),
+                firstUnreadId: computed(() => chatMessages.value.find(message => Number(message.id) > Number(chatData.value.meta?.read_cursor || 0) && Number(message.user_id) !== Number(userData.value.id))?.id),
+                hasMoreNewer: computed(() => Boolean(chatStore.chatMessagesPagination.hasMoreNewer)),
+                chatStore,
+                jumpToLatest: async () => {
+                    await chatStore.fetchChatMessages({ force: true, preferCache: false, replace: true });
+                    chatStore.chatMessagesPagination.hasMoreNewer = false;
+                    shouldStickToBottom.value = true;
+                    virtualHistory.value?.refresh();
+                    scrollHistoryDown('auto', true);
+                },
+                virtualHistory, shouldStickToBottom,
 				chatMessages: chatMessages,
 				chatsHistory: chatsHistory,
 				state: state,
@@ -873,6 +906,7 @@
 			};
 		},
 		components: {
+            VirtualChatHistory,
             AdMessageComposer,
 			ChatMessage: ChatMessage,
 			ChatDateSeparator: ChatDateSeparator,

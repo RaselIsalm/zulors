@@ -26,6 +26,9 @@ class DeleteMediaAction
 		try {
 			$streamUid = data_get($this->mediaData->metadata, 'stream.uid');
 			$hlsPrefix = $this->hlsPrefixForCleanup();
+            $compatPath = data_get($this->mediaData->metadata, 'chat_compatibility.path');
+            $compatDisk = data_get($this->mediaData->metadata, 'chat_compatibility.disk');
+            if ($compatPath && $compatDisk && ! $this->isAssetReferenced($compatDisk, $compatPath)) Storage::disk($compatDisk)->delete($compatPath);
 
 			if($this->mediaData->disk !== Filesystem::EXTERNAL_DISK_NAME) {
 	
@@ -110,6 +113,8 @@ class DeleteMediaAction
 					$sourceQuery->where('disk', $disk)->where('source_path', $path);
 				})->orWhere(function ($thumbnailQuery) use ($disk, $path): void {
 					$thumbnailQuery->where('thumbnail_disk', $disk)->where('thumbnail_path', $path);
+                })->orWhere(function ($compat) use ($disk, $path): void {
+                    $compat->where('metadata->chat_compatibility->disk', $disk)->where('metadata->chat_compatibility->path', $path);
 				});
 			})
 			->exists();

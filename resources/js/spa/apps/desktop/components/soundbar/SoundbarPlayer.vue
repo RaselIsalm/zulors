@@ -117,8 +117,8 @@
                 audioStore.updateStateValue('isLoading', true);
 
                 audioFile.value = new Howl({
-                    src: [audioData.value.source_url],
-                    format: audioData.value?.extension ? [audioData.value.extension] : undefined,
+                    src: [audioData.value.playback_url || audioData.value.source_url],
+                    format: audioData.value.playback_url ? ['mp3'] : (audioData.value?.extension ? [audioData.value.extension] : undefined),
                     rate: playerState.value.rate,
                     mute: playerState.value.isMuted,
                     onload: function() {
@@ -245,6 +245,16 @@
                 }
             }
 
+            const refreshChatAudio = (message) => {
+                const media = message?.relations?.media;
+                if (message?.type !== 'audio' || !media?.playback_url || media.id !== audioData.value?.id
+                    || media.playback_url === (audioData.value.playback_url || audioData.value.source_url)) return;
+                const resume = playerState.value.playing || playerState.value.errors.length > 0;
+                audioStore.add(media, audioStore.label);
+                initializeAudioFile();
+                if (resume) audioFile.value?.play();
+            };
+
             onMounted(() => {
                 initializeAudioFile();
 
@@ -270,6 +280,7 @@
                 colibriEventBus.on('soundbar:reset', closeSoundbar);
                 colibriEventBus.on('soundbar:reinitialize', reinitializeSoundbar);
                 colibriEventBus.on('media:pause-all', pauseAudio);
+                colibriEventBus.on('messenger-media:updated', refreshChatAudio);
 
                 soundbarVisualizerCanvas.value.togglePlayback = togglePlayback;
                 soundbarVisualizerCanvas.value.reinitializeSoundbar = reinitializeSoundbar;
@@ -285,6 +296,7 @@
                 audioFile.value?.pause();
                 audioFile.value?.unload();
                 colibriEventBus.off('media:pause-all', pauseAudio);
+                colibriEventBus.off('messenger-media:updated', refreshChatAudio);
 
                 colibriEventBus.off('soundbar:reset', closeSoundbar);
             });

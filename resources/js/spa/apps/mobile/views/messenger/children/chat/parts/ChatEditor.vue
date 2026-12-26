@@ -1,6 +1,7 @@
 <template>
 	<ToastNotification></ToastNotification>
     <CameraCapture :open="state.camera.open" @confirm="confirmCameraCapture" @cancel="closeCamera" @fallback="chooseFromGallery" />
+    <div v-if="selectingAttachments" class="px-4 py-2 text-xs text-lab-sc" role="status">{{ $t('chat.preparing_attachments') }}</div>
     <PublicationSelection :items="selectedPublicationMedia" :disabled="state.isSubmitting" @remove="removePublicationMedia" />
 
     <template v-if="state.videoRecorder.open">
@@ -17,11 +18,11 @@
         <div class="chat-composer-shell">
             <div class="chat-composer-pill">
                 <div class="chat-composer-control shrink-0 self-end">
-                    <PrimaryIconButton class="chat-composer-icon" aria-label="Open camera" v-on:click.stop="openCamera" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line" iconSize="icon-normal"></PrimaryIconButton>
+                    <PrimaryIconButton class="chat-composer-icon chat-composer-secondary" aria-label="Open camera" v-on:click.stop="openCamera" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line" iconSize="icon-normal"></PrimaryIconButton>
                 </div>
 
                 <div class="min-w-0 flex-1">
-                    <textarea ref="messageContentField" rows="1" class="chat-composer-field"
+                    <textarea @paste="pasteAttachments" @drop="dropAttachments" @dragover.prevent @keydown.esc="closeAttachments(); closeQuickEmoji()" ref="messageContentField" rows="1" aria-label="Message" :aria-invalid="messageLength > 2200" class="chat-composer-field"
                         v-on:input="messageInputHandler"
                         v-on:compositionstart="messageInputHandler"
                         v-on:compositionupdate="messageInputHandler"
@@ -32,10 +33,10 @@
 
                 <div class="chat-composer-actions shrink-0 self-end">
                     <div class="inline-flex shrink-0 items-end gap-0.5">
-                        <PrimaryIconButton v-if="hasTyped" class="chat-composer-icon" aria-label="Send message" :disabled="state.isSubmitting" v-on:click="submitForm" iconName="send-03" iconSize="icon-normal" buttonColor="text-brand-900"></PrimaryIconButton>
-                        <template v-else>
-                            <PrimaryIconButton class="chat-composer-icon" aria-label="Record voice message" iconName="microphone-01" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="state.audioRecorder.open = true"></PrimaryIconButton>
-                            <PrimaryIconButton class="chat-composer-icon" aria-label="Choose image" iconName="image-01" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="triggerFileInput(messageImageFileInput)"></PrimaryIconButton>
+                        <PrimaryIconButton v-if="hasTyped" class="chat-composer-icon" aria-label="Send message" :disabled="state.isSubmitting || selectingAttachments" v-on:click="submitForm" iconName="send-03" iconSize="icon-normal" buttonColor="text-brand-900"></PrimaryIconButton>
+                        <template v-if="true">
+                            <PrimaryIconButton class="chat-composer-icon chat-composer-secondary" aria-label="Record voice message" iconName="microphone-01" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="state.audioRecorder.open = true"></PrimaryIconButton>
+                            <PrimaryIconButton class="chat-composer-icon chat-composer-secondary" aria-label="Choose image" iconName="image-01" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="triggerFileInput(messageImageFileInput)"></PrimaryIconButton>
                             <div class="chat-composer-control relative shrink-0">
                                 <PrimaryIconButton class="chat-composer-icon" aria-label="Choose emoji" iconName="face-smile" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="toggleQuickEmoji"></PrimaryIconButton>
                                 <ChatQuickEmojiPicker
@@ -48,17 +49,22 @@
                             <div class="chat-composer-control relative shrink-0">
                                 <PrimaryIconButton class="chat-composer-icon" aria-label="More attachments" iconName="plus-circle" iconType="line" iconSize="icon-normal" v-bind:disabled="state.isSubmitting" v-on:click.stop="toggleAttachments"></PrimaryIconButton>
                                 <div v-if="state.attachments.open" v-outside-click="closeAttachments" class="popup-background-tr absolute bottom-full right-0 z-[70] mb-2 w-56 overflow-hidden rounded-2xl border border-bord-pr py-1 shadow-2xl backdrop-blur-xl">
-                                    <button type="button" v-on:click="triggerFileInput(messageVideoFileInput)" class="flex w-full items-center gap-3 px-4 py-3 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
+                                    <button type="button" @click="openCamera" class="flex w-full px-4 py-3 text-left text-par-s text-lab-pr2">{{ $t('chat.open_camera') }}</button>
+                                        <button type="button" @click="triggerFileInput(messageImageFileInput)" class="flex w-full px-4 py-3 text-left text-par-s text-lab-pr2">{{ $t('chat.choose_image') }}</button>
+                                        <button type="button" @click="state.audioRecorder.open = true; closeAttachments()" class="flex w-full px-4 py-3 text-left text-par-s text-lab-pr2">{{ $t('chat.record_voice') }}</button>
+                                        <button type="button" @click="triggerFileInput(messageAudioFileInput)" class="flex w-full px-4 py-3 text-left text-par-s text-lab-pr2">{{ $t('chat.choose_audio') }}</button>
+                                        <button type="button" @click="state.videoRecorder.open = true; closeAttachments()" class="flex w-full px-4 py-3 text-left text-par-s text-lab-pr2">{{ $t('chat.record_video') }}</button>
+                                        <button type="button" v-on:click="triggerFileInput(messageVideoFileInput)" class="flex w-full items-center gap-3 px-4 py-3 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
                                         <span class="size-icon-small shrink-0"><SvgIcon type="line" name="video-recorder" classes="size-full"></SvgIcon></span>
-                                        <span class="truncate">Video</span>
+                                        <span class="truncate">{{ $t('chat.attachment_video') }}</span>
                                     </button>
                                     <button type="button" v-on:click="triggerFileInput(messageDocumentFileInput)" class="flex w-full items-center gap-3 px-4 py-3 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
                                         <span class="size-icon-small shrink-0"><SvgIcon type="line" name="file-attachment-01" classes="size-full"></SvgIcon></span>
-                                        <span class="truncate">File</span>
+                                        <span class="truncate">{{ $t('chat.attachment_file') }}</span>
                                     </button>
                                     <button type="button" v-on:click="sendLocation" class="flex w-full items-center gap-3 px-4 py-3 text-left text-par-s font-semibold text-lab-pr2 hover:bg-fill-qt">
                                         <span class="size-icon-small shrink-0"><SvgIcon type="line" name="marker-pin-01" classes="size-full"></SvgIcon></span>
-                                        <span class="truncate">Location</span>
+                                        <span class="truncate">{{ $t('chat.attachment_location') }}</span>
                                     </button>
                                 </div>
                             </div>
@@ -68,10 +74,12 @@
             </div>
         </div>
 
+        <div v-if="messageLength > 2000" class="px-4 text-xs text-lab-sc" role="status">{{ messageLength }}/2200</div>
         <div class="hidden">
-            <input v-on:change="sendImage" type="file" accept="image/jpeg,image/png,image/webp" ref="messageImageFileInput">
-            <input v-on:change="sendVideoFile" type="file" accept="video/mp4, video/webm, video/quicktime" ref="messageVideoFileInput">
-            <input v-on:change="sendDocument" type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.zip,.rar,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/plain,application/zip,application/x-zip-compressed,application/x-rar-compressed,application/vnd.rar" ref="messageDocumentFileInput">
+            <input @change="sendAudioFile" type="file" multiple accept="audio/mpeg,audio/mp4,audio/aac,audio/ogg,audio/webm,audio/wav,.m4a" ref="messageAudioFileInput">
+        <input v-on:change="sendImage" type="file" multiple accept="image/jpeg,image/png,image/webp" ref="messageImageFileInput">
+            <input v-on:change="sendVideoFile" type="file" multiple accept="video/mp4, video/webm, video/quicktime" ref="messageVideoFileInput">
+            <input v-on:change="sendDocument" type="file" multiple accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.zip,.rar,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/plain,application/zip,application/x-zip-compressed,application/x-rar-compressed,application/vnd.rar" ref="messageDocumentFileInput">
         </div>
     </template>
 
@@ -81,6 +89,10 @@
 </template>
 
 <style scoped>
+    @media (max-width: 639px) {
+        .chat-composer-pill :deep(.chat-composer-secondary) { display: none; }
+    }
+
     .chat-composer-shell {
         position: relative;
         z-index: 20;
@@ -116,10 +128,10 @@
     }
 
     .chat-composer-pill :deep(.chat-composer-icon) {
-        flex: 0 0 2.75rem;
-        min-width: 2.75rem;
+        flex: 0 0 2.5rem;
+        min-width: 2.5rem;
         min-height: 2.75rem;
-        width: 2.75rem;
+        width: 2.5rem;
         height: 2.75rem;
         touch-action: manipulation;
     }
@@ -162,7 +174,8 @@
 </style>
 
 <script>
-	import { defineAsyncComponent, defineComponent, ref, reactive, computed, nextTick, onMounted, onUnmounted } from 'vue';
+import { useConversationDraft } from '@/kernel/vue/composables/chat/use-conversation-draft.js';
+	import { defineAsyncComponent, defineComponent, ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 	import { useChatStore } from '@M/store/chats/chat.store.js';
     import { useChatMediaPublication } from '@/kernel/vue/composables/media-publication/index.js';
     import PublicationSelection from '@/kernel/vue/components/media/publications/PublicationSelection.vue';
@@ -190,6 +203,7 @@
             const messageImageFileInput = ref(null);
             const messageVideoFileInput = ref(null);
             const messageDocumentFileInput = ref(null);
+            const messageAudioFileInput = ref(null);
 			const messageContent = ref('');
 			const repliedMessage = ref(null);
 			const { preserveInputFocus } = useInputHandlers();
@@ -215,6 +229,7 @@
 			});
 
 			const handleReplyEvent = (event) => {
+                if (event.messageData?.chat_uuid && event.messageData.chat_uuid !== chatStore.chatId) return;
 				repliedMessage.value = event.messageData;
 
 				if(messageContentField.value) {
@@ -238,9 +253,11 @@
 					});
 					nextTick(() => colibriEventBus.emit('messenger-message:scroll-to-reply', event.chatId));
 					await sending;
-					colibriSounds.chatMessageSent();
+                    event.onQueued?.();
+
 				}
 				catch(error) {
+                    if (event.onError) { event.onError(error); return; }
 					if(String(event.chatId) === String(chatStore.chatId) && !messageContent.value) {
 						messageContent.value = content;
 						resizeChatComposer(messageContentField.value);
@@ -274,6 +291,11 @@
 				context.emit('typing');
 			}
 
+            watch(() => chatStore.chatId, () => {
+                state.audioRecorder.open = false; state.videoRecorder.open = false; state.camera.open = false;
+                state.attachments.open = false; state.quickEmoji.open = false;
+            });
+            const conversationDraft = useConversationDraft(chatStore, messageContent, repliedMessage, messageContentField);
             const mediaPublication = useChatMediaPublication(chatStore, messageContent, repliedMessage, state);
 
             const closeQuickEmoji = () => {
@@ -307,7 +329,7 @@
                 try {
                     await chatStore.sendMessage(payload);
                     repliedMessage.value = null;
-                    colibriSounds.chatMessageSent();
+
                 } catch (error) {
                     toastError(error?.message || error);
                 } finally {
@@ -338,59 +360,15 @@
                 } catch (error) { toastError(error.message); }
             };
 
-			const submitForm = async function(event) {
-                if (state.isSubmitting || mediaPublication.selecting.value) return;
-                if (!event?.shiftKey && mediaPublication.selections.value.length) {
-                    event?.preventDefault();
-                    await mediaPublication.submit();
-                    return;
-                }
-            const content = String(messageContentField.value?.value ?? messageContent.value).trim();
-            messageContent.value = content;
-
-            if(! content) {
-                return;
-            }
-
-            const payload = {
-                content: content,
-                parent_message: repliedMessage.value || null,
+            const submitForm = async function(event) {
+                if (event?.isComposing || event?.keyCode === 229 || event?.shiftKey || state.isSubmitting || mediaPublication.selecting.value) return;
+                event?.preventDefault();
+                if (mediaPublication.selections.value.length) { await mediaPublication.submit(); return; }
+                state.isSubmitting = true;
+                try { await conversationDraft.submit();
+                } catch (error) { toastError(error?.message || error); }
+                finally { state.isSubmitting = false; }
             };
-
-            if(repliedMessage.value) {
-                payload.parent_id = repliedMessage.value.id;
-            }
-
-			const parentId = payload.parent_id || null;
-			payload.client_uid = state.retry?.content === content && state.retry?.parent_id === parentId
-				? state.retry.client_uid
-				: createChatClientUid();
-
-            state.isSubmitting = true;
-            messageContent.value = '';
-
-            preserveInputFocus(messageContentField.value, '');
-            resizeChatComposer(messageContentField.value);
-            colibriSounds.chatMessageSent();
-			chatStore.sendMessage(payload).then(() => {
-				state.retry = null;
-				repliedMessage.value = null;
-			}).catch((error) => {
-				state.retry = { content, parent_id: parentId, client_uid: payload.client_uid };
-				if(! messageContent.value) {
-					messageContent.value = content;
-					resizeChatComposer(messageContentField.value);
-				}
-				if(payload.parent_message) {
-					repliedMessage.value = payload.parent_message;
-				}
-				const isQueued = chatStore.chatMessages.some((message) => message.meta?.local_outgoing?.client_uid === payload.client_uid && message.meta?.local_outgoing?.stage === 'queued');
-				if(isQueued) toastSuccess(__t('chat.queued_for_send'));
-				else toastError(error);
-            }).finally(() => {
-                state.isSubmitting = false;
-            });
-            }
 
             const getFileExtension = (file) => {
                 return file.name.split('.').pop().toLowerCase();
@@ -428,44 +406,44 @@
                 repliedMessage.value = null;
             }
 
-            const sendImage = async (event) => {
-                const file = event.target.files[0];
-                resetFileInput(event);
-                if (!file) return;
-                try {
-                    if (await mediaPublication.select(file, { expectedType: 'image', source: 'gallery' })) { resetFileInput(event); return; }
-                } catch (error) { toastError(error.message); return; }
+            const selectFiles = async (files, type = null) => {
+                const list = Array.from(files || []);
+                if (list.length + mediaPublication.selections.value.length > 10) { toastError(__t('chat.attachment_limit')); return; }
+                const chatId = chatStore.chatId;
+                for (const file of list) {
+                    if (chatStore.chatId !== chatId) break;
+                    try {
+                        if (!await mediaPublication.select(file, { expectedType: type })) throw new Error(__t('chat.attachment_unavailable'));
+                    } catch (error) { toastError(error.message); }
+                }
+            };
+            const fileSelection = type => async event => {
+                const files = Array.from(event.target.files || []);
+                event.target.value = '';
+                await selectFiles(files, type);
+            };
+            const sendImage = fileSelection('image');
+            const sendVideoFile = fileSelection('video');
+            const sendDocument = fileSelection('document');
+            const sendAudioFile = fileSelection('audio');
+            const pasteAttachments = event => {
+                const files = event.clipboardData?.files;
+                if (files?.length) { event.preventDefault(); selectFiles(files); }
+            };
+            const dropAttachments = event => {
+                if (event.dataTransfer?.files?.length) { event.preventDefault(); selectFiles(event.dataTransfer.files); }
+            };
 
-                if(file) toastError('Direct R2 photo uploads are unavailable. The file was not sent to the application server.');
-                resetFileInput(event);
-            }
-
-            const sendVideoFile = async (event) => {
-                const file = event.target.files[0];
-                try {
-                    if (await mediaPublication.select(file, { expectedType: 'video', source: 'video-picker' })) { resetFileInput(event); return; }
-                    throw new Error('Resumable R2 uploads are unavailable. The video was not sent to the application server.');
-                } catch (error) { if (file) toastError(error.message); }
-                resetFileInput(event);
-            }
-
-            const sendDocument = async (event) => {
-                const file = event.target.files[0];
-                if(!file) return;
-                try {
-                    if (!await mediaPublication.select(file, { expectedType: 'document', source: 'document-picker' })) throw new Error('Direct R2 document uploads are unavailable. The file was not sent to the application server.');
-                    await mediaPublication.submit();
-                    clearReplyAfterSend();
-                } catch(error) { toastError(error.message); }
-                finally { resetFileInput(event); }
+            const closeAttachments = () => {
+                state.attachments.open = false;
             }
 
             const triggerFileInput = (fileInput) => {
                 closeAttachments();
-                if (fileInput === messageImageFileInput.value || fileInput === messageVideoFileInput.value || fileInput === messageDocumentFileInput.value) {
+                if (fileInput === messageImageFileInput.value || fileInput === messageVideoFileInput.value || fileInput === messageDocumentFileInput.value || fileInput === messageAudioFileInput.value) {
                     const type = fileInput === messageImageFileInput.value
                         ? 'image'
-                        : (fileInput === messageVideoFileInput.value ? 'video' : 'document');
+                        : (fileInput === messageVideoFileInput.value ? 'video' : fileInput === messageAudioFileInput.value ? 'audio' : 'document');
                     mediaPublication.pick(type, fileInput).catch(error => toastError(error.message));
                     return;
                 }
@@ -473,10 +451,6 @@
                 nextTick(() => {
                     fileInput?.click();
                 });
-            }
-
-            const closeAttachments = () => {
-                state.attachments.open = false;
             }
 
             const sendLocation = async () => {
@@ -488,9 +462,13 @@
                     return false;
                 }
 
+                const locationChat = chatStore.chatId;
+                const locationActor = chatStore.cacheViewerId;
+                const locationReply = repliedMessage.value;
                 state.isSubmitting = true;
 
                 navigator.geolocation.getCurrentPosition(async (position) => {
+                    if (chatStore.cacheViewerId !== locationActor) { state.isSubmitting = false; return; }
                     const latitude = position.coords.latitude;
                     const longitude = position.coords.longitude;
 
@@ -498,11 +476,11 @@
                         await chatStore.sendMessage({
                             content: `https://www.google.com/maps?q=${latitude},${longitude}`,
                             message_type: 'location',
-                            parent_id: getReplyId(),
+                            chat_id: locationChat, parent_id: locationReply?.id || null,
                         });
 
-                        clearReplyAfterSend();
-                        colibriSounds.chatMessageSent();
+                        if (chatStore.chatId === locationChat && repliedMessage.value?.id === locationReply?.id) repliedMessage.value = null;
+
                     }
                     catch(error) {
                         toastError(error);
@@ -527,23 +505,30 @@
                         await mediaPublication.submit();
                         return;
                     }
-                    throw new Error('Resumable R2 uploads are unavailable. The video was not sent to the application server.');
+                    throw new Error(__t('chat.attachment_unavailable'));
                 } catch (error) { toastError(error.message); }
             }
 
             const sendAudio = async (audioData) => {
-                state.audioRecorder.open = false;
+                try {
                 const extension = inferAudioExtension(audioData.mimeType || audioData.blob.type, 'webm');
                 const mime = audioData.mimeType || audioData.blob.type || `audio/${extension}`;
                 const file = new File([audioData.blob], `voice-note-${Date.now()}.${extension}`, { type: mime === 'video/webm' ? 'audio/webm' : mime });
                 file.duration_seconds = audioData.duration;
-                if (!await mediaPublication.select(file, { expectedType: 'audio', source: 'recorder' })) { toastError('Direct R2 audio uploads are unavailable. The recording was not sent to the application server.'); return; }
-                await mediaPublication.submit();
-                clearReplyAfterSend();
-                colibriSounds.chatMessageSent();
+                const alreadySelected = mediaPublication.selections.value.some(item => item.recording_blob === audioData.blob);
+                if (!alreadySelected && !await mediaPublication.select(file, { expectedType: 'audio', source: 'recorder' })) { toastError(__t('chat.attachment_unavailable')); return; }
+                const selection = mediaPublication.selections.value.at(-1);
+                if (!alreadySelected && selection) selection.recording_blob = audioData.blob;
+                if (await mediaPublication.submit()) state.audioRecorder.open = false;
+
+
+                } catch (error) { toastError(error?.message || error); }
             }
 
 			return {
+                messageLength: computed(() => Array.from(messageContent.value).length),
+                selectingAttachments: mediaPublication.selecting,
+                messageAudioFileInput, sendAudioFile, pasteAttachments, dropAttachments,
                 selectedPublicationMedia: mediaPublication.selections,
                 removePublicationMedia: mediaPublication.remove,
 				state: state,

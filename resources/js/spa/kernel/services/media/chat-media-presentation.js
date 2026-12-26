@@ -1,10 +1,11 @@
+import { colibriEventBus } from '../../events/bus/index.js';
 const DEFAULT_RATIO = 4 / 5;
 
 export function jumpToChatMediaReply(event, messageId) {
     const thread = event.currentTarget.closest('.chat-messages-container')
         || event.currentTarget.closest('[data-chat-message-id]')?.parentElement;
     const message = thread?.querySelector(`[data-chat-message-id="${CSS.escape(String(messageId))}"]`);
-    if (!message) return;
+    if (!message) { colibriEventBus.emit('messenger-history:reveal', { messageId }); return; }
     message.scrollIntoView({ block: 'center' });
     message.animate?.([{ outline: '2px solid var(--color-brand-900, #4f46e5)' }, { outline: '2px solid transparent' }], 900);
 }

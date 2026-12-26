@@ -190,10 +190,15 @@ export async function materializeNativePreviewFile(selection, origin = globalThi
 
 export async function selectPublicationMedia(file, account = null, options = {}) {
     const expectedType = options?.expectedType || null;
+    if (/image\/(gif|hei[cf])/.test(publicationMediaMime(file))) throw new Error('GIF and HEIC/HEIF are not supported yet. Choose JPEG, PNG or WebP.');
     const type = assertPublicationMediaType(file, expectedType);
     const mime = publicationMediaMime(file);
     const native = Boolean(file.native_file_id);
-    const stableFile = native ? file : await materializePublicationFile(file, mime);
+    const stableFile = native || options.chatMedia ? file : await materializePublicationFile(file, mime);
+    if (options.chatMedia && !native) {
+        try { await file.slice(0, 32).arrayBuffer(); }
+        catch { throw new Error('The selected file cannot be read. Select it again.'); }
+    }
     const canPreview = type !== 'document';
     const url = canPreview ? (native ? file.preview_url || '' : URL.createObjectURL(stableFile)) : '';
     const metadata = {};

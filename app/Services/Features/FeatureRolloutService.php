@@ -36,6 +36,11 @@ class FeatureRolloutService
             return false;
         }
 
+        $subjectId = $subjectId ?: auth()->id();
+        if (in_array((string) $subjectId, array_map('strval', config("features.{$key}.qa_user_ids", [])), true)) {
+            return true;
+        }
+
         $percentage = max(0, min(100, (int) data_get($cached, 'rollout_percentage', 0)));
 
         if ($percentage >= 100) {

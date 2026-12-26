@@ -10,7 +10,7 @@ use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 
-class MessageMediaReadyEvent implements ShouldBroadcastNow
+class MessageMediaReadyEvent
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 

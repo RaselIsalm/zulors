@@ -122,7 +122,7 @@ class ChatVideoPipelineTest extends TestCase
         $this->assertNotEmpty($completed->json('data.media.source_url'));
         $this->postJson($base . 'complete', $payload)->assertOk();
         \Illuminate\Support\Facades\Event::assertDispatchedTimes(\App\Events\User\Chat\MessageReceivedEvent::class, 1);
-        Notification::assertSentToTimes($recipient, \App\Notifications\User\Chat\MessageReceivedNotification::class, 1);
+        Notification::assertNothingSent(); // Delivery happens in the durable worker.
         Bus::assertNotDispatched(ProcessChatVideo::class);
     }
 

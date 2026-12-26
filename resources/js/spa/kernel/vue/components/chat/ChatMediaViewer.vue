@@ -13,7 +13,7 @@
                 <a
                     v-if="viewerData.canDownload"
                     class="chat-media-viewer__icon chat-media-viewer__download"
-                    v-bind:href="viewerData.media.sourceUrl"
+                    v-bind:href="viewerData.media.originalUrl || viewerData.media.sourceUrl"
                     download
                     target="_blank"
                     rel="noopener"
@@ -23,7 +23,8 @@
 
             <main class="chat-media-viewer__content" v-on:click.self="close">
                 <div v-if="assetFailed" class="chat-media-viewer__error" role="status">
-                    <p>Media could not be opened.</p>
+                    <p>{{ $t('chat.playback_unavailable') }}</p>
+                    <a v-if="viewerData.canDownload" :href="viewerData.media.originalUrl || viewerData.media.sourceUrl" target="_blank" rel="noopener" class="underline">{{ $t('chat.download_original') }}</a>
                     <button type="button" v-on:click="assetFailed = false">Retry preview</button>
                 </div>
                 <img
@@ -50,7 +51,7 @@
 
             <footer v-if="viewerData.canReply" class="chat-media-viewer__footer">
                 <form class="chat-media-viewer__reply" v-on:submit.prevent="sendReply">
-                    <input v-model.trim="replyText" type="text" maxlength="2200" placeholder="Reply…" aria-label="Reply to this media">
+                    <input v-model.trim="replyText" type="text" placeholder="Reply…" aria-label="Reply to this media">
                     <button type="submit" v-bind:disabled="!replyText || sending">Send</button>
                 </form>
             </footer>
@@ -96,20 +97,25 @@ const close = (goBack = true) => {
     if(shouldPop) history.go(-1);
 };
 
-const sendReply = () => {
+const sendReply = async () => {
     const content = replyText.value.trim();
-    if(! content || sending.value || !viewerData.value?.messageData) return;
-
+    const target = viewerData.value;
+    if (!content || Array.from(content).length > 2200 || sending.value || !target?.messageData) return;
+    if (!colibriEventBus.all.get('messenger-message:quick-reply')?.length) {
+        globalThis.toastError?.(__t('chat.open_conversation_to_reply')); return;
+    }
     sending.value = true;
-    colibriEventBus.emit('messenger-message:quick-reply', {
-        chatId: viewerData.value.chatId,
-        messageData: viewerData.value.messageData,
-        content,
-        clientUid: createChatClientUid(),
-    });
-    replyText.value = '';
-    sending.value = false;
-    close();
+    try {
+        await new Promise((resolve, reject) => colibriEventBus.emit('messenger-message:quick-reply', {
+            chatId: target.chatId, messageData: target.messageData, content, clientUid: createChatClientUid(),
+            onQueued: resolve, onError: reject,
+        }));
+        if (viewerData.value?.messageId === target.messageId && replyText.value.trim() === content) {
+            replyText.value = '';
+            close();
+        }
+    } catch (error) { globalThis.toastError?.(error.message); }
+    finally { sending.value = false; }
 };
 
 const handleKeydown = (event) => {
@@ -162,7 +168,18 @@ watch(viewerData, async (value) => {
 });
 
 watch(() => route.fullPath, () => close(false));
+watch(() => viewerData.value?.media?.sourceUrl, () => { assetFailed.value = false; });
+const refreshMedia = (message) => {
+    const current = viewerData.value;
+    const media = message?.relations?.media;
+    if (!current || current.chatId !== message.chat_uuid || current.messageId !== message.id || !media?.playback_url) return;
+    // Update the open asset without resetting a reply being typed or adding history.
+    current.media.sourceUrl = media.playback_url;
+    current.media.originalUrl = media.source_url;
+    current.messageData = message;
+};
 onMounted(() => {
+    colibriEventBus.on('messenger-media:updated', refreshMedia);
     window.addEventListener('keydown', handleKeydown);
     unlistenHistory = history.listen(() => close(false));
     unregisterBack = props.registerBack?.(() => {
@@ -172,6 +189,7 @@ onMounted(() => {
     });
 });
 onBeforeUnmount(() => {
+    colibriEventBus.off('messenger-media:updated', refreshMedia);
     unregisterBack?.();
     unlistenHistory?.();
     window.removeEventListener('keydown', handleKeydown);

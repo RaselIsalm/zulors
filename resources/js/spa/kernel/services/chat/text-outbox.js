@@ -1,6 +1,6 @@
 const STORAGE_PREFIX = 'zulors:messenger:text-outbox:v1:viewer:';
 const MAX_PENDING_MESSAGES = 100;
-const MAX_MESSAGE_AGE = 30 * 24 * 60 * 60 * 1000;
+
 
 function storageOrNull(storage) {
 	try {
@@ -24,10 +24,8 @@ function readPendingTextMessages(viewerId, storage) {
 		const values = JSON.parse(activeStorage.getItem(key) || '[]');
 		if(!Array.isArray(values)) return [];
 
-		const now = Date.now();
 		const validValues = values.filter((item) => {
-			return item?.client_uid && item?.chat_id && typeof item.content === 'string'
-				&& now - Number(item.queued_at || 0) <= MAX_MESSAGE_AGE;
+			return item?.client_uid && item?.chat_id && typeof item.content === 'string';
 		});
 
 		if(validValues.length !== values.length) {
@@ -48,8 +46,9 @@ function queuePendingTextMessage(viewerId, message, storage) {
 
 	try {
 		const values = readPendingTextMessages(viewerId, activeStorage).filter((item) => item.client_uid !== message.client_uid);
+		if(values.length >= MAX_PENDING_MESSAGES) return false;
 		values.push({ ...message, queued_at: Number(message.queued_at || Date.now()) });
-		activeStorage.setItem(key, JSON.stringify(values.slice(-MAX_PENDING_MESSAGES)));
+		activeStorage.setItem(key, JSON.stringify(values));
 		return true;
 	}
 	catch(error) {

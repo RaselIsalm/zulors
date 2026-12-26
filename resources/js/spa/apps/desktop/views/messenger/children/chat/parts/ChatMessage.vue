@@ -1,5 +1,5 @@
 <template>
-	<div data-testid="chat-message" v-on:dblclick.stop="replyToMessage" v-bind:title="$t('chat.double_click_to_reply')" class="group px-4 sm:px-6" v-bind:class="[displayMessageControls ? 'bg-brand-900/5' : 'focus-within:bg-fill-fv', isCompacted ? 'py-0.5' : 'py-1.5']" v-on:contextmenu.prevent="toggleMainDropdown">
+	<div data-testid="chat-message" v-on:dblclick.stop="replyToMessage" v-bind:title="$t('chat.double_click_to_reply')" class="group px-4 sm:px-6" v-bind:class="[displayMessageControls ? 'bg-brand-900/5' : 'focus-within:bg-fill-fv', isCompacted ? 'py-0.5' : 'py-1.5']" v-on:contextmenu.prevent="toggleMainDropdown" @keydown.esc="state.isDropdownOpen = false; state.isReactionPickerOpen = false">
 		<div class="flex items-end gap-2" v-bind:class="[isSender ? 'justify-end' : 'justify-start']">
 			<div v-if="! isSender" class="shrink-0 w-small-avatar">
 				<AvatarSmall v-if="! isCompacted" class="chat-message-avatar" v-bind:avatarSrc="messageUser.avatar_url"></AvatarSmall>
@@ -18,7 +18,7 @@
 					</div>
 					<template v-if="messageData.has_parent">
 						<div v-if="replyData" class="mb-1">
-						    <button v-if="replyData.id && ['image', 'video', 'video_circle'].includes(replyData.type)"
+						    <button v-if="replyData.id"
 						        type="button" aria-label="Show original media message" class="block max-w-full text-left"
 						        @click.stop="jumpToChatMediaReply($event, replyData.id)">
 						        <ChatMessageReply :reply-data="replyData" />
@@ -113,29 +113,32 @@
 					<ReactionsViewer class="chat-message-reactions" v-on:add="addReaction" v-bind:reactions="messageData.relations.reactions"></ReactionsViewer>
 				</div>
 
-				<div v-if="isSender" class="flex items-center gap-1 mt-0.5 px-1 justify-end">
+				<OutgoingTextState v-if="isPendingOutgoingMessage && !hasMedia" :pending="messageData.meta.local_outgoing" @retry="retryOutgoing" @cancel="cancelOutgoing" />
+                <time v-if="!isPendingOutgoingMessage" :datetime="messageData.date.iso" :title="new Date(messageData.date.iso).toLocaleString()" class="block px-1 text-[11px] text-lab-sc">{{ new Date(messageData.date.iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }}</time>
+                <span v-if="isSender && !isPendingOutgoingMessage" class="px-1 text-[10px] opacity-80">{{ isMessageSeen ? $t('chat.status_seen') : isMessageDelivered ? $t('chat.status_delivered') : $t('chat.status_sent') }}</span>
+                <div v-if="isSender" class="flex items-center gap-1 mt-0.5 px-1 justify-end">
 					<span v-if="isSender && isPendingOutgoingMessage" class="size-4 text-lab-sc" v-bind:aria-label="isQueuedOutgoingMessage ? $t('chat.queued_for_send') : $t('chat.sending_message')">
 						<SvgIcon type="line" v-bind:name="isQueuedOutgoingMessage ? 'clock' : 'message-check'"></SvgIcon>
 					</span>
-					<span v-else-if="isSender && isMessageSeen" class="size-4 text-brand-900">
+					<span :title="$t('chat.status_seen')" :aria-label="$t('chat.status_seen')" role="img" v-else-if="isSender && isMessageSeen" class="size-4 text-brand-900">
 						<SvgIcon type="line" name="message-double-check"></SvgIcon>
 					</span>
-					<span v-else-if="isSender && isMessageDelivered" class="size-4 text-lab-sc">
+					<span :title="$t('chat.status_delivered')" :aria-label="$t('chat.status_delivered')" role="img" v-else-if="isSender && isMessageDelivered" class="size-4 text-lab-sc">
 						<SvgIcon type="line" name="message-double-check"></SvgIcon>
 					</span>
-								<span v-else-if="isSender" class="size-4 text-lab-sc">
+								<span :title="$t('chat.status_sent')" :aria-label="$t('chat.status_sent')" role="img" v-else-if="isSender" class="size-4 text-lab-sc">
 									<SvgIcon type="line" name="message-check"></SvgIcon>
 								</span>
 				</div>
 			</div>
 
-			<div v-if="isNotDeleted && !isPendingOutgoingMessage" class="shrink-0 inline-flex items-center leading-none self-center transition-opacity" v-bind:class="[isSender ? 'order-first' : '', displayMessageControls ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto']">
-				<div class="inline-flex items-center" v-bind:class="[displayMessageControls ? 'visible' : 'invisible group-hover:visible']">
+			<div v-if="isNotDeleted && !isPendingOutgoingMessage" class="shrink-0 inline-flex items-center leading-none self-center transition-opacity" v-bind:class="[isSender ? 'order-first' : '', displayMessageControls ? 'opacity-100 pointer-events-auto' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100']">
+				<div class="inline-flex items-center" v-bind:class="[displayMessageControls ? 'visible' : 'invisible group-hover:visible group-focus-within:visible']">
 					<div class="shrink-0 transform -scale-x-100">
-						<PrimaryIconButton v-on:click.stop="replyToMessage" iconName="share-06" iconSize="icon-small" iconType="line"></PrimaryIconButton>
+						<PrimaryIconButton :aria-label="$t('chat.reply_to_message')" v-on:click.stop="replyToMessage" iconName="share-06" iconSize="icon-small" iconType="line"></PrimaryIconButton>
 					</div>
 					<div class="shrink-0 relative">
-						<PrimaryIconButton v-on:click.stop="openReactionsPicker" iconName="heart-rounded" iconSize="icon-small" iconType="line"></PrimaryIconButton>
+						<PrimaryIconButton :aria-label="$t('chat.add_reaction')" v-on:click.stop="openReactionsPicker" iconName="heart-rounded" iconSize="icon-small" iconType="line"></PrimaryIconButton>
 						<PrimaryTransition>
 							<div class="absolute right-0 top-8 origin-top-left z-20">
 								<ReactionsPicker
@@ -147,7 +150,8 @@
 					</div>
 				</div>
 				<div class="shrink-0 relative">
-					<div class="absolute top-10 right-0 z-50" v-if="state.isDropdownOpen">
+					<button type="button" data-testid="message-actions-dropdown" class="min-h-10 min-w-10 text-lab-sc" :aria-label="$t('chat.message_actions')" :aria-expanded="state.isDropdownOpen" @click.stop="toggleMainDropdown" @keydown.esc="state.isDropdownOpen = false">⋯</button>
+                    <div class="absolute top-10 right-0 z-50" v-if="state.isDropdownOpen">
 						<DropdownMenu v-outside-click="toggleMainDropdown" v-on:click="toggleMainDropdown">
 							<DropdownReactions v-on:add="addReaction"></DropdownReactions>
 							<DropdownMenuItem v-on:click="openReactionsPicker" iconName="heart-rounded" v-bind:textLabel="$t('dd.add_reaction')"></DropdownMenuItem>
@@ -171,6 +175,7 @@
 </template>
 
 <script>
+import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vue';
 	import { defineComponent, ref, computed, reactive, defineAsyncComponent } from 'vue';
     import { isPendingAudioMessage as isPendingAudioMessageHelper } from '@/kernel/helpers/chat/pending-audio-message.js';
 	import { useChatStore } from '@D/store/chats/chat.store.js';
@@ -301,6 +306,8 @@
 					return messageData.value.meta?.local_outgoing?.pending === true;
 				}),
 				removePendingMedia: uid => chatStore.removeOptimisticMediaByUid(uid),
+                retryOutgoing: uid => chatStore.retryPendingTextMessage(uid).catch(error => toastError(error.message)),
+                cancelOutgoing: uid => chatStore.cancelPendingTextMessage(uid).catch(error => toastError(error.message)),
                 pendingAudioProgress: computed(() => {
                     return Number(messageData.value.meta?.local_audio?.upload_progress || messageData.value.meta?.local_outgoing?.progress || 0);
                 }),
@@ -386,6 +393,7 @@
 			};
 		},
 		components: {
+            OutgoingTextState,
             AdMessageCard,
 			AvatarSmall: AvatarSmall,
 			DropdownMenu: DropdownMenu,

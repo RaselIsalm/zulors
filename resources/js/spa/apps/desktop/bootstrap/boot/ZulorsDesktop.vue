@@ -25,6 +25,8 @@
 </template>
 
 <script>
+import { useMessengerSync } from '@/kernel/vue/composables/chat/use-messenger-sync.js';
+import { useChatStore as useMessengerChatStore } from '@D/store/chats/chat.store.js';
     import { defineComponent, computed, onMounted, onUnmounted, ref, defineAsyncComponent, nextTick } from 'vue';
     import { useRoute, useRouter } from 'vue-router';
     import { useAppStore } from '@D/store/app/app.store.js';
@@ -52,6 +54,7 @@
             const router = useRouter();
             const appStore = useAppStore();
             const authStore = useAuthStore();
+            useMessengerSync(authStore, useMessengerChatStore());
             const timelineStore = useTimelineStore();
             const reelsStore = useExploreReelsStore();
             const hasCachedBootstrap = appStore.hydrateCachedBootstrap();

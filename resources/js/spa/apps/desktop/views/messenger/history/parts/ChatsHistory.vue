@@ -1,5 +1,8 @@
 <template>
 	<div class="block">
+        <div v-if="historyError" class="px-4 py-3 text-par-s text-lab-sc" role="alert">{{ historyError }}
+            <button type="button" class="min-h-10 px-2 underline" @click="retryHistory">{{ $t('chat.try_again') }}</button>
+        </div>
 		<div class="px-4 mb-4" v-on:click="openSearch">
 			<QuickSearch ref="quickSearch" v-on:cancel="handleSearchCancel" v-model="chatsSearchQuery" v-bind:placeholder="$t('chat.search')"></QuickSearch>
 		</div>
@@ -94,6 +97,8 @@
 
 		<template v-else>
 			<ChatItem v-for="chatData in chatsHistory" v-bind:chatData="chatData" v-bind:key="chatData.chat_id"></ChatItem>
+            <p v-if="historyError" class="px-4 py-3 text-par-s text-lab-sc" role="alert">{{ historyError }}</p>
+            <button v-if="historyPage.hasMore" type="button" class="min-h-11 w-full px-4 py-3 text-par-s text-brand-900" :disabled="historyPage.loading" @click="loadMoreHistory">{{ $t('chat.load_more') }}</button>
 		</template>
 	</div>
 </template>
@@ -159,7 +164,9 @@
 				return inboxStore.chatsHistory;
             });
 
-			const isDirectHistory = computed(() => {
+			watch(() => props.historyType, () => inboxStore.fetchChatsHistory({ type: props.historyType === 'groups' ? 'group' : null, force: true }));
+
+            const isDirectHistory = computed(() => {
 				return props.historyType === 'chats';
 			});
 
@@ -167,6 +174,7 @@
 				await Promise.allSettled([
 					inboxStore.fetchChatsHistory({
 						force: true,
+                        type: props.historyType === 'groups' ? 'group' : null,
 						preferCache: false
 					}),
 					inboxStore.fetchUnreadCount()
@@ -350,6 +358,10 @@
             });
 
             return {
+                historyError: computed(() => inboxStore.historyError || inboxStore.unreadError),
+                retryHistory: refreshHistory,
+                historyPage: computed(() => inboxStore.historyPages[props.historyType === 'groups' ? 'group' : 'all'] || {}),
+                loadMoreHistory: () => inboxStore.fetchMoreChatsHistory(props.historyType === 'groups' ? 'group' : null),
                 state: state,
 				quickSearch: quickSearch,
 				isDirectHistory: isDirectHistory,

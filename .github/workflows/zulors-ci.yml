@@ -38,7 +38,7 @@ jobs:
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.4'
           extensions: bcmath, ctype, curl, dom, fileinfo, filter, gd, intl, json, mbstring, mysql, openssl, pdo, pdo_mysql, pdo_sqlite, tokenizer, xml, zip
           coverage: none
 
@@ -140,9 +140,16 @@ jobs:
           done
           php artisan migrate --force
           php tests/Support/campaign-mysql-concurrency.php
+          php tests/Support/messenger-mysql-concurrency.php
 
       - name: Run JavaScript unit checks
         run: npm run test:ws
+
+      - name: Check Messenger browser recovery and large history
+        run: |
+          npx playwright install --with-deps chromium
+          node tests/browser/chat-composer.mjs
+          node tests/browser/messenger-reliability.mjs
 
       - name: Check mobile Creator profile menu
         run: npx vitest run --config tests/vue/creator.config.mjs

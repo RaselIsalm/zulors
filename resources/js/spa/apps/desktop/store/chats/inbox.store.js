@@ -4,7 +4,7 @@ import { useAuthStore } from '@D/store/auth/auth.store.js';
 import { acknowledgeIncomingChatMessage } from '@/kernel/services/chat/message-delivery.js';
 
 const CACHE_TTL = 1000 * 60 * 5;
-const CACHE_NAMESPACE = 'colibri:desktop:messenger-inbox:v2:';
+const CACHE_NAMESPACE = 'colibri:desktop:messenger-inbox:v3:';
 const LEGACY_CACHE_NAMESPACE = 'colibri:desktop:messenger-inbox:';
 let unreadStateSyncTimer = null;
 
@@ -83,8 +83,13 @@ purgeLegacyInboxCache();
 const useInboxStore = defineStore('chats_inbox', {
     state: () => {
         return {
+            typingByChat: {},
             cacheViewerId: currentViewerId(),
             chatsHistory: [],
+            historyPages: {},
+            historyError: null,
+            unreadError: null,
+            historyRequestId: 0,
             chatRequests: [],
             chatsArchive: [],
             chatRequestsCount: 0,
@@ -143,6 +148,7 @@ const useInboxStore = defineStore('chats_inbox', {
             }
 
             this.chatsHistory = Array.isArray(payload.data) ? payload.data : [];
+            this.historyPages = Object.fromEntries(Object.entries(readCache('history-pages')?.data || {}).map(([key, page]) => [key, { ...page, loading: false }]));
             this.chatsHistoryLoaded = true;
             this.chatsHistoryFetchedAt = payload.timestamp || Date.now();
 
@@ -212,6 +218,7 @@ const useInboxStore = defineStore('chats_inbox', {
             this.chatsHistoryLoaded = true;
             this.chatsHistoryFetchedAt = Date.now();
             writeCache('chats-history', this.chatsHistory);
+            writeCache('history-pages', this.historyPages);
         },
         persistChatRequestsCache: function() {
             this.ensureViewerScope();
@@ -283,31 +290,43 @@ const useInboxStore = defineStore('chats_inbox', {
         },
         fetchChatsHistory: async function(options = {}) {
             this.ensureViewerScope();
-            let { force = false, preferCache = true } = options;
-
-            if(preferCache && ! force) {
-                if(this.chatsHistoryLoaded && isFresh(this.chatsHistoryFetchedAt)) {
-                    return this.chatsHistory;
-                }
-
-                if(! this.chatsHistoryLoaded) {
-                    this.hydrateChatsHistoryCache();
-                }
-            }
-
-            return await colibriAPI().messenger().getFrom('chats').then((response) => {
-                this.chatsHistory = response.data.data;
+            const { force = false, preferCache = true, type = null, append = false } = options;
+            const key = type || 'all';
+            const page = this.historyPages[key] || {};
+            if (append && (!page.hasMore || page.loading)) return this.chatsHistory;
+            if (!force && !append && preferCache && this.chatsHistoryLoaded && isFresh(this.chatsHistoryFetchedAt) && (!type || page.loaded)) return this.chatsHistory;
+            if (preferCache && !this.chatsHistoryLoaded) this.hydrateChatsHistoryCache();
+            const actor = currentViewerId();
+            const requestId = ++this.historyRequestId;
+            this.historyPages[key] = { ...page, loading: true };
+            try {
+                const response = await colibriAPI().messenger().params({ limit: 40,
+                    ...(type ? { type } : {}), ...(append && page.cursor ? { cursor: page.cursor } : {}) }).getFrom('chats');
+                if (currentViewerId() !== actor || requestId !== this.historyRequestId) return this.chatsHistory;
+                const rows = response.data.data || [];
+                const wasPaged = Number(page.loadedCount || 0) > 40;
+                const cutoff = Number(rows.at(-1)?.last_activity?.raw || 0);
+                const older = !append && !type && wasPaged && rows.length
+                    ? this.chatsHistory.filter(item => Number(item.last_activity?.raw || 0) <= cutoff) : [];
+                const map = new Map((append || type ? this.chatsHistory : older).map(item => [item.chat_id, item]));
+                for (const row of rows) map.set(row.chat_id, row);
+                this.chatsHistory = [...map.values()].sort((a, b) => Number(b.last_activity?.raw || 0) - Number(a.last_activity?.raw || 0));
+                const pagination = response.data.meta?.pagination || {};
+                this.historyPages[key] = { loading: false, loaded: true,
+                    loadedCount: this.chatsHistory.filter(item => !type || item.type === type).length,
+                    cursor: !append && wasPaged && rows.length ? page.cursor : pagination.next_cursor,
+                    hasMore: !append && wasPaged && rows.length ? page.hasMore : Boolean(pagination.has_more) };
+                this.historyError = null;
                 this.persistChatsHistoryCache();
-
                 return this.chatsHistory;
-            }).catch(() => {
-                if(! this.chatsHistoryLoaded) {
-                    this.chatsHistory = [];
-                }
-
+            } catch (error) {
+                if (actor === currentViewerId()) this.historyError = error.response?.data?.message || error.message;
                 return this.chatsHistory;
-            });
+            } finally {
+                if (actor === currentViewerId() && this.historyPages[key]) this.historyPages[key].loading = false;
+            }
         },
+        fetchMoreChatsHistory: function(type = null) { return this.fetchChatsHistory({ type, append: true, preferCache: false }); },
         fetchChatsArchive: async function(options = {}) {
             this.ensureViewerScope();
             let { force = false, preferCache = true } = options;
@@ -339,20 +358,17 @@ const useInboxStore = defineStore('chats_inbox', {
         },
         fetchUnreadCount: function() {
             this.ensureViewerScope();
-            return colibriAPI().messenger().getFrom('unread/count').then((response) => {
-                this.unreadCount = response.data.data || {
-                    formatted: 0,
-                    raw: 0
-                };
-
+            const actor = currentViewerId();
+            const previous = this.unreadCount;
+            return colibriAPI().messenger().getFrom('unread/count').then(response => {
+                if (actor === currentViewerId() && response.data.data) {
+                    this.unreadCount = response.data.data;
+                    this.unreadError = null;
+                }
                 return this.unreadCount;
-            }).catch(() => {
-                this.unreadCount = {
-                    formatted: 0,
-                    raw: 0
-                };
-
-                return this.unreadCount;
+            }).catch(error => {
+                if (actor === currentViewerId()) this.unreadError = error.response?.data?.message || error.message;
+                return actor === currentViewerId() ? previous : this.unreadCount;
             });
         },
         syncUnreadState: async function() {
@@ -459,7 +475,7 @@ const useInboxStore = defineStore('chats_inbox', {
             }
 
             let chatData = this.chatsHistory[chatIndex];
-            if (messageData.relations?.ad_context && Number(chatData.last_message_id) > Number(messageData.id)) return true;
+            if (Number(chatData.last_message_id) > Number(messageData.id)) return true;
             let senderId = messageData.user_id ?? messageData.user?.id ?? messageData.relations?.sender?.id;
             let isSender = senderId == currentUserId;
             let isActiveChat = activeChatId == messageData.chat_uuid;
@@ -601,16 +617,8 @@ const useInboxStore = defineStore('chats_inbox', {
             });
         },
         searchMessenger: async function(query) {
-            return await colibriAPI().messenger().params({
-                q: query
-            }).getFrom('search').then((response) => {
-                return response.data.data;
-            }).catch(() => {
-                return {
-                    chats: [],
-                    users: []
-                };
-            });
+            const response = await colibriAPI().messenger().params({ q: query }).getFrom('search');
+            return response.data.data;
         },
         storeSearchRecent: async function(userId) {
             this.ensureViewerScope();

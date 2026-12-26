@@ -70,9 +70,21 @@ export class PublicationManager {
         this.controllers.forEach(controller => controller.abort());
     }
 
-    async setAccount(value) {
+    setAccount(value) {
         const account = identity(value);
-        if (this.account === account && this.capability) return;
+        const pending = this.accountInitialization;
+        if (this.account === account && pending?.account === account && pending.epoch === this.epoch) return pending.promise;
+        if (this.account === account && this.capability) return Promise.resolve();
+        const task = this.initializeAccount(account);
+        const initialization = { account, epoch: this.epoch };
+        initialization.promise = task.finally(() => {
+            if (this.accountInitialization === initialization) this.accountInitialization = null;
+        });
+        this.accountInitialization = initialization;
+        return initialization.promise;
+    }
+
+    async initializeAccount(account) {
         this.pause();
         this.account = account;
         this.capability = null;
@@ -98,6 +110,17 @@ export class PublicationManager {
         if (this.capability && !force) return this.capability;
         const account = this.account;
         const epoch = this.epoch;
+        const pending = this.capabilityRequest;
+        if (pending?.account === account && pending.epoch === epoch) return pending.promise;
+        const request = { account, epoch };
+        request.promise = this.fetchCapabilities(account, epoch).finally(() => {
+            if (this.capabilityRequest === request) this.capabilityRequest = null;
+        });
+        this.capabilityRequest = request;
+        return request.promise;
+    }
+
+    async fetchCapabilities(account, epoch) {
         try {
             const result = await this.request('GET', '/capabilities');
             if (this.account !== account || this.epoch !== epoch) return null;

@@ -68,6 +68,15 @@ test('mobile inbox loads mixed chats, restores legacy group caches, and keeps bo
 	assert.equal(inbox.unreadCount.raw, 0);
 	assert.equal(inbox.chatsHistory[1].unread_messages_count.raw, 0);
 	assert.equal(inbox.groupsHistory[0].unread_messages_count.raw, 0);
+	for (const item of [...inbox.chatsHistory, ...inbox.groupsHistory].filter(item => item.chat_id === group.chat_id)) {
+		item.last_message_id = 12;
+		item.last_message = 'Latest message';
+	}
+	assert.equal(inbox.markChatMessageAsDeleted(group.chat_id, 11), true);
+	assert.equal(inbox.groupsHistory[0].last_message, 'Latest message', 'an older delete keeps the current preview');
+	inbox.markChatMessageAsDeleted(group.chat_id, 12);
+	assert.equal(inbox.chatsHistory[1].is_deleted, true, 'the current preview is removed without a ReferenceError');
+	assert.equal(inbox.groupsHistory[0].last_message, '', 'the group preview is updated too');
 	inbox.removeChatFromHistory(group.chat_id);
 	assert.equal(inbox.chatsHistory.length, 1);
 	assert.equal(inbox.groupsHistory.length, 0);

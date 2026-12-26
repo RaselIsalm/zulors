@@ -46,8 +46,9 @@ class PublicationService
         if($payload['kind'] === 'chat') {
             $chat = Chat::where('chat_id', $payload['chat_id'])->whereHas('participants', fn($q) => $q->where('user_id', $user->id))->first();
             abort_unless($chat, 403, 'Chat membership is required.');
+            app(\App\Services\Chat\ConversationAccess::class)->assertMaySend($chat, $user);
             if(! empty($payload['parent_id'])) {
-                abort_unless($chat->messages()->whereKey($payload['parent_id'])->where('is_deleted', false)->exists(), 422, 'Reply target is unavailable.');
+                abort_unless($chat->messages()->excludeDeleted()->whereKey($payload['parent_id'])->where('is_deleted', false)->exists(), 422, 'Reply target is unavailable.');
             }
         }
         if($payload['kind'] === 'comment') {

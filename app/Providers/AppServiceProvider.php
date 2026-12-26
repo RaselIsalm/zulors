@@ -39,6 +39,19 @@ class AppServiceProvider extends ServiceProvider
 
         Post::observe(PostAutoTestReactionObserver::class);
 
+        foreach ([
+            \App\Events\User\Chat\MessageReceivedEvent::class,
+            \App\Events\User\Chat\MessageMediaReadyEvent::class,
+            \App\Events\User\Chat\MessageReactionsUpdatedEvent::class,
+            \App\Events\User\Chat\MessageReadEvent::class,
+            \App\Events\User\Chat\MessageDeliveredEvent::class,
+            \App\Events\User\Chat\MessageDeletedEvent::class,
+        ] as $eventClass) {
+            \Illuminate\Support\Facades\Event::listen($eventClass, function ($event): void {
+                app(\App\Services\Chat\ChatChangeJournal::class)->capture($event);
+            });
+        }
+
         Mail::extend('brevo_api', function (array $config) {
             return new BrevoApiTransport(
                 (string) ($config['key'] ?? ''),

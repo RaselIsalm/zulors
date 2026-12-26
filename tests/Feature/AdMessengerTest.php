@@ -107,7 +107,8 @@ class AdMessengerTest extends TestCase
         $this->assertDatabaseCount('messages', 1);
         $this->assertDatabaseHas('ad_messenger_attributions', ['ad_id' => $ad->id, 'viewer_id' => $this->viewer->id, 'first_message_id' => $id]);
         $this->assertDatabaseHas('ad_events', ['ad_id' => $ad->id, 'event_type' => 'cta_click', 'placement' => 'feed']);
-        Notification::assertSentToTimes($this->owner, MessageReceivedNotification::class, 1);
+        Notification::assertNothingSent();
+        Event::assertDispatchedTimes(MessageReceivedEvent::class, 1);
 
         $this->actingAs($this->owner)->getJson('/api/messenger/chats')->assertOk()
             ->assertJsonFragment(['last_ad_title' => $ad->title]);

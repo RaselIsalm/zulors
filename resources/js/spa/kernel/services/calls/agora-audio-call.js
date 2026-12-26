@@ -1876,9 +1876,18 @@ const createAgoraAudioCallPeer = (callbacks = {}, options = {}) => {
 
             try {
                 // Start playback while the click/tap user activation is still live.
-                const playbackPromise = remoteOutputElement.play?.();
-                await AgoraRTCModule?.resumeAudioContext?.();
-                await playbackPromise;
+                const playbackPromise = Promise.resolve(remoteOutputElement.play?.());
+                // Attach rejection handlers before resuming the context. Ending
+                // the call can abort play() while resumeAudioContext is pending.
+                let resumePromise;
+                try {
+                    resumePromise = Promise.resolve(AgoraRTCModule?.resumeAudioContext?.());
+                }
+                catch(error) {
+                    playbackPromise.catch(() => {});
+                    throw error;
+                }
+                await Promise.all([playbackPromise, resumePromise]);
                 reportRemoteAudioPlaybackResumed();
 
                 return true;

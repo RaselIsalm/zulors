@@ -3,10 +3,28 @@
 $build = $argv[1] ?? dirname(__DIR__).'/public/build';
 
 try {
+    $assertStaticAccess = static function (string $path) use ($build): void {
+        if (PHP_OS_FAMILY === 'Windows') return;
+        if (((int) fileperms($path) & 0004) === 0) {
+            throw new RuntimeException("Build asset {$path} is not readable by the static web server.");
+        }
+        $root = realpath($build);
+        $directory = realpath(dirname($path));
+        if ($directory !== $root && !str_starts_with($directory, $root.DIRECTORY_SEPARATOR)) {
+            throw new RuntimeException("Build asset {$path} resolves outside the build directory.");
+        }
+        for (; $directory !== dirname($root); $directory = dirname($directory)) {
+            if (((int) fileperms($directory) & 0001) === 0) {
+                throw new RuntimeException("Build directory {$directory} is not traversable by the static web server.");
+            }
+            if ($directory === $root) break;
+        }
+    };
     $manifestContents = @file_get_contents($build.'/manifest.json');
     if ($manifestContents === false) {
         throw new RuntimeException('Vite manifest is missing.');
     }
+    $assertStaticAccess($build.'/manifest.json');
 
     $manifest = json_decode($manifestContents, true, 512, JSON_THROW_ON_ERROR);
     if (! $manifest) {
@@ -18,6 +36,7 @@ try {
             if (str_starts_with($asset, '/') || str_contains($asset, '..') || ! is_file($build.'/'.$asset)) {
                 throw new RuntimeException("Invalid or missing build asset {$asset}.");
             }
+            $assertStaticAccess($build.'/'.$asset);
         }
     }
 
@@ -45,6 +64,7 @@ try {
         'grid' => 'display:\s*grid',
     ];
     foreach ($layoutAssets as $asset) {
+        $assertStaticAccess($build.'/'.$asset);
         $css = @file_get_contents($build.'/'.$asset);
         if ($css === false) {
             throw new RuntimeException("Missing stylesheet {$asset}.");
@@ -57,8 +77,10 @@ try {
     }
 
     $legacyManifest = json_decode(file_get_contents($build.'/legacy-css.json'), true, 512, JSON_THROW_ON_ERROR);
+    $assertStaticAccess($build.'/legacy-css.json');
     foreach (array_merge($layoutEntries, ['assets/desktop-auth-dark.css', 'assets/admin-main-dark.css']) as $entry) {
         $asset = $legacyManifest[$entry] ?? throw new RuntimeException("Missing legacy CSS entry {$entry}.");
+        $assertStaticAccess($build.'/'.$asset);
         $css = file_get_contents($build.'/'.$asset);
         if ($css === false || preg_match('/@layer\b/', $css)) {
             throw new RuntimeException("Invalid legacy stylesheet {$asset}.");

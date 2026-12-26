@@ -358,3 +358,16 @@ Schedule::call(function () {
 Schedule::command('payments:reconcile-stripe-pending')
     ->everyFiveMinutes()
     ->withoutOverlapping();
+
+Schedule::call(function (): void {
+    \App\Models\ChatChange::whereNull('dispatched_at')->where('created_at', '<=', now()->subMinute())
+        ->oldest('id')->limit(200)->pluck('id')
+        ->each(fn ($id) => \App\Jobs\User\Chat\DeliverChatChange::dispatch($id)->onQueue('high'));
+})->name('messenger-change-recovery')->everyMinute()->withoutOverlapping();
+
+Schedule::call(function (): void {
+    \App\Models\Media::where('mediaable_type', \App\Models\Message::class)
+        ->whereIn('metadata->chat_compatibility->state', ['queued', 'retry', 'processing'])
+        ->where('updated_at', '<', now()->subMinutes(25))->oldest('id')->limit(50)->pluck('id')
+        ->each(fn ($id) => \App\Jobs\User\Chat\PrepareChatPlayback::dispatch($id));
+})->name('messenger-playback-recovery')->everyFiveMinutes()->withoutOverlapping();

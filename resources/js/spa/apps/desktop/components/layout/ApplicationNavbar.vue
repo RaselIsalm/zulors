@@ -116,6 +116,7 @@
         setup: function() {
             const route = useRoute();
             const authStore = useAuthStore();
+
             const notificationsStore = useNotificationsStore();
             const inboxStore = useInboxStore();
             const toastStore = useToastNotificationStore();

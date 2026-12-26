@@ -85,6 +85,7 @@
 			const route = useRoute();
 			const router = useRouter();
 			const authStore = useAuthStore();
+
 			const inboxStore = useInboxStore();
 			const toastStore = useToastNotificationStore();
 			const state = reactive({

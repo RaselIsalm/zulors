@@ -29,6 +29,16 @@ return [
     */
 
     'connections' => [
+        // Chat playback must recover promptly after a worker crash. The shared
+        // media connection reserves jobs for hours to accommodate long HLS work.
+        'redis-chat' => [
+            'driver' => 'redis',
+            'connection' => env('REDIS_QUEUE_CONNECTION', 'default'),
+            'queue' => 'chat-media',
+            'retry_after' => 1320,
+            'block_for' => 5,
+            'after_commit' => true,
+        ],
 
         'sync' => [
             'driver' => 'sync',

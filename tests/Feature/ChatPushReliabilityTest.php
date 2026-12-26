@@ -25,7 +25,7 @@ class ChatPushReliabilityTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_message_request_broadcasts_and_queues_push_without_calling_firebase_inline(): void
+    public function test_message_request_journals_delivery_without_calling_firebase_inline(): void
     {
         [$sender, $recipient, $chat] = $this->createDirectChat();
         $this->createPushSettings($recipient);
@@ -42,7 +42,9 @@ class ChatPushReliabilityTest extends TestCase
 
         $messageId = $response->json('data.id');
 
-        Notification::assertSentToTimes($recipient, MessageReceivedNotification::class, 1);
+        Notification::assertNothingSent();
+        $change = \App\Models\ChatChange::where('message_id', $messageId)->firstOrFail();
+        (new \App\Jobs\User\Chat\DeliverChatChange($change->id))->handle(app(\App\Services\Chat\ChatChangeJournal::class));
         Queue::assertPushed(SendChatPushNotificationJob::class, function ($job) use ($messageId, $recipient) {
             return $this->readPrivateProperty($job, 'messageId') === $messageId
                 && $this->readPrivateProperty($job, 'recipientId') === $recipient->id;
@@ -154,7 +156,7 @@ class ChatPushReliabilityTest extends TestCase
         $this->assertNull($sender->pushTokens()->where('token_hash', hash('sha256', 'other-device'))->first()->revoked_at);
     }
 
-    public function test_push_is_still_queued_when_notification_broadcast_fails(): void
+    public function test_send_is_durable_when_legacy_notification_transport_is_unavailable(): void
     {
         [$sender, $recipient, $chat] = $this->createDirectChat();
         Sanctum::actingAs($sender);
@@ -163,7 +165,7 @@ class ChatPushReliabilityTest extends TestCase
         $this->postJson('/api/messenger/send', [
             'chat_id' => $chat->chat_id, 'content' => 'Queue independently',
         ])->assertOk();
-        Queue::assertPushed(SendChatPushNotificationJob::class, 1);
+        $this->assertSame(1, \App\Models\ChatChange::where('kind', 'chat.message.received')->count());
     }
 
     private function createDirectChat(): array

@@ -128,6 +128,7 @@ const createOutgoingTypingController = (dispatch, options = {}) => {
     const timerHost = globalThis.window ?? globalThis;
     let stopTimer = null;
     let isActive = false;
+    let lastPulse = 0;
 
     const emit = (user, isTyping) => {
         if(typeof dispatch !== 'function') {
@@ -142,6 +143,7 @@ const createOutgoingTypingController = (dispatch, options = {}) => {
         }));
 
         isActive = Boolean(isTyping);
+        lastPulse = now();
 
         return true;
     };
@@ -155,7 +157,7 @@ const createOutgoingTypingController = (dispatch, options = {}) => {
 
     return {
         bump(user = null) {
-            if(! isActive) {
+            if(! isActive || now() - lastPulse >= Math.max(500, ttlMs / 2)) {
                 emit(user, true);
             }
 

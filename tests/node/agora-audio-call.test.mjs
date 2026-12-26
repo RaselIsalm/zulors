@@ -256,3 +256,19 @@ test('web Agora reports blocked autoplay and resumes after a user gesture', asyn
         browser.restore();
     }
 });
+
+test('ending playback while the audio context resumes handles its rejection immediately', async () => {
+    let finishResume;
+    const browser = setupBrowserAudio({
+        AgoraRTCOverrides: { resumeAudioContext: () => new Promise(resolve => { finishResume = resolve; }) },
+        playback: call => call === 1 ? Promise.resolve() : Promise.reject(Object.assign(new Error('Playback paused'), { name: 'AbortError' })),
+    });
+    try {
+        await browser.peer.ensurePeerConnection();
+        await publishRemoteAudioAfterJoin(browser.client, makeTrack('remote-audio-track'));
+        const resumed = browser.peer.resumeAudioPlayback();
+        await new Promise(resolve => setImmediate(resolve));
+        finishResume();
+        assert.equal(await resumed, false);
+    } finally { browser.peer.close(); browser.restore(); }
+});
