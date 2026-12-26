@@ -103,15 +103,17 @@
                     <div v-for="item in 3" :key="`content-skeleton-${item}`" class="h-28 rounded-2xl border border-bord-pr bg-fill-fv"></div>
                 </div>
                 <p v-if="tab === 'content' && libraryError" class="rounded-xl border border-red-900/20 bg-red-900/5 px-3 py-2 text-par-s leading-relaxed text-red-900" role="alert">{{ libraryError }}</p>
-                <article v-for="post in displayedContent" :key="`${post.content_type}-${post.id}`" class="flex min-w-0 flex-col gap-3 rounded-2xl border border-bord-pr bg-bg-pr p-3 sm:flex-row sm:items-center sm:gap-4 sm:p-4">
-                    <img v-if="post.preview_url" :src="post.preview_url" alt="" class="size-20 shrink-0 rounded-xl object-cover sm:size-24">
-                    <div class="min-w-0 flex-1">
+                <article v-for="post in displayedContent" :key="`${post.content_type}-${post.id}`" class="relative isolate flex min-w-0 flex-col gap-3 rounded-2xl border border-bord-pr bg-bg-pr p-3 shadow-none sm:flex-row sm:items-center sm:gap-4 sm:p-4" :data-content-id="post.id" :data-content-type="post.content_type">
+                    <RouterLink v-if="contentRoute(post)" :to="contentRoute(post)" class="absolute inset-0 z-10 rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-900" :aria-label="$t('creator.open_content', { title: post.caption || post.type })" data-testid="content-card-link" />
+                    <button v-else-if="post.content_type === 'story'" type="button" class="absolute inset-0 z-10 cursor-pointer rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-900" :aria-label="$t('creator.open_story_insights', { title: post.caption || post.type })" data-testid="content-card-insights" @click.stop="showInsights(post)"></button>
+                    <img v-if="post.preview_url" :src="post.preview_url" alt="" :class="['size-20 shrink-0 rounded-xl object-cover sm:size-24', contentRoute(post) ? 'pointer-events-none' : '']">
+                    <div :class="['min-w-0 flex-1', contentRoute(post) ? 'pointer-events-none' : '']">
                         <p class="line-clamp-2 break-words text-par-m font-medium leading-snug text-lab-pr">{{ post.caption || post.type }}</p>
                         <p class="mt-2 text-par-s leading-relaxed text-lab-sc">{{ post.views }} {{ $t('creator.views').toLowerCase() }} · {{ post.engagement }} {{ $t('creator.engagement').toLowerCase() }}</p>
                         <p class="mt-1 text-par-s leading-relaxed text-lab-sc">{{ post.qualified_views }} {{ $t('creator.qualified_views').toLowerCase() }} · {{ post.content_type === 'story' ? $t('creator.stories') : post.type }}</p>
                         <p class="mt-1 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.this_month_estimate') }}: <span class="font-medium text-lab-pr2">{{ money(post.estimated_earnings_cents) }}</span></p>
                     </div>
-                    <WalletButton class="w-full sm:w-auto sm:self-center" :label="$t('creator.insights')" icon="bar-chart-12" secondary @click="showInsights(post)" />
+                    <WalletButton class="relative z-20 w-full sm:w-auto sm:self-center" :label="$t('creator.insights')" icon="bar-chart-12" secondary @click.stop="showInsights(post)" />
                 </article>
                 <p v-if="!displayedContent.length && !libraryLoading && !(tab === 'home' && !dashboardLoaded)" class="rounded-2xl border border-bord-pr bg-bg-pr p-5 text-par-m leading-relaxed text-lab-sc">{{ tab === 'home' ? $t('creator.content_empty') : $t('creator.no_content') }}</p>
                 <WalletButton v-if="tab === 'content' && libraryHasMore" :label="$t('creator.load_more')" secondary :busy="libraryLoading" @click="loadLibrary(libraryPage + 1)" />
@@ -197,7 +199,7 @@
             </template>
         </template>
 
-        <WalletDialog v-if="insightsOpen" flat :title="$t('creator.post_insights')" icon="bar-chart-12" @close="closeInsights">
+        <WalletDialog :open="insightsOpen" flat instant-close :title="$t('creator.post_insights')" icon="bar-chart-12" @close="closeInsights">
                 <div class="mt-4 flex gap-3 rounded-xl border border-bord-pr bg-fill-fv p-3">
                     <img v-if="insights.preview_url" :src="insights.preview_url" alt="" class="size-20 shrink-0 rounded-xl object-cover">
                     <div class="min-w-0 self-center"><p class="line-clamp-2 text-par-m font-medium leading-snug">{{ insights.caption || insights.type }}</p><p v-if="insights.published_at" class="mt-1 text-par-s leading-relaxed text-lab-sc">{{ new Date(insights.published_at).toLocaleString() }}</p></div>
@@ -266,7 +268,7 @@ const cachedHomeLibrary = readSnapshot('content:30:all:recent:1');
 const MetricCard = defineComponent({
     props: { label: String, value: [String, Number], icon: String },
     setup(props) {
-        return () => h('article', { class: 'min-w-0 rounded-2xl border border-bord-pr bg-bg-pr p-3 sm:p-4' }, [
+        return () => h('article', { class: 'min-w-0 rounded-2xl border border-bord-pr bg-bg-pr p-3 shadow-none sm:p-4' }, [
             h('div', { class: 'flex items-start gap-2.5' }, [
                 h('span', { class: 'flex size-9 shrink-0 items-center justify-center rounded-lg border border-bord-pr bg-fill-fv text-lab-pr2', 'aria-hidden': 'true' }, [
                     h(SvgIcon, { name: props.icon, type: 'line', classes: 'size-4' }),
@@ -280,6 +282,15 @@ const MetricCard = defineComponent({
 
 const eligibility = ref(cachedStatus || { enabled: false, minimum_followers: 500, followers: 0, can_apply: false, application: null });
 const router = useRouter();
+const contentRoute = (item) => {
+    if(item.content_type === 'post' && item.hash_id) {
+        return { name: 'publication_index', params: { hash_id: item.hash_id } };
+    }
+    if(item.content_type === 'story' && item.story_uuid) {
+        return { name: 'stories_index', params: { story_uuid: item.story_uuid } };
+    }
+    return null;
+};
 const dashboard = ref(cachedDashboard || emptyDashboard());
 const days = ref(30);
 const tab = ref('home');

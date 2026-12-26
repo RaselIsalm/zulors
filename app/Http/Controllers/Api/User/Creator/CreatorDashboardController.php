@@ -171,9 +171,10 @@ class CreatorDashboardController extends Controller
             ];
         })->values();
         $stories = StoryFrame::query()->whereHas('story', fn ($query) => $query->where('user_id', $user->id))
-            ->relevantStories()->with(['media', 'reactions'])->latest('created_at')->limit(20)->get()->map(fn (StoryFrame $frame): array => [
+            ->relevantStories()->with(['media', 'reactions', 'story'])->latest('created_at')->limit(20)->get()->map(fn (StoryFrame $frame): array => [
                 'id' => $frame->id,
                 'content_type' => 'story',
+                'story_uuid' => $frame->story?->story_uuid,
                 'type' => $frame->type->value,
                 'caption' => $frame->content,
                 'published_at' => $frame->created_at?->toJSON(),
@@ -283,7 +284,7 @@ class CreatorDashboardController extends Controller
 
         if ($type === 'story') {
             $frames = StoryFrame::query()->whereHas('story', fn ($query) => $query->where('user_id', $user->id))
-                ->relevantStories()->where('created_at', '>=', $start)->with(['media', 'reactions'])
+                ->relevantStories()->where('created_at', '>=', $start)->with(['media', 'reactions', 'story'])
                 ->orderByDesc('created_at')->paginate(24, ['*'], 'page', $page);
             $archived = DB::table('creator_story_contents')->where('creator_id', $user->id)
                 ->where('published_at', '>=', $start)->where('expires_at', '<', now())
@@ -322,7 +323,7 @@ class CreatorDashboardController extends Controller
 
         if ($type === 'all' && $page === 1) {
             $stories = StoryFrame::query()->whereHas('story', fn ($query) => $query->where('user_id', $user->id))
-                ->relevantStories()->where('created_at', '>=', $start)->with(['media', 'reactions'])
+                ->relevantStories()->where('created_at', '>=', $start)->with(['media', 'reactions', 'story'])
                 ->latest('created_at')->limit(24)->get()->map(fn (StoryFrame $frame) => $this->storyItem($frame, $start, $estimatedRate, $service));
             $items = $items->concat($stories)->sortByDesc('published_at')->values();
             $archived = DB::table('creator_story_contents')->where('creator_id', $user->id)
@@ -408,6 +409,7 @@ class CreatorDashboardController extends Controller
         return [
             'id' => $frame->id,
             'content_type' => 'story',
+            'story_uuid' => $frame->story?->story_uuid,
             'type' => $frame->type->value,
             'caption' => $frame->content,
             'published_at' => $frame->created_at?->toJSON(),

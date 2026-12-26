@@ -1,11 +1,11 @@
 <template>
     <TransitionRoot appear as="template" :show="open">
         <Dialog as="div" class="relative z-[120] font-sans" :initial-focus="closeButton" @close="close">
-            <TransitionChild as="template" enter="duration-150 ease-out motion-reduce:duration-0" enter-from="opacity-0" enter-to="opacity-100" leave="duration-150 ease-in motion-reduce:duration-0" leave-from="opacity-100" leave-to="opacity-0">
+            <TransitionChild as="template" :enter="instantClose ? 'duration-0' : 'duration-150 ease-out motion-reduce:duration-0'" enter-from="opacity-0" enter-to="opacity-100" :leave="instantClose ? 'duration-0' : 'duration-150 ease-in motion-reduce:duration-0'" leave-from="opacity-100" leave-to="opacity-0">
                 <div class="fixed inset-0 bg-black/25" aria-hidden="true"></div>
             </TransitionChild>
             <div class="wallet-dialog-viewport fixed inset-0 flex items-center justify-center p-4">
-                <TransitionChild as="template" enter="transition duration-150 ease-out motion-reduce:transition-none" enter-from="opacity-0 scale-95 motion-reduce:scale-100" enter-to="opacity-100 scale-100" leave="transition duration-150 ease-in motion-reduce:transition-none" leave-from="opacity-100 scale-100" leave-to="opacity-0 scale-95 motion-reduce:scale-100">
+                <TransitionChild as="template" :enter="instantClose ? 'transition-none' : 'transition duration-150 ease-out motion-reduce:transition-none'" :enter-from="flat ? 'opacity-0' : 'opacity-0 scale-95 motion-reduce:scale-100'" :enter-to="flat ? 'opacity-100' : 'opacity-100 scale-100'" :leave="instantClose ? 'transition-none' : 'transition duration-150 ease-in motion-reduce:transition-none'" :leave-from="flat ? 'opacity-100' : 'opacity-100 scale-100'" :leave-to="flat ? 'opacity-0' : 'opacity-0 scale-95 motion-reduce:scale-100'">
                     <DialogPanel :class="['flex max-h-full w-full max-w-[420px] flex-col rounded-2xl border border-bord-pr bg-bg-pr p-4 text-lab-pr sm:p-5', flat ? 'shadow-none' : 'shadow-sm']" :aria-busy="busy">
                         <div class="flex shrink-0 items-center justify-between">
                             <span class="inline-flex size-11 items-center justify-center rounded-xl border border-bord-pr bg-fill-fv text-lab-pr2" aria-hidden="true">
@@ -13,7 +13,7 @@
                             </span>
                             <button ref="closeButton" type="button" class="inline-flex size-11 items-center justify-center rounded-lg text-lab-sc hover:bg-fill-qt focus-visible:outline-2 focus-visible:outline-brand-900 disabled:opacity-50"
                                 :aria-label="$t('labels.close')" :disabled="busy" @click="close">
-                                <SvgIcon name="x" classes="size-5" aria-hidden="true" />
+                                <SvgIcon name="x" type="line" classes="size-5" aria-hidden="true" />
                             </button>
                         </div>
                         <DialogTitle class="mt-3 shrink-0 text-par-l font-medium leading-snug">{{ title }}</DialogTitle>
@@ -46,6 +46,7 @@ const props = defineProps({
     description: String,
     busy: Boolean,
     flat: Boolean,
+    instantClose: Boolean,
 });
 const emit = defineEmits(['close']);
 const closeButton = ref(null);

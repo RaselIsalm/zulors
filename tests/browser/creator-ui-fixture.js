@@ -9,9 +9,11 @@ window.__t = i18n.global.t;
 const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/creator', component: { render: () => null } },
     { path: '/wallet', component: { render: () => null } },
-    { path: '/publication/:id', component: { render: () => null } },
+    { path: '/publication/:hash_id', name: 'publication_index', component: { render: () => null } },
+    { path: '/stories/:story_uuid', name: 'stories_index', component: { render: () => null } },
 ] });
 await router.push('/creator');
+window.creatorRouter = router;
 const app = createApp({ render: () => h(CreatorOverview) });
 app.use(router); app.use(i18n);
 app.config.globalProperties.$getRoute = () => '/business/wallet/cashouts/new';

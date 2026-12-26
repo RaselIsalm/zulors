@@ -1,6 +1,6 @@
 <template>
     <div class="pb-24">
-        <Toolbar :title="$t('creator.dashboard_title')" @close="$router.back()" />
+        <Toolbar :title="$t('creator.dashboard_title')" icon-type="line" @close="$router.back()" />
         <div class="mx-auto max-w-5xl px-4 pb-5 pt-3">
             <CreatorOverview @create-post="createPost" @create-story="createStory" />
         </div>

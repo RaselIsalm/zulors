@@ -1,6 +1,6 @@
 <template>
     <div class="my-top-offset mx-auto max-w-5xl px-4 pb-10">
-        <div class="mb-5"><PageTitle :has-back="true" :title-text="$t('creator.dashboard_title')" /></div>
+        <div class="mb-5"><PageTitle :has-back="true" icon-type="line" :title-text="$t('creator.dashboard_title')" /></div>
         <CreatorOverview @create-post="createPost" @create-story="createStory" />
     </div>
 </template>

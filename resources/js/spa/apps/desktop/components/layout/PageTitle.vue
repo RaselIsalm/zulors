@@ -2,7 +2,7 @@
     <div class="flex gap-2 items-center leading-none">
         <div class="shrink-0 cursor-pointer" v-if="hasBack">
             <span v-on:click="goBack" class="text-lab-pr">
-                <SvgIcon name="arrow-left" classes="size-icon-normal"></SvgIcon>
+                <SvgIcon name="arrow-left" :type="iconType" classes="size-icon-normal"></SvgIcon>
             </span>
         </div>
         <div class="flex-1">
@@ -27,6 +27,10 @@
             titleText: {
                 type: String,
                 default: ''
+            },
+            iconType: {
+                type: String,
+                default: 'solid'
             },
             backStep: {
                 type: Number,

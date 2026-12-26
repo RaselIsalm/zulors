@@ -4,6 +4,9 @@ namespace Tests\Feature;
 
 use App\Enums\Post\PostStatus;
 use App\Enums\Post\PostType;
+use App\Enums\Story\StoryPrivacy;
+use App\Enums\Story\StoryStatus;
+use App\Enums\Story\StoryType;
 use App\Enums\User\UserRole;
 use App\Enums\User\UserStatus;
 use App\Enums\User\UserType;
@@ -13,6 +16,8 @@ use App\Models\CreatorQualifiedView;
 use App\Models\FeedEvent;
 use App\Models\Follow;
 use App\Models\Post;
+use App\Models\Story;
+use App\Models\StoryFrame;
 use App\Models\User;
 use App\Models\Wallet;
 use App\Services\Creator\CreatorMonetizationService;
@@ -194,6 +199,15 @@ class CreatorMonetizationTest extends TestCase
             'user_id' => $creator->id, 'title' => '', 'content' => 'Video',
             'status' => PostStatus::ACTIVE, 'type' => PostType::VIDEO,
         ]);
+        $story = Story::query()->create([
+            'story_uuid' => (string) Str::uuid(), 'user_id' => $creator->id, 'updated_at' => now(),
+        ]);
+        StoryFrame::query()->create([
+            'story_id' => $story->id, 'content' => 'Active story', 'status' => StoryStatus::ACTIVE,
+            'type' => StoryType::IMAGE, 'privacy' => StoryPrivacy::ALL, 'views_count' => 0,
+            'is_highlight' => false, 'duration_seconds' => 10, 'meta' => [],
+            'created_at' => now(), 'expires_at' => now()->addHours(24),
+        ]);
 
         foreach ([
             [$image->id, 'post_impression', 0, 'feed-1'],
@@ -216,7 +230,8 @@ class CreatorMonetizationTest extends TestCase
 
         $this->actingAs($creator)->getJson('/api/creator/dashboard?days=7')->assertOk()
             ->assertJsonPath('data.summary.views', 3)
-            ->assertJsonPath('data.summary.viewers', 1);
+            ->assertJsonPath('data.summary.viewers', 1)
+            ->assertJsonFragment(['story_uuid' => $story->story_uuid]);
         $this->actingAs($creator)->getJson('/api/creator/posts/'.$video->id.'/insights?days=7')->assertOk()
             ->assertJsonPath('data.views', 1)
             ->assertJsonPath('data.viewers', 1);
@@ -232,6 +247,8 @@ class CreatorMonetizationTest extends TestCase
             ->assertJsonPath('data.items.0.id', $video->id)
             ->assertJsonPath('data.items.0.views', 1)
             ->assertJsonPath('data.has_more', false);
+        $this->actingAs($creator)->getJson('/api/creator/content?days=7&type=all')->assertOk()
+            ->assertJsonFragment(['story_uuid' => $story->story_uuid]);
     }
 
     public function test_video_earnings_require_server_observed_playback_time(): void

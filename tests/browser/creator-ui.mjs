@@ -22,11 +22,14 @@ const server = await preview({ configFile: false, envFile: false, root, build: {
 let browser;
 try {
     browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {}) });
-    const post = { id: 101, content_type: 'post', type: 'image', caption: 'Creator visual regression content', published_at: '2026-12-20T10:00:00Z', views: 10000, viewers: 47, qualified_views: 2500, engagement: 3, estimated_earnings_cents: 2500 };
+    const post = { id: 101, hash_id: 'post-101', content_type: 'post', type: 'image', caption: 'Creator visual regression content', published_at: '2026-12-20T10:00:00Z', views: 10000, viewers: 47, qualified_views: 2500, engagement: 3, estimated_earnings_cents: 2500 };
+    const activeStory = { id: 202, story_uuid: 'active-story-202', content_type: 'story', type: 'image', caption: 'Active creator story', published_at: '2026-12-21T10:00:00Z', views: 12, viewers: 10, qualified_views: 2, engagement: 1, estimated_earnings_cents: 0 };
+    const archivedStory = { id: 303, content_type: 'story', type: 'image', caption: 'Expired creator story', published_at: '2026-12-19T10:00:00Z', views: 8, viewers: 7, qualified_views: 1, engagement: 1, estimated_earnings_cents: 0 };
     for (const width of [320, 360, 390, 430, 1024, 1280, 1440]) {
         for (const theme of ['light', 'dark']) {
+            for (const platform of ['mobile', 'desktop']) {
             let payoutStatus = 'verified';
-            const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: theme });
+            const page = await browser.newPage({ viewport: { width, height: width < 500 ? 640 : 900 }, colorScheme: theme });
             page.setDefaultTimeout(15000);
             const errors = [];
             page.on('pageerror', error => { if (errors.length < 3) errors.push(error.stack || error.message); });
@@ -38,8 +41,8 @@ try {
             await page.route('**/tests/browser/creator-ui.html', async route => {
                 const response = await route.fetch();
                 const html = await response.text();
-                const styles = `<link rel="stylesheet" href="/build/${manifest['resources/css/spa/apps/mobile/main.css'].file}">`
-                    + (theme === 'dark' ? '<link rel="stylesheet" href="/build/assets/mobile-main-dark.css">' : '');
+                const styleKey = `resources/css/spa/apps/${platform}/${theme === 'dark' ? 'dark/' : ''}main.css`;
+                const styles = `<link rel="stylesheet" href="/build/${manifest[styleKey].file}">`;
                 await route.fulfill({ contentType: 'text/html', body: html.replace('</head>', styles+'</head>') });
             });
             await page.route('**/api/creator/**', async route => {
@@ -48,7 +51,7 @@ try {
                 const data = endpoint.endsWith('/status') ? { enabled: true, earning_eligible: payoutStatus === 'verified', followers: 500, minimum_followers: 500, payout_methods: ['bKash', 'Nagad', 'Bank Transfer'], payout_account: { status: payoutStatus, payment_method: 'bKash' }, application: { status: 'approved' } }
                     : endpoint.endsWith('/payout-account') ? { status: 'pending', payment_method: 'bKash' }
                     : endpoint.endsWith('/dashboard') ? { summary: { views: 10000, viewers: 47, engagement: 3, followers: 500, qualified_views: 2500, estimated_earnings_cents: 2500, wallet_balance: 25, wallet_currency: 'USD' }, content: [post], chart: [{ date: '2026-12-20', views: 10 }, { date: '2026-12-21', views: 20 }], community: { comments: [], followers: [] } }
-                    : endpoint.endsWith('/content') ? { items: [post], has_more: false }
+                    : endpoint.endsWith('/content') ? { items: [post, activeStory, archivedStory], has_more: false }
                     : { ...post, reach: 100, earnings_cents: 2500, reactions: [], traffic: [] };
                 await route.fulfill({ json: { data } });
             });
@@ -57,16 +60,37 @@ try {
             await page.locator('.apexcharts-canvas').waitFor();
             const fits = async label => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${label}: overflow at ${width}/${theme}`);
             await fits('Home');
-            await page.screenshot({ path: path.join(output, `${width}-${theme}-home.png`), fullPage: true, animations: 'disabled' });
+            await page.screenshot({ path: path.join(output, `${width}-${theme}-${platform}-home.png`), fullPage: true, animations: 'disabled' });
             await page.getByRole('button', { name: 'Content', exact: true }).click();
-            await page.getByRole('button', { name: 'Insights', exact: true }).waitFor();
+            const postCard = page.locator('[data-content-id="101"]');
+            await postCard.waitFor();
             await fits('Content');
-            await page.getByRole('button', { name: 'Insights', exact: true }).click();
+            await postCard.locator('[data-testid="content-card-link"]').click();
+            assert.equal(await page.evaluate(() => window.creatorRouter.currentRoute.value.fullPath), '/publication/post-101', `Post card route at ${width}/${theme}/${platform}`);
+            await page.evaluate(() => window.creatorRouter.push('/creator'));
+            const activeStoryCard = page.locator('[data-content-id="202"]');
+            await activeStoryCard.locator('[data-testid="content-card-link"]').click();
+            assert.equal(await page.evaluate(() => window.creatorRouter.currentRoute.value.fullPath), '/stories/active-story-202', `Active story route at ${width}/${theme}/${platform}`);
+            await page.evaluate(() => window.creatorRouter.push('/creator'));
+            const expiredStoryCard = page.locator('[data-content-id="303"]');
+            assert.equal(await expiredStoryCard.locator('[data-testid="content-card-link"]').count(), 0, 'Expired story has no viewer route');
+            const routeBeforeInsights = await page.evaluate(() => window.creatorRouter.currentRoute.value.fullPath);
+            await expiredStoryCard.locator('[data-testid="content-card-insights"]').click();
+            await page.getByRole('heading', { name: 'Post insights', exact: true }).waitFor();
+            assert.equal(await page.evaluate(() => window.creatorRouter.currentRoute.value.fullPath), routeBeforeInsights, 'Expired story card opens Insights without navigating');
+            await page.getByRole('button', { name: 'Close', exact: true }).first().click();
+            await page.getByRole('heading', { name: 'Post insights', exact: true }).waitFor({ state: 'hidden' });
+            await expiredStoryCard.getByRole('button', { name: 'Insights', exact: true }).click();
             try { await page.getByRole('heading', { name: 'Post insights', exact: true }).waitFor(); }
             catch (error) { await page.screenshot({ path: path.join(output, 'dialog-failure.png'), fullPage: true }); throw error; }
+            assert.equal(await page.evaluate(() => window.creatorRouter.currentRoute.value.fullPath), routeBeforeInsights, 'Insights action does not navigate');
             await fits('Insights');
-            await page.screenshot({ path: path.join(output, `${width}-${theme}-insights.png`), animations: 'disabled' });
-            await page.keyboard.press('Escape');
+            assert.ok(await page.evaluate(() => {
+                const panel = document.querySelector('[role="dialog"] > div');
+                return panel ? panel.getBoundingClientRect().height <= window.innerHeight : false;
+            }), `Insights dialog fits viewport at ${width}/${theme}/${platform}`);
+            await page.screenshot({ path: path.join(output, `${width}-${theme}-${platform}-insights.png`), animations: 'disabled' });
+            await page.getByRole('button', { name: 'Close', exact: true }).first().click();
             await page.getByRole('heading', { name: 'Post insights', exact: true }).waitFor({ state: 'hidden' });
             await page.getByRole('button', { name: 'Monetize', exact: true }).click();
             await fits('Monetize');
@@ -79,7 +103,8 @@ try {
             assert.deepEqual(errors.slice(0, 3), [], `Browser errors at ${width}/${theme}`);
             assert.deepEqual(await page.evaluate(() => window.creatorUiErrors), [], 'Vue rendering errors');
             await page.close();
+            }
         }
     }
-    console.log(`Creator UI: 14 viewport/theme combinations passed; screenshots: ${output}`);
+    console.log(`Creator UI: 28 viewport/theme/platform combinations passed; screenshots: ${output}`);
 } finally { await browser?.close(); await new Promise(resolve => server.httpServer.close(resolve)); await rm(scratch, { recursive: true, force: true }); }
