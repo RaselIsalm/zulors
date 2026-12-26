@@ -19,11 +19,18 @@ class CreatorMonetizationController extends Controller
 {
     public function index()
     {
+        $settings = app(CreatorMonetizationSettings::class);
+        $currentPeriod = DB::table('creator_monetization_periods')
+            ->where('period_start', now()->startOfMonth()->toDateString())
+            ->where('currency', strtoupper($settings->currency))->first();
         return view('apps.mpa.admin.creator-monetization.index', [
-            'settings' => app(CreatorMonetizationSettings::class),
+            'settings' => $settings,
+            'currentPeriod' => $currentPeriod,
             'applications' => CreatorMonetizationApplication::query()->with('user')->latest('applied_at')->paginate(25),
             'payoutAccounts' => CreatorPayoutAccount::query()->with('user')->where('status', 'pending')->latest('submitted_at')->paginate(25, ['*'], 'payout_page'),
-            'appeals' => DB::table('creator_earning_appeals')->where('status', 'pending')->latest()->limit(25)->get(),
+            'appeals' => DB::table('creator_earning_appeals')->join('users', 'users.id', '=', 'creator_earning_appeals.creator_id')
+                ->select('creator_earning_appeals.*', 'users.username', 'users.first_name', 'users.last_name')
+                ->where('creator_earning_appeals.status', 'pending')->latest('creator_earning_appeals.created_at')->limit(25)->get(),
             'trafficFlags' => DB::table('creator_traffic_flags')->where('status', 'open')->latest()->limit(25)->get(),
         ]);
     }
@@ -93,10 +100,14 @@ class CreatorMonetizationController extends Controller
     public function reviewAppeal(Request $request, int $appealId)
     {
         $data = $request->validate(['status' => ['required', Rule::in(['accepted', 'rejected'])], 'admin_note' => ['required', 'string', 'max:4000']]);
-        DB::table('creator_earning_appeals')->where('id', $appealId)->where('status', 'pending')->update([
+        $appeal = DB::table('creator_earning_appeals')->where('id', $appealId)->where('status', 'pending')->first();
+        abort_unless($appeal, 409, 'This appeal has already been reviewed.');
+        $updated = DB::table('creator_earning_appeals')->where('id', $appealId)->where('status', 'pending')->update([
             'status' => $data['status'], 'admin_note' => $data['admin_note'], 'reviewed_by' => $request->user()->id,
             'reviewed_at' => now(), 'updated_at' => now(),
         ]);
+        abort_unless($updated === 1, 409, 'This appeal has already been reviewed.');
+        CreatorDashboardUpdatedEvent::dispatchSafely((int) $appeal->creator_id);
         return back()->with('status', 'Creator appeal reviewed.');
     }
 

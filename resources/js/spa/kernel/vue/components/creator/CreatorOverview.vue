@@ -65,8 +65,9 @@
                 <div v-else class="grid grid-cols-2 gap-3 lg:grid-cols-3">
                     <MetricCard :label="$t('creator.views')" :value="summary.views" icon="eye" />
                     <MetricCard :label="$t('creator.viewers')" :value="summary.viewers" icon="users-01" />
-                    <MetricCard :label="$t('creator.engagement')" :value="summary.engagement" icon="heart-rounded" />
-                    <MetricCard :label="$t('creator.followers')" :value="summary.followers" icon="user-01" />
+                    <MetricCard :label="$t('creator.engagement_summary')" :value="summary.engagement" icon="heart-rounded" />
+                    <MetricCard :label="$t('creator.followers')" :value="summary.total_followers ?? summary.followers" icon="user-01" />
+                    <MetricCard :label="$t('creator.new_followers')" :value="summary.new_followers ?? summary.followers" icon="user-01" />
                     <MetricCard :label="$t('creator.qualified_views')" :value="summary.qualified_views" icon="check-verified-02" />
                     <MetricCard :label="$t('creator.this_month_estimate')" :value="money(summary.estimated_earnings_cents)" icon="coins-stacked-01" />
                 </div>
@@ -109,7 +110,7 @@
                     <img v-if="post.preview_url" :src="post.preview_url" alt="" :class="['size-20 shrink-0 rounded-xl object-cover sm:size-24', contentRoute(post) ? 'pointer-events-none' : '']">
                     <div :class="['min-w-0 flex-1', contentRoute(post) ? 'pointer-events-none' : '']">
                         <p class="line-clamp-2 break-words text-par-m font-medium leading-snug text-lab-pr">{{ post.caption || post.type }}</p>
-                        <p class="mt-2 text-par-s leading-relaxed text-lab-sc">{{ post.views }} {{ $t('creator.views').toLowerCase() }} · {{ post.engagement }} {{ $t('creator.engagement').toLowerCase() }}</p>
+                        <p class="mt-2 text-par-s leading-relaxed text-lab-sc">{{ post.views }} {{ $t('creator.views').toLowerCase() }} · {{ post.engagement }} {{ $t('creator.engagement').toLowerCase() }} ({{ $t('creator.lifetime').toLowerCase() }})</p>
                         <p class="mt-1 text-par-s leading-relaxed text-lab-sc">{{ post.qualified_views }} {{ $t('creator.qualified_views').toLowerCase() }} · {{ post.content_type === 'story' ? $t('creator.stories') : post.type }}</p>
                         <p class="mt-1 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.this_month_estimate') }}: <span class="font-medium text-lab-pr2">{{ money(post.estimated_earnings_cents) }}</span></p>
                     </div>
@@ -171,6 +172,14 @@
                         <p v-else class="mt-3 rounded-xl bg-fill-fv px-3 py-2.5 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.payout_methods_unavailable') }}</p>
                     </template>
                 </section>
+                <section v-if="summary.budget_period" class="rounded-2xl border border-bord-pr bg-fill-fv p-4" aria-live="polite">
+                    <p class="text-par-s leading-relaxed text-lab-pr2">
+                        {{ summary.budget_period.locked
+                            ? $t('creator.budget_locked', { budget: money(summary.budget_period.budget_cents, summary.budget_period.currency), date: summary.budget_period.settlement_date })
+                            : $t('creator.budget_not_locked', { budget: money(summary.budget_period.budget_cents, summary.budget_period.currency) }) }}
+                    </p>
+                    <p v-if="summary.budget_period.locked" class="mt-2 text-par-s leading-relaxed text-lab-sc">{{ $t('creator.budget_next_month', { budget: money(summary.budget_period.next_month_budget_cents, summary.budget_period.currency) }) }}</p>
+                </section>
                 <div v-if="!dashboardLoaded && !dashboardError" class="grid grid-cols-2 gap-3" role="status" :aria-label="$t('creator.loading')">
                     <div v-for="item in 4" :key="`monetize-skeleton-${item}`" class="h-24 rounded-2xl border border-bord-pr bg-fill-fv"></div>
                 </div>
@@ -195,6 +204,26 @@
                     <WalletButton type="submit" :label="$t('creator.submit_appeal')" :busy="appealSubmitting" />
                     <p v-if="appealMessage" class="rounded-xl bg-fill-fv px-3 py-2 text-par-s leading-relaxed text-lab-sc" role="status">{{ appealMessage }}</p>
                 </form>
+                <p v-if="historyError" class="rounded-xl border border-red-900/20 bg-red-900/5 px-3 py-2 text-par-s leading-relaxed text-red-900" role="alert">{{ historyError }}</p>
+                <div v-if="historyLoading && !historyLoaded" role="status" class="h-20 rounded-2xl border border-bord-pr bg-fill-fv"></div>
+                <section class="space-y-3 rounded-2xl border border-bord-pr bg-bg-pr p-4 sm:p-5" aria-labelledby="creator-appeal-history">
+                    <h3 id="creator-appeal-history" class="text-par-l font-medium leading-snug">{{ $t('creator.appeal_history') }}</h3>
+                    <article v-for="appeal in appeals" :key="`appeal-${appeal.id}`" class="rounded-xl border border-bord-pr bg-fill-fv p-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2"><span class="text-par-s font-medium capitalize text-lab-pr2">{{ appeal.status }}</span><time v-if="appeal.created_at" class="text-par-s text-lab-sc">{{ new Date(appeal.created_at).toLocaleDateString() }}</time></div>
+                        <p class="mt-2 whitespace-pre-wrap break-words text-par-s leading-relaxed text-lab-pr2">{{ appeal.reason }}</p>
+                        <p v-if="appeal.admin_note" class="mt-2 whitespace-pre-wrap break-words text-par-s leading-relaxed text-lab-sc">{{ $t('creator.appeal_admin_note', { note: appeal.admin_note }) }}</p>
+                    </article>
+                    <p v-if="historyLoaded && !appeals.length" class="text-par-s leading-relaxed text-lab-sc">{{ $t('creator.history_empty') }}</p>
+                </section>
+                <section class="space-y-3 rounded-2xl border border-bord-pr bg-bg-pr p-4 sm:p-5" aria-labelledby="creator-adjustment-history">
+                    <h3 id="creator-adjustment-history" class="text-par-l font-medium leading-snug">{{ $t('creator.adjustment_history') }}</h3>
+                    <article v-for="adjustment in adjustments" :key="`adjustment-${adjustment.id}`" class="rounded-xl border border-bord-pr bg-fill-fv p-3">
+                        <p class="text-par-m font-medium tabular-nums text-lab-pr">{{ Number(adjustment.amount_cents) < 0 ? '−' : '+' }}{{ money(Math.abs(Number(adjustment.amount_cents)), adjustment.currency) }}</p>
+                        <p class="mt-1 whitespace-pre-wrap break-words text-par-s leading-relaxed text-lab-pr2">{{ adjustment.reason }}</p>
+                        <time v-if="adjustment.created_at" class="mt-2 block text-par-s text-lab-sc">{{ new Date(adjustment.created_at).toLocaleString() }}</time>
+                    </article>
+                    <p v-if="historyLoaded && !adjustments.length" class="text-par-s leading-relaxed text-lab-sc">{{ $t('creator.history_empty') }}</p>
+                </section>
             </section>
             </template>
         </template>
@@ -308,6 +337,11 @@ const payoutEditOpen = ref(false);
 const appealSubmitting = ref(false);
 const appealReason = ref('');
 const appealMessage = ref('');
+const appeals = ref([]);
+const adjustments = ref([]);
+const historyLoading = ref(false);
+const historyLoaded = ref(false);
+const historyError = ref('');
 const error = ref('');
 const statusError = ref('');
 const insights = ref({});
@@ -331,6 +365,7 @@ let insightsPendingKey = null;
 let dashboardRefreshQueued = false;
 let libraryRefreshQueued = false;
 let insightsRefreshQueued = false;
+let historyRequestId = 0;
 let realtimeRefreshTimer = null;
 let creatorEventChannel = null;
 let disposed = false;
@@ -445,6 +480,12 @@ const clearProtectedData = () => {
     dashboardRefreshQueued = false;
     libraryRefreshQueued = false;
     insightsRefreshQueued = false;
+    historyRequestId++;
+    appeals.value = [];
+    adjustments.value = [];
+    historyLoaded.value = false;
+    historyLoading.value = false;
+    historyError.value = '';
     if(insightsOpen.value) closeInsights();
 };
 
@@ -616,6 +657,7 @@ const refreshCreatorData = () => {
     if(approved.value) {
         void load(days.value);
         if(tab.value === 'content') void loadLibrary(1);
+        if(tab.value === 'monetize') void loadMonetizationHistory();
         if(insightsOpen.value && insightsPost.value) void requestInsights(insightsPost.value, false);
     }
 };
@@ -635,11 +677,36 @@ const submitAppeal = async () => {
         await colibriAPI().creator().with({ reason: appealReason.value }).sendTo('appeals');
         appealReason.value = '';
         appealMessage.value = __t('creator.appeal_submitted');
+        await loadMonetizationHistory();
     } catch (requestError) {
         error.value = requestError?.response?.data?.message || __t('creator.application_failed');
     } finally {
         appealSubmitting.value = false;
     }
+};
+
+const loadMonetizationHistory = async () => {
+    if(!approved.value) return;
+    const requestId = ++historyRequestId;
+    historyLoading.value = true;
+    historyError.value = '';
+    const results = await Promise.allSettled([
+        colibriAPI().creator().getFrom('appeals'),
+        colibriAPI().creator().getFrom('adjustments'),
+    ]);
+    if(requestId !== historyRequestId) return;
+    const failedRequest = results.find((result) => result.status === 'rejected');
+    if([401, 403, 419].includes(Number(failedRequest?.reason?.response?.status || 0))) {
+        clearProtectedData();
+        statusLoaded.value = false;
+        void loadStatus(false).catch(handleStatusFailure);
+        return;
+    }
+    if(results[0].status === 'fulfilled') appeals.value = results[0].value.data.data || [];
+    if(results[1].status === 'fulfilled') adjustments.value = results[1].value.data.data || [];
+    if(results.some((result) => result.status === 'rejected')) historyError.value = __t('creator.history_load_failed');
+    historyLoaded.value = results.some((result) => result.status === 'fulfilled');
+    historyLoading.value = false;
 };
 
 const insightCacheKey = (post) => `insights:${post.content_type}:${post.id}:${days.value}`;
@@ -697,7 +764,7 @@ const closeInsights = () => {
     insightsError.value = '';
 };
 
-const money = (cents = 0) => `${summary.value.wallet_currency || ''} ${(Number(cents || 0) / 100).toFixed(2)}`.trim();
+const money = (cents = 0, currency = summary.value.wallet_currency || '') => `${currency || ''} ${(Number(cents || 0) / 100).toFixed(2)}`.trim();
 
 const onVisibilityChange = () => {
     if(document.visibilityState === 'visible') refreshCreatorData();
@@ -726,6 +793,7 @@ onMounted(() => {
 watch([tab, loading], () => renderChart());
 watch([tab, contentFilter, contentSort, days], () => {
     if(tab.value === 'content') loadLibrary(1);
+    if(tab.value === 'monetize') void loadMonetizationHistory();
 }, { flush: 'sync' });
 watch(chart, () => renderChart(), { deep: true });
 onUnmounted(() => {

@@ -121,6 +121,14 @@ class CreatorMonetizationTest extends TestCase
 
         $this->assertFalse($service->recordQualifiedPostView($viewer, $post, ['visible_ms' => 2999], 'post_dwell', $now));
         $this->assertTrue($service->recordQualifiedPostView($viewer, $post, ['visible_ms' => 3000], 'post_dwell', $now));
+        $this->assertSame(1000000, (int) DB::table('creator_monetization_periods')->where('period_start', now()->startOfMonth()->toDateString())->value('budget_cents'));
+        $settings->monthly_budget_cents = 2500000;
+        $settings->save();
+        $budgetPeriod = $service->budgetPeriod();
+        $this->assertTrue($budgetPeriod['locked']);
+        $this->assertSame(1000000, $budgetPeriod['budget_cents']);
+        $this->assertSame(2500000, $budgetPeriod['next_month_budget_cents']);
+        $this->assertSame(1000000.0, $service->estimatedRateCents($creator));
         $this->assertFalse($service->recordQualifiedPostView($viewer, $post, ['visible_ms' => 7000], 'post_dwell', $now->copy()->addHours(23)));
         $this->assertTrue($service->recordQualifiedPostView($viewer, $post, ['visible_ms' => 3000], 'post_dwell', $now->copy()->addDay()));
         $this->assertSame(2, CreatorQualifiedView::query()->where('content_id', $post->id)->count());
@@ -178,6 +186,67 @@ class CreatorMonetizationTest extends TestCase
         $this->assertSame(3.33, (float) $secondCreator->wallet->fresh()->balance->getAmount());
         $this->assertSame(0, $service->settlePreviousMonth());
         $this->assertDatabaseCount('creator_monetization_earnings', 2);
+    }
+
+    public function test_story_view_thresholds_and_rolling_duplicate_window_are_enforced(): void
+    {
+        $creator = $this->createUser('story-threshold-creator');
+        $viewer = $this->createUser('story-threshold-viewer');
+        $shortVideoViewer = $this->createUser('story-short-video-viewer');
+        Wallet::query()->create(['user_id' => $creator->id, 'balance' => 0, 'currency' => 'USD', 'wallet_number' => 'ZLR-STORY-THRESHOLD']);
+        $settings = app(CreatorMonetizationSettings::class);
+        $settings->enabled = true;
+        $settings->monthly_budget_cents = 100000;
+        $settings->currency = 'USD';
+        $settings->save();
+        $at = now();
+        CreatorMonetizationApplication::query()->create([
+            'user_id' => $creator->id, 'status' => 'approved', 'followers_at_application' => 500,
+            'applied_at' => $at->copy()->subDay(), 'approved_at' => $at->copy()->subDay(),
+        ]);
+        CreatorPayoutAccount::query()->create([
+            'creator_id' => $creator->id, 'payment_method' => 'bKash', 'details' => '01700000000',
+            'status' => 'verified', 'submitted_at' => $at->copy()->subDay(), 'verified_at' => $at->copy()->subDay(),
+        ]);
+        $story = Story::query()->create(['story_uuid' => (string) Str::uuid(), 'user_id' => $creator->id, 'updated_at' => $at]);
+        $image = StoryFrame::query()->create([
+            'story_id' => $story->id, 'content' => 'Story image', 'status' => StoryStatus::ACTIVE,
+            'type' => StoryType::IMAGE, 'privacy' => StoryPrivacy::ALL, 'views_count' => 0,
+            'is_highlight' => false, 'duration_seconds' => 10, 'meta' => [], 'created_at' => $at,
+            'expires_at' => $at->copy()->addDays(2),
+        ]);
+        $video = StoryFrame::query()->create([
+            'story_id' => $story->id, 'content' => 'Short story video', 'status' => StoryStatus::ACTIVE,
+            'type' => StoryType::VIDEO, 'privacy' => StoryPrivacy::ALL, 'views_count' => 0,
+            'is_highlight' => false, 'duration_seconds' => 4, 'meta' => [], 'created_at' => $at,
+            'expires_at' => $at->copy()->addDays(2),
+        ]);
+        $service = app(CreatorMonetizationService::class);
+
+        $this->assertFalse($service->recordQualifiedStoryView($viewer, $image, 2999, $at));
+        $this->assertTrue($service->recordQualifiedStoryView($viewer, $image, 3000, $at));
+        $this->assertFalse($service->recordQualifiedStoryView($viewer, $image, 5000, $at->copy()->addHours(23)));
+        $this->assertTrue($service->recordQualifiedStoryView($viewer, $image, 3000, $at->copy()->addDay()));
+        $this->assertFalse($service->recordQualifiedStoryView($shortVideoViewer, $video, 3999, $at));
+        $this->assertTrue($service->recordQualifiedStoryView($shortVideoViewer, $video, 4000, $at));
+        $this->assertSame(3, CreatorQualifiedView::query()->where('content_type', 'story')->count());
+
+        $sessionViewer = $this->createUser('story-session-viewer');
+        $token = $service->startStoryViewSession($sessionViewer, $image);
+        $this->assertNotNull($token);
+        DB::table('creator_story_view_sessions')->where('id', $token)->update(['started_at' => now()->subMinutes(31)]);
+        $this->assertFalse($service->completeStoryViewSession($sessionViewer, $image, $token));
+        $this->assertNotNull(DB::table('creator_story_view_sessions')->where('id', $token)->value('completed_at'));
+        $this->assertFalse($service->completeStoryViewSession($sessionViewer, $image, $token));
+
+        $expiredFrame = StoryFrame::query()->create([
+            'story_id' => $story->id, 'content' => 'Expired story', 'status' => StoryStatus::ACTIVE,
+            'type' => StoryType::IMAGE, 'privacy' => StoryPrivacy::ALL, 'views_count' => 0,
+            'is_highlight' => false, 'duration_seconds' => 10, 'meta' => [],
+            'created_at' => $at->copy()->subHours(2), 'expires_at' => $at->copy()->subMinute(),
+        ]);
+        $this->assertNull($service->startStoryViewSession($sessionViewer, $expiredFrame));
+        $this->assertFalse($service->recordQualifiedStoryView($sessionViewer, $expiredFrame, 5000, $at));
     }
 
     public function test_dashboard_counts_a_video_playback_session_once_and_shows_post_insights(): void
@@ -417,6 +486,78 @@ class CreatorMonetizationTest extends TestCase
             $this->assertDatabaseCount('creator_earning_adjustments', 1);
             $this->assertSame(12.5, (float) $creator->wallet->fresh()->balance->getAmount());
         }
+    }
+
+    public function test_content_library_paginates_posts_active_stories_and_archived_stories_without_duplicates(): void
+    {
+        $creator = $this->createUser('creator-content-pages');
+        CreatorMonetizationApplication::query()->create([
+            'user_id' => $creator->id, 'status' => 'approved', 'followers_at_application' => 500,
+            'applied_at' => now()->subDay(), 'approved_at' => now()->subDay(),
+        ]);
+        for ($index = 1; $index <= 26; $index++) {
+            Post::query()->create([
+                'user_id' => $creator->id, 'title' => '', 'content' => 'Post '.$index,
+                'status' => PostStatus::ACTIVE, 'type' => PostType::IMAGE,
+                'created_at' => now()->subMinutes($index), 'updated_at' => now()->subMinutes($index),
+            ]);
+        }
+        $story = Story::query()->create([
+            'story_uuid' => (string) Str::uuid(), 'user_id' => $creator->id, 'updated_at' => now(),
+        ]);
+        $frame = StoryFrame::query()->create([
+            'story_id' => $story->id, 'content' => 'Active story', 'status' => StoryStatus::ACTIVE,
+            'type' => StoryType::IMAGE, 'privacy' => StoryPrivacy::ALL, 'views_count' => 0,
+            'is_highlight' => false, 'duration_seconds' => 10, 'meta' => [],
+            'created_at' => now()->subSeconds(5), 'expires_at' => now()->addHours(24),
+        ]);
+        foreach ([900001, 900002] as $offset => $frameId) {
+            DB::table('creator_story_contents')->insert([
+                'creator_id' => $creator->id, 'frame_id' => $frameId, 'type' => 'image',
+                'caption' => 'Archived story '.$frameId, 'published_at' => now()->subDays($offset + 1),
+                'expires_at' => now()->subHours(1), 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        $first = $this->actingAs($creator)->getJson('/api/creator/content?type=all&days=30&page=1')->assertOk()
+            ->assertJsonPath('data.page', 1)->assertJsonPath('data.has_more', true)->assertJsonPath('data.total', 29);
+        $second = $this->actingAs($creator)->getJson('/api/creator/content?type=all&days=30&page=2')->assertOk()
+            ->assertJsonPath('data.page', 2)->assertJsonPath('data.has_more', false)->assertJsonPath('data.total', 29);
+        $items = array_merge($first->json('data.items'), $second->json('data.items'));
+        $keys = array_map(fn (array $item): string => $item['content_type'].':'.$item['id'], $items);
+
+        $this->assertCount(29, $items);
+        $this->assertCount(29, array_unique($keys));
+        $this->assertContains('story:'.$frame->id, $keys);
+        $this->assertContains('story:900001', $keys);
+        $this->assertContains('story:900002', $keys);
+    }
+
+    public function test_creator_can_read_only_own_appeals_and_adjustments(): void
+    {
+        $creator = $this->createUser('creator-history-owner');
+        $otherCreator = $this->createUser('creator-history-other');
+        CreatorMonetizationApplication::query()->create([
+            'user_id' => $creator->id, 'status' => 'approved', 'followers_at_application' => 500,
+            'applied_at' => now()->subDay(), 'approved_at' => now()->subDay(),
+        ]);
+        CreatorMonetizationApplication::query()->create([
+            'user_id' => $otherCreator->id, 'status' => 'approved', 'followers_at_application' => 500,
+            'applied_at' => now()->subDay(), 'approved_at' => now()->subDay(),
+        ]);
+        DB::table('creator_earning_appeals')->insert([
+            ['creator_id' => $creator->id, 'reason' => 'Please review this eligible view.', 'status' => 'accepted', 'admin_note' => 'Reviewed and approved.', 'created_at' => now(), 'updated_at' => now()],
+            ['creator_id' => $otherCreator->id, 'reason' => 'Private other creator appeal.', 'status' => 'pending', 'admin_note' => null, 'created_at' => now(), 'updated_at' => now()],
+        ]);
+        DB::table('creator_earning_adjustments')->insert([
+            ['creator_id' => $creator->id, 'amount_cents' => 125, 'currency' => 'USD', 'reason' => 'Correction for reviewed creator earnings.', 'created_by' => $creator->id, 'idempotency_key' => 'history-adjustment-owner', 'created_at' => now(), 'updated_at' => now()],
+            ['creator_id' => $otherCreator->id, 'amount_cents' => 999, 'currency' => 'USD', 'reason' => 'Other creator adjustment.', 'created_by' => $creator->id, 'idempotency_key' => 'history-adjustment-other', 'created_at' => now(), 'updated_at' => now()],
+        ]);
+
+        $this->actingAs($creator)->getJson('/api/creator/appeals')->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.admin_note', 'Reviewed and approved.');
+        $this->actingAs($creator)->getJson('/api/creator/adjustments')->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.amount_cents', 125);
     }
 
     public function test_existing_cashout_enforces_minimum_and_repeated_request_is_idempotent(): void

@@ -33,6 +33,12 @@
                     <button class="min-h-10 rounded-lg bg-brand-900 px-4 text-par-m font-medium text-white" type="submit">{{ __('admin/creator.save_settings') }}</button>
                 </div>
             </form>
+            @if($currentPeriod)
+                <p class="mt-3 rounded-lg border border-bord-pr bg-fill-fv px-3 py-2 text-par-s text-lab-pr2">{{ __('admin/creator.budget_locked', ['budget' => number_format($currentPeriod->budget_cents / 100, 2), 'currency' => $currentPeriod->currency]) }}</p>
+                <p class="mt-2 text-par-s text-lab-sc">{{ __('admin/creator.budget_effective_next_month', ['budget' => number_format($settings->monthly_budget_cents / 100, 2), 'currency' => strtoupper($settings->currency)]) }}</p>
+            @else
+                <p class="mt-3 rounded-lg border border-bord-pr bg-fill-fv px-3 py-2 text-par-s text-lab-sc">{{ __('admin/creator.budget_not_locked') }}</p>
+            @endif
             <p class="mt-3 text-par-s text-lab-sc">{!! __('admin/creator.settings_note', ['wallet_settings' => '<a class="underline" href="'.route('admin.config.wallet').'">'.__('admin/creator.wallet_settings').'</a>']) !!}</p>
         </div>
 
@@ -98,7 +104,7 @@
             <div class="space-y-3">
                 @forelse($appeals as $appeal)
                     <article class="rounded-xl border border-bord-pr p-4">
-                        <p class="text-par-m text-lab-pr">Creator #{{ $appeal->creator_id }} · {{ $appeal->created_at }}</p>
+                        <p class="text-par-m text-lab-pr">{{ trim($appeal->first_name.' '.$appeal->last_name) }} · {{ '@'.$appeal->username }} · {{ $appeal->created_at }}</p>
                         <p class="mt-2 text-par-s text-lab-pr2">{{ $appeal->reason }}</p>
                         <form method="POST" action="{{ route('admin.creator-monetization.appeals.review', $appeal->id) }}" class="mt-3 flex flex-wrap gap-2">
                             @csrf

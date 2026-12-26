@@ -50,8 +50,9 @@ try {
                 if (endpoint.endsWith('/payout-account') && route.request().method() === 'POST') payoutStatus = 'pending';
                 const data = endpoint.endsWith('/status') ? { enabled: true, earning_eligible: payoutStatus === 'verified', followers: 500, minimum_followers: 500, payout_methods: ['bKash', 'Nagad', 'Bank Transfer'], payout_account: { status: payoutStatus, payment_method: 'bKash' }, application: { status: 'approved' } }
                     : endpoint.endsWith('/payout-account') ? { status: 'pending', payment_method: 'bKash' }
-                    : endpoint.endsWith('/dashboard') ? { summary: { views: 10000, viewers: 47, engagement: 3, followers: 500, qualified_views: 2500, estimated_earnings_cents: 2500, wallet_balance: 25, wallet_currency: 'USD' }, content: [post], chart: [{ date: '2026-12-20', views: 10 }, { date: '2026-12-21', views: 20 }], community: { comments: [], followers: [] } }
+                    : endpoint.endsWith('/dashboard') ? { summary: { views: 10000, viewers: 47, engagement: 3, followers: 500, new_followers: 12, total_followers: 500, qualified_views: 2500, estimated_earnings_cents: 2500, wallet_balance: 25, wallet_currency: 'USD', budget_period: { period_start: '2026-12-01', settlement_date: '2027-01-01', currency: 'USD', budget_cents: 100000, locked: true, next_month_budget_cents: 120000 } }, content: [post], chart: [{ date: '2026-12-20', views: 10 }, { date: '2026-12-21', views: 20 }], community: { comments: [], followers: [] } }
                     : endpoint.endsWith('/content') ? { items: [post, activeStory, archivedStory], has_more: false }
+                    : endpoint.endsWith('/appeals') || endpoint.endsWith('/adjustments') ? []
                     : { ...post, reach: 100, earnings_cents: 2500, reactions: [], traffic: [] };
                 await route.fulfill({ json: { data } });
             });
@@ -95,6 +96,9 @@ try {
             await page.getByRole('button', { name: 'Monetize', exact: true }).click();
             await fits('Monetize');
             await page.getByText('Verified payout method: bKash').waitFor();
+            await page.getByRole('heading', { name: 'Appeal history', exact: true }).waitFor();
+            await page.getByRole('heading', { name: 'Earnings adjustments', exact: true }).waitFor();
+            await page.getByText(/This month’s budget is locked at/).waitFor();
             await page.getByRole('button', { name: 'Update payout details', exact: true }).click();
             await page.getByLabel('Payout details').fill('01700000000 updated payout account');
             await page.getByRole('button', { name: 'Submit for verification', exact: true }).click();

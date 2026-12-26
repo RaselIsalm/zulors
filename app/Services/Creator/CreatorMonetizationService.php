@@ -9,6 +9,7 @@ use App\Models\CreatorQualifiedView;
 use App\Models\Post;
 use App\Models\StoryFrame;
 use App\Models\User;
+use App\Enums\Story\StoryStatus;
 use App\Settings\CreatorMonetizationSettings;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
@@ -108,7 +109,12 @@ class CreatorMonetizationService
                 $this->recordRejection((int) $post->user_id, $viewerId, 'post', $post->id, 'missing_server_playback', $metadata, $occurredAt);
                 return false;
             }
-            $startedAt = Carbon::parse($startedAt);
+            try {
+                $startedAt = Carbon::parse($startedAt);
+            } catch (\Throwable) {
+                $this->recordRejection((int) $post->user_id, $viewerId, 'post', $post->id, 'invalid_server_playback', $metadata, $occurredAt);
+                return false;
+            }
             $requiredMs = $durationSeconds > 0 && $durationSeconds <= 5 && $legacyEventType === 'video_complete'
                 ? (int) round($durationSeconds * 1000) : 5000;
             if ($startedAt->gt($occurredAt) || $startedAt->diffInMilliseconds($occurredAt) < $requiredMs) {
@@ -150,9 +156,10 @@ class CreatorMonetizationService
         $settings = $this->settings();
         $durationMs = (int) round((float) $frame->duration_seconds * 1000);
         $thresholdMs = $frame->type->value === 'video' ? min(5000, $durationMs ?: 5000) : 3000;
-        if (! $settings->enabled || $watchTimeMs < $thresholdMs) {
+        if (! $settings->enabled || ! $this->storyAvailableAt($frame, $occurredAt) || $watchTimeMs < $thresholdMs) {
             $this->recordRejection((int) $frame->story?->user_id, $viewer instanceof User ? $viewer->id : (int) $viewer, 'story', $frame->id,
-                ! $settings->enabled ? 'program_disabled' : 'below_story_threshold', ['watch_time_ms' => $watchTimeMs], $occurredAt);
+                ! $settings->enabled ? 'program_disabled' : (! $this->storyAvailableAt($frame, $occurredAt)
+                    ? 'story_not_active' : 'below_story_threshold'), ['watch_time_ms' => $watchTimeMs], $occurredAt);
             return false;
         }
 
@@ -208,7 +215,7 @@ class CreatorMonetizationService
     public function startStoryViewSession(User $viewer, StoryFrame $frame): ?string
     {
         $creatorId = (int) $frame->story?->user_id;
-        if (! $this->settings()->enabled || $creatorId === $viewer->id
+        if (! $this->settings()->enabled || ! $this->storyAvailableAt($frame, now()) || $creatorId === $viewer->id
             || ! in_array($frame->type->value, ['image', 'video'], true)
             || User::activeTestAccounts()->whereKey($viewer->id)->exists()
             || ! $this->walletMatchesCurrency($creatorId, $this->settings()->currency)
@@ -238,7 +245,10 @@ class CreatorMonetizationService
 
             $startedAt = Carbon::parse($session->started_at);
             $elapsedMs = $startedAt->diffInMilliseconds(now());
-            if ($elapsedMs > 30 * 60 * 1000) return false;
+            if ($elapsedMs > 30 * 60 * 1000) {
+                DB::table('creator_story_view_sessions')->where('id', $token)->update(['completed_at' => now()]);
+                return false;
+            }
 
             $qualified = $this->recordQualifiedStoryView($viewer, $frame, $elapsedMs, now());
             DB::table('creator_story_view_sessions')->where('id', $token)->update(['completed_at' => now()]);
@@ -264,15 +274,35 @@ class CreatorMonetizationService
     public function estimatedRateCents(User $creator): float
     {
         $currency = strtoupper((string) $creator->wallet?->currency);
+        $start = now()->startOfMonth();
         $period = DB::table('creator_monetization_periods')
-            ->where('period_start', now()->startOfMonth()->toDateString())
+            ->where('period_start', $start->toDateString())
             ->where('currency', $currency)->first();
         if (! $period || $period->settled_at) return 0;
 
         $totalViews = $this->monetizableViewsQuery()->where('currency', $currency)
-            ->where('qualified_at', '>=', now()->startOfMonth())->count();
+            ->where('qualified_at', '>=', $start)->where('qualified_at', '<', $start->copy()->addMonth())->count();
 
         return $totalViews > 0 ? (int) $period->budget_cents / $totalViews : 0;
+    }
+
+    public function budgetPeriod(): array
+    {
+        $start = now()->startOfMonth();
+        $currency = strtoupper((string) $this->settings()->currency);
+        $period = DB::table('creator_monetization_periods')->where('period_start', $start->toDateString())
+            ->where('currency', $currency)->first();
+        $configuredBudget = max(0, (int) $this->settings()->monthly_budget_cents);
+        $locked = $period !== null;
+
+        return [
+            'period_start' => $start->toDateString(),
+            'settlement_date' => $start->copy()->addMonth()->toDateString(),
+            'currency' => $currency,
+            'budget_cents' => $locked ? (int) $period->budget_cents : $configuredBudget,
+            'locked' => $locked,
+            'next_month_budget_cents' => $locked ? $configuredBudget : null,
+        ];
     }
 
     public function monetizableViewsQuery(): \Illuminate\Database\Eloquent\Builder
@@ -330,17 +360,18 @@ class CreatorMonetizationService
             $remainderOrder = $allocations->sort(fn (array $a, array $b): int =>
                 $b['remainder'] <=> $a['remainder'] ?: $a['creator_id'] <=> $b['creator_id'])
                 ->pluck('creator_id')->values();
+            $allocationsByCreator = $allocations->keyBy('creator_id');
             for ($index = 0; $index < $leftover; $index++) {
                 $creatorId = $remainderOrder[$index] ?? null;
                 if ($creatorId === null) break;
-                $allocationIndex = $allocations->search(fn (array $allocation): bool => $allocation['creator_id'] === $creatorId);
-                $allocation = $allocations->get($allocationIndex);
+                $allocation = $allocationsByCreator->get($creatorId);
+                if (! $allocation) continue;
                 $allocation['amount_cents']++;
-                $allocations->put($allocationIndex, $allocation);
+                $allocationsByCreator->put($creatorId, $allocation);
             }
 
             $credited = 0;
-            foreach ($allocations as $allocation) {
+            foreach ($allocationsByCreator as $allocation) {
                 if ($allocation['amount_cents'] < 1) continue;
                 DB::table('creator_monetization_earnings')->insertOrIgnore([
                     'period_id' => $period->id,
@@ -411,6 +442,15 @@ class CreatorMonetizationService
     {
         return DB::table('wallets')->where('user_id', $creatorId)
             ->where('currency', strtoupper($currency))->exists();
+    }
+
+    private function storyAvailableAt(StoryFrame $frame, CarbonInterface $occurredAt): bool
+    {
+        $status = $frame->status instanceof StoryStatus ? $frame->status->value : (string) $frame->status;
+        if ($status !== StoryStatus::ACTIVE->value || ! $frame->expires_at) return false;
+
+        return Carbon::parse($frame->created_at)->lte($occurredAt)
+            && Carbon::parse($frame->expires_at)->gt($occurredAt);
     }
 
     public function rejectionSummary(User $creator, ?CarbonInterface $start = null): array
