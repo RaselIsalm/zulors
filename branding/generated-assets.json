@@ -1,0 +1,317 @@
+{
+  "master": "main/logo.png",
+  "master_sha256": "504973c6c066b53c9dee473f5e74fecad7c7e8fd28f81cb2b35addc71dabb908",
+  "operations": "Corner-connected green matte removal; exact aspect-preserving resizing and padding. Gold/black artwork unchanged. Notification derives white Z alpha silhouette.",
+  "outputs": [
+    {
+      "path": "branding/source/master-clean.png",
+      "size": [
+        1024,
+        1024
+      ],
+      "bytes": 704435,
+      "sha256": "c0c759968dc1fdefa62c31ed0c3281529ab1ef8cfb04d9a39bd9f38b5a5e780a",
+      "role": "Green corner matte removed; artwork colors/geometry retained"
+    },
+    {
+      "path": "branding/source/logo-black.png",
+      "size": [
+        500,
+        500
+      ],
+      "bytes": 122592,
+      "sha256": "ee14dfeb5110ac8cc07c13fadc1d284d2a1a132c34fed0da5430423688054b04",
+      "role": "Same gold/black original for light and dark themes; transparent 4% margin"
+    },
+    {
+      "path": "branding/source/logo-white.png",
+      "size": [
+        500,
+        500
+      ],
+      "bytes": 122592,
+      "sha256": "ee14dfeb5110ac8cc07c13fadc1d284d2a1a132c34fed0da5430423688054b04",
+      "role": "Same gold/black original for light and dark themes; transparent 4% margin"
+    },
+    {
+      "path": "public/assets/logos/light.png",
+      "size": [
+        500,
+        500
+      ],
+      "bytes": 122592,
+      "sha256": "ee14dfeb5110ac8cc07c13fadc1d284d2a1a132c34fed0da5430423688054b04",
+      "role": "Same gold/black original for light and dark themes; transparent 4% margin"
+    },
+    {
+      "path": "public/assets/logos/dark.png",
+      "size": [
+        500,
+        500
+      ],
+      "bytes": 122592,
+      "sha256": "ee14dfeb5110ac8cc07c13fadc1d284d2a1a132c34fed0da5430423688054b04",
+      "role": "Same gold/black original for light and dark themes; transparent 4% margin"
+    },
+    {
+      "path": "branding/source/favicon-upload.png",
+      "size": [
+        512,
+        512
+      ],
+      "bytes": 128635,
+      "sha256": "fdafb48fe2e29dee8fd39c67736c21abd8c0e62ec292663a8d20c1c11ad57aac",
+      "role": "Admin-ready favicon input, no crop, below 1 MiB"
+    },
+    {
+      "path": "branding/source/app-icon-round.png",
+      "size": [
+        512,
+        512
+      ],
+      "bytes": 70070,
+      "sha256": "6a7d88e7dc2adfe63074ab7857c3825e1fe0a808dff5ebfe9c9ade3cbe169687",
+      "role": "Full artwork fits within circular mask; no card corner cropping"
+    },
+    {
+      "path": "public/assets/logos/favicon.png",
+      "size": [
+        32,
+        32
+      ],
+      "bytes": 1643,
+      "sha256": "941bd1611c2b632eb67dffcd3cab40324fd9c391b0f906c3be767f7e17209525",
+      "role": "Full rounded-square artwork; transparent margin, never circle-cropped"
+    },
+    {
+      "path": "public/assets/logos/apple-touch-icon.png",
+      "size": [
+        180,
+        180
+      ],
+      "bytes": 21013,
+      "sha256": "232bde5a464ecb7e67f6de2b5fb780438c36fd2aa3f4cbc8360b74d442ca2915",
+      "role": "Full rounded-square artwork; transparent margin, never circle-cropped"
+    },
+    {
+      "path": "public/pwa/icons/192x192.png",
+      "size": [
+        192,
+        192
+      ],
+      "bytes": 23253,
+      "sha256": "bf38cf291e703f61820157285feeb66682746c10fb2913fd5a48a9dd9d86aaaa",
+      "role": "Full rounded-square artwork; transparent margin, never circle-cropped"
+    },
+    {
+      "path": "public/pwa/icons/512x512.png",
+      "size": [
+        512,
+        512
+      ],
+      "bytes": 128635,
+      "sha256": "fdafb48fe2e29dee8fd39c67736c21abd8c0e62ec292663a8d20c1c11ad57aac",
+      "role": "Full rounded-square artwork; transparent margin, never circle-cropped"
+    },
+    {
+      "path": "branding/source/watermark.png",
+      "size": [
+        64,
+        64
+      ],
+      "bytes": 4592,
+      "sha256": "5672e268a5ac92a3054b53ad67dca3d208dd74968e5e2f4473247d745f7e041b",
+      "role": "64px full master mark, transparent outer corners"
+    },
+    {
+      "path": "public/assets/watermarks/default.png",
+      "size": [
+        64,
+        64
+      ],
+      "bytes": 4592,
+      "sha256": "5672e268a5ac92a3054b53ad67dca3d208dd74968e5e2f4473247d745f7e041b",
+      "role": "64px full master mark, transparent outer corners"
+    },
+    {
+      "path": "android/LocalAndroidPreview/res/drawable-nodpi/brand_notification.png",
+      "size": [
+        96,
+        96
+      ],
+      "bytes": 1629,
+      "sha256": "d2a12be255f50b67d0ef521829175fd8bd299876dd20a175103d1776cdc03d20",
+      "role": "White alpha-only Z silhouette derived from master"
+    },
+    {
+      "path": "android/LocalAndroidPreview/res/mipmap-mdpi/ic_launcher.png",
+      "size": [
+        48,
+        48
+      ],
+      "bytes": 1959,
+      "sha256": "c5759fdd0f0478987115c5b02a349dbfab90dfce6a6e0637bd46cd13bc63bd2a",
+      "role": "Legacy/round launcher, whole mark inside circular safe area"
+    },
+    {
+      "path": "android/LocalAndroidPreview/res/mipmap-mdpi/ic_launcher_foreground.png",
+      "size": [
+        108,
+        108
+      ],
+      "bytes": 3338,
+      "sha256": "e7a22b21ef3d77737a4a5d48802605170579885eacdb844c3ec425cd33b9d89c",
+      "role": "Adaptive safe zone: card box 45dp, corners fit 66dp safe circle"
+    },
+    {
+      "path": "android/LocalAndroidPreview/res/mipmap-mdpi/ic_splash_foreground.png",
+      "size": [
+        108,
+        108
+      ],
+      "bytes": 5303,
+      "sha256": "c432eb24683655fa89ecdf25cb009f44db4439682ccbcd39e91122c0a8daf5ab",
+      "role": "Splash mark whole square fits system circular mask"
+    },
+    {
+      "path": "android/LocalAndroidPreview/res/mipmap-hdpi/ic_launcher.png",
+      "size": [
+        72,
+        72
+      ],
+      "bytes": 3498,
+      "sha256": "e27f1b510f891a5fd59e19a235f8491b4174c767117ddb6b22560096b4619b01",
+      "role": "Legacy/round launcher, whole mark inside circular safe area"
+    },
+    {
+      "path": "android/LocalAndroidPreview/res/mipmap-hdpi/ic_launcher_foreground.png",
+      "size": [
+        162,
+        162
+      ],
+      "bytes": 6188,
+      "sha256": "621c86f8219b1134c0aa64dc1b102a1c4ef604cb8c82504ff2f77f193347a833",
+      "role": "Adaptive safe zone: card box 45dp, corners fit 66dp safe circle"
+    },
+    {
+      "path": "android/LocalAndroidPreview/res/mipmap-hdpi/ic_splash_foreground.png",
+      "size": [
+        162,
+        162
+      ],
+      "bytes": 9519,
+      "sha256": "f93cf1502389551a56e3c0c73aa6b55cf771871df9e5626fb7cd5fd70fccaee7",
+      "role": "Splash mark whole square fits system circular mask"
+    },
+    {
+      "path": "android/LocalAndroidPreview/res/mipmap-xhdpi/ic_launcher.png",
+      "size": [
+        96,
+        96
+      ],
+      "bytes": 5253,
+      "sha256": "2efca7e5844390a657deffc0640d94f5d6bf290aab62b0fa5545befec5c61bed",
+      "role": "Legacy/round launcher, whole mark inside circular safe area"
+    },
+    {
+      "path": "android/LocalAndroidPreview/res/mipmap-xhdpi/ic_launcher_foreground.png",
+      "size": [
+        216,
+        216
+      ],
+      "bytes": 9448,
+      "sha256": "a99719b65114017bd1ee2729ac9fec8e9886b650ddc52d1eea0af7f59e78811f",
+      "role": "Adaptive safe zone: card box 45dp, corners fit 66dp safe circle"
+    },
+    {
+      "path": "android/LocalAndroidPreview/res/mipmap-xhdpi/ic_splash_foreground.png",
+      "size": [
+        216,
+        216
+      ],
+      "bytes": 14635,
+      "sha256": "47c9c17d03f5b2ab242c30837cb7088f6e7b91e4b11e4d18c3f88bd9b58d0314",
+      "role": "Splash mark whole square fits system circular mask"
+    },
+    {
+      "path": "android/LocalAndroidPreview/res/mipmap-xxhdpi/ic_launcher.png",
+      "size": [
+        144,
+        144
+      ],
+      "bytes": 9520,
+      "sha256": "ce1b5da44c7e7427afc7e40d2d088c9ce72a6684635b0263624de008f5defe18",
+      "role": "Legacy/round launcher, whole mark inside circular safe area"
+    },
+    {
+      "path": "android/LocalAndroidPreview/res/mipmap-xxhdpi/ic_launcher_foreground.png",
+      "size": [
+        324,
+        324
+      ],
+      "bytes": 17482,
+      "sha256": "5c10d212c846b91ad4338b3140878f3921dac251d6a58fe53c041d2f5dfadf19",
+      "role": "Adaptive safe zone: card box 45dp, corners fit 66dp safe circle"
+    },
+    {
+      "path": "android/LocalAndroidPreview/res/mipmap-xxhdpi/ic_splash_foreground.png",
+      "size": [
+        324,
+        324
+      ],
+      "bytes": 27437,
+      "sha256": "3752c3d0647349b6821b1d0eab0c586f7e090c1e0cb904bf136a3f48ce74ec9c",
+      "role": "Splash mark whole square fits system circular mask"
+    },
+    {
+      "path": "android/LocalAndroidPreview/res/mipmap-xxxhdpi/ic_launcher.png",
+      "size": [
+        192,
+        192
+      ],
+      "bytes": 14671,
+      "sha256": "463215f1850b3cf92ba0dd36df2f8a5ac6b6ddf261b8e060cebe079c011a73a1",
+      "role": "Legacy/round launcher, whole mark inside circular safe area"
+    },
+    {
+      "path": "android/LocalAndroidPreview/res/mipmap-xxxhdpi/ic_launcher_foreground.png",
+      "size": [
+        432,
+        432
+      ],
+      "bytes": 27258,
+      "sha256": "bf152966e5d8f13eb3142e8e31b8f3ec6fd1495c5151aa8395fa12185799dc30",
+      "role": "Adaptive safe zone: card box 45dp, corners fit 66dp safe circle"
+    },
+    {
+      "path": "android/LocalAndroidPreview/res/mipmap-xxxhdpi/ic_splash_foreground.png",
+      "size": [
+        432,
+        432
+      ],
+      "bytes": 43018,
+      "sha256": "103337ff99063a91327cadd1c8a132fd4d896bf5103fc434626de1392b94214e",
+      "role": "Splash mark whole square fits system circular mask"
+    },
+    {
+      "path": "public/img/app-icon-192x192.png",
+      "size": [
+        192,
+        192
+      ],
+      "bytes": 23253,
+      "sha256": "bf38cf291e703f61820157285feeb66682746c10fb2913fd5a48a9dd9d86aaaa",
+      "role": "Web push default icon, same master"
+    },
+    {
+      "path": "public/img/badge-72x72.png",
+      "size": [
+        72,
+        72
+      ],
+      "bytes": 1462,
+      "sha256": "1cf2f6d39e55dbb9f1892e6fd93ce9721aa799bc14473ae54af9b430267a7a1f",
+      "role": "Monochrome web push badge from Z"
+    }
+  ]
+}

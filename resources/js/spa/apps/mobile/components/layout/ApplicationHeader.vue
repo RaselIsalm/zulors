@@ -4,8 +4,8 @@
 		
 		<div class="mobile-safe-header__bar relative h-[3.5rem]">
 			<div class="pointer-events-none absolute inset-x-0 top-0 bottom-0 flex items-center justify-center px-24">
-				<h1 class="zulors-wordmark mobile-safe-header__wordmark">
-					Zulors
+				<h1 class="mobile-safe-header__wordmark flex items-center justify-center">
+					<img v-bind:src="$embedder('assets.logos.url')" alt="Zulors" width="36" height="36" class="block size-9 object-contain" fetchpriority="high">
 				</h1>
 			</div>
 			<div class="relative z-10 flex items-center justify-between px-3 h-full">

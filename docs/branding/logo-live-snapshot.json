@@ -1,0 +1,81 @@
+{
+  "checked_at": "2026-12-27T12:42:23.890783+00:00",
+  "method": "Read-only SSH file metadata from deployed main project; not browser visibility or installed-device verification",
+  "host": "zulors.com",
+  "files": [
+    {
+      "path": "public/assets/logos/light.png",
+      "exists": true,
+      "sha256": "3d25ab2973f0cb624f571992a0bbf98d5cfb3fb9ac4775698b8d6b054a97ed26",
+      "bytes": 103428,
+      "width": 500,
+      "height": 500
+    },
+    {
+      "path": "public/assets/logos/dark.png",
+      "exists": true,
+      "sha256": "aee1e0e82567f8af3dd0dd1e76d5de31de86232c0c095bde5e34630b5abc80bd",
+      "bytes": 59675,
+      "width": 500,
+      "height": 500
+    },
+    {
+      "path": "public/assets/logos/favicon.png",
+      "exists": true,
+      "sha256": "bcf6eb6626390796cab4d1142922c5f4785e7384f2ff3920de4486bf5d2301d7",
+      "bytes": 1621,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "path": "public/assets/logos/apple-touch-icon.png",
+      "exists": true,
+      "sha256": "ecdb9b0317c63a5364af2bd1c154c404e2f68137ea84d2b22505d723688a0b45",
+      "bytes": 22219,
+      "width": 180,
+      "height": 180
+    },
+    {
+      "path": "public/pwa/icons/192x192.png",
+      "exists": true,
+      "sha256": "a9b90b47dda3625d8bc22f077e02c13cda4f0c73cd71cc55c5d7a974429e4813",
+      "bytes": 24702,
+      "width": 192,
+      "height": 192
+    },
+    {
+      "path": "public/pwa/icons/512x512.png",
+      "exists": true,
+      "sha256": "c86545cd3b35e0b0c64e40375096b654299c75ae52ca9d2f2cbe0ffccd6830df",
+      "bytes": 113999,
+      "width": 512,
+      "height": 512
+    },
+    {
+      "path": "public/assets/watermarks/default.png",
+      "exists": true,
+      "sha256": "656c027a2caaa4afdde2d7aea32c360f3c93f76ff4360b1afb71c3471e8eed19",
+      "bytes": 3335,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "path": "public/pwa/manifest.json",
+      "exists": true,
+      "sha256": "ee63312340f777a17e1d7e6b079c91c413c52600ae93c9cc1dd4c8e683a94c1b",
+      "bytes": 955
+    },
+    {
+      "path": "public/img/app-icon-192x192.png",
+      "exists": false
+    },
+    {
+      "path": "public/img/badge-72x72.png",
+      "exists": false
+    },
+    {
+      "path": "public/favicon.ico",
+      "exists": false
+    }
+  ]
+}

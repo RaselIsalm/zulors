@@ -13,7 +13,7 @@
 		v-bind:aria-label="isVisible ? $t('labels.refreshing') : null"
 	>
 		<span class="zulors-pull-refresh-indicator__icon" v-bind:style="iconStyle">
-			<img v-bind:src="$embedder('links.assets_url') + 'assets/logos/favicon.png'" width="24" height="24" alt="" draggable="false">
+			<img v-bind:src="$embedder('assets.logos.url')" width="24" height="24" alt="" draggable="false">
 		</span>
 	</div>
 </template>
