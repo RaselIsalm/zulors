@@ -8,6 +8,9 @@ use Exception;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 use Illuminate\Support\Facades\Storage;
+use Intervention\Image\ImageManager;
+use Intervention\Image\Drivers\Gd\Driver;
+use Intervention\Image\Drivers\Gd\Encoders\PngEncoder;
 
 class Branding extends Component
 {
@@ -87,7 +90,7 @@ class Branding extends Component
                 foreach ($files as $path => $size) {
                     Storage::disk($disk)->put(
                         $path,
-                        $this->makeContainedPng($this->faviconLogo->getRealPath(), $size),
+                        $this->makeCircularPng($this->faviconLogo->getRealPath(), $size),
                     );
                 }
             }
@@ -151,9 +154,7 @@ class Branding extends Component
         $pwa = Storage::disk('pwa');
         $manifest = json_decode($pwa->get('manifest.json'), true, flags: JSON_THROW_ON_ERROR);
 
-        $manifest['icons'] ??= [];
-
-        foreach ($manifest['icons'] as &$icon) {
+        foreach ($manifest['icons'] ?? [] as &$icon) {
             $iconPath = parse_url($icon['src'] ?? '', PHP_URL_PATH);
 
             if (! is_string($iconPath) || ! str_starts_with($iconPath, '/pwa/icons/')) {
@@ -174,27 +175,62 @@ class Branding extends Component
         }
     }
 
-    private function makeContainedPng(string $sourcePath, int $size): string
+    private function makeCircularPng(string $sourcePath, int $size): string
     {
-        $source = imagecreatefrompng($sourcePath);
+        $renderSize = $size * 2;
+        $source = imagecreatefromstring((string) (new ImageManager(new Driver()))
+            ->read($sourcePath)
+            ->cover($renderSize, $renderSize)
+            ->encode(new PngEncoder()));
+
         if ($source === false) {
             throw new Exception('Unable to read the uploaded favicon image.');
         }
 
-        // Preserve the entire mark and its transparent corners. Never circle-crop
-        // square artwork; the OS may apply its own icon mask later.
-        $width = imagesx($source);
-        $height = imagesy($source);
-        $scale = ($size * 0.92) / max($width, $height);
-        $targetWidth = max(1, (int) round($width * $scale));
-        $targetHeight = max(1, (int) round($height * $scale));
+        $circle = imagecreatetruecolor($renderSize, $renderSize);
+        imagealphablending($circle, false);
+        imagesavealpha($circle, true);
+        $transparent = imagecolorallocatealpha($circle, 0, 0, 0, 127);
+        imagefill($circle, 0, 0, $transparent);
+        imagecopy($circle, $source, 0, 0, 0, 0, $renderSize, $renderSize);
+
+        $center = $renderSize / 2;
+        $radius = $center - 1;
+        $innerRadiusSquared = ($radius - 0.5) ** 2;
+
+        for ($y = 0; $y < $renderSize; $y++) {
+            $dy = ($y + 0.5) - $center;
+
+            for ($x = 0; $x < $renderSize; $x++) {
+                $distanceSquared = (($x + 0.5) - $center) ** 2 + ($dy ** 2);
+
+                if ($distanceSquared <= $innerRadiusSquared) {
+                    continue;
+                }
+
+                $distance = sqrt($distanceSquared);
+                $outside = min(1, max(0, $distance - ($radius - 0.5)));
+                $color = imagecolorat($circle, $x, $y);
+                $alpha = ($color >> 24) & 0x7f;
+                $alpha = (int) round($alpha + ((127 - $alpha) * $outside));
+                $pixel = imagecolorallocatealpha(
+                    $circle,
+                    ($color >> 16) & 0xff,
+                    ($color >> 8) & 0xff,
+                    $color & 0xff,
+                    $alpha,
+                );
+                imagesetpixel($circle, $x, $y, $pixel);
+            }
+        }
+
         $icon = imagecreatetruecolor($size, $size);
         imagealphablending($icon, false);
         imagesavealpha($icon, true);
-        imagefill($icon, 0, 0, imagecolorallocatealpha($icon, 0, 0, 0, 127));
-        imagecopyresampled($icon, $source,
-            (int) floor(($size - $targetWidth) / 2), (int) floor(($size - $targetHeight) / 2),
-            0, 0, $targetWidth, $targetHeight, $width, $height);
+        $transparent = imagecolorallocatealpha($icon, 0, 0, 0, 127);
+        imagefill($icon, 0, 0, $transparent);
+        imagecopyresampled($icon, $circle, 0, 0, 0, 0, $size, $size, $renderSize, $renderSize);
+
         ob_start();
         imagepng($icon, null, 9);
 

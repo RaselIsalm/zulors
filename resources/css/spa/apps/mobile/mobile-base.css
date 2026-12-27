@@ -1,13 +1,5 @@
 /* Mobile specific styles */
 
-@font-face {
-    font-family: 'Grand Hotel';
-    src: url('../../../../fonts/grand-hotel/GrandHotel-Regular.ttf') format('truetype');
-    font-style: normal;
-    font-weight: 400;
-    font-display: swap;
-}
-
 html {
     touch-action: manipulation;
     overscroll-behavior-y: none;
