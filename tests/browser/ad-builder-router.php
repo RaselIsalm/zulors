@@ -11,7 +11,7 @@ $assetRoute = Illuminate\Support\Facades\Route::get('/__ad-assets/{file}', funct
     return response()->file($asset);
 })->where('file', '.*');
 $loginRoute = Illuminate\Support\Facades\Route::middleware('web')->get('/__ad-builder/start', function () {
-    $user = Tests\Support\AdBuilderFixtures::createUser('browser-' . bin2hex(random_bytes(5)));
+    $user = Tests\Support\AdBuilderFixtures::createUser('browser_' . bin2hex(random_bytes(5)));
     $user->update(['theme' => request('theme') === 'dark' ? 'dark' : 'light']);
     $user->wallet()->create(['wallet_number' => 'TEST-' . $user->id, 'balance' => 0, 'currency' => 'USD']);
     Illuminate\Support\Facades\Auth::guard('web')->login($user);

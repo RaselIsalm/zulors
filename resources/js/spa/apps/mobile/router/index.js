@@ -436,7 +436,7 @@ const Router = createRouter({
                 return import('@M/views/explore/ExploreIndex.vue');
             },
             redirect: {
-                name: 'explore_posts'
+                name: 'explore_reels'
             },
             props: true,
             children: [

@@ -6,9 +6,9 @@
 		<div class="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,#05070a_0%,#101418_48%,#05070a_100%)]"></div>
 
 		<div class="reels-desktop-heading fixed left-6 top-5 z-[930] flex items-center gap-3">
-			<RouterLink v-bind:to="{ name: 'explore_posts' }" class="size-11 rounded-full bg-white/10 backdrop-blur inline-flex-center text-white transition hover:bg-white/15">
+			<button type="button" v-on:click="closeReels" v-bind:aria-label="$t('labels.close')" class="size-11 rounded-full bg-white/10 backdrop-blur inline-flex-center text-white transition hover:bg-white/15">
 				<SvgIcon name="arrow-left" type="solid" classes="size-6"></SvgIcon>
-			</RouterLink>
+			</button>
 
 			<div class="leading-none">
 				<p class="text-par-m font-bold text-white">{{ $t('labels.reels') }}</p>
@@ -125,6 +125,7 @@
 <script>
 	import { computed, defineComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 	import { useRoute, useRouter } from 'vue-router';
+	import { leaveReels } from '@/kernel/services/reels-navigation.js';
 	import { buildViewportWindow } from '@/kernel/services/feed-session/index.js';
 	import { maintainReelCardWindow } from '@/kernel/services/feed-session/reels-card-window.js';
 	import { canResumeReelRoute } from '@/kernel/services/feed-session/reels-resume.js';
@@ -581,16 +582,7 @@
 				maybeLoadMore();
 			};
 
-			const closeReels = () => {
-				if(window.history.state?.back) {
-					router.back();
-				}
-				else {
-					router.push({
-						name: 'explore_posts'
-					});
-				}
-			};
+			const closeReels = () => leaveReels(router);
 
 			const handleKeydown = (event) => {
 				if(event.target?.closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;

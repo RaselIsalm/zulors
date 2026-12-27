@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { chromium, devices, expect, webkit, firefox } from '@playwright/test';
 import { verifyResponsiveReels, verifyLongReels } from './reels-responsive.mjs';
+import { verifyReelsNavigation } from './reels-navigation.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const scratch = await mkdtemp(path.join(tmpdir(), 'zulors-reels-'));
@@ -141,7 +142,16 @@ async function verifyHlsPlayback(browser, profile, browserName) {
 
 try {
     await expect.poll(async () => fetch(origin).then(response => response.ok).catch(() => false)).toBe(true);
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await chromium.launch(process.env.REELS_TEST_USE_BUNDLED_CHROMIUM === '1' ? {} : { channel: 'chrome' });
+    for (const [profile, name] of [
+        [devices['iPhone 13'], 'Chrome mobile'],
+        [{ ...devices['Pixel 5'], userAgent: `${devices['Pixel 5'].userAgent} ZulorsAndroidApp` }, 'Chrome Android app profile'],
+        [{ viewport: { width: 1440, height: 900 } }, 'Chrome desktop'],
+    ]) {
+        if (process.env.REELS_TEST_NAVIGATION_PROFILE && name !== process.env.REELS_TEST_NAVIGATION_PROFILE) continue;
+        await verifyReelsNavigation(browser, origin, profile, name);
+    }
+    if (process.env.REELS_TEST_NAVIGATION_ONLY !== '1') {
     const page = await browser.newPage({
         ...devices['Pixel 5'],
         userAgent: `${devices['Pixel 5'].userAgent} ZulorsAndroidApp`,
@@ -429,6 +439,7 @@ try {
     if (process.env.REELS_TEST_LONG_SESSION === '1') {
         await verifyLongReels(browser, origin, devices['Pixel 5'], swipe);
     }
+    }
     // Use an installed compatible Playwright core on older macOS test hosts.
     const compatibleCore = process.env.REELS_TEST_BROWSER_CORE ? await import(process.env.REELS_TEST_BROWSER_CORE) : null;
     for (const [enabled, launcher, profile, name] of [
@@ -438,7 +449,8 @@ try {
         if (enabled !== '1') continue;
         const testBrowser = await launcher.launch({ timeout: 20000, ...(name.startsWith('WebKit') && process.env.REELS_TEST_WEBKIT_EXECUTABLE ? { executablePath: process.env.REELS_TEST_WEBKIT_EXECUTABLE } : {}) });
         try {
-            await verifyHlsPlayback(testBrowser, profile, name);
+            await verifyReelsNavigation(testBrowser, origin, profile, name);
+            if (process.env.REELS_TEST_NAVIGATION_ONLY !== '1') await verifyHlsPlayback(testBrowser, profile, name);
             if (process.env.REELS_TEST_RESPONSIVE === '1') {
                 await verifyResponsiveReels(testBrowser, origin, profile, name);
             }

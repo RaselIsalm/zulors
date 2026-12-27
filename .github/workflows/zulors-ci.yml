@@ -187,6 +187,12 @@ jobs:
           extensions: bcmath, ctype, curl, dom, fileinfo, filter, gd, intl, json, mbstring, openssl, pdo, pdo_sqlite, tokenizer, xml, zip
           coverage: none
 
+      - name: Check direct Reels navigation
+        env:
+          REELS_TEST_NAVIGATION_ONLY: '1'
+          REELS_TEST_USE_BUNDLED_CHROMIUM: '1'
+        run: node tests/browser/reels-home.mjs
+
       - name: Run isolated campaign workflow checks
         env:
           CAMPAIGN_PERFORMANCE_LIMIT_MS: 150

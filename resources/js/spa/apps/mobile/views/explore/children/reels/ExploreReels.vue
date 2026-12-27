@@ -81,6 +81,7 @@
 <script>
 	import { computed, defineComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 	import { useRoute, useRouter } from 'vue-router';
+	import { leaveReels } from '@/kernel/services/reels-navigation.js';
 	import { buildViewportWindow } from '@/kernel/services/feed-session/index.js';
 	import { maintainReelCardWindow } from '@/kernel/services/feed-session/reels-card-window.js';
 	import { canResumeReelRoute } from '@/kernel/services/feed-session/reels-resume.js';
@@ -754,16 +755,7 @@
 				scrollerRef: scrollerRef,
 				activeIndex: activeIndex,
 				handleScroll: handleScroll,
-				goBack: () => {
-					if(window.history.length > 1) {
-						router.back();
-					}
-					else {
-						router.push({
-							name: 'explore_posts'
-						});
-					}
-				}
+				goBack: () => leaveReels(router)
 			};
 		},
 		components: {

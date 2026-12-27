@@ -1,6 +1,7 @@
 const rootRouteNames = new Set([
     'home_index',
     'explore_posts',
+    'explore_reels',
     'messenger_inbox'
 ]);
 
@@ -42,7 +43,7 @@ function resolveFallbackRoute(route) {
     }
 
     if(String(route.name || '').startsWith('explore_')) {
-        return { name: 'explore_posts' };
+        return { name: 'explore_reels' };
     }
 
     if(String(route.name || '').startsWith('settings_')) {
