@@ -1,12 +1,12 @@
 <template>
-	<div ref="swipeSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchmove="handlePullMove" v-on:touchend.passive="handlePullEnd" v-on:touchcancel.passive="cancelPull">
+	<div data-zulors-home ref="swipeSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchmove="handlePullMove" v-on:touchend.passive="handlePullEnd" v-on:touchcancel.passive="cancelPull">
 		<Teleport to="body">
 			<PullToRefreshIndicator v-bind:distance="pullDistance" v-bind:pulling="isPulling" v-bind:refreshing="isRefreshing"></PullToRefreshIndicator>
 		</Teleport>
 		<TimelineContainer>
 	        <div class="px-4 pb-3 pt-3">
 	            <StoriesFeed></StoriesFeed>
-                <PublicationOutbox @published="refreshPublishedMedia" />
+                <PublicationOutbox v-if="postVisualReady" @published="refreshPublishedMedia" />
 	        </div>
 	        <Border height="h-2" opacity="opacity-30"></Border>
 			<div class="pb-6">
@@ -79,6 +79,7 @@
     import { mobileHomeSwipeSequence, useSwipeRouteNavigation } from '@/kernel/vue/composables/swipe-route-navigation/index.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
     import BRD from '@/kernel/websockets/brd/index.js';
+    import { markStartupEvent } from '@/kernel/services/startup/index.js';
     import { queueMetric } from '@/kernel/services/performance/index.js';
 
     import TimelinePublication from '@M/components/timeline/feed/TimelinePublication.vue';
@@ -87,7 +88,7 @@
     import VirtualizedPostList from '@/kernel/vue/components/lists/VirtualizedPostList.vue';
     import StoriesFeed from '@M/components/stories/feed/StoriesFeed.vue';
     import { useStoriesStore } from '@M/store/stories/stories.store.js';
-    import PublicationOutbox from '@/kernel/vue/components/media/publications/PublicationOutbox.vue';
+    const PublicationOutbox = defineAsyncComponent(() => import('@/kernel/vue/components/media/publications/PublicationOutbox.vue'));
     import PullToRefreshIndicator from '@M/components/general/pull-to-refresh/PullToRefreshIndicator.vue';
 
     const initialCacheReadTimeoutMs = 120;
@@ -101,9 +102,30 @@
     export default defineComponent({
         setup: function() {
             const homeFeedStartedAt = performance.now();
+            const postVisualReady = ref(Boolean(window.__zulorsStartup?.marks?.first_visual_ready));
+            const afterStartupVisual = event => {
+                if (event.detail?.name !== 'first_visual_ready') return;
+                postVisualReady.value = true;
+                window.removeEventListener('zulors:startup', afterStartupVisual);
+            };
+            window.addEventListener('zulors:startup', afterStartupVisual);
+            onUnmounted(() => window.removeEventListener('zulors:startup', afterStartupVisual));
             let hasActivatedHomeOnce = false;
             let isRefreshingOnActivation = false;
             let firstPostMetricQueued = false;
+            let readinessObserver;
+            let interactiveReported = false;
+            const reportInteractive = () => {
+                if (interactiveReported || !swipeSurfaceRef.value?.isConnected) return;
+                const card = swipeSurfaceRef.value.querySelector('.base-publication');
+                if (!card || card.querySelector('[data-zulors-content-ready="false"]')) return;
+                interactiveReported = true;
+                readinessObserver?.disconnect();
+                const detail = { route: 'home_index', cached: cachedAtEntry, posts: timelinePosts.value.length };
+                swipeSurfaceRef.value.setAttribute('aria-label', 'Home feed ready');
+                markStartupEvent('home_interactive_ready', detail);
+                window.ZulorsStartup?.homeInteractiveReady?.(JSON.stringify(detail));
+            };
             const swipeSurfaceRef = ref(null);
             const timelineListRef = ref(null);
             const state = reactive({
@@ -208,6 +230,9 @@
                         cache_status: cachedAtEntry ? 'hit' : 'miss',
                     });
                     window.ZulorsStartup?.homeContentReady?.();
+                    readinessObserver = new MutationObserver(reportInteractive);
+                    readinessObserver.observe(swipeSurfaceRef.value, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-zulors-content-ready'] });
+                    reportInteractive();
                 }));
             }, { immediate: true, flush: 'post' });
 
@@ -473,6 +498,7 @@
             onUnmounted(() => {
                 window.removeEventListener('online', recoverInitialFeed);
                 document.removeEventListener('visibilitychange', recoverInitialFeed);
+                readinessObserver?.disconnect();
                 colibriEventBus.off(homeScrollRefreshEvent, handleHomeScrollRefresh);
 
                 if(updateIntervalId) {
@@ -518,6 +544,7 @@
             });
 
             return {
+                postVisualReady,
                 retryInitialFeed,
                 timelineListRef,
                 refreshPublishedMedia: () => {

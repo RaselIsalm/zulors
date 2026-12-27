@@ -9,9 +9,10 @@
 */
 
 import '@/kernel/helpers/helpers.js';
-import '@/kernel/helpers/javascript/index.js';
+import 'core-js/es/array/at.js';
+import 'core-js/es/string/replace-all.js';
 
-import axios from 'axios';
+
 
 import '@/kernel/helpers/embeds/index.js';
 import '@D/core/global/global.js';
@@ -26,17 +27,19 @@ installFriendlyAlertGuard(toastError);
 
 window.HIDE_AUTHOR_ATTRIBUTION = import.meta.env.VITE_HIDE_AUTHOR_ATTRIBUTION;
 
-axios.defaults.withCredentials = true;
-axios.defaults.withXSRFToken = true;
+// Optional global client is prepared after first visual; API clients own their defaults.
+const initializeGlobalAxios = () => import('axios').then(({ default: axios }) => {
+    axios.defaults.withCredentials = true;
+    axios.defaults.withXSRFToken = true;
+    axios.defaults.headers.common['X-Requested-With'] = 'XMLHttpRequest';
+    window.axios = axios;
+}).catch(() => {});
+const afterVisual = event => {
+    if (event.detail?.name !== 'first_visual_ready') return;
+    window.removeEventListener('zulors:startup', afterVisual);
+    setTimeout(initializeGlobalAxios, 0);
+};
+window.addEventListener('zulors:startup', afterVisual);
 
-window.axios = axios;
-
-window.axios.defaults.headers.common['X-Requested-With'] = 'XMLHttpRequest';
-
-if (typeof window.syncThemeMode == 'function') {
-    window.syncThemeMode();
-}
-
-if (typeof window.observeSystemThemeMode == 'function') {
-    window.observeSystemThemeMode();
-}
+if (typeof window.syncThemeMode === 'function') window.syncThemeMode();
+if (typeof window.observeSystemThemeMode === 'function') window.observeSystemThemeMode();

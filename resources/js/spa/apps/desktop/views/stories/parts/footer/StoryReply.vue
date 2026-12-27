@@ -72,13 +72,13 @@
 
                 if(state.pickerPaused) {
                     state.pickerPaused = false;
-                    colibriEventBus.emit('story:play');
+                    colibriEventBus.emit('story:play', 'modal');
                 }
             };
 
             const pauseForPicker = () => {
                 state.pickerPaused = true;
-                colibriEventBus.emit('story:pause');
+                colibriEventBus.emit('story:pause', 'modal');
             };
 
             const reactToStory = async (reactionId) => {

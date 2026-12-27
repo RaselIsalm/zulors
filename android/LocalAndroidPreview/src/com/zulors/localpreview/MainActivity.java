@@ -181,6 +181,11 @@ public class MainActivity extends Activity {
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
     private FrameLayout rootLayout;
+    private PackagedWebShell packagedWebShell;
+    private boolean packagedLaunch = false;
+    private boolean packagedFallbackUsed = false;
+    private Runnable packagedStartupDeadline;
+    private boolean homeInteractiveReady = false;
     private FrameLayout startupLaunchCover;
     private long notificationNavigationGeneration;
     private String pendingNotificationNavigationUrl;
@@ -199,14 +204,15 @@ public class MainActivity extends Activity {
     private int previousAudioMode = AudioManager.MODE_NORMAL;
     private int previousVolumeControlStream = AudioManager.USE_DEFAULT_STREAM_TYPE;
     private boolean previousSpeakerphoneOn = false;
-    private boolean currentSpeakerphoneOn = false;
-    private String currentCommunicationAudioRoute = AUDIO_ROUTE_EARPIECE;
+    private volatile boolean currentSpeakerphoneOn = false;
+    private volatile String currentCommunicationAudioRoute = AUDIO_ROUTE_EARPIECE;
     private boolean legacyBluetoothScoActive = false;
     private Runnable pendingSpeakerRouteRunnable;
     private CredentialManager credentialManager;
     private Handler mainHandler;
     private Executor mainExecutor;
-    private ZulorsCallSessionManager callSessionManager;
+    private volatile ZulorsCallSessionManager callSessionManager;
+    private volatile boolean callEventSinkAttached = false;
     private AudioDeviceCallback communicationAudioDeviceCallback;
     private boolean communicationAudioDeviceCallbackRegistered = false;
     private PowerManager.WakeLock proximityWakeLock;
@@ -216,7 +222,7 @@ public class MainActivity extends Activity {
     private int flexibleUpdatePromptedVersionThisLaunch = -1;
     private boolean flexibleUpdateReadyToInstall = false;
     private boolean flexibleUpdateDeferredToastShown = false;
-    private boolean appInForeground = false;
+    private volatile boolean appInForeground = false;
     private boolean startupSplashVisible = true;
     private boolean startupSplashReleased = false;
     private boolean startupNotificationHomeFallback = false;
@@ -277,7 +283,6 @@ public class MainActivity extends Activity {
         startupStartedAtMs = SystemClock.elapsedRealtime();
         SplashScreen splashScreen = SplashScreen.Companion.installSplashScreen(this);
         super.onCreate(savedInstanceState);
-        clearLegacyPersistedSafeRoute();
         savedTaskRestoreRoute = savedInstanceState == null
             ? null
             : normalizeSafeRouteUrl(savedInstanceState.getString(STATE_SAFE_ROUTE));
@@ -290,20 +295,13 @@ public class MainActivity extends Activity {
         recordStartupEvent("launch_started");
 
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-        credentialManager = CredentialManager.create(this);
         mainHandler = new Handler(Looper.getMainLooper());
-        registerNetworkRecoveryMonitor();
         mainExecutor = new Executor() {
             @Override
             public void execute(Runnable command) {
                 mainHandler.post(command);
             }
         };
-        callSessionManager = ZulorsCallSessionManager.getInstance(getApplicationContext());
-        callSessionManager.attachEventSink(nativeCallEventSink);
-        callSessionManager.setAppVisibility(true);
-        currentSpeakerphoneOn = callSessionManager.isSpeakerEnabled();
-        currentCommunicationAudioRoute = callSessionManager.getAudioRoute();
         configureSystemChrome();
 
         rootLayout = new FrameLayout(this);
@@ -321,49 +319,86 @@ public class MainActivity extends Activity {
             }
         });
 
-        SharedPreferences legacyHomePreview = getSharedPreferences("zulors_home_preview_v1", Context.MODE_PRIVATE);
-        if (legacyHomePreview.contains("snapshot")) {
-            legacyHomePreview.edit().clear().apply();
-        }
         attachStartupLaunchCover();
 
         setContentView(rootLayout);
         rootLayout.requestApplyInsets();
         applySystemChrome(false);
         releaseStartupSplash("native_launch_screen");
+        registerNetworkRecoveryMonitor();
         startWebViewStartup();
     }
 
-    private void startWebViewStartup() {
-        if (webViewStartupExecutor != null && !webViewStartupExecutor.isShutdown()) {
-            return;
+    private ZulorsCallSessionManager ensureCallSessionManager() {
+        ZulorsCallSessionManager manager = callSessionManager;
+        if (manager != null) {
+            return manager;
         }
 
-        recordStartupEvent("webview_async_startup_requested");
-        webViewStartupExecutor = Executors.newSingleThreadExecutor();
-        WebViewStartUpConfig startupConfig = new WebViewStartUpConfig.Builder(webViewStartupExecutor).build();
+        manager = ZulorsCallSessionManager.getExistingInstance();
+        if (manager == null) {
+            manager = ZulorsCallSessionManager.getInstance(getApplicationContext());
+        }
 
-        try {
-            WebViewCompat.startUpWebView(
-                getApplicationContext(),
-                startupConfig,
-                new WebViewOutcomeReceiver<WebViewStartUpResult, WebViewStartupException>() {
-                    @Override
-                    public void onResult(WebViewStartUpResult result) {
-                        recordStartupEvent("webview_async_startup_complete");
-                        createWebViewAndLoadLaunchUrl();
-                    }
+        return attachCallSessionManager(manager);
+    }
 
-                    @Override
-                    public void onError(WebViewStartupException error) {
-                        fallbackToSynchronousWebView(error);
-                    }
+    private ZulorsCallSessionManager attachCallSessionManager(ZulorsCallSessionManager manager) {
+        if (manager == null) {
+            return null;
+        }
+
+        synchronized (this) {
+            if (callSessionManager == null) {
+                callSessionManager = manager;
+            }
+
+            if (!callEventSinkAttached) {
+                manager.attachEventSink(nativeCallEventSink);
+                manager.setAppVisibility(appInForeground);
+                currentSpeakerphoneOn = manager.isSpeakerEnabled();
+                currentCommunicationAudioRoute = manager.getAudioRoute();
+                callEventSinkAttached = true;
+                recordStartupEvent("call_session_manager_attached");
+            }
+
+            return callSessionManager;
+        }
+    }
+
+    private void clearLegacyStartupPreferencesAsync() {
+        Thread cleanupThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                clearLegacyPersistedSafeRoute();
+                SharedPreferences legacyHomePreview = getSharedPreferences("zulors_home_preview_v1", Context.MODE_PRIVATE);
+                if (legacyHomePreview.contains("snapshot")) {
+                    legacyHomePreview.edit().clear().apply();
                 }
-            );
-        }
-        catch (Throwable error) {
-            fallbackToSynchronousWebView(error);
-        }
+            }
+        }, "zulors-startup-cleanup");
+        cleanupThread.setPriority(Thread.MIN_PRIORITY);
+        cleanupThread.start();
+    }
+
+    private void startWebViewStartup() {
+        recordStartupEvent("webview_async_startup_requested");
+        WebViewStartup.whenReady(getApplicationContext(), error -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (error != null) { fallbackToSynchronousWebView(error); return; }
+            recordStartupEvent("webview_async_startup_complete");
+            createWebViewAndLoadLaunchUrl();
+        });
+    }
+
+    private void fallbackFromPackagedShell(String reason) {
+        if (!packagedLaunch || packagedFallbackUsed || webView == null || isDestroyed()) return;
+        packagedFallbackUsed = true;
+        packagedLaunch = false;
+        if (packagedStartupDeadline != null) mainHandler.removeCallbacks(packagedStartupDeadline);
+        recordStartupEvent("packaged_shell_fallback", reason);
+        Uri live = Uri.parse(BuildConfig.APP_URL).buildUpon().appendQueryParameter("native_shell", "off").build();
+        webView.loadUrl(live.toString(), noCacheHeaders());
     }
 
     private void fallbackToSynchronousWebView(Throwable error) {
@@ -452,6 +487,15 @@ public class MainActivity extends Activity {
             shouldLoadGoogleCallback(launchUrl);
         }
 
+        if (packagedWebShell != null && packagedWebShell.isAvailable()
+            && "cold_home".equals(startupLaunchContext)
+            && getSharedPreferences("zulors_shell", MODE_PRIVATE).getBoolean("enabled", true)) {
+            packagedLaunch = true;
+            launchUrl = packagedWebShell.launchUrl();
+            packagedStartupDeadline = () -> fallbackFromPackagedShell("startup_deadline");
+            mainHandler.postDelayed(packagedStartupDeadline, 5000L);
+            recordStartupEvent("packaged_shell_load_requested");
+        }
         webView.loadUrl(launchUrl, noCacheHeaders());
         clearLaunchTarget(getIntent());
         recordStartupEvent("webview_load_requested");
@@ -596,6 +640,7 @@ public class MainActivity extends Activity {
         }
 
         recordStartupEvent("deferred_startup_tasks_started");
+        clearLegacyStartupPreferencesAsync();
         requestNotificationPermission();
         ZulorsTelecomCallManager.registerPhoneAccount(this);
         configureFlexibleAppUpdates();
@@ -1003,9 +1048,7 @@ public class MainActivity extends Activity {
             cookieManager.setAcceptThirdPartyCookies(webView, true);
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            cookieManager.flush();
-        }
+        // Cookie acceptance does not require flushing existing session cookies.
     }
 
     private void prepareFreshPreview() {
@@ -1075,9 +1118,13 @@ public class MainActivity extends Activity {
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
 
+        packagedWebShell = new PackagedWebShell(getApplicationContext());
+        packagedWebShell.installServiceWorkerLoader();
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                android.webkit.WebResourceResponse local = packagedWebShell == null ? null : packagedWebShell.intercept(request);
+                if (local != null) return local;
                 android.webkit.WebResourceResponse response = uploadBridge == null ? null : uploadBridge.intercept(request);
                 return response == null ? super.shouldInterceptRequest(view, request) : response;
             }
@@ -1700,11 +1747,6 @@ public class MainActivity extends Activity {
             return;
         }
 
-        if (credentialManager == null) {
-            finishNativeGoogleSignInWithFailure("Google sign in is not available on this device. Please use email login.");
-            return;
-        }
-
         // Use the native Google Sign-In activity as a compatibility path for devices
         // whose Credential Manager provider returns GetCredentialCustomException.
         boolean legacyNativeGoogleFlow = true;
@@ -1727,6 +1769,10 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 Toast.makeText(MainActivity.this, "Signing in with Google...", Toast.LENGTH_SHORT).show();
+
+                if (credentialManager == null) {
+                    credentialManager = CredentialManager.create(MainActivity.this);
+                }
 
                 credentialManager.getCredentialAsync(
                     MainActivity.this,
@@ -2349,10 +2395,7 @@ public class MainActivity extends Activity {
     }
 
     private void startCallForegroundService() {
-        if (callSessionManager != null) {
-            callSessionManager.startForegroundCallService();
-            return;
-        }
+        ensureCallSessionManager().startForegroundCallService();
     }
 
     private void stopCallForegroundService() {
@@ -2899,6 +2942,26 @@ public class MainActivity extends Activity {
 
     private final class StartupBridge {
         @JavascriptInterface
+        public void packagedShellFallback(String reason) {
+            runOnUiThread(() -> fallbackFromPackagedShell(reason));
+        }
+
+        @JavascriptInterface
+        public void setPackagedShellEnabled(boolean enabled) {
+            getSharedPreferences("zulors_shell", MODE_PRIVATE).edit().putBoolean("enabled", enabled).apply();
+        }
+
+        @JavascriptInterface
+        public void homeInteractiveReady(String detail) {
+            runOnUiThread(() -> {
+                if (homeInteractiveReady || webView == null) return;
+                homeInteractiveReady = true;
+                recordStartupEvent("home_interactive_ready", detail);
+                if (startupFirstVisualReady) reportStartupFullyDrawn("home_interactive_ready");
+            });
+        }
+
+        @JavascriptInterface
         public void rememberSafeRoute(String route) {
             MainActivity.this.rememberSafeRoute(route);
             runOnUiThread(() -> syncSystemChromeWithPage(webView));
@@ -2965,7 +3028,7 @@ public class MainActivity extends Activity {
         public void homeContentReady() {
             runOnUiThread(() -> {
                 startupHomeContentReady = true;
-                reportStartupFullyDrawn("home_content_ready");
+                if (!packagedLaunch || homeInteractiveReady) reportStartupFullyDrawn("home_content_ready");
                 recordStartupEvent("home_content_ready");
             });
         }
@@ -2976,6 +3039,10 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() {
                     startupFirstVisualReady = true;
+                    if (packagedStartupDeadline != null) mainHandler.removeCallbacks(packagedStartupDeadline);
+                    try {
+                        getApplication().getClass().getMethod("onFirstVisualReady").invoke(getApplication());
+                    } catch (ReflectiveOperationException ignored) {}
                     removeStartupLaunchCover("first_visual_ready");
                     if (startupTraceOpen) {
                         Trace.endSection();
@@ -2987,7 +3054,7 @@ public class MainActivity extends Activity {
                         waitingForHomeContent = "home_index".equals(detail.optString("route"))
                             && detail.optInt("homePosts", 0) == 0 && !startupHomeContentReady;
                     } catch (Exception ignored) {}
-                    if (!waitingForHomeContent) reportStartupFullyDrawn("first_visual_ready");
+                    if (!waitingForHomeContent && (!packagedLaunch || homeInteractiveReady)) reportStartupFullyDrawn("first_visual_ready");
                     recordStartupEvent("first_visual_ready", detailJson);
                 }
             });
@@ -3041,7 +3108,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean nativeRtcSupported() {
-            return callSessionManager != null && callSessionManager.isNativeRtcSupported();
+            return ensureCallSessionManager().isNativeRtcSupported();
         }
 
         @JavascriptInterface
@@ -3066,9 +3133,11 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean startNativeAgoraCall(final String sessionJson) {
-            if (callSessionManager == null || sessionJson == null || sessionJson.trim().isEmpty()) {
+            if (sessionJson == null || sessionJson.trim().isEmpty()) {
                 return false;
             }
+
+            final ZulorsCallSessionManager manager = ensureCallSessionManager();
 
             if (!hasRecordAudioPermission()) {
                 Log.w(TAG, "Native Agora call start was blocked because RECORD_AUDIO is missing.");
@@ -3080,10 +3149,10 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() {
                     enterCommunicationAudioMode();
-                    callSessionManager.rememberSpeakerEnabled(currentSpeakerphoneOn);
-                    callSessionManager.rememberAudioRoute(currentCommunicationAudioRoute);
+                    manager.rememberSpeakerEnabled(currentSpeakerphoneOn);
+                    manager.rememberAudioRoute(currentCommunicationAudioRoute);
 
-                    if (!callSessionManager.startNativeCall(sessionJson)) {
+                    if (!manager.startNativeCall(sessionJson)) {
                         dispatchNativeCallError("Unable to start native audio engine.");
                     }
                 }
@@ -3097,9 +3166,7 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    if (callSessionManager != null) {
-                        callSessionManager.endNativeCall();
-                    }
+                    ensureCallSessionManager().endNativeCall();
 
                     exitCommunicationAudioMode();
                 }
@@ -3111,9 +3178,7 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    if (callSessionManager != null) {
-                        callSessionManager.setMuted(muted);
-                    }
+                    ensureCallSessionManager().setMuted(muted);
                 }
             });
         }
@@ -3123,9 +3188,7 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    if (callSessionManager != null) {
-                        callSessionManager.updateToken(token);
-                    }
+                    ensureCallSessionManager().updateToken(token);
                 }
             });
         }
@@ -3135,9 +3198,7 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    if (callSessionManager != null) {
-                        callSessionManager.refreshState();
-                    }
+                    ensureCallSessionManager().refreshState();
                 }
             });
 
@@ -3150,10 +3211,7 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() {
                     setSpeakerEnabledNative(enabled);
-
-                    if (callSessionManager != null) {
-                        callSessionManager.setAudioRoute(currentCommunicationAudioRoute);
-                    }
+                    ensureCallSessionManager().setAudioRoute(currentCommunicationAudioRoute);
                 }
             });
         }
@@ -3563,9 +3621,15 @@ public class MainActivity extends Activity {
         completeFlexibleUpdateWhenSafe();
         scheduleFlexibleUpdateCheck(FLEXIBLE_UPDATE_CHECK_DELAY_MS);
 
-        if (callSessionManager != null && callSessionManager.hasActiveCall()) {
-            callSessionManager.setAppVisibility(true);
-            callSessionManager.refreshState();
+        ZulorsCallSessionManager existingCallSessionManager = callSessionManager != null
+            ? callSessionManager
+            : ZulorsCallSessionManager.getExistingInstance();
+        if (existingCallSessionManager != null) {
+            callSessionManager = attachCallSessionManager(existingCallSessionManager);
+            if (callSessionManager.hasActiveCall()) {
+                callSessionManager.setAppVisibility(true);
+                callSessionManager.refreshState();
+            }
         }
 
         if (webView == null) {
@@ -3818,7 +3882,11 @@ public class MainActivity extends Activity {
         appInForeground = false;
         synchronizeUploadBridgeVisibility(uploadBridge, appInForeground);
 
-        if (callSessionManager != null) {
+        ZulorsCallSessionManager existingCallSessionManager = callSessionManager != null
+            ? callSessionManager
+            : ZulorsCallSessionManager.getExistingInstance();
+        if (existingCallSessionManager != null) {
+            callSessionManager = attachCallSessionManager(existingCallSessionManager);
             callSessionManager.setAppVisibility(false);
         }
 
@@ -3972,6 +4040,7 @@ public class MainActivity extends Activity {
         }
         removeMainFrameLoadTimeout();
         unregisterNetworkRecoveryMonitor();
+        if (packagedStartupDeadline != null && mainHandler != null) mainHandler.removeCallbacks(packagedStartupDeadline);
 
         if (webViewStartupExecutor != null) {
             webViewStartupExecutor.shutdownNow();
@@ -3985,8 +4054,9 @@ public class MainActivity extends Activity {
             webView = null;
         }
 
-        if (callSessionManager != null) {
+        if (callSessionManager != null && callEventSinkAttached) {
             callSessionManager.detachEventSink(nativeCallEventSink);
+            callEventSinkAttached = false;
         }
 
         if (callSessionManager != null && callSessionManager.hasActiveCall()) {

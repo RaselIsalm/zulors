@@ -31,7 +31,7 @@
 </template>
 
 <script>
-	import { defineComponent, reactive, computed } from 'vue';
+	import { defineComponent, defineAsyncComponent, reactive, computed } from 'vue';
 	import { useAudioStore } from '@M/store/audio/audio.store.js';
 
 	import { useMenu } from '@/kernel/vue/composables/menu/index.js';
@@ -39,7 +39,7 @@
 
 import NotificationsButton from '@M/components/layout/parts/NotificationsButton.vue';
 import Soundbar from '@M/components/soundbar/Soundbar.vue';
-import HeaderMenu from '@M/components/layout/parts/HeaderMenu.vue';
+const HeaderMenu = defineAsyncComponent(() => import('@M/components/layout/parts/HeaderMenu.vue'));
 	
 	export default defineComponent({
 		setup: function () {

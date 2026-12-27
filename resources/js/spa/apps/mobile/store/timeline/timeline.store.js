@@ -1,3 +1,4 @@
+import { saveShellSnapshot } from '@/kernel/services/packaged-shell/cache.js';
 import { defineStore } from 'pinia';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import { readLocalFirstSnapshot } from '@/kernel/services/cache/index.js';
@@ -884,6 +885,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
             this.feedCacheHydratedAt = Date.now();
 
             writeFeedSnapshot(getFeedViewerKey(), getTimelineCacheKey(), snapshot).catch(() => {});
+            saveShellSnapshot({ posts });
 
             if(! isAuthenticatedBoot()) {
                 writeFeedSnapshot('guest', getPublicFeedCacheKey(), snapshot).catch(() => {});

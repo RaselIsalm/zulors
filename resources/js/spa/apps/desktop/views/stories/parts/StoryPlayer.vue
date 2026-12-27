@@ -1,7 +1,7 @@
 <template>
     <div class="w-full h-full items-center overflow-hidden relative bg-black">
         <div v-if="!storyData.relations?.frames?.length" class="flex h-full items-center justify-center px-6 text-center text-white">This story is no longer available.</div>
-        <div class="absolute top-0 left-0 right-0 z-10 text-white pt-2 px-3 pb-6 from-black/60 to-transparent bg-gradient-to-b">
+        <div data-story-interactive class="absolute top-0 left-0 right-0 z-10 text-white pt-2 px-3 pb-6 from-black/60 to-transparent bg-gradient-to-b">
             <template v-if="playerState.isInitialized">
                 <StoryPlayback v-bind:storyData="storyData"></StoryPlayback>
                 <StoryHeader
@@ -18,11 +18,11 @@
             <StorySliderButton v-on:click="showNextItem" v-if="hasNextItems"></StorySliderButton>
         </div>
 
-        <template v-if="playerState.isInitialized">
+        <div v-if="playerState.isInitialized" class="story-gesture-surface absolute inset-0">
             <StoryProcessing v-if="isFrameProcessing" v-bind:frameData="playerState.frameData" v-bind:key="playerState.frameData.id"></StoryProcessing>
             <StoryVideo v-else-if="isVideo" v-bind:frameData="playerState.frameData" v-bind:key="playerState.frameData.id"></StoryVideo>
             <StoryImage v-else v-bind:frameData="playerState.frameData" v-bind:key="playerState.frameData.id"></StoryImage>
-        </template>
+        </div>
 
         <ReactionBurst
             v-if="playerState.reactionBurst.visible"
@@ -30,7 +30,7 @@
             v-bind:imageUrl="playerState.reactionBurst.imageUrl"
         ></ReactionBurst>
 
-        <div v-if="playerState.isInitialized && ! isFrameProcessing" class="absolute bottom-0 left-0 right-0 z-10 text-white pt-8 pb-3 from-black/60 to-transparent bg-gradient-to-t">
+        <div v-if="playerState.isInitialized && ! isFrameProcessing" data-story-interactive class="absolute bottom-0 left-0 right-0 z-10 text-white pt-8 pb-3 from-black/60 to-transparent bg-gradient-to-t">
             <StoryContent></StoryContent>
             <StoryViews v-if="playerState.isOwner"></StoryViews>
             <StoryReply v-else></StoryReply>
@@ -62,6 +62,10 @@
             storyItem: {
                 type: Object,
                 required: true
+            },
+            initialFrameIndex: {
+                type: Number,
+                default: 0
             }
         },
         emits: ['finish', 'view'],
@@ -88,6 +92,10 @@
             });
             const storyMusicPlayback = createStoryMusicPlayback(playerState);
             let reactionBurstTimeout = null;
+            const pauseReasons = new Set();
+            let progressRunId = 0;
+            let readyFrameId = null;
+            const viewedFrameIds = new Set();
 
             const triggerReactionBurst = (imageUrl = '') => {
                 if(reactionBurstTimeout) {
@@ -127,15 +135,21 @@
                     return frameItem;
                 });
 
-                playerState.frameData = storyData.value.relations.frames[0];
+                playerState.frameIndex = Math.max(0, Math.min(props.initialFrameIndex, storyData.value.relations.frames.length - 1));
+                playerState.frameData = storyData.value.relations.frames[playerState.frameIndex];
                 playerState.frameData.playable.playing = true;
 
                 playerState.isInitialized = true;
 
+                colibriEventBus.on('story:media-ready', handleMediaReady);
+                colibriEventBus.on('story:video-progress', handleVideoProgress);
+                colibriEventBus.on('story:video-ended', handleVideoEnded);
                 colibriEventBus.on('story:play', playStory);
                 colibriEventBus.on('story:pause', pauseStory);
+                document.addEventListener('visibilitychange', handleVisibilityChange);
+                window.addEventListener('zulors:app-pause', handleAppPause);
+                window.addEventListener('zulors:app-resume', handleAppResume);
 
-                viewStory();
                 storyMusicPlayback.syncFrame();
 
                 watch(() => playerState.frameData?.id, () => {
@@ -161,18 +175,26 @@
             });
 
             onUnmounted(() => {
+                colibriEventBus.off('story:media-ready', handleMediaReady);
+                colibriEventBus.off('story:video-progress', handleVideoProgress);
+                colibriEventBus.off('story:video-ended', handleVideoEnded);
                 colibriEventBus.off('story:play', playStory);
                 colibriEventBus.off('story:pause', pauseStory);
+                document.removeEventListener('visibilitychange', handleVisibilityChange);
+                window.removeEventListener('zulors:app-pause', handleAppPause);
+                window.removeEventListener('zulors:app-resume', handleAppResume);
             });
 
             const viewStory = () => {
-                if(! playerState.isOwner && ! isProcessingFrame(playerState.frameData)) {
+                if(! playerState.isOwner && ! isProcessingFrame(playerState.frameData) && !viewedFrameIds.has(playerState.frameData.id)) {
+                    viewedFrameIds.add(playerState.frameData.id);
                     context.emit('view', playerState.frameData.id);
                 }
             }
 
             const showPrevItem = () => {
-                pauseStory();
+                if(playerState.frameIndex <= 0) return false;
+                resetPlaybackForFrame();
 
                 /*
                 Reset current story item before stepping back
@@ -201,10 +223,13 @@
                     leftDuration: 0,
                     duration: playerState.frameData.duration_seconds
                 }
+
+                return true;
             }
             
             const showNextItem = () => {
-                pauseStory();
+                if(playerState.frameIndex >= storyData.value.relations.frames.length - 1) return false;
+                resetPlaybackForFrame();
 
                 playerState.frameData.playable = {
                     playing: false,
@@ -220,8 +245,15 @@
  
                 playerState.frameData.playable.playing = true;
 
-                viewStory();
+                return true;
             }
+
+            const resetPlaybackForFrame = () => {
+                clearProgressInterval();
+                readyFrameId = null;
+                pauseReasons.clear();
+                playerState.isPaused = false;
+            };
 
             const handleStoryFinish = () => {
                 if(playerState.frameIndex < (storyData.value.relations.frames.length - 1)) {
@@ -234,6 +266,7 @@
             }
 
             const storyProgress = () => {
+                if(playerState.frameData?.type === 'video') return;
                 let duration = playerState.frameData.playable.duration;
                 
                 if (playerState.frameData.playable.leftDuration > 0) {
@@ -244,7 +277,8 @@
                 }
                 
                 const tick = () => {
-                    if(playerState.isPaused) {
+                    playerState.animationFrameId = null;
+                    if(runId !== progressRunId || playerState.isPaused || pauseReasons.size) {
                         clearProgressInterval();
                         return false;
                     }
@@ -256,12 +290,12 @@
                     playerState.frameData.playable.progress = Math.min((timePassed / duration) * 100, 100);
 
                     if (timePassed < duration) {
-                        if (playerState.isPaused) {
+                        if (playerState.isPaused || pauseReasons.size) {
                             clearProgressInterval();
                             return false;
                         }
                         else{
-                            requestAnimationFrame(tick);   
+                            playerState.animationFrameId = requestAnimationFrame(tick);
                         }
                     }
                     else {
@@ -272,22 +306,67 @@
                     }
                 };
 
+                const runId = ++progressRunId;
                 playerState.animationFrameId = requestAnimationFrame(tick);
             };
 
             const clearProgressInterval = () => {
+                progressRunId += 1;
                 cancelAnimationFrame(playerState.animationFrameId);
                 playerState.animationFrameId = null;
             };
 
-            const playStory = () => {
-                playerState.isPaused = false;
-
-                storyProgress();
+            const playStory = (reason = 'manual') => {
+                pauseReasons.delete(reason);
+                playerState.isPaused = pauseReasons.size > 0;
+                if(!playerState.isPaused && readyFrameId === playerState.frameData?.id) storyProgress();
             }
 
-            const pauseStory = () => {
+            const pauseStory = (reason = 'manual') => {
+                pauseReasons.add(reason);
                 playerState.isPaused = true;
+                clearProgressInterval();
+            }
+
+            const handleMediaReady = () => {
+                readyFrameId = playerState.frameData?.id;
+                viewStory();
+                if(pauseReasons.size === 0) {
+                    playerState.isPaused = false;
+                    storyProgress();
+                }
+            };
+            const handleVideoProgress = ({ frameId, currentTime, duration }) => {
+                if(frameId !== playerState.frameData?.id || !Number.isFinite(currentTime)) return;
+                const length = Number.isFinite(duration) && duration > 0 ? duration : Number(playerState.frameData.duration_seconds || 1);
+                playerState.frameData.playable.progress = Math.min(100, currentTime / length * 100);
+                playerState.frameData.playable.leftDuration = Math.max(0, length - currentTime);
+            };
+            const handleVideoEnded = (frameId) => {
+                if(frameId === playerState.frameData?.id) handleStoryFinish();
+            };
+
+            const handleVisibilityChange = () => {
+                if(document.hidden) pauseStory('document-hidden');
+                else playStory('document-hidden');
+            };
+
+            const handleAppPause = () => pauseStory('app-background');
+            const handleAppResume = () => playStory('app-background');
+
+            const pauseForGesture = (reason) => {
+                const shouldResume = !playerState.isPaused;
+                pauseReasons.add(reason);
+                if(shouldResume) {
+                    playerState.isPaused = true;
+                    clearProgressInterval();
+                }
+                return shouldResume;
+            };
+
+            const resumeAfterGesture = (reason, shouldResume) => {
+                pauseReasons.delete(reason);
+                if(shouldResume) playStory(reason);
             }
 
             const retryStoryMusic = () => {
@@ -311,6 +390,8 @@
                 showPrevItem: showPrevItem,
                 pauseStory: pauseStory,
                 playStory: playStory,
+                pauseForGesture: pauseForGesture,
+                resumeAfterGesture: resumeAfterGesture,
                 retryStoryMusic: retryStoryMusic,
                 hasNextItems: computed(() => {
                     if(playerState.frameIndex < (storyData.value.relations.frames.length - 1)) {
@@ -352,3 +433,11 @@
         }
     });
 </script>
+
+<style scoped>
+.story-gesture-surface {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+</style>

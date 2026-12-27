@@ -118,6 +118,10 @@ public final class ZulorsCallSessionManager {
         return instance;
     }
 
+    public static ZulorsCallSessionManager getExistingInstance() {
+        return instance;
+    }
+
     public synchronized void attachEventSink(EventSink sink) {
         eventSink = sink;
         Log.d(TAG, "Attached native call event sink. active=" + active + " state=" + lastKnownState);

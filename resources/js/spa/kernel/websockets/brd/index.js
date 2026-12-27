@@ -1,4 +1,4 @@
-import { Str } from '../../helpers/javascript/index.js';
+import Str from '../../helpers/javascript/string/basic.js';
 import { EVENTS, EVENT_ALIASES, EVENT_GROUPS, EVENT_META, WHISPER_EVENT_KEYS } from './events.js';
 import { CHANNELS, CHANNEL_ALIASES, CHANNEL_GROUPS, CHANNEL_META } from './channels.js';
 import { CONNECTION_STATUS_EVENT, CONNECTION_STATES, createConnectionSnapshot } from './connection.js';

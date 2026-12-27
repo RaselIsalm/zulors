@@ -145,6 +145,49 @@ class StoryRailTest extends TestCase
         $this->assertCount(0, collect($items)->where('type', 'suggestion')->where('user.id', $followed->id));
     }
 
+    public function test_focused_story_returns_only_selected_author_and_rail_has_preview(): void
+    {
+        $viewer = $this->createUser('rail-focus-viewer');
+        $first = $this->createStory($this->createUser('rail-focus-first'));
+        $second = $this->createStory($this->createUser('rail-focus-second'));
+        $this->createStoryFrame($first);
+        $this->createStoryFrame($second);
+
+        $this->actingAs($viewer)->withoutMiddleware();
+        $focusedResponse = $this->getJson("/api/stories/stories/{$first->story_uuid}?focus=1")->assertOk();
+        $focused = $focusedResponse->json('data');
+        $this->assertCount(1, $focused);
+        $this->assertSame($first->story_uuid, $focused[0]['story_uuid']);
+
+        $legacy = $this->getJson("/api/stories/stories/{$first->story_uuid}")
+            ->assertOk()->json('data');
+        $this->assertCount(2, $legacy);
+
+        $rail = $this->getJson('/api/stories/rail?include_suggestions=0')
+            ->assertOk()->json('data.items');
+        $this->assertNotEmpty(collect($rail)->firstWhere('story_uuid', $first->story_uuid)['preview_url']);
+    }
+
+    public function test_story_rail_exposes_stories_after_first_page(): void
+    {
+        $viewer = $this->createUser('rail-pages-viewer');
+        for($index = 0; $index < 25; $index++) {
+            $this->createStoryFrame($this->createStory($this->createUser("rail-pages-{$index}")));
+        }
+
+        $this->actingAs($viewer)->withoutMiddleware();
+        $firstPage = $this->getJson('/api/stories/rail?include_suggestions=0')
+            ->assertOk()->json('data');
+        $secondPage = $this->getJson('/api/stories/rail?include_suggestions=0&offset=24')
+            ->assertOk()->json('data');
+
+        $this->assertCount(24, $firstPage['items']);
+        $this->assertSame(24, $firstPage['meta']['next_offset']);
+        $this->assertCount(1, $secondPage['items']);
+        $this->assertNull($secondPage['meta']['next_offset']);
+        $this->assertCount(25, collect($firstPage['items'])->concat($secondPage['items'])->pluck('story_uuid')->unique());
+    }
+
     private function createStory(User $user): Story
     {
         return Story::query()->create([

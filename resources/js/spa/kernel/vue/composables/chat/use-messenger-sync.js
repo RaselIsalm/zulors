@@ -2,7 +2,7 @@ import BRD from '@/kernel/websockets/brd/index.js';
 import { ensureRealtimeConnection } from '@/kernel/websockets/index.js';
 import { onMounted, onBeforeUnmount, watch } from 'vue';
 
-export function useMessengerSync(auth, chat) {
+export function createMessengerSyncService(auth, chat) {
     let attached = null;
     let channel = null;
     let actor = null;
@@ -52,22 +52,43 @@ export function useMessengerSync(auth, chat) {
     };
     const unwatch = watch(() => auth.userData?.id, () => { for (const typer of typers.values()) typer.stop(); typers.clear(); chat.resetForViewer(); attach(); });
     let timer;
-    onMounted(() => {
+    let started = false;
+
+    const start = () => {
+        if (started) return;
+        started = true;
         attach();
         timer = setInterval(() => { attach(); resume(); }, 15000);
         window.addEventListener('online', resume);
         window.addEventListener('focus', resume);
         window.addEventListener('colibri:ws-status', connected);
         document.addEventListener('visibilitychange', resume);
-    });
-    onBeforeUnmount(() => {
-        unwatch(); clearInterval(timer);
-        for (const typer of typers.values()) typer.stop(); typers.clear();
-        channel?.stopListening('.chat.changed', changed);
-        channel?.stopListening('.chat.typing', typing);
-        window.removeEventListener('online', resume);
-        window.removeEventListener('focus', resume);
-        window.removeEventListener('colibri:ws-status', connected);
-        document.removeEventListener('visibilitychange', resume);
-    });
+
+        return true;
+    };
+
+    const stop = () => {
+        if (started) {
+            started = false;
+            clearInterval(timer);
+            for (const typer of typers.values()) typer.stop(); typers.clear();
+            channel?.stopListening('.chat.changed', changed);
+            channel?.stopListening('.chat.typing', typing);
+            window.removeEventListener('online', resume);
+            window.removeEventListener('focus', resume);
+            window.removeEventListener('colibri:ws-status', connected);
+            document.removeEventListener('visibilitychange', resume);
+        }
+
+        unwatch();
+    };
+
+    return { start, stop };
+}
+
+export function useMessengerSync(auth, chat) {
+    const service = createMessengerSyncService(auth, chat);
+    onMounted(service.start);
+    onBeforeUnmount(service.stop);
+    return service;
 }

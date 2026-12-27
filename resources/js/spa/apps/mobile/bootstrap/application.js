@@ -1,3 +1,4 @@
+import { installLiveShellRefresh } from '@/kernel/services/packaged-shell/runtime.js';
 import '@M/bootstrap/initialization/index.js';
 
 import { createApp, defineAsyncComponent, nextTick } from 'vue';
@@ -15,7 +16,7 @@ import { installNativeBackBridge } from '@M/core/services/native-back/index.js';
 import { deferStartupTask, markStartupEvent } from '@/kernel/services/startup/index.js';
 import { installPerformanceMonitoring, installRouterPerformance, queueMetric } from '@/kernel/services/performance/index.js';
 
-import globalProperties from '@/kernel/vue/plugins/global.properties.js';
+import globalProperties, { warmMobileFormatters } from '@/kernel/vue/plugins/mobile-global.properties.js';
 import globalHelpers from '@M/core/global/global.helpers.js';
 import LanguageMessages from '@/lang/index.js';
 import { installViewportKeyboardGuard } from '@/kernel/vue/composables/input/index.js';
@@ -26,6 +27,7 @@ if(/\bZulors(Android|Local)App\b/.test(navigator.userAgent)) {
     document.documentElement.classList.add('zulors-android-app');
 }
 
+installLiveShellRefresh();
 const Application = createApp(ZulorsMobile);
 
 installPerformanceMonitoring();
@@ -152,6 +154,8 @@ Application.mount("#zulors-mobile-app");
 markStartupEvent('vue_mounted', {
     variant: 'mobile'
 });
+
+Router.beforeResolve(async to => { if (to.name !== 'home_index') await warmMobileFormatters(); });
 
 Router.isReady().then(() => {
     markStartupEvent('router_ready', {

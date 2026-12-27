@@ -9,12 +9,17 @@ const ALLOWED_METRICS = new Set([
     'api_duration',
     'startup_shell',
     'startup_visual',
+    'home_interactive_ready',
     'notification_target_ready',
     'home_feed_ready',
     'home_feed_first_post',
     'home_feed_initial_failure',
     'home_feed_initial_abort',
     'story_rail_ready',
+    'story_rail_failure',
+    'story_viewer_first_frame',
+    'story_video_stall',
+    'story_media_error',
     'story_suggestions_ready',
     'story_suggestions_failure',
     'recommendations_ready',
@@ -536,7 +541,7 @@ function installPerformanceMonitoring() {
         const detail = event.detail || {};
         const startupMetric = detail.name === 'app_shell_ready'
             ? 'startup_shell'
-            : (detail.name === 'first_visual_ready' ? 'startup_visual' : null);
+            : (detail.name === 'first_visual_ready' ? 'startup_visual' : (detail.name === 'home_interactive_ready' ? 'home_interactive_ready' : null));
 
         if (!startupMetric) {
             return;

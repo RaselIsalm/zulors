@@ -13,7 +13,7 @@
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
 	import { colibriSounds } from '@/kernel/services/sounds/index.js';
 	import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
-	import BRD from '@/kernel/websockets/brd/index.js';
+    import { useViewerNotifications } from '@/kernel/vue/composables/notifications/use-viewer-notifications.js';
 
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
 	import BadgeCounter from '@M/components/general/counters/BadgeCounter.vue';
@@ -22,15 +22,13 @@
 		setup: function() {
 			const notificationsStore = useNotificationsStore();
 			const authStore = useAuthStore();
-			let isListening = false;
+
 
 			const notificationsCount = computed(() => {
                 return notificationsStore.unreadCount;
             });
 
-			const getAuthChannel = () => {
-				return BRD.getChannel('AUTH_USER', [authStore.userData.id]);
-			};
+
 
 			const syncNativeNotifications = (event) => {
 				if(event.type === 'main.notification') {
@@ -46,18 +44,7 @@
 				if (!document.hidden) return notificationsStore.fetchUnreadCount();
 			}, { immediate: true });
 
-			onMounted(() => {
-				if(window.ColibriBRD && authStore.userData) {
-                    ColibriBRD.private(getAuthChannel()).notification(syncNativeNotifications);
-					isListening = true;
-                }
-			});
-
-			onUnmounted(() => {
-                if(isListening && window.ColibriBRD && authStore.userData) {
-                    ColibriBRD.private(getAuthChannel()).stopListeningForNotification(syncNativeNotifications);
-                }
-            });
+            useViewerNotifications(authStore, syncNativeNotifications);
 
 			return {
 				notificationsCount: notificationsCount,

@@ -20,6 +20,7 @@ const CHANNEL_GROUPS = Object.freeze({
 
 const ACTIVE_CHANNEL_KEYS = new Set([
     'PUBLIC_TIMELINE',
+    'PUBLIC_STORIES',
     'AUTH_USER',
     'AUTH_USER_NOTIFICATIONS',
     'CHAT',

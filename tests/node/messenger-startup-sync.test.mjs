@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 for (const delayedAuth of [false, true]) {
     test('Messenger starts realtime before deferred paint, auth ' + (delayedAuth ? 'arriving later' : 'available at mount'), async () => {
         let script = await readFile(new URL('../../resources/js/spa/kernel/vue/composables/chat/use-messenger-sync.js', import.meta.url), 'utf8');
-        script = script.replace(/^import .*;\n/gm, '').replace('export function', 'function');
+        script = script.replace(/^import .*;\n/gm, '').replace(/^export function /gm, 'function ');
         const mounted = [], unmounted = [], watches = [], events = [];
         let connections = 0;
         const fakeWindow = new EventTarget(), fakeDocument = new EventTarget();

@@ -68,6 +68,9 @@ window.applyThemeMode = (theme) => {
 	}
 
 	document.documentElement.dataset.theme = theme;
+    if (window.__zulorsPackagedTheme?.[theme]) {
+        document.getElementById('shell-theme').href = window.__zulorsPackagedTheme[theme];
+    }
 	document.documentElement.style.colorScheme = (theme == 'dark') ? 'dark' : 'light';
 
 	if (document.body) {
@@ -102,7 +105,7 @@ window.syncThemeMode = () => {
 		const reloadTarget = `${preference}:${resolvedTheme}`;
 		const needsStylesheetReload = serverTheme != resolvedTheme || serverPreference != preference;
 
-		if (needsStylesheetReload) {
+		if (needsStylesheetReload && !window.__zulorsPackagedTheme) {
 			try {
 				const savedResolvedTheme = sessionStorage.getItem(reloadKey);
 
@@ -146,7 +149,7 @@ window.observeSystemThemeMode = () => {
 		if (resolvedTheme != currentTheme) {
 			window.writeThemeRuntimeCookie(resolvedTheme);
 			window.applyThemeMode(resolvedTheme);
-			window.location.reload();
+            if (!window.__zulorsPackagedTheme) window.location.reload();
 		}
 	};
 

@@ -66,7 +66,7 @@
 </template>
 
 <script>
-	import { defineComponent, computed, reactive, onMounted, onUnmounted } from 'vue';
+	import { defineComponent, defineAsyncComponent, computed, reactive, onMounted, onUnmounted } from 'vue';
 	import { useRoute, useRouter } from 'vue-router';
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -82,10 +82,10 @@
 
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
 	import ToastNotification from '@M/components/notifications/toast/ToastNotification.vue';
-	import ActionSheet from '@M/components/general/sheets/ActionSheet.vue';
-	import ActionSheetItem from '@M/components/general/sheets/ActionSheetItem.vue';
-	import ActionSheetGroup from '@M/components/general/sheets/ActionSheetGroup.vue';
-	import StoryFileUploader from '@M/views/editors/stories/StoryFileUploader.vue';
+	const ActionSheet = defineAsyncComponent(() => import('@M/components/general/sheets/ActionSheet.vue'));
+	const ActionSheetItem = defineAsyncComponent(() => import('@M/components/general/sheets/ActionSheetItem.vue'));
+	const ActionSheetGroup = defineAsyncComponent(() => import('@M/components/general/sheets/ActionSheetGroup.vue'));
+	const StoryFileUploader = defineAsyncComponent(() => import('@M/views/editors/stories/StoryFileUploader.vue'));
 	import BadgeCounter from '@M/components/general/counters/BadgeCounter.vue';
 
 	export default defineComponent({

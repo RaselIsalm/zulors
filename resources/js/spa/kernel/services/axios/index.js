@@ -114,7 +114,12 @@ const AxiosAuth = Axios.create({
 AxiosAuth.defaults.withCredentials = true;
 AxiosAuth.defaults.withXSRFToken = true;
 
-AxiosAuth.interceptors.request.use((config) => {
+AxiosAuth.interceptors.request.use(async (config) => {
+    const shell = window.__zulorsPackaged;
+    if (shell) {
+        await shell.validation;
+        if (shell.session !== 'verified') throw new Axios.CanceledError('Session has not been verified');
+    }
     config.__zulorsPerformanceStartedAt = performance.now();
 
     return config;
