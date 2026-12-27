@@ -39,12 +39,12 @@
             </button>
             <div v-if="! commentData.deleted">
                 <div class="mt-2" v-if="hasReactions">
-                    <ReactionsViewer v-on:add="addReaction" v-bind:reactions="commentData.relations.reactions"></ReactionsViewer>
+                    <ReactionsViewer v-on:add="addReaction" v-on:more="openReactionsPicker" v-bind:reactions="commentData.relations.reactions"></ReactionsViewer>
                 </div>
             </div>
             <div v-if="! commentData.deleted">
                 <div class="flex items-center gap-4">
-                <MarginalTextButton buttonColor="text-lab-sc/70" v-on:click="openReactionsPicker" v-bind:buttonText="$t('labels.like')"></MarginalTextButton>
+                <MarginalTextButton buttonColor="text-lab-sc/70" v-on:click="openReactionsPicker" v-longpress:500="openReactionsPicker" v-bind:buttonText="$t('labels.like')"></MarginalTextButton>
                 <MarginalTextButton
                     buttonColor="text-lab-sc/70"
                     v-on:click="reply"

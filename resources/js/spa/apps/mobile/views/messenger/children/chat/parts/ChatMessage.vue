@@ -7,7 +7,7 @@
             </div>
             <div class="chat-bubble-lane group" :class="{ 'chat-bubble-lane--outgoing': isSender, 'chat-bubble-lane--media': hasMedia || hasLinkSnapshot }"
                 v-outside-click="hideMessageActions">
-                <div class="chat-bubble" :class="{
+                <div class="chat-bubble" v-longpress:500="openMainMenu" :class="{
                     'border border-bord-pr': !isMediaOnlyMessage,
                     'chat-bubble--outgoing bg-brand-900 text-white': !isMediaOnlyMessage && isSender,
                     'bg-fill-qt': !isMediaOnlyMessage && !isSender,
@@ -114,9 +114,9 @@
                     class="chat-message-actions flex min-h-10 min-w-9 items-center justify-center rounded-lg bg-bg-pr text-lab-pr opacity-0 pointer-events-none focus-visible:opacity-100 focus-visible:pointer-events-auto"
                     :class="{ '!opacity-100 !pointer-events-auto': state.showMessageActions || state.mainMenu.status }"
                     data-testid="message-actions-dropdown" :aria-label="$t('chat.message_actions')" :aria-expanded="state.mainMenu.status"
-                    @click.stop="openMainMenu" @keydown.esc="hideMessageActions(); state.mainMenu.close()">⋯</button>
+                    @click.stop="openMainMenu" v-longpress:500="openMainMenu" @keydown.esc="hideMessageActions(); state.mainMenu.close()">⋯</button>
                 <div v-if="isNotDeleted && hasReactions" class="mt-1 flex" :class="{ 'justify-end': isSender }">
-                    <ReactionsViewer class="chat-message-reactions" @add="addReaction" :reactions="messageData.relations.reactions" />
+                    <ReactionsViewer class="chat-message-reactions" @add="addReaction" @more="openMoreReactions" :reactions="messageData.relations.reactions" />
                 </div>
             </div>
         </div>

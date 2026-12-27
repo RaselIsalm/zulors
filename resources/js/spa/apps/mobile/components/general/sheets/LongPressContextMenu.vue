@@ -5,7 +5,7 @@
             <Transition name="long-context">
                 <div v-if="open" class="fixed z-[101] w-[min(320px,calc(100vw-24px))]" :style="position" @click.stop>
                     <div v-if="showReactions" class="mb-2 flex items-center justify-between gap-0.5 rounded-full border border-bord-pr bg-bg-pr px-2 py-1.5 shadow-xl">
-                        <button v-for="reaction in quickReactions" :key="reaction.id" type="button" class="flex size-9 shrink-0 items-center justify-center rounded-full text-[23px] hover:bg-fill-qt active:scale-90" :aria-label="reaction.label" @click="selectReaction(reaction.id)">{{ reaction.emoji }}</button>
+                        <button v-for="reaction in quickReactions" :key="reaction.id" type="button" v-longpress:500="openMoreReactions" class="flex size-9 shrink-0 items-center justify-center rounded-full text-[23px] hover:bg-fill-qt active:scale-90" :aria-label="reaction.label" @click="selectReaction(reaction.id)">{{ reaction.emoji }}</button>
                         <button type="button" class="flex size-9 shrink-0 items-center justify-center rounded-full text-lab-sc hover:bg-fill-qt" aria-label="More reactions" @click="$emit('more')"><SvgIcon name="plus" type="line" classes="size-6"></SvgIcon></button>
                     </div>
                     <div class="max-h-[min(55vh,420px)] overflow-y-auto rounded-2xl border border-bord-pr bg-bg-pr py-1 shadow-2xl">
@@ -50,7 +50,7 @@ export default defineComponent({
             const top = bottomRoom >= 220 || topRoom < 220 ? Math.min(window.innerHeight - 120, (rect?.bottom ?? window.innerHeight / 2) + 10) : Math.max(12, (rect?.top ?? window.innerHeight / 2) - 240);
             return { left: `${x}px`, top: `${Math.max(12, Math.min(top, window.innerHeight - 220))}px` };
         });
-        return { close, position, quickReactions, select: (action) => { if (!action.disabled) emit('action', action.key); }, selectReaction: (id) => emit('reaction', id) };
+        return { close, position, quickReactions, openMoreReactions: () => emit('more'), select: (action) => { if (!action.disabled) emit('action', action.key); }, selectReaction: (id) => emit('reaction', id) };
     }
 });
 </script>

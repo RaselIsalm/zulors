@@ -68,12 +68,12 @@
                 </div>
                 <slot name="sponsored-cta"></slot>
                 <div class="px-4" v-if="postReactions.length">
-                    <ReactionsViewer v-on:add="addReaction" v-bind:reactions="postReactions"></ReactionsViewer>
+                    <ReactionsViewer v-on:add="addReaction" v-on:more="openReactions" v-bind:reactions="postReactions"></ReactionsViewer>
                 </div>
                 <div class="pr-4 pl-3 mb-3">
                     <div class="flex items-center gap-1.5">
                         <div class="shrink-0 relative leading-zero">
-                            <PrimaryIconButton v-on:click.stop="openReactions" v-bind:disabled="isPendingPost" buttonColor="text-lab-pr2" iconSize="6" iconName="heart-rounded" iconType="line"></PrimaryIconButton>
+                            <PrimaryIconButton v-on:click.stop="openReactions" v-longpress:500="openReactions" v-bind:disabled="isPendingPost" buttonColor="text-lab-pr2" iconSize="6" iconName="heart-rounded" iconType="line"></PrimaryIconButton>
                             <FeedReactionPopover
                                 v-if="state.reactionMenu.status"
                                 v-on:add="addReaction"
@@ -128,7 +128,7 @@
     <ActionSheet v-if="state.mainMenu.status" v-on:close="state.mainMenu.close" v-bind:isMuted="true">
         <div v-on:click.stop="state.mainMenu.close" class="h-full overflow-y-auto">
             <div v-if="! isPendingPost" class="mb-4">
-                <ActionSheetReactions v-on:add="addReaction"></ActionSheetReactions>
+                <ActionSheetReactions v-on:add="addReaction" v-on:more="openReactions"></ActionSheetReactions>
             </div>
 
             <div class="mb-4">
@@ -456,6 +456,8 @@
                 },
                 openReactions: () => {
                     if(! isPendingPost.value) {
+                        state.contextMenu.close();
+                        state.mainMenu.close();
                         state.reactionMenu.open();
                     }
                 },

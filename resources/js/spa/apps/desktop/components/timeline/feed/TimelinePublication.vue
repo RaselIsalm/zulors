@@ -44,7 +44,7 @@
 
                             <div class="absolute top-full right-0 z-50" v-if="state.isMenuOpen">
                                 <DropdownMenu v-outside-click="toggleMenu" v-on:click="toggleMenu">
-                                    <DropdownReactions v-on:add="addReaction"></DropdownReactions>
+                                    <DropdownReactions v-on:add="addReaction" v-on:more="openReactionsPicker"></DropdownReactions>
                                     <DropdownMenuItem v-on:click="openReactionsPicker" iconName="heart-rounded" v-bind:textLabel="$t('dd.add_reaction')"></DropdownMenuItem>
 
                                     <template v-if="postHasContent && isTranslatable">
@@ -150,12 +150,12 @@
                     </div>
                     <slot name="sponsored-cta"></slot>
                     <div class="block" v-if="postReactions.length">
-                        <ReactionsViewer v-on:add="addReaction" v-bind:reactions="postReactions"></ReactionsViewer>
+                        <ReactionsViewer v-on:add="addReaction" v-on:more="openReactionsPicker" v-bind:reactions="postReactions"></ReactionsViewer>
                     </div>
                     <div class="block mb-3 -ml-1">
                         <div class="flex items-center">
                             <div class="shrink-0 relative leading-zero">
-                                <PrimaryIconButton iconSize="icon-normal" v-on:click.stop="openReactionsPicker" iconName="heart-rounded" iconType="line"></PrimaryIconButton>
+                                <PrimaryIconButton iconSize="icon-normal" v-on:click.stop="openReactionsPicker" v-longpress:500="openReactionsPicker" iconName="heart-rounded" iconType="line"></PrimaryIconButton>
                                 <PrimaryTransition v-if="state.isReactionPickerOpen">
                                     <div class="absolute left-0 bottom-8 origin-top-left z-20">
                                         <ReactionsPicker
@@ -314,6 +314,7 @@
             });
 
             const openReactionsPicker = function() {
+                state.isMenuOpen = false;
                 debounce(() => {
                     state.isReactionPickerOpen = true;
                 }, 50);

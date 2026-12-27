@@ -20,7 +20,7 @@
                 <div class="chat-composer-actions">
                     <div class="relative">
                         <IconButton class="chat-composer-icon" aria-label="Choose emoji" :aria-expanded="state.quickEmoji.open" :disabled="state.isSubmitting"
-                            iconName="face-smile" iconType="line" @click.stop="toggleQuickEmoji" />
+                            iconName="face-smile" iconType="line" @click.stop="toggleQuickEmoji" v-longpress:500="openQuickEmoji" />
                         <ChatQuickEmojiPicker :open="state.quickEmoji.open" placement="right" @select="sendQuickEmoji" @close="closeQuickEmoji" />
                     </div>
                     <IconButton class="chat-composer-icon" ref="voiceTrigger" :aria-label="$t('chat.record_voice')"
@@ -235,6 +235,11 @@ import { useConversationDraft } from '@/kernel/vue/composables/chat/use-conversa
             const toggleQuickEmoji = () => {
                 closeAttachments();
                 state.quickEmoji.open = !state.quickEmoji.open;
+            };
+
+            const openQuickEmoji = () => {
+                closeAttachments();
+                state.quickEmoji.open = true;
             };
 
             const toggleAttachments = () => {
@@ -456,6 +461,7 @@ import { useConversationDraft } from '@/kernel/vue/composables/chat/use-conversa
 				confirmCameraCapture: confirmCameraCapture,
                 closeQuickEmoji: closeQuickEmoji,
                 toggleQuickEmoji: toggleQuickEmoji,
+                openQuickEmoji: openQuickEmoji,
                 sendQuickEmoji: sendQuickEmoji,
                 toggleAttachments: toggleAttachments,
 			};

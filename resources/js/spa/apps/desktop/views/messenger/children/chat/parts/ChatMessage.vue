@@ -126,7 +126,7 @@
 				</div>
 
 				<div class="block mt-1" v-if="isNotDeleted && hasReactions">
-					<ReactionsViewer class="chat-message-reactions" v-on:add="addReaction" v-bind:reactions="messageData.relations.reactions"></ReactionsViewer>
+					<ReactionsViewer class="chat-message-reactions" v-on:add="addReaction" v-on:more="openReactionsPicker" v-bind:reactions="messageData.relations.reactions"></ReactionsViewer>
 				</div>
 
 				<OutgoingTextState v-if="isPendingOutgoingMessage && !hasMedia" :pending="messageData.meta.local_outgoing" @retry="retryOutgoing" @cancel="cancelOutgoing" />
@@ -138,7 +138,7 @@
 						<PrimaryIconButton :aria-label="$t('chat.reply_to_message')" v-on:click.stop="replyToMessage" iconName="share-06" iconSize="icon-small" iconType="line"></PrimaryIconButton>
 					</div>
 					<div class="shrink-0 relative">
-						<PrimaryIconButton :aria-label="$t('chat.add_reaction')" v-on:click.stop="openReactionsPicker" iconName="heart-rounded" iconSize="icon-small" iconType="line"></PrimaryIconButton>
+						<PrimaryIconButton :aria-label="$t('chat.add_reaction')" v-on:click.stop="openReactionsPicker" v-longpress:500="openReactionsPicker" iconName="heart-rounded" iconSize="icon-small" iconType="line"></PrimaryIconButton>
 						<PrimaryTransition>
 							<div class="absolute right-0 top-8 origin-top-left z-20">
 								<ReactionsPicker
@@ -153,7 +153,7 @@
 					<button ref="messageActionsButton" type="button" data-testid="message-actions-dropdown" class="min-h-10 min-w-9 rounded-lg bg-bg-pr text-lab-sc" :aria-label="$t('chat.message_actions')" :aria-expanded="state.isDropdownOpen" @click.stop="toggleMainDropdown" @keydown.esc="state.isDropdownOpen = false">⋯</button>
                     <div v-if="state.isDropdownOpen" class="absolute z-50 overflow-y-auto rounded-2xl shadow-2xl" :style="state.dropdownStyle">
 						<DropdownMenu class="!w-full" v-outside-click="closeMainDropdown" @click="closeMainDropdown">
-							<DropdownReactions v-on:add="addReaction"></DropdownReactions>
+							<DropdownReactions v-on:add="addReaction" v-on:more="openReactionsPicker"></DropdownReactions>
 							<DropdownMenuItem v-on:click="openReactionsPicker" iconName="heart-rounded" v-bind:textLabel="$t('dd.add_reaction')"></DropdownMenuItem>
 
 							<template v-if="isTranslatable">

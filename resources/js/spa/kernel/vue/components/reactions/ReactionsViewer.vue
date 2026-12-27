@@ -3,6 +3,7 @@
         <div class="flex flex-wrap">
             <button type="button"
                 v-for="reactionItem in reactions" v-bind:key="reactionItem.unified_id"
+                v-longpress:500="openPicker"
                 v-on:click="$emit('add', reactionItem.unified_id)"
                 v-bind:aria-pressed="Boolean(reactionItem.has_reacted)"
                 v-bind:class="[reactionItem.has_reacted ? 'bg-fill-pr text-brand-900' : 'bg-fill-sc text-lab-sc']"
@@ -29,11 +30,12 @@
                 default: () => []
             }
         },
-        emits: ['add'],
-        setup(props) {
+        emits: ['add', 'more'],
+        setup(props, context) {
             return {
                 getReactionCount,
                 testReactionCount: computed(() => getTestReactionCount(props.reactions)),
+                openPicker: () => context.emit('more'),
             }
         }
     });
