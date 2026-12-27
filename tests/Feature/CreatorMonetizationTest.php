@@ -590,6 +590,65 @@ class CreatorMonetizationTest extends TestCase
         $this->assertDatabaseCount('cashouts', 1);
     }
 
+    public function test_admin_creator_history_filters_status_search_and_preserves_review_location(): void
+    {
+        $admin = $this->createUser('history-admin');
+        $admin->update(['role' => UserRole::ADMIN]);
+        $pending = $this->createUser('pending-creator');
+        $approved = $this->createUser('approved-creator');
+        foreach ([$pending, $approved] as $creator) {
+            CreatorMonetizationApplication::query()->create([
+                'user_id' => $creator->id, 'status' => $creator->is($pending) ? 'pending' : 'approved',
+                'followers_at_application' => 500, 'applied_at' => now(),
+            ]);
+        }
+        $this->actingAs($admin)->get('/admin/creator-monetization')
+            ->assertOk()->assertViewMissing('applications')->assertSee('Program settings')->assertSee('Earnings adjustment');
+        $this->get('/admin/creator-monetization/history?status=pending&search=pending-creator')
+            ->assertOk()->assertViewHas('records', fn ($records) => $records->total() === 1 && $records->first()->user_id === $pending->id);
+        $this->get('/admin/creator-monetization/history?status=approved')
+            ->assertOk()->assertViewHas('records', fn ($records) => $records->total() === 1 && $records->first()->user_id === $approved->id);
+        $application = CreatorMonetizationApplication::query()->where('user_id', $pending->id)->firstOrFail();
+        $returnUrl = '/admin/creator-monetization/history?status=pending&search=pending-creator';
+        $this->from($returnUrl)->post(route('admin.creator-monetization.review', $application), ['status' => 'approved'])
+            ->assertRedirect($returnUrl);
+        $this->get('/admin/creator-monetization/history?status=pending')
+            ->assertOk()->assertViewHas('records', fn ($records) => $records->total() === 0);
+        $this->get('/admin/creator-monetization/history?status=approved')
+            ->assertOk()->assertViewHas('records', fn ($records) => $records->total() === 2);
+        $this->get('/admin/creator-monetization/history?section=unknown')->assertNotFound();
+        $this->get('/admin/creator-monetization/history?status=unknown')->assertStatus(422);
+    }
+
+    public function test_admin_history_retains_completed_payout_appeal_and_traffic_reviews(): void
+    {
+        $admin = $this->createUser('completed-history-admin');
+        $admin->update(['role' => UserRole::ADMIN]);
+        $creator = $this->createUser('completed-history-creator');
+        CreatorPayoutAccount::query()->create([
+            'creator_id' => $creator->id, 'payment_method' => 'bKash', 'details' => 'Account owner details',
+            'status' => 'verified', 'submitted_at' => now(), 'verified_at' => now(),
+        ]);
+        DB::table('creator_earning_appeals')->insert([
+            'creator_id' => $creator->id, 'reason' => 'Please review these creator earnings.',
+            'status' => 'accepted', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('creator_traffic_flags')->insert([
+            'creator_id' => $creator->id, 'reason_code' => 'repeat_views', 'event_count' => 10,
+            'status' => 'cleared', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('creator_earning_adjustments')->insert([
+            'creator_id' => $creator->id, 'amount_cents' => 125, 'currency' => 'USD',
+            'reason' => 'Correction for creator earnings.', 'created_by' => $admin->id,
+            'idempotency_key' => 'admin-history-adjustment', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->actingAs($admin);
+        foreach (['payouts' => 'verified', 'appeals' => 'accepted', 'traffic' => 'cleared', 'adjustments' => 'all'] as $section => $status) {
+            $this->get('/admin/creator-monetization/history?section='.$section.'&status='.$status.'&search='.$creator->username)
+                ->assertOk()->assertViewHas('records', fn ($records) => $records->total() === 1);
+        }
+    }
+
     private function createUser(string $username): User
     {
         return User::query()->create([

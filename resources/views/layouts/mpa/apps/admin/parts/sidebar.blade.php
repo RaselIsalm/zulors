@@ -137,8 +137,15 @@
                 href="{{ route('admin.creator-monetization.index') }}"
                 iconName="chart-01"
                 iconType="solar"
-                :current="route_is('admin.creator-monetization.*')"
+                :current="route_is('admin.creator-monetization.index')"
             text="{{ __('admin/creator.title') }}"/>
+
+            <x-sidebar.navlist-item
+                href="{{ route('admin.creator-monetization.history') }}"
+                iconName="users-01"
+                iconType="solar"
+                :current="route_is('admin.creator-monetization.history')"
+            text="{{ __('admin/creator.history_title') }}"/>
 
             <x-sidebar.navlist-item
                 href="{{ route('admin.cashouts.index') }}"

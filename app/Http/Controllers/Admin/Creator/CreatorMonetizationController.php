@@ -26,12 +26,57 @@ class CreatorMonetizationController extends Controller
         return view('apps.mpa.admin.creator-monetization.index', [
             'settings' => $settings,
             'currentPeriod' => $currentPeriod,
-            'applications' => CreatorMonetizationApplication::query()->with('user')->latest('applied_at')->paginate(25),
-            'payoutAccounts' => CreatorPayoutAccount::query()->with('user')->where('status', 'pending')->latest('submitted_at')->paginate(25, ['*'], 'payout_page'),
-            'appeals' => DB::table('creator_earning_appeals')->join('users', 'users.id', '=', 'creator_earning_appeals.creator_id')
-                ->select('creator_earning_appeals.*', 'users.username', 'users.first_name', 'users.last_name')
-                ->where('creator_earning_appeals.status', 'pending')->latest('creator_earning_appeals.created_at')->limit(25)->get(),
-            'trafficFlags' => DB::table('creator_traffic_flags')->where('status', 'open')->latest()->limit(25)->get(),
+        ]);
+    }
+
+    public function history(Request $request)
+    {
+        $sections = [
+            'applications' => ['pending', 'approved', 'rejected', 'suspended'],
+            'payouts' => ['pending', 'verified', 'rejected'],
+            'appeals' => ['pending', 'accepted', 'rejected'],
+            'traffic' => ['open', 'reviewed', 'confirmed', 'cleared'],
+            'adjustments' => [],
+        ];
+        $section = (string) $request->query('section', 'applications');
+        abort_unless(array_key_exists($section, $sections), 404);
+        $status = (string) $request->query('status', 'all');
+        abort_unless($status === 'all' || in_array($status, $sections[$section], true), 422);
+        $search = trim((string) $request->query('search', ''));
+        $query = match ($section) {
+            'applications' => CreatorMonetizationApplication::query()->with('user')->latest('applied_at')->latest('id'),
+            'payouts' => CreatorPayoutAccount::query()->with('user')->latest('submitted_at')->latest('id'),
+            default => DB::table(match ($section) {
+                'appeals' => 'creator_earning_appeals',
+                'traffic' => 'creator_traffic_flags',
+                'adjustments' => 'creator_earning_adjustments',
+            })->orderByDesc('created_at')->orderByDesc('id'),
+        };
+        if ($status !== 'all') {
+            $query->where('status', $status);
+        }
+        if ($search !== '') {
+            $users = \App\Models\User::query()->select('id')->where(function ($users) use ($search) {
+                $users->where('username', 'like', "%{$search}%")
+                    ->orWhere('first_name', 'like', "%{$search}%")
+                    ->orWhere('last_name', 'like', "%{$search}%");
+                if (ctype_digit($search)) {
+                    $users->orWhere('id', $search);
+                }
+            });
+            $query->whereIn($section === 'applications' ? 'user_id' : 'creator_id', $users);
+        }
+        $records = $query->paginate(25)->withQueryString();
+        $creatorIds = in_array($section, ['appeals', 'traffic', 'adjustments'], true)
+            ? $records->pluck('creator_id') : collect();
+
+        return view('apps.mpa.admin.creator-monetization.history', [
+            'section' => $section,
+            'statuses' => $sections[$section],
+            'status' => $status,
+            'search' => $search,
+            'records' => $records,
+            'creators' => \App\Models\User::query()->whereIn('id', $creatorIds)->get()->keyBy('id'),
         ]);
     }
 
@@ -74,7 +119,7 @@ class CreatorMonetizationController extends Controller
         ]);
         CreatorDashboardUpdatedEvent::dispatchSafely((int) $application->user_id);
 
-        return redirect()->route('admin.creator-monetization.index')->with('status', 'Application review saved.');
+        return back()->with('status', 'Application review saved.');
     }
 
     public function reviewPayoutAccount(Request $request, CreatorPayoutAccount $payoutAccount)
@@ -94,7 +139,7 @@ class CreatorMonetizationController extends Controller
         ]);
         CreatorDashboardUpdatedEvent::dispatchSafely((int) $payoutAccount->creator_id);
 
-        return redirect()->route('admin.creator-monetization.index')->with('status', 'Payout account review saved.');
+        return back()->with('status', 'Payout account review saved.');
     }
 
     public function reviewAppeal(Request $request, int $appealId)
