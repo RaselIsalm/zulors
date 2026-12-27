@@ -55,7 +55,16 @@ for density,scale in [('mdpi',1),('hdpi',1.5),('xhdpi',2),('xxhdpi',3),('xxxhdpi
  base='android/LocalAndroidPreview/res/mipmap-'+density+'/'
  save(fitted(round(48*scale),.66),base+'ic_launcher.png','Legacy/round launcher, whole mark inside circular safe area')
  save(fitted(round(108*scale),.42),base+'ic_launcher_foreground.png','Adaptive safe zone: card box 45dp, corners fit 66dp safe circle')
- save(fitted(round(108*scale),.58),base+'ic_splash_foreground.png','Splash mark whole square fits system circular mask')
+ save(fitted(round(108*scale),.50),base+'ic_splash_foreground.png','Splash mark whole square fits system circular mask')
+# Verify complete artwork fits the actual circular mask; do not guess from box size.
+for density in ['mdpi','hdpi','xhdpi','xxhdpi','xxxhdpi']:
+ for name,safe in [('ic_launcher_foreground.png',66/108),('ic_splash_foreground.png',2/3),('ic_launcher.png',1.0)]:
+  image=Image.open(ROOT/'android/LocalAndroidPreview/res'/('mipmap-'+density)/name)
+  alpha=image.getchannel('A');ap=alpha.load();size=image.width
+  for y in range(size):
+   for x in range(size):
+    if ap[x,y]>16:
+     assert ((x+.5-size/2)**2+(y+.5-size/2)**2)**.5 <= size*safe/2,(density,name,'outside safe mask')
 # Public webpush assets must exist; previous referenced files were missing.
 save(fitted(192),'public/img/app-icon-192x192.png','Web push default icon, same master')
 save(n.resize((72,72),Image.Resampling.LANCZOS),'public/img/badge-72x72.png','Monochrome web push badge from Z')
