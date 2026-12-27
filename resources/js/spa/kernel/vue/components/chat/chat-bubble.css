@@ -1,0 +1,41 @@
+.chat-bubble-lane {
+    position: relative;
+    width: fit-content;
+    min-width: 0;
+    max-width: min(80%, 480px);
+}
+
+.chat-bubble-lane--media {
+    max-width: min(80%, 576px);
+}
+
+.chat-bubble {
+    min-width: 0;
+    max-width: 100%;
+    border-radius: 14px;
+    overflow-wrap: anywhere;
+}
+
+.chat-bubble--plain {
+    padding: 6px 10px;
+}
+
+.chat-bubble-text {
+    display: flow-root;
+    font-size: var(--text-par-m, 0.9375rem);
+    line-height: 1.4;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.chat-bubble-lane > .chat-message-actions {
+    position: absolute;
+    top: 0;
+    inset-inline-start: 100%;
+}
+
+.chat-bubble-lane--outgoing > .chat-message-actions {
+    inset-inline-start: auto;
+    inset-inline-end: 100%;
+}

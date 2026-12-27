@@ -18,6 +18,7 @@ export function useAudioRecorder({ maxDuration = 120 } = {}) {
     let startTime = 0;
     let finalizeRecordingPromise = null;
     let resolveFinalizeRecording = null;
+    let microphoneRequest = 0;
 
     function getPreferredMimeType() {
         if (!supportsMediaRecorder()) {
@@ -57,12 +58,14 @@ export function useAudioRecorder({ maxDuration = 120 } = {}) {
     async function startMic() {
         resetRecorderError();
         stopMic();
+        const request = microphoneRequest;
 
         if (!canUseUserMedia()) {
             return setRecorderError('unsupported', 'Voice recording is not supported in this browser or app build yet.');
         }
 
         const permissionState = await getMicrophonePermissionState();
+        if (request !== microphoneRequest) return { ok: false, cancelled: true };
 
         if (permissionState === 'denied') {
             return setRecorderError('permission-denied', 'Microphone access is blocked. Please allow microphone access in your browser or app settings and try again.');
@@ -99,12 +102,18 @@ export function useAudioRecorder({ maxDuration = 120 } = {}) {
         try {
             for (const constraints of microphoneConstraintSets) {
                 try {
-                    stream.value = await navigator.mediaDevices.getUserMedia(constraints);
+                    const nextStream = await navigator.mediaDevices.getUserMedia(constraints);
+                    if (request !== microphoneRequest) {
+                        nextStream.getTracks().forEach(track => track.stop());
+                        return { ok: false, cancelled: true };
+                    }
+                    stream.value = nextStream;
 
                     return {
                         ok: true,
                     };
                 } catch (constraintError) {
+                    if (request !== microphoneRequest) return { ok: false, cancelled: true };
                     lastError = constraintError;
 
                     if (isPermissionDeniedError(constraintError)) {
@@ -174,7 +183,10 @@ export function useAudioRecorder({ maxDuration = 120 } = {}) {
         };
 
         recorder.onstop = async () => {
-            blob.value = new Blob(chunks, { type: mimeType.value || "audio/webm" });
+            isRecording.value = false;
+            mimeType.value = recorder.mimeType || mimeType.value || chunks[0]?.type || 'audio/webm';
+            blob.value = new Blob(chunks, { type: mimeType.value });
+            stopMic();
             duration.value = await probeAudioDuration(blob.value, elapsed.value || 1);
 
             clearInterval(timer);
@@ -196,7 +208,12 @@ export function useAudioRecorder({ maxDuration = 120 } = {}) {
             resolveFinalizeRecording = null;
             stopMic();
         };
-        recorder.start(200);
+        try {
+            recorder.start(200);
+        } catch (startError) {
+            recorder.onerror({ error: startError });
+            return false;
+        }
         isRecording.value = true;
         startTime = Date.now();
 
@@ -212,8 +229,9 @@ export function useAudioRecorder({ maxDuration = 120 } = {}) {
     }
 
     function stopRecording() {
-        if (recorder?.state === "recording") {
+        if (recorder && recorder.state !== 'inactive') {
             isRecording.value = false;
+            clearInterval(timer);
             recorder.stop();
         }
 
@@ -221,7 +239,7 @@ export function useAudioRecorder({ maxDuration = 120 } = {}) {
     }
 
     async function finalizeRecording() {
-        if (recorder?.state === "recording") {
+        if (recorder && recorder.state !== 'inactive') {
             stopRecording();
 
             return await finalizeRecordingPromise;
@@ -241,6 +259,7 @@ export function useAudioRecorder({ maxDuration = 120 } = {}) {
     }
 
     function stopMic() {
+        microphoneRequest++;
         stream.value?.getTracks().forEach((t) => t.stop());
         stream.value = null;
         clearInterval(timer);

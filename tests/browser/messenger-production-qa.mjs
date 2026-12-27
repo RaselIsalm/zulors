@@ -84,6 +84,91 @@ async function verifyPlayback(page, type, url) {
         } finally { media.pause(); media.removeAttribute('src'); media.load(); media.remove(); }
     }, { type, url });
 }
+async function testLiveComposer(layout, viewport) {
+    const page = pages.sender;
+    await page.setViewportSize(viewport);
+    await page.goto(origin + '/switcher/device/' + layout);
+    await openChat('sender', source);
+    const editor = page.locator('textarea.chat-composer-field');
+
+    const short = await send('sender', source, 'OK');
+    const bubble = page.locator(`[data-chat-message-id="${short.id}"] .chat-bubble`);
+    await bubble.waitFor();
+    const bounds = await bubble.evaluate(element => ({
+        width: element.offsetWidth,
+        textTop: element.querySelector('.chat-bubble-text > span').getBoundingClientRect().top,
+        timeTop: element.querySelector('time').getBoundingClientRect().top,
+    }));
+    assert.ok(bounds.width < 150 && Math.abs(bounds.textTop - bounds.timeTop) < 10, JSON.stringify(bounds));
+    const row = page.locator(`[data-chat-message-id="${short.id}"]`);
+    if (layout === 'mobile') await bubble.click();
+    else await bubble.hover();
+    const messageActions = row.getByRole('button', { name: 'Message actions', exact: true });
+    await messageActions.click();
+    assert.equal(await messageActions.getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Escape');
+    await row.locator('[data-testid="message-actions-dropdown"][aria-expanded="false"]').waitFor();
+    check(`Live ${layout} compact bubble, time, receipt and message actions`);
+
+    const attachments = page.getByRole('button', { name: 'More attachments', exact: true });
+    await attachments.click();
+    const menu = page.getByRole('group', { name: 'More attachments' });
+    assert.deepEqual((await menu.getByRole('button').allTextContents()).map(label => label.trim()), [
+        'Camera', 'Photos', 'Audio file', 'Video', 'File', 'Location',
+    ]);
+    assert.equal(await menu.locator('svg').count(), 6);
+    const menuBounds = await menu.boundingBox();
+    assert.ok(menuBounds && menuBounds.x >= 0 && menuBounds.y >= 0 && menuBounds.x + menuBounds.width <= viewport.width);
+    await menu.getByRole('button', { name: 'Camera', exact: true }).click();
+    const camera = page.getByRole('dialog', { name: 'Camera', exact: true });
+    await camera.getByRole('button', { name: 'Take photo', exact: true }).waitFor();
+    await camera.getByRole('button', { name: 'Close camera', exact: true }).click();
+    check(`Live ${layout} attachment options, icons and camera preview`);
+
+    const draft = tag + ' ' + layout + ' unsent draft';
+    await editor.fill(draft);
+    await page.locator('input[type=file][accept^=".pdf"]').setInputFiles({
+        name: 'qa-draft.txt', mimeType: 'text/plain', buffer: Buffer.from('Isolated QA attachment'),
+    });
+    await page.locator('.publication-selection .publication-preview').waitFor();
+
+    const lastId = Math.max(0, ...(await history('recipient', source)).map(message => Number(message.id)));
+    const mic = page.getByRole('button', { name: 'Record voice', exact: true });
+    const stop = page.getByRole('button', { name: 'Stop', exact: true });
+    const preview = page.getByLabel('Voice recording preview', { exact: true });
+    await mic.click();
+    await stop.waitFor();
+    await pause(950);
+    await stop.click();
+    await preview.waitFor();
+    const previewUrl = await preview.getAttribute('src');
+    assert.ok(previewUrl?.startsWith('blob:'));
+    await verifyPlayback(page, 'audio', previewUrl);
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await editor.waitFor();
+    assert.equal(await editor.inputValue(), draft);
+    assert.equal((await history('recipient', source)).some(message => Number(message.id) > lastId && message.type === 'audio'), false);
+
+    await mic.click();
+    await stop.waitFor();
+    await pause(1250);
+    await stop.click();
+    const sendVoice = page.getByRole('button', { name: 'Send voice', exact: true });
+    await sendVoice.evaluate(button => { button.click(); button.click(); });
+    await editor.waitFor();
+    assert.equal(await editor.inputValue(), draft);
+    assert.equal(await page.locator('.publication-selection .publication-preview').count(), 1);
+    const voice = await poll(async () => {
+        const messages = (await history('recipient', source)).filter(message => Number(message.id) > lastId && message.type === 'audio');
+        assert.ok(messages.length <= 1, 'QA voice Send persisted more than one message');
+        return messages.find(message => message.relations.media?.playback_url);
+    }, `real ${layout} voice playback and delivery`, 120000);
+    assert.ok(!voice.content);
+    (results.playback ||= []).push(await verifyPlayback(pages.recipient, 'audio', voice.relations.media.playback_url));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
+    await editor.fill('');
+    check(`Live ${layout} voice record, preview, cancel and single delivery with draft preserved`);
+}
 async function testCall() {
             await openChat('recipient', source);
             results.websocket = await Promise.all(['sender', 'recipient'].map(async role => ({ role, ...await pages[role].evaluate(() => ({
@@ -156,6 +241,16 @@ try {
         await openChat('sender', source);
         await testCall();
         results.status = 'calls_passed';
+    } else if (process.env.MESSENGER_QA_PHASE === 'composer') {
+        const target = await api('sender', '/api/messenger/chat/' + source);
+        assert.equal(target.status, 200);
+        assert.equal(target.body.data.chat_info.id, fixture.accounts.recipient.id);
+        await openChat('recipient', source);
+        await testLiveComposer('desktop', { width: 1440, height: 1000 });
+        await testLiveComposer('mobile', { width: 320, height: 720 });
+        assert.deepEqual(results.http_500, []);
+        assert.deepEqual(results.runtime_errors, []);
+        results.status = 'composer_passed';
     } else if (['diagnose-media', 'diagnose-media-fast'].includes(process.env.MESSENGER_QA_PHASE)) {
         await openChat('sender', source);
         await pages.sender.evaluate(() => {
@@ -333,11 +428,11 @@ try {
         if (process.env.MESSENGER_QA_MEDIA_DIR) {
             for (const [type, name, accept] of [
                 ['image', 'zulors-messenger-qa-image.png', 'image/jpeg,image/png,image/webp'],
-                ['video', 'zulors-messenger-qa-video.webm', 'video/mp4, video/webm, video/quicktime'],
+                ['video', 'zulors-messenger-qa-video.webm', 'video/'],
                 ['audio', 'zulors-messenger-qa-audio.ogg', 'audio/mpeg,audio/mp4,audio/aac,audio/ogg,audio/webm,audio/wav,.m4a'],
             ]) {
                 await editor.fill(tag + ' ' + type);
-                const input = pages.sender.locator('input[type="file"][accept="' + accept + '"]');
+                const input = pages.sender.locator('input[type="file"][accept^="' + accept + '"]');
                 await input.setInputFiles(process.env.MESSENGER_QA_MEDIA_DIR + '/' + name);
                 await pages.sender.locator('.publication-selection .publication-preview').waitFor({ state: 'visible', timeout: 15000 });
                 await pages.sender.getByRole('button', { name: 'Send message', exact: true }).click();
@@ -374,6 +469,9 @@ try {
             assert.equal(rows.filter(row => row.content === tag + ' batch caption').length, 1);
             check('Ten live attachments arrive as independent messages with the caption on the first only');
         }
+
+        await testLiveComposer('desktop', { width: 1440, height: 1000 });
+        await testLiveComposer('mobile', { width: 320, height: 720 });
 
         await pages.sender.setViewportSize({ width: 390, height: 844 });
         await pages.sender.goto(origin + '/switcher/device/mobile');

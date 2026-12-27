@@ -5,21 +5,31 @@
 				<AvatarSmall v-if="! isCompacted" class="chat-message-avatar" v-bind:avatarSrc="messageUser.avatar_url"></AvatarSmall>
 			</div>
 
-			<div class="min-w-0 flex flex-col" v-bind:class="[isSender ? 'items-end' : 'items-start', hasMedia || hasLinkSnapshot || isLocationMessage ? 'max-w-[78%] xl:max-w-xl' : 'max-w-[78%] xl:max-w-lg']">
+			<div class="chat-bubble-lane flex flex-col" :class="{
+                'items-end chat-bubble-lane--outgoing': isSender,
+                'items-start': !isSender,
+                'chat-bubble-lane--media': hasMedia || hasLinkSnapshot || isLocationMessage
+            }">
 				<div v-if="! isSender && ! isCompacted" class="leading-none mb-1 px-1">
 					<strong class="text-par-m font-medium" v-bind:style="{ color: messageColor }">
 						{{ messageUser.name }} <VerificationBadge v-if="messageUser.verified" size="xs"></VerificationBadge>
 					</strong>
 				</div>
 
-				<div class="overflow-hidden" v-bind:class="[isMediaOnlyMessage ? 'rounded-xl bg-transparent p-0' : 'rounded-xl border border-bord-pr', !isMediaOnlyMessage && isSender ? 'bg-brand-900 text-white rounded-br-md' : '', !isMediaOnlyMessage && !isSender ? 'bg-fill-qt rounded-bl-md' : '', isMediaOnlyMessage ? 'p-0' : (hasMedia || hasLinkSnapshot || isLocationMessage ? 'p-1' : 'px-3 py-2')]">
+				<div class="chat-bubble" :class="{
+                    'border border-bord-pr': !isMediaOnlyMessage,
+                    'chat-bubble--outgoing bg-brand-900 text-white': !isMediaOnlyMessage && isSender,
+                    'bg-fill-qt': !isMediaOnlyMessage && !isSender,
+                    'chat-bubble--plain': !isMediaOnlyMessage && !hasMedia && !hasLinkSnapshot && !isLocationMessage,
+                    'p-1': !isMediaOnlyMessage && (hasMedia || hasLinkSnapshot || isLocationMessage)
+                }">
 					<div v-if="messageData.meta?.forwarded_from?.user" class="mb-1 px-1 text-cap-m font-medium" v-bind:class="[isSender ? 'text-white/75' : 'text-lab-sc']">
 						{{ $t('chat.forwarded_from', { name: messageData.meta.forwarded_from.user.name }) }}
 					</div>
 					<template v-if="messageData.has_parent">
 						<div v-if="replyData" class="mb-1">
 						    <button v-if="replyData.id"
-						        type="button" aria-label="Show original media message" class="block max-w-full text-left"
+						        type="button" :aria-label="$t('chat.show_original_message')" class="block w-full min-w-0 text-start"
 						        @click.stop="jumpToChatMediaReply($event, replyData.id)">
 						        <ChatMessageReply :reply-data="replyData" />
 						    </button>
@@ -32,7 +42,11 @@
 						<TextTranslateButton v-on:click="cancelTranslation" v-bind:buttonText="$t('labels.show_untranslated')"></TextTranslateButton>
 					</div>
 
-					<div v-if="isNotDeleted && messageContent && ! isLocationMessage" class="text-par-m markdown-text leading-relaxed font-normal break-words" v-bind:class="[isSender ? 'text-white' : 'text-lab-pr2']" v-html="$mdInline(messageContent)"></div>
+					<div v-if="isNotDeleted && messageContent && !isLocationMessage" class="chat-bubble-text markdown-text" :class="[isSender ? 'text-white' : 'text-lab-pr2']">
+                        <span v-html="$mdInline(messageContent)"></span>
+                        <ChatMessageMeta v-if="!isPendingOutgoingMessage && isNotDeleted && !hasMedia && !hasLinkSnapshot && !isLocationMessage && !messageData.relations?.ad_context && !state.isTranslated && messageContent" :date="messageData.date?.iso"
+                    :receipt="isSender ? (isMessageSeen ? 'seen' : isMessageDelivered ? 'delivered' : 'sent') : undefined" inline />
+                    </div>
 					<div v-else-if="! isNotDeleted" class="flex">
 						<p class="text-par-m leading-snug" v-bind:class="[isSender ? 'text-white opacity-80' : 'text-lab-sc']">
 							{{ $t('chat.message_is_deleted') }}
@@ -59,7 +73,7 @@
 					</template>
 
 					<template v-else-if="hasLinkSnapshot && isNotDeleted">
-						<div class="mt-1 w-full min-w-64 max-w-md">
+						<div class="mt-1 w-full max-w-md">
 						<LinkSnapshot class="chat-message-link-snapshot" v-bind:linkSnapshot="messageData.relations.link_snapshot"></LinkSnapshot>
 						</div>
 					</template>
@@ -82,7 +96,7 @@
 								</div>
 							</template>
 							<template v-else-if="messageData.type === 'audio'">
-								<div class="mt-1 min-w-64 max-w-md">
+								<div class="mt-1 w-64 max-w-full">
                                     <PendingAudioMessage
                                         v-if="isPendingAudioMessage"
                                         v-bind:mediaItem="audioMediaItem"
@@ -96,7 +110,7 @@
 							    </div>
 						    </template>
                         <template v-else-if="messageData.type === 'document'">
-                            <div class="mt-1 min-w-64 max-w-md">
+                            <div class="mt-1 w-64 max-w-full">
                                 <MessageDocument v-bind:mediaData="messageData.relations.media"></MessageDocument>
                             </div>
                         </template>
@@ -107,6 +121,8 @@
                             :message-data="messageData"
                                 :inline-status="['image', 'video'].includes(messageData.type)"
                         />
+                    <ChatMessageMeta v-if="!isPendingOutgoingMessage && !(isNotDeleted && !hasMedia && !hasLinkSnapshot && !isLocationMessage && !messageData.relations?.ad_context && !state.isTranslated && messageContent)" :date="messageData.date?.iso"
+                    :receipt="isSender ? (isMessageSeen ? 'seen' : isMessageDelivered ? 'delivered' : 'sent') : undefined" />
 				</div>
 
 				<div class="block mt-1" v-if="isNotDeleted && hasReactions">
@@ -114,26 +130,10 @@
 				</div>
 
 				<OutgoingTextState v-if="isPendingOutgoingMessage && !hasMedia" :pending="messageData.meta.local_outgoing" @retry="retryOutgoing" @cancel="cancelOutgoing" />
-                <time v-if="!isPendingOutgoingMessage" :datetime="messageData.date.iso" :title="new Date(messageData.date.iso).toLocaleString()" class="block px-1 text-[11px] text-lab-sc">{{ new Date(messageData.date.iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }}</time>
-                <span v-if="isSender && !isPendingOutgoingMessage" class="px-1 text-[10px] opacity-80">{{ isMessageSeen ? $t('chat.status_seen') : isMessageDelivered ? $t('chat.status_delivered') : $t('chat.status_sent') }}</span>
-                <div v-if="isSender" class="flex items-center gap-1 mt-0.5 px-1 justify-end">
-					<span v-if="isSender && isPendingOutgoingMessage" class="size-4 text-lab-sc" v-bind:aria-label="isQueuedOutgoingMessage ? $t('chat.queued_for_send') : $t('chat.sending_message')">
-						<SvgIcon type="line" v-bind:name="isQueuedOutgoingMessage ? 'clock' : 'message-check'"></SvgIcon>
-					</span>
-					<span :title="$t('chat.status_seen')" :aria-label="$t('chat.status_seen')" role="img" v-else-if="isSender && isMessageSeen" class="size-4 text-brand-900">
-						<SvgIcon type="line" name="message-double-check"></SvgIcon>
-					</span>
-					<span :title="$t('chat.status_delivered')" :aria-label="$t('chat.status_delivered')" role="img" v-else-if="isSender && isMessageDelivered" class="size-4 text-lab-sc">
-						<SvgIcon type="line" name="message-double-check"></SvgIcon>
-					</span>
-								<span :title="$t('chat.status_sent')" :aria-label="$t('chat.status_sent')" role="img" v-else-if="isSender" class="size-4 text-lab-sc">
-									<SvgIcon type="line" name="message-check"></SvgIcon>
-								</span>
-				</div>
-			</div>
 
-			<div v-if="isNotDeleted && !isPendingOutgoingMessage" class="shrink-0 inline-flex items-center leading-none self-center transition-opacity" v-bind:class="[isSender ? 'order-first' : '', displayMessageControls ? 'opacity-100 pointer-events-auto' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100']">
-				<div class="inline-flex items-center" v-bind:class="[displayMessageControls ? 'visible' : 'invisible group-hover:visible group-focus-within:visible']">
+			<div v-if="isNotDeleted && !isPendingOutgoingMessage" class="chat-message-actions inline-flex items-center leading-none transition-opacity"
+                    :class="displayMessageControls ? 'opacity-100' : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto'">
+				<div class="hidden 2xl:inline-flex items-center">
 					<div class="shrink-0 transform -scale-x-100">
 						<PrimaryIconButton :aria-label="$t('chat.reply_to_message')" v-on:click.stop="replyToMessage" iconName="share-06" iconSize="icon-small" iconType="line"></PrimaryIconButton>
 					</div>
@@ -150,9 +150,9 @@
 					</div>
 				</div>
 				<div class="shrink-0 relative">
-					<button type="button" data-testid="message-actions-dropdown" class="min-h-10 min-w-10 text-lab-sc" :aria-label="$t('chat.message_actions')" :aria-expanded="state.isDropdownOpen" @click.stop="toggleMainDropdown" @keydown.esc="state.isDropdownOpen = false">⋯</button>
-                    <div class="absolute top-10 right-0 z-50" v-if="state.isDropdownOpen">
-						<DropdownMenu v-outside-click="toggleMainDropdown" v-on:click="toggleMainDropdown">
+					<button ref="messageActionsButton" type="button" data-testid="message-actions-dropdown" class="min-h-10 min-w-9 rounded-lg bg-bg-pr text-lab-sc" :aria-label="$t('chat.message_actions')" :aria-expanded="state.isDropdownOpen" @click.stop="toggleMainDropdown" @keydown.esc="state.isDropdownOpen = false">⋯</button>
+                    <div v-if="state.isDropdownOpen" class="absolute z-50 overflow-y-auto rounded-2xl shadow-2xl" :style="state.dropdownStyle">
+						<DropdownMenu class="!w-full" v-outside-click="closeMainDropdown" @click="closeMainDropdown">
 							<DropdownReactions v-on:add="addReaction"></DropdownReactions>
 							<DropdownMenuItem v-on:click="openReactionsPicker" iconName="heart-rounded" v-bind:textLabel="$t('dd.add_reaction')"></DropdownMenuItem>
 
@@ -170,6 +170,7 @@
 					</div>
 				</div>
 			</div>
+            </div>
 		</div>
 	</div>
 </template>
@@ -189,7 +190,9 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
     import DropdownMenu from '@D/components/general/dropdowns/parts/DropdownMenu.vue';
     import DropdownMenuItem from '@D/components/general/dropdowns/parts/DropdownMenuItem.vue';
 	import DropdownReactions from '@D/components/general/dropdowns/parts/DropdownReactions.vue';
-	import ChatMessageReply from '@D/views/messenger/children/chat/parts/ChatMessageReply.vue';
+	import ChatMessageReply from '@/kernel/vue/components/chat/ChatReplyQuote.vue';
+    import ChatMessageMeta from '@/kernel/vue/components/chat/ChatMessageMeta.vue';
+    import '@/kernel/vue/components/chat/chat-bubble.css';
 	import TranslationService from '@D/components/general/TranslationService.vue';
 	import TextTranslateButton from '@D/components/inter-ui/buttons/TextTranslateButton.vue';
     import CircleVideoPlayer from '@/kernel/vue/components/players/CircleVideoPlayer.vue';
@@ -245,13 +248,26 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 				return !messageData.value.meta.is_deleted;
 			});
 
-			const toggleMainDropdown = () => {
-				closeReactionsPicker();
-
-			if (isNotDeleted.value && !messageData.value.meta?.local_outgoing?.pending) {
-					state.isDropdownOpen = !state.isDropdownOpen;
-				}
-			}
+            const messageActionsButton = ref(null);
+            const closeMainDropdown = () => { state.isDropdownOpen = false; };
+            const toggleMainDropdown = () => {
+                closeReactionsPicker();
+                if (!isNotDeleted.value || messageData.value.meta?.local_outgoing?.pending) return;
+                if (state.isDropdownOpen) return closeMainDropdown();
+                const anchor = messageActionsButton.value?.getBoundingClientRect();
+                if (!anchor) return;
+                const width = Math.min(320, window.innerWidth - 24);
+                const left = Math.max(12, Math.min(anchor.left, window.innerWidth - width - 12));
+                const spaceBelow = window.innerHeight - anchor.bottom - 12;
+                const opensAbove = spaceBelow < 240 && anchor.top > spaceBelow;
+                state.dropdownStyle = {
+                    width: width + 'px', left: (left - anchor.left) + 'px',
+                    maxHeight: Math.max(44, opensAbove ? anchor.top - 12 : spaceBelow) + 'px',
+                    ...(opensAbove ? { bottom: '100%' } : { top: '100%' }),
+                };
+                state.isDropdownOpen = true;
+                messageActionsButton.value.focus({ preventScroll: true });
+            };
 
 			const isSender = computed(() => {
 				return userData.value.id == messageData.value.user_id;
@@ -277,6 +293,8 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 					return state.isTranslated ? messageTranslatedContent.value : messageData.value.content;
 				}),
 				toggleMainDropdown: toggleMainDropdown,
+                closeMainDropdown,
+                messageActionsButton,
 				addReaction: (reactionId) => {
                     closeReactionsPicker();
 
@@ -370,7 +388,7 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 					const allDelivered = chatStore.otherParticipants.every((participant) => Number(participant.last_delivered_message_id || 0) >= Number(messageData.value.id));
 					return allDelivered;
 				}),
-				isQueuedOutgoingMessage: computed(() => messageData.value.meta?.local_outgoing?.stage === 'queued'),
+
 				translate: async () => {
                     if (state.isTranslating || state.isTranslated) {
                         return false;
@@ -393,6 +411,7 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 			};
 		},
 		components: {
+            ChatMessageMeta,
             OutgoingTextState,
             AdMessageCard,
 			AvatarSmall: AvatarSmall,

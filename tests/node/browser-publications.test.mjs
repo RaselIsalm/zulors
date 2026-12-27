@@ -14,7 +14,7 @@ class MemoryDatabase {
     async get(key) { return structuredClone(this.rows.get(key)); }
     async file(key) { return this.files.get(key); }
     async update(key, fn) { const row = fn(await this.get(key)); if (row) this.rows.set(key, structuredClone(row)); return row; }
-    async updateFileAndPublication(key, fileKey, blob, fn) { this.files.set(fileKey, blob); return this.update(key, fn); }
+    async updateFileAndPublication(key, fileKey, blob, fn) { if (blob) this.files.set(fileKey, blob); return this.update(key, fn); }
     async lease() { return true; }
     async release() {}
 }

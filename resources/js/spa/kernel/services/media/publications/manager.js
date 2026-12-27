@@ -9,16 +9,16 @@ const identity = value => value == null ? null : String(value);
 const clientUid = row => identity(row.client_uid ?? row.descriptor?.client_uid ?? row.publication?.client_uid);
 const serverId = row => identity(row.server_id ?? row.publication?.id ?? row.id);
 const samePublication = (a, b) => Boolean((clientUid(a) && clientUid(a) === clientUid(b)) || (serverId(a) && serverId(a) === serverId(b)));
-const isInvalidBlobStorageError = error => /invalidblob|failed to write blobs/i.test(`${error?.name || ''} ${error?.message || error || ''}`);
+const isInvalidBlobStorageError = error => /invalidblob|failed to write blobs|bloburls are not yet supported/i.test(`${error?.name || ''} ${error?.message || error || ''}`);
 const MAX_INVALID_BLOB_RETRY_BYTES = 128 * 1024 * 1024;
 
-const materializeBlobFiles = async files => {
+const materializeBlobFiles = async (files, asBytes) => {
     if (files.reduce((total, file) => total + file.blob.size, 0) > MAX_INVALID_BLOB_RETRY_BYTES) {
         throw new Error('This media is too large for this device’s browser storage fallback.');
     }
-    return Promise.all(files.map(async item => {
-        const bytes = await item.blob.arrayBuffer();
-        return { key: item.key, blob: new Blob([bytes], { type: item.blob.type || '' }) };
+    return Promise.all(files.map(async ({ key, blob }) => {
+        const bytes = await blob.arrayBuffer();
+        return asBytes ? { key, bytes, mime: blob.type } : { key, blob: new Blob([bytes], { type: blob.type }) };
     }));
 };
 
@@ -154,7 +154,7 @@ export class PublicationManager {
         return files;
     }
 
-    async enqueue(descriptor, selections) {
+    async enqueue(descriptor, selections, { beforePersist } = {}) {
         const account = this.account;
         if (!await this.enabled(descriptor.kind) || account !== this.account) throw new Error('Media publishing is unavailable for this account.');
         if ((descriptor.privacy ?? 'all') !== 'all' || descriptor.selected_user_ids?.length || !(this.capability.privacy_options || ['all']).includes('all')) throw new Error('Only the Everyone audience is supported for media publishing.');
@@ -185,12 +185,15 @@ export class PublicationManager {
         const key = `${account}:${client_uid}`;
         const row = { key, account, client_uid, descriptor: payload, status: 'queued', progress: 0, created_at: Date.now(), updated_at: Date.now(), retry_at: 0 };
         const files = selections.map(item => ({ key: `${key}:${item.client_uid}`, blob: item.file }));
+        beforePersist?.();
         try {
             await this.db.enqueue(row, files);
         } catch (error) {
             if (isInvalidBlobStorageError(error)) {
                 try {
-                    await this.db.enqueue(row, await materializeBlobFiles(files));
+                    const materializedFiles = await materializeBlobFiles(files, /bloburls/i.test(error?.message));
+                    beforePersist?.();
+                    await this.db.enqueue(row, materializedFiles);
                 } catch (retryError) {
                     const reason = retryError?.name === 'QuotaExceededError'
                         ? 'There is not enough local storage. Free some space and publish again.'
@@ -203,7 +206,8 @@ export class PublicationManager {
             }
         }
         // No editor may report queued or close before the transaction commits.
-        await this.refresh();
+        // The row already exists. A refresh failure cannot make the editor retry its submission.
+        await this.refresh().catch(() => {});
         this.broadcast();
         this.wake();
         return row;
@@ -385,7 +389,7 @@ export class PublicationManager {
                             size: preparedFile.size,
                             ...(preparation.dimensions?.width ? { width: preparation.dimensions.width, height: preparation.dimensions.height } : {}),
                         } : {};
-                        row = await this.db.updateFileAndPublication(row.key, fileKey, preparedFile, current => ({
+                        row = await this.db.updateFileAndPublication(row.key, fileKey, preparation.prepared ? preparedFile : null, current => ({
                             ...current,
                             descriptor: { ...current.descriptor, items: current.descriptor.items.map(value => value.client_uid === item.client_uid ? { ...value, ...itemPatch } : value) },
                             preparation_results: { ...(current.preparation_results || {}), [item.client_uid]: {

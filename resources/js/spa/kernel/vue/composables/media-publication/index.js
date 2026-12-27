@@ -2,6 +2,7 @@ import { ref, onBeforeUnmount, watch } from 'vue';
 import { publicationManager, publicationRows } from '@/kernel/services/media/publications/index.js';
 import { colibriEventBus } from '@/kernel/events/bus/index.js';
 import { messageClientUid } from '@/kernel/helpers/chat/message-identity.js';
+import { inferAudioExtension } from '@/kernel/helpers/media/audio/index.js';
 import { assertPublicationMediaType, isPublicationMedia, publicationMediaType, selectPublicationMedia, releasePublicationSelection } from '@/kernel/services/media/publications/selection.js';
 
 export function useMediaPublication(kind) {
@@ -75,6 +76,44 @@ export function useChatMediaPublication(chatStore, content, reply, state) {
     const composer = useMediaPublication('chat');
     const cancelledBeforeEnqueue = new Set();
     const refreshingPublished = new Set();
+    const voiceTarget = () => ({ chatId: chatStore.chatId, viewer: chatStore.cacheViewerId,
+        account: publicationManager.account, reply: reply.value });
+    const voiceTargetIsCurrent = target => target.chatId === chatStore.chatId
+        && target.viewer === chatStore.cacheViewerId && target.account === publicationManager.account;
+
+    const submitVoice = async (target, recording, isActive) => {
+        const assertTarget = () => {
+            if (!isActive() || !target.chatId || !target.account || !voiceTargetIsCurrent(target)) {
+                throw new Error(globalThis.__t('chat.voice_conversation_changed'));
+            }
+        };
+        assertTarget();
+        if (state.isSubmitting || composer.selecting.value) throw new Error(globalThis.__t('chat.preparing_attachments'));
+        state.isSubmitting = true;
+        let selection;
+        try {
+            const enabled = await publicationManager.enabled('chat');
+            assertTarget();
+            const mime = (recording.mimeType || recording.blob.type || 'audio/webm').replace(/^video\/webm/, 'audio/webm');
+            const extension = inferAudioExtension(mime, 'webm');
+            const file = new File([recording.blob], `voice-note-${recording.clientUid}.${extension}`, { type: mime });
+            file.duration_seconds = recording.duration;
+            assertPublicationMediaType(file, 'audio');
+            const limit = publicationManager.capability?.chat_limits?.max_bytes?.audio;
+            if (!enabled || (limit && file.size > limit)) throw new Error(globalThis.__t('chat.attachment_unavailable'));
+            selection = await selectPublicationMedia(file, target.account, { expectedType: 'audio', chatMedia: true });
+            assertTarget();
+            selection.client_uid = recording.clientUid;
+            await publicationManager.enqueue({
+                kind: 'chat', chat_id: target.chatId, expected_actor_id: Number(target.account),
+                client_uid: recording.clientUid, ...(target.reply ? { parent_id: target.reply.id } : {}),
+            }, [selection], { beforePersist: assertTarget });
+            if (isActive() && voiceTargetIsCurrent(target) && reply.value?.id === target.reply?.id) reply.value = null;
+        } finally {
+            if (selection) releasePublicationSelection(selection);
+            state.isSubmitting = false;
+        }
+    };
     watch(() => chatStore.chatId, () => composer.clear());
     watch([publicationRows, () => chatStore.chatId], ([rows]) => {
         for (const oldRow of rows) {
@@ -164,5 +203,5 @@ export function useChatMediaPublication(chatStore, content, reply, state) {
         colibriEventBus.off('chat-media:retry-unqueued', retryUnqueued);
         colibriEventBus.off('chat-media:remove-unqueued', removeUnqueued);
     });
-    return { ...composer, submit };
+    return { ...composer, submit, submitVoice, voiceTarget };
 }

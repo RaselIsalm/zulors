@@ -1,33 +1,15 @@
 <template>
     <CameraCapture :open="state.camera.open" @confirm="confirmCameraCapture" @cancel="closeCamera" @fallback="chooseFromGallery" />
     <div v-if="selectingAttachments" class="px-4 py-2 text-xs text-lab-sc" role="status">{{ $t('chat.preparing_attachments') }}</div>
-    <PublicationSelection :items="selectedPublicationMedia" :disabled="state.isSubmitting" @remove="removePublicationMedia" />
-	<div class="min-w-0 shrink-0 bg-bg-pr px-2 sm:px-6" v-bind:class="[(isReplaying || state.videoRecorder.open || state.audioRecorder.open) ? 'border-t border-t-bord-card' : '']">
-        <template v-if="state.videoRecorder.open">
-            <VideoRecordPreview></VideoRecordPreview>
-        </template>
-        <template v-else-if="state.audioRecorder.open">
-            <AudioRecorder v-on:cancel="state.audioRecorder.open = false" v-on:sendAudio="sendAudio"></AudioRecorder>
-        </template>
-        <template v-else>
-            <div class="min-w-0 py-4">
-                <div v-if="isReplaying" class="mb-3">
-                    <MessageReplyPreview v-on:cancel="cancelMessageReply" v-bind:key="repliedMessage.id" v-bind:messageData="repliedMessage"></MessageReplyPreview>
-                </div>
-                <div class="chat-composer-pill relative flex min-w-0 items-end gap-1 border border-bord-pr bg-fill-qt rounded-3xl leading-none">
-                    <div class="chat-composer-control shrink-0 self-end py-1">
-                        <div class="relative">
-                            <IconButton class="chat-composer-icon" aria-label="Choose emoji" v-on:click.stop="toggleQuickEmoji" v-bind:disabled="state.isSubmitting" iconName="face-smile" iconType="line"></IconButton>
-                            <ChatQuickEmojiPicker
-                                :open="state.quickEmoji.open"
-                                placement="left"
-                                @select="sendQuickEmoji"
-                                @close="closeQuickEmoji"
-                            ></ChatQuickEmojiPicker>
-                        </div>
-                    </div>
+    <PublicationSelection :items="selectedPublicationMedia" :disabled="state.isSubmitting || state.audioRecorder.open" @remove="removePublicationMedia" />
 
-                    <textarea @paste="pasteAttachments" @drop="dropAttachments" @dragover.prevent @keydown.esc="closeAttachments(); closeQuickEmoji()" ref="messageInputField" rows="1" aria-label="Message" :aria-invalid="messageLength > 2200" class="chat-composer-field min-w-0 flex-1 resize-none py-2 leading-normal text-lab-pr font-normal text-par-m bg-transparent outline-hidden placeholder:text-par-m placeholder:text-lab-sc placeholder:font-normal"
+    <div class="chat-composer-shell">
+        <AudioRecorder v-if="state.audioRecorder.open" :send-recording="sendVoiceRecording"
+            @cancel="closeVoiceRecorder" @sent="closeVoiceRecorder" @error="voiceRecorderError" />
+        <template v-else>
+            <MessageReplyPreview v-if="isReplaying" :messageData="repliedMessage" @cancel="cancelMessageReply" :key="repliedMessage.id" />
+            <div class="chat-composer-pill" @keydown.esc="closeAttachments(); closeQuickEmoji()">
+                <textarea @paste="pasteAttachments" @drop="dropAttachments" @dragover.prevent ref="messageInputField" rows="1" aria-label="Message" :aria-invalid="messageLength > 2200" class="chat-composer-field"
                         v-on:input="messageInputHandler"
                         v-on:compositionstart="messageInputHandler"
                         v-on:compositionupdate="messageInputHandler"
@@ -35,125 +17,47 @@
                         v-on:keydown.enter="submitForm"
                         v-bind:value="inputMessageText"
                     v-bind:placeholder="isReplaying ? $t('chat.write_reply') : $t('chat.write_message')"></textarea>
-
-                    <div class="chat-composer-actions shrink-0 self-end py-1">
-                        <div class="flex shrink-0 items-end gap-0.5">
-                            <IconButton v-if="hasTyped" class="chat-composer-icon" aria-label="Send message" :disabled="state.isSubmitting || selectingAttachments" v-on:click="submitForm" iconName="send-03" iconType="solid"></IconButton>
-                            <template v-if="true">
-                                <IconButton class="chat-composer-icon chat-composer-secondary" aria-label="Open camera" v-on:click.stop="openCamera" v-bind:disabled="state.isSubmitting" iconName="camera-01" iconType="line"></IconButton>
-                                <IconButton class="chat-composer-icon chat-composer-secondary" aria-label="Choose image" v-on:click.stop="triggerFileInput(messageImageFileInput)" v-bind:disabled="state.isSubmitting" iconName="image-01" iconType="line"></IconButton>
-                                <div class="chat-composer-control relative">
-                                    <IconButton class="chat-composer-icon" aria-label="More attachments" v-on:click.stop="toggleAttachments" iconName="plus-circle" iconType="line"></IconButton>
-                                    <div v-if="state.attachments.open" v-outside-click="closeAttachments" class="popup-background-tr absolute bottom-8 right-0 z-50 w-56 overflow-hidden rounded-2xl border border-bord-pr py-1 shadow-2xl backdrop-blur-xl">
-                                        <button type="button" @click="openCamera" class="flex w-full px-4 py-3 text-left text-par-s text-lab-pr2">{{ $t('chat.open_camera') }}</button>
-                                        <button type="button" @click="triggerFileInput(messageImageFileInput)" class="flex w-full px-4 py-3 text-left text-par-s text-lab-pr2">{{ $t('chat.choose_image') }}</button>
-                                        <button type="button" @click="state.audioRecorder.open = true; closeAttachments()" class="flex w-full px-4 py-3 text-left text-par-s text-lab-pr2">{{ $t('chat.record_voice') }}</button>
-                                        <button type="button" @click="triggerFileInput(messageAudioFileInput)" class="flex w-full px-4 py-3 text-left text-par-s text-lab-pr2">{{ $t('chat.choose_audio') }}</button>
-                                        <button type="button" @click="state.videoRecorder.open = true; closeAttachments()" class="flex w-full px-4 py-3 text-left text-par-s text-lab-pr2">{{ $t('chat.record_video') }}</button>
-                                        <button type="button" v-on:click="triggerFileInput(messageVideoFileInput)" class="flex w-full items-center gap-3 px-4 py-3 text-left text-par-s font-medium text-lab-pr2 hover:bg-fill-qt">
-                                            <SvgIcon type="line" name="video-recorder" classes="size-icon-small"></SvgIcon>
-                                            <span class="truncate">{{ $t('chat.attachment_video') }}</span>
-                                        </button>
-                                        <button type="button" v-on:click="triggerFileInput(messageDocumentFileInput)" class="flex w-full items-center gap-3 px-4 py-3 text-left text-par-s font-medium text-lab-pr2 hover:bg-fill-qt">
-                                            <SvgIcon type="line" name="file-attachment-01" classes="size-icon-small"></SvgIcon>
-                                            <span class="truncate">{{ $t('chat.attachment_file') }}</span>
-                                        </button>
-                                        <button type="button" v-on:click="sendLocation" class="flex w-full items-center gap-3 px-4 py-3 text-left text-par-s font-medium text-lab-pr2 hover:bg-fill-qt">
-                                            <SvgIcon type="line" name="marker-pin-01" classes="size-icon-small"></SvgIcon>
-                                            <span class="truncate">{{ $t('chat.attachment_location') }}</span>
-                                        </button>
-                                    </div>
-                                </div>
-                                <IconButton class="chat-composer-icon chat-composer-secondary" aria-label="Record voice message" v-on:click.stop="state.audioRecorder.open = true" iconName="microphone-01" iconType="line"></IconButton>
-                            </template>
-                        </div>
+                <div class="chat-composer-actions">
+                    <div class="relative">
+                        <IconButton class="chat-composer-icon" aria-label="Choose emoji" :aria-expanded="state.quickEmoji.open" :disabled="state.isSubmitting"
+                            iconName="face-smile" iconType="line" @click.stop="toggleQuickEmoji" />
+                        <ChatQuickEmojiPicker :open="state.quickEmoji.open" placement="right" @select="sendQuickEmoji" @close="closeQuickEmoji" />
+                    </div>
+                    <IconButton class="chat-composer-icon" ref="voiceTrigger" :aria-label="$t('chat.record_voice')"
+                        :disabled="state.isSubmitting || selectingAttachments" iconName="microphone-01" iconType="line" @click.stop="openVoiceRecorder" />
+                    <div class="relative">
+                        <IconButton class="chat-composer-icon" ref="attachmentTrigger" :aria-label="$t('chat.attachment_actions')"
+                            :aria-expanded="state.attachments.open" :disabled="state.isSubmitting" iconName="plus-circle" iconType="line" @click.stop="toggleAttachments" />
+                        <ChatAttachmentMenu v-if="state.attachments.open" @select="chooseAttachment" @close="closeAttachmentMenu" />
                     </div>
                 </div>
-                <div v-if="messageLength > 2000" class="px-3 pt-1 text-xs text-lab-sc" role="status">{{ messageLength }}/2200</div>
+                <IconButton v-if="hasTyped" class="chat-composer-icon chat-composer-send" aria-label="Send message"
+                    :disabled="state.isSubmitting || selectingAttachments" iconName="send-03" iconType="solid" @click="submitForm" />
             </div>
+            <div v-if="messageLength > 2000" class="px-3 text-xs text-lab-sc" role="status">{{ messageLength }}/2200</div>
         </template>
-	</div>
-
-    <template v-if="state.videoRecorder.open">
-        <VideoRecorder v-on:sendVideo="sendVideo" v-on:cancel="state.videoRecorder.open = false"></VideoRecorder>
-    </template>
+    </div>
 
     <div class="hidden">
         <input @change="sendAudioFile" type="file" multiple accept="audio/mpeg,audio/mp4,audio/aac,audio/ogg,audio/webm,audio/wav,.m4a" ref="messageAudioFileInput">
         <input v-on:change="sendImage" type="file" multiple accept="image/jpeg,image/png,image/webp" ref="messageImageFileInput">
-        <input v-on:change="sendVideoFile" type="file" multiple accept="video/mp4, video/webm, video/quicktime" ref="messageVideoFileInput">
+        <input v-on:change="sendVideoFile" type="file" multiple accept="video/*,.mp4,.m4v,.mov,.webm,.avi,.mpg,.mpeg,.3gp,.3g2,.mkv" ref="messageVideoFileInput">
         <input v-on:change="sendDocument" type="file" multiple accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.zip,.rar,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/plain,application/zip,application/x-zip-compressed,application/x-rar-compressed,application/vnd.rar" ref="messageDocumentFileInput">
     </div>
 </template>
 
-<style scoped>
-    @media (max-width: 639px) {
-        .chat-composer-pill :deep(.chat-composer-secondary) { display: none; }
-    }
 
-    .chat-composer-pill {
-        padding: 0 0.25rem;
-        box-shadow: 0 1px 2px rgba(18, 28, 45, 0.04);
-        transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
-    }
-
-    .chat-composer-pill:focus-within {
-        border-color: var(--color-brand-900);
-        box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-brand-900, #465fff) 10%, transparent), 0 2px 8px rgba(18, 28, 45, 0.06);
-    }
-
-    .chat-composer-control,
-    .chat-composer-actions {
-        display: flex;
-        flex: 0 0 auto;
-        align-items: flex-end;
-    }
-
-    .chat-composer-pill :deep(.chat-composer-icon) {
-        flex: 0 0 2.5rem;
-        min-width: 2.5rem;
-        min-height: 2.75rem;
-        width: 2.5rem;
-        height: 2.75rem;
-        touch-action: manipulation;
-    }
-
-    .chat-composer-field::placeholder {
-        white-space: nowrap;
-    }
-
-	.chat-composer-field {
-		box-sizing: border-box;
-		min-width: 0;
-		min-height: 40px;
-		height: 40px;
-		max-height: 132px;
-		padding-inline: 0.5rem;
-		font-size: max(16px, 1rem);
-		line-height: 1.4;
-		overflow-x: hidden;
-		overflow-y: hidden;
-		overflow-wrap: anywhere;
-		word-break: break-word;
-		display: block;
-		border: 0;
-		scrollbar-width: thin;
-	}
-
-	.chat-composer-icon :deep(svg) {
-		width: var(--spacing-icon-normal, 22px);
-		height: var(--spacing-icon-normal, 22px);
-	}
-</style>
 
 <script>
+import '@/kernel/vue/components/chat/chat-composer.css';
 import { useConversationDraft } from '@/kernel/vue/composables/chat/use-conversation-draft.js';
 	import { defineComponent, ref, computed, watch, reactive, defineAsyncComponent, onMounted, onUnmounted, nextTick } from 'vue';
 	import { useInputHandlers } from '@/kernel/vue/composables/input/index.js';
-    import { inferAudioExtension } from '@/kernel/helpers/media/audio/index.js';
 	import { useChatStore } from '@D/store/chats/chat.store.js';
     import { useChatMediaPublication } from '@/kernel/vue/composables/media-publication/index.js';
     import PublicationSelection from '@/kernel/vue/components/media/publications/PublicationSelection.vue';
+    import AudioRecorder from '@/kernel/vue/components/chat/ChatVoiceRecorder.vue';
+    import ChatAttachmentMenu from '@/kernel/vue/components/chat/ChatAttachmentMenu.vue';
     import ChatQuickEmojiPicker from '@/kernel/vue/components/chat/ChatQuickEmojiPicker.vue';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { colibriSounds } from '@/kernel/services/sounds/index.js';
@@ -162,9 +66,6 @@ import { useConversationDraft } from '@/kernel/vue/composables/chat/use-conversa
 
 	import MessageReplyPreview from '@D/views/messenger/children/chat/parts/form/MessageReplyPreview.vue';
     import IconButton from '@D/views/messenger/children/chat/parts/ui/IconButton.vue';
-    import VideoRecorder from '@D/views/messenger/children/chat/parts/form/VideoRecorder.vue';
-    import AudioRecorder from '@D/views/messenger/children/chat/parts/form/AudioRecorder.vue';
-    import VideoRecordPreview from '@D/views/messenger/children/chat/parts/form/VideoRecordPreview.vue';
 
 	export default defineComponent({
 		emits: ['typing'],
@@ -181,9 +82,7 @@ import { useConversationDraft } from '@/kernel/vue/composables/chat/use-conversa
 			const { preserveInputFocus } = useInputHandlers();
 			const state = reactive({
 				isSubmitting: false,
-                videoRecorder: {
-                    open: false,
-                },
+
                 audioRecorder: {
                     open: false,
                 },
@@ -258,6 +157,7 @@ import { useConversationDraft } from '@/kernel/vue/composables/chat/use-conversa
 			});
 
 			onUnmounted(() => {
+                voiceSession = null;
 				colibriEventBus.off('messenger-message:reply', handleReplyEvent);
 				colibriEventBus.off('messenger-message:quick-reply', handleQuickReplyEvent);
 			});
@@ -278,12 +178,55 @@ import { useConversationDraft } from '@/kernel/vue/composables/chat/use-conversa
                 }
             }
 
-            watch(() => chatStore.chatId, () => {
-                state.audioRecorder.open = false; state.videoRecorder.open = false; state.camera.open = false;
+            watch([() => chatStore.chatId, () => chatStore.cacheViewerId], () => {
+                voiceSession = null;
+                state.audioRecorder.open = false; state.camera.open = false;
                 state.attachments.open = false; state.quickEmoji.open = false;
-            });
+            }, { flush: 'sync' });
             const conversationDraft = useConversationDraft(chatStore, inputMessageText, repliedMessage, messageInputField);
             const mediaPublication = useChatMediaPublication(chatStore, inputMessageText, repliedMessage, state);
+
+            let voiceSession = null;
+            const voiceTrigger = ref(null);
+            const attachmentTrigger = ref(null);
+
+            function openVoiceRecorder() {
+                if (state.isSubmitting || mediaPublication.selecting.value || voiceSession) return;
+                closeQuickEmoji();
+                closeAttachments();
+                voiceSession = mediaPublication.voiceTarget();
+                state.audioRecorder.open = true;
+            }
+
+            function closeVoiceRecorder() {
+                voiceSession = null;
+                state.audioRecorder.open = false;
+                nextTick(() => voiceTrigger.value?.$el?.focus({ preventScroll: true }));
+            }
+
+            function voiceRecorderError(message) {
+                toastError(message);
+                closeVoiceRecorder();
+            }
+
+            function sendVoiceRecording(recording) {
+                const session = voiceSession;
+                if (!session) throw new Error(__t('chat.voice_conversation_changed'));
+                return mediaPublication.submitVoice(session, recording, () => voiceSession === session);
+            }
+
+            function closeAttachmentMenu(restoreFocus) {
+                closeAttachments();
+                if (restoreFocus) attachmentTrigger.value?.$el?.focus({ preventScroll: true });
+            }
+
+            function chooseAttachment(action) {
+                if (action === 'camera') return openCamera();
+                if (action === 'location') return sendLocation();
+                const inputs = { image: messageImageFileInput, audio: messageAudioFileInput,
+                    video: messageVideoFileInput, document: messageDocumentFileInput };
+                triggerFileInput(inputs[action].value);
+            }
 
             const closeQuickEmoji = () => {
                 state.quickEmoji.open = false;
@@ -349,32 +292,7 @@ import { useConversationDraft } from '@/kernel/vue/composables/chat/use-conversa
                 finally { state.isSubmitting = false; }
             };
 
-            const sendVideo = async (videoData) => {
-                state.videoRecorder.open = false;
-                try {
-                    if (await mediaPublication.select(videoData.blob, { expectedType: 'video', source: 'video-recorder' })) {
-                        await mediaPublication.submit();
-                        return;
-                    }
-                    throw new Error(__t('chat.attachment_unavailable'));
-                } catch (error) { toastError(error.message); }
-            }
 
-            const sendAudio = async (audioData) => {
-                try {
-                const extension = inferAudioExtension(audioData.mimeType || audioData.blob.type, 'webm');
-                const mime = audioData.mimeType || audioData.blob.type || `audio/${extension}`;
-                const file = new File([audioData.blob], `voice-note-${Date.now()}.${extension}`, { type: mime === 'video/webm' ? 'audio/webm' : mime });
-                file.duration_seconds = audioData.duration;
-                const alreadySelected = mediaPublication.selections.value.some(item => item.recording_blob === audioData.blob);
-                if (!alreadySelected && !await mediaPublication.select(file, { expectedType: 'audio', source: 'recorder' })) { toastError(__t('chat.attachment_unavailable')); return; }
-                const selection = mediaPublication.selections.value.at(-1);
-                if (!alreadySelected && selection) selection.recording_blob = audioData.blob;
-                if (await mediaPublication.submit()) state.audioRecorder.open = false;
-
-
-                } catch (error) { toastError(error?.message || error); }
-            }
 
             const getFileExtension = (file) => {
                 return file.name.split('.').pop().toLowerCase();
@@ -504,14 +422,14 @@ import { useConversationDraft } from '@/kernel/vue/composables/chat/use-conversa
                 messageLength: computed(() => Array.from(inputMessageText.value).length),
                 selectingAttachments: mediaPublication.selecting,
                 messageAudioFileInput, sendAudioFile, pasteAttachments, dropAttachments,
+                voiceTrigger, attachmentTrigger, openVoiceRecorder, closeVoiceRecorder,
+                sendVoiceRecording, voiceRecorderError, chooseAttachment, closeAttachmentMenu,
                 selectedPublicationMedia: mediaPublication.selections,
                 removePublicationMedia: mediaPublication.remove,
 				state: state,
 				repliedMessage: repliedMessage,
 				messageInputHandler: messageInputHandler,
 				submitForm: submitForm,
-                sendVideo: sendVideo,
-                sendAudio: sendAudio,
                 messageInputField: messageInputField,
                 messageImageFileInput: messageImageFileInput,
                 messageVideoFileInput: messageVideoFileInput,
@@ -546,10 +464,11 @@ import { useConversationDraft } from '@/kernel/vue/composables/chat/use-conversa
             PublicationSelection,
             CameraCapture: defineAsyncComponent(() => import('@/kernel/vue/components/media/camera/CameraCapture.vue')),
             ChatQuickEmojiPicker,
+            ChatAttachmentMenu,
             IconButton: IconButton,
 			MessageReplyPreview: MessageReplyPreview,
-            VideoRecorder: VideoRecorder,
-            VideoRecordPreview: VideoRecordPreview,
+
+
             AudioRecorder: AudioRecorder,
 		}
 	});

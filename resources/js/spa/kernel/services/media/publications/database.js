@@ -48,7 +48,9 @@ export class PublicationDatabase {
 
     async file(key) {
         return this.transaction(['files'], (tx, done) => {
-            tx.objectStore('files').get(key).onsuccess = event => done(event.target.result?.blob);
+            tx.objectStore('files').get(key).onsuccess = ({ target: { result } }) => {
+                done(result?.bytes ? new Blob([result.bytes], { type: result.mime }) : result?.blob);
+            };
         }, 'readonly');
     }
 
@@ -59,7 +61,7 @@ export class PublicationDatabase {
                 const current = event.target.result;
                 if (!current) return done(null);
                 const next = change(current);
-                tx.objectStore('files').put({ key: fileKey, blob });
+                if (blob) tx.objectStore('files').put({ key: fileKey, blob });
                 publications.put(next);
                 done(next);
             };
