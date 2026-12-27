@@ -149,7 +149,7 @@ export class PublicationManager {
     async pick(kind, type) {
         const account = this.account;
         if (!await this.enabled(kind) || !this.nativeCapability?.enabled) return null;
-        const files = await this.bridge.pick(type);
+        const files = await this.bridge.pick(type, { multiple: kind === 'post' && type === 'image' });
         if (account !== this.account) throw new Error('Account changed. Select media again.');
         return files;
     }
