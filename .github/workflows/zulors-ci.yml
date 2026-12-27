@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       redis:
-        image: public.ecr.aws/docker/library/redis:7-alpine
+        image: redis:7-alpine
         ports:
           - 6379:6379
     env:
