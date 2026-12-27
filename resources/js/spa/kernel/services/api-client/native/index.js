@@ -9,6 +9,7 @@ const colibriAPI = function () {
         response: {},
         onUploadProgress: null,
         signal: null,
+        timeoutMs: null,
         headers: {},
         __makeRequest: function(endpointUrl, method) {
             if (typeof AxiosAuth[method] === 'function') {
@@ -18,6 +19,7 @@ const colibriAPI = function () {
                     headers: this.headers,
                     onUploadProgress: this.onUploadProgress,
                     signal: this.signal || undefined,
+                    timeout: this.timeoutMs || undefined,
                     data: this.payloadData,
                     params: this.getParams
                 };
@@ -58,6 +60,11 @@ const colibriAPI = function () {
         },
         withSignal: function(signal) {
             this.signal = signal || null;
+
+            return this;
+        },
+        withTimeout: function(timeoutMs) {
+            this.timeoutMs = Math.max(1000, Number(timeoutMs) || 30000);
 
             return this;
         },

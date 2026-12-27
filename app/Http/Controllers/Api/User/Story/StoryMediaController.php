@@ -26,6 +26,7 @@ use App\Enums\Media\MediaStatus;
 use Illuminate\Http\UploadedFile;
 use App\Http\Controllers\Controller;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Cache;
 use App\Traits\Http\Api\SupportsApiResponses;
 use App\Services\Filesystem\Delete\FileDeleteService;
 use App\Services\Filesystem\Upload\ImageUploadService;
@@ -122,6 +123,7 @@ class StoryMediaController extends Controller
             'size' => ['required', 'integer', 'min:1', 'max:' . $this->maxDirectVideoBytes()],
             'mime' => ['required', 'string', 'in:video/mp4,video/quicktime,video/webm,video/avi,video/x-msvideo,video/mpeg,video/x-m4v,video/3gpp,video/3gpp2,video/x-matroska'],
             'extension' => ['required', 'string', 'regex:/\A[a-zA-Z0-9]{2,8}\z/'],
+            'upload_request_id' => ['nullable', 'uuid'],
             'width' => ['nullable', 'integer', 'min:1', 'max:20000'],
             'height' => ['nullable', 'integer', 'min:1', 'max:20000'],
             'duration_seconds' => ['nullable', 'numeric', 'min:0', 'max:' . $this->maxDirectVideoDurationSeconds()],
@@ -144,6 +146,54 @@ class StoryMediaController extends Controller
                     'reason' => 'direct_upload_not_configured',
                 ]
             ]);
+        }
+
+        if($request->filled('upload_request_id')) {
+            try {
+                return Cache::lock('story-video-create:'.me()->id, 300)->block(105, function () use ($request, $r2DirectUploadService) {
+                    return $this->createDirectVideoUploadSession($request, $r2DirectUploadService);
+                });
+            } catch (\Illuminate\Contracts\Cache\LockTimeoutException $error) {
+                return $this->responseError(['message' => 'The previous video upload is still starting. Please retry shortly.'], 503);
+            }
+        }
+
+        return $this->createDirectVideoUploadSession($request, $r2DirectUploadService);
+    }
+
+    private function createDirectVideoUploadSession(Request $request, R2DirectUploadService $r2DirectUploadService)
+    {
+        $this->draftStoryFrame->refresh();
+        $existingMedia = $this->draftStoryFrame->media()->first();
+        $sameVideo = $existingMedia
+            && (int) $existingMedia->size === $request->integer('size')
+            && (string) $existingMedia->mime === $request->input('mime')
+            && (string) data_get($existingMedia->metadata, 'original_name') === (string) $request->input('name');
+        // Sessions created by an older client had no request ID. Reclaim the
+        // matching draft so a timed-out response does not strand the video.
+        if($sameVideo && $request->filled('upload_request_id')
+            && blank(data_get($existingMedia->metadata, 'upload_request_id'))
+            && data_get($existingMedia->metadata, 'upload_state') !== 'failed') {
+            $metadata = $existingMedia->metadata;
+            $metadata['upload_request_id'] = $request->input('upload_request_id');
+            $existingMedia->metadata = $metadata;
+            $existingMedia->save();
+        }
+        if($existingMedia && $request->filled('upload_request_id')
+            && data_get($existingMedia->metadata, 'upload_request_id') === $request->input('upload_request_id')) {
+            if((int) $existingMedia->size !== $request->integer('size') || (string) $existingMedia->mime !== $request->input('mime')) {
+                return $this->responseValidationError(['message' => 'This upload session belongs to a different video.']);
+            }
+            if(data_get($existingMedia->metadata, 'upload_state') === 'uploaded') {
+                return $this->responseSuccess(['data' => [
+                    'direct_upload' => false,
+                    'already_received' => true,
+                    'result' => $this->buildStoryVideoPreviewPayload($existingMedia, $this->clipDataFromMetadata($existingMedia)),
+                ]]);
+            }
+            if(data_get($existingMedia->metadata, 'upload_state') !== 'failed') {
+                return $this->resumeDirectVideoUpload($existingMedia, $r2DirectUploadService);
+            }
         }
 
         $this->removeFailedDraftMedia();
@@ -212,6 +262,7 @@ class StoryMediaController extends Controller
                     'processing_progress' => 0,
                     'original_name' => (string) $request->input('name'),
                     'original_size' => $request->integer('size', 0),
+                    'upload_request_id' => $request->input('upload_request_id'),
                 ], OriginalAudioEligibility::storyMusicMetadataFromRequest($request), $this->storyEditorMetadataFromRequest($request))
             ]);
 
@@ -237,6 +288,9 @@ class StoryMediaController extends Controller
                 ])
             ]);
         }
+        catch (\Aws\Exception\AwsException $error) {
+            return $this->responseError(['message' => 'Video storage is temporarily unavailable. Please retry shortly.'], 503);
+        }
         catch (Exception $e) {
             return $this->responseValidationError([
                 'message' => $e->getMessage(),
@@ -247,6 +301,63 @@ class StoryMediaController extends Controller
                 ]
             ]);
         }
+    }
+
+    private function resumeDirectVideoUpload(Media $storyMedia, R2DirectUploadService $r2DirectUploadService)
+    {
+        $metadata = $storyMedia->metadata ?? [];
+        $partSize = (int) ($metadata['part_size'] ?? 0);
+        $partCount = (int) ($metadata['parts_count'] ?? 0);
+        $parts = [];
+        if(($metadata['upload_type'] ?? '') === 'multipart') {
+            if($partSize < 1 || $partCount < 1 || blank($metadata['upload_id'] ?? null)) {
+                return $this->responseValidationError(['message' => 'The video upload session expired. Please retry with a new video.']);
+            }
+            for($number = 1; $number <= $partCount; $number++) {
+                $parts[] = [
+                    'part_number' => $number,
+                    'start' => ($number - 1) * $partSize,
+                    'end' => min($storyMedia->size, $number * $partSize),
+                    'upload_method' => 'PUT',
+                    'upload_headers' => [],
+                ];
+            }
+        }
+        try {
+            $upload = $r2DirectUploadService->refreshPublicationUpload([
+                'disk' => $metadata['upload_disk'] ?? $storyMedia->disk,
+                'path' => $metadata['temp_path'] ?? $storyMedia->source_path,
+                'content_type' => $storyMedia->mime,
+                'upload_type' => $metadata['upload_type'] ?? 'raw',
+                'upload_id' => $metadata['upload_id'] ?? null,
+                'upload_method' => $metadata['upload_method'] ?? 'PUT',
+                'part_size' => $partSize ?: null,
+                'parts' => $parts,
+            ]);
+        } catch (\Aws\Exception\AwsException $error) {
+            return $this->responseError(['message' => 'Video storage is temporarily unavailable. Please retry shortly.'], 503);
+        } catch (Exception $error) {
+            return $this->responseValidationError(['message' => $error->getMessage()]);
+        }
+
+        return $this->responseSuccess(['data' => array_merge(
+            $this->buildStoryVideoPreviewPayload($storyMedia, $this->clipDataFromMetadata($storyMedia)),
+            [
+                'direct_upload' => true,
+                'media_id' => $storyMedia->id,
+                'provider' => $metadata['provider'] ?? 'r2_direct',
+                'uid' => $metadata['temp_path'] ?? $storyMedia->source_path,
+                'upload_url' => $upload['upload_url'] ?? null,
+                'upload_method' => $upload['upload_method'] ?? 'PUT',
+                'upload_type' => $upload['upload_type'],
+                'upload_headers' => $upload['upload_headers'] ?? [],
+                'upload_id' => $upload['upload_id'] ?? null,
+                'part_size' => $upload['part_size'] ?? null,
+                'parts' => $upload['parts'] ?? [],
+                'upload_concurrency' => $upload['upload_concurrency'] ?? null,
+                'expires_at' => $upload['expires_at'],
+            ]
+        )]);
     }
 
     public function updateDirectVideoUploadProgress(Request $request)
