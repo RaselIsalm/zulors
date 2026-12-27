@@ -38,7 +38,7 @@ async function api(role, path, method = 'GET', data) {
             ...(data ? { body: JSON.stringify(data) } : {}) });
         let body = null;
         try { body = await response.json(); } catch {}
-        return { status: response.status, body };
+        return { status: response.status, body, retryAfter: Number(response.headers.get('retry-after') || 0) };
     }, { path, method, data });
     results.api.push({ role, path: path.replace(/[a-f0-9-]{36}/g, ':uuid').replace(/\/\d+(?=\/|$)/g, '/:id'),
         method, status: response.status, ms: Date.now() - started });
@@ -54,13 +54,17 @@ async function send(role, chat, content, extra = {}) {
 }
 async function history(role, chat) {
     assert.ok(allowedChats.has(chat));
-    const response = await api(role, '/api/messenger/chat/' + chat + '/messages');
-    assert.equal(response.status, 200);
-    return response.body.data;
+    for (let attempt = 0; attempt < 4; attempt++) {
+        const response = await api(role, '/api/messenger/chat/' + chat + '/messages');
+        if (response.status === 200) return response.body.data;
+        if (response.status !== 429 || attempt === 3) assert.equal(response.status, 200);
+        await pause(Math.max(1000, response.retryAfter * 1000));
+    }
+    throw new Error('QA history retry limit reached');
 }
 async function openChat(role, chat) {
     assert.ok(allowedChats.has(chat));
-    await pages[role].goto(origin + '/messenger/c/' + chat);
+    await pages[role].goto(origin + '/messenger/c/' + chat, { waitUntil: 'domcontentloaded', timeout: 45000 });
     await pages[role].locator('textarea.chat-composer-field').waitFor({ state: 'visible', timeout: 30000 });
 }
 async function verifyPlayback(page, type, url) {
@@ -87,11 +91,30 @@ async function verifyPlayback(page, type, url) {
 async function testLiveComposer(layout, viewport) {
     const page = pages.sender;
     await page.setViewportSize(viewport);
-    await page.goto(origin + '/switcher/device/' + layout);
+    await page.goto(origin + '/switcher/device/' + layout, { waitUntil: 'domcontentloaded', timeout: 45000 });
     await openChat('sender', source);
+    const jumpLatest = page.getByRole('button', { name: /Jump to latest/ });
+    for (let attempt = 0; attempt < 3 && await jumpLatest.isVisible().catch(() => false); attempt++) {
+        const refreshed = page.waitForResponse(response => response.url().includes('/api/messenger/chat/')
+            && response.url().includes('/messages') && response.request().method() === 'GET');
+        await jumpLatest.click();
+        const response = await refreshed;
+        if (response.status() === 429) {
+            await pause(Math.max(1000, Number(response.headers()['retry-after'] || 1) * 1000));
+            continue;
+        }
+        assert.equal(response.status(), 200, `Live ${layout} latest-history request must succeed`);
+        await jumpLatest.waitFor({ state: 'hidden' });
+    }
+    assert.equal(await jumpLatest.isVisible().catch(() => false), false, `Live ${layout} must reach the newest message before composing`);
     const editor = page.locator('textarea.chat-composer-field');
 
-    const short = await send('sender', source, 'OK');
+    await editor.fill('OK');
+    const shortAck = page.waitForResponse(response => response.url().endsWith('/api/messenger/send') && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    const shortResponse = await shortAck;
+    assert.equal(shortResponse.status(), 200);
+    const short = (await shortResponse.json()).data;
     const bubble = page.locator(`[data-chat-message-id="${short.id}"] .chat-bubble`);
     await bubble.waitFor();
     const bounds = await bubble.evaluate(element => ({
@@ -167,6 +190,8 @@ async function testLiveComposer(layout, viewport) {
     (results.playback ||= []).push(await verifyPlayback(pages.recipient, 'audio', voice.relations.media.playback_url));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
     await editor.fill('');
+    await page.getByRole('button', { name: 'Remove media', exact: true }).click();
+    await page.locator('.publication-selection .publication-preview').waitFor({ state: 'detached' });
     check(`Live ${layout} voice record, preview, cancel and single delivery with draft preserved`);
 }
 async function testCall() {
@@ -246,8 +271,8 @@ try {
         assert.equal(target.status, 200);
         assert.equal(target.body.data.chat_info.id, fixture.accounts.recipient.id);
         await openChat('recipient', source);
-        await testLiveComposer('desktop', { width: 1440, height: 1000 });
-        await testLiveComposer('mobile', { width: 320, height: 720 });
+        if (process.env.MESSENGER_QA_LAYOUT !== 'mobile') await testLiveComposer('desktop', { width: 1440, height: 1000 });
+        if (process.env.MESSENGER_QA_LAYOUT !== 'desktop') await testLiveComposer('mobile', { width: 320, height: 720 });
         assert.deepEqual(results.http_500, []);
         assert.deepEqual(results.runtime_errors, []);
         results.status = 'composer_passed';
@@ -503,10 +528,10 @@ try {
     results.diagnostics = [];
     for (const [role, page] of Object.entries(pages)) {
         if ([...allowedChats].some(chat => page.url().startsWith(origin + '/messenger/c/' + chat))) {
-            results.diagnostics.push({ role, url: page.url(), text: (await page.locator('body').innerText()).slice(0, 2400),
-                textarea_count: await page.locator('textarea').count(),
+            results.diagnostics.push({ role, url: page.url(), text: await page.locator('body').innerText({ timeout: 3000 }).then(text => text.slice(0, 2400)).catch(() => '[Page unavailable]'),
+                textarea_count: await page.locator('textarea').count().catch(() => 0),
                 websocket: await page.evaluate(() => ({ state: window.ColibriBRState, channels: Object.entries(window.ColibriBRD?.connector?.pusher?.channels?.channels || {}).map(([name, channel]) => ({ name, subscribed: channel.subscribed })),
-                    calls: (() => { const store = [...document.querySelectorAll('*')].find(element => element.__vue_app__)?.__vue_app__.config.globalProperties.$pinia?._s.get('desktop_call_store'); return store ? { status: store.status, direction: store.direction, visible: store.isVisible, activeChannel: store.activeChannel, error: store.error, mediaProvider: store.mediaProvider } : null; })() })),
+                    calls: (() => { const store = [...document.querySelectorAll('*')].find(element => element.__vue_app__)?.__vue_app__.config.globalProperties.$pinia?._s.get('desktop_call_store'); return store ? { status: store.status, direction: store.direction, visible: store.isVisible, activeChannel: store.activeChannel, error: store.error, mediaProvider: store.mediaProvider } : null; })() })).catch(() => ({ diagnostic_error: 'Page unavailable' })),
                 publication_state: await page.evaluate(async () => {
                     const manifest = await (await fetch('/build/manifest.json')).json();
                     const chunk = Object.values(manifest).find(row => row.file?.startsWith('assets/publications-') && row.file.endsWith('.js'));

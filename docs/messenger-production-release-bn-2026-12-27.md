@@ -1,13 +1,21 @@
 # Messenger production release ও QA — ২৭ ডিসেম্বর ২০২৬
 
-ব্যবহারকারীর production deployment নির্দেশ অনুযায়ী Messenger reliability পরিবর্তন main workspace থেকে live করা হয়েছে। Git commit/push বা Android package release করা হয়নি। আগে থেকে থাকা Android preview পরিবর্তন এই web release-এর অংশ নয়।
+## Bubble ও voice UI follow-up — ২৭ ডিসেম্বর
+
+এই রিপোর্টের পর Messenger bubble, attachment menu ও voice recorder follow-up commit `947100c16495548f456f41288e4529a8b62d84f6`-এ commit/push হয়েছে; production deploy workflow run `52089810124` সফল। Live build-এর voice recorder asset SHA-256 স্থানীয় build-এর সঙ্গে মিলে। নিচের পুরোনো release snapshot-এর “uncommitted” কথাটি initial overlay deployment-এর সময়কার অবস্থা; follow-up commit-এর জন্য তা আর প্রযোজ্য নয়।
+
+Production-এ desktop (1440×1000) এবং mobile layout (320×720)—দুটিতে dedicated QA accounts দিয়ে নতুন composer পরীক্ষা পাস করেছে। প্রতিটিতে বাস্তব Send click-এর পরে ছোট message bubble/time/receipt/action, ছয়টি attachment option-এর icon ও synthetic camera preview, voice recording, preview playback, Cancel, একবার Send, recipient playback, এবং voice send-এর সময় text draft ও attachment অক্ষত থাকা যাচাই হয়েছে। প্রতি layout-এ চারটি check পাস; Messenger API HTTP 500 ও JavaScript runtime error শূন্য। Desktop retry-তে একটি read request HTTP 429 পেয়েছিল; `Retry-After` মেনে আবার চালিয়ে QA pass হয়েছে।
+
+এ পরীক্ষাটি browser-এ synthetic microphone/camera ব্যবহার করে; physical Android/iPhone hardware, বাস্তব camera/microphone permission, Bluetooth ও background recording এখনও বাস্তব device QA-তে যাচাই করতে হবে।
+
+Messenger reliability overlay প্রথমে main workspace থেকে live করা হয়েছিল; তার পরের bubble, attachment ও voice UI follow-up `947100c16495548f456f41288e4529a8b62d84f6`-এ commit/push এবং production-এ deploy হয়েছে। Android package এই Messenger release-এর অংশ নয়।
 
 প্রাথমিক release `messenger-20261226-232751`-এর পরে final runtime fix overlay `messenger-20261226-191906` UTC install এবং ৬৭০টি file hash যাচাই হয়েছে। Live manifest SHA-256 `7e69311f0cad48fe634503c9d78c877711f4db9f96a581bab75bde42f5debaed`। বিস্তারিত finding ledger: [৩৭টি সমস্যার implementation](messenger-implementation-bn-2026-12-26.md)।
 
 ## Deployment ও data protection
 
 - Production-এ থাকা baseline-এর ২,৬২১টি source file স্থানীয় base revision-এর সঙ্গে মিলেছে। কেবল Messenger-related runtime source/config/build overlay দেওয়া হয়েছে। Android, credentials ও অন্য project-এর source মেশানো হয়নি।
-- Git push-এর আলাদা নির্দেশ না থাকায় code main working tree-এ রয়েছে। পরবর্তী সাধারণ GitHub deployment-এর আগে এই changes অন্তর্ভুক্ত করতে হবে; পুরোনো origin/main সরাসরি deploy করলে fix হারাবে। Release manifest তাই সংরক্ষিত আছে।
+- Initial overlay deployment-এর সময় Git push হয়নি; পরবর্তী UI follow-up-এর commit `947100c1` origin/main-এ আছে। Initial overlay-এর আলাদা release manifest রাখা হয়েছে।
 - Migration-এর আগে full database backup নেওয়া হয়েছে: প্রায় ১.১০ GB SQL, compressed প্রায় ৮০.২ MB। Backup shared private storage-এ; credential ও SQL repository-তে নেই।
 - নতুন দুইটি migration live-এ প্রয়োগ হয়েছে। Actual MySQL foreign keys-এ parent_id এবং participant_id এখন SET NULL; group leave-এর পরে messages/replies থাকে।
 - Live PHP 8.4.27, production mode, debug বন্ধ। Reverb ও Horizon stable production directory থেকে চলছে। Scheduler ও আলাদা redis-chat/chat-media worker যাচাই হয়েছে।
@@ -61,4 +69,4 @@ Native background upload, Android/iOS permission, FCM/CallKit/Telecom, app bundl
 - পুরোনো Stream/HLS backlog এবং historical অন্য endpoint-এর 500 এই release-এ bulk retry/delete করা হয়নি। Chat queue আলাদা; current health receipt তার ফল দেখায়। দীর্ঘ observation window ছাড়া “ভবিষ্যতে আর error হবে না” বলা যায় না।
 - QA actors, media ও private group dedicated fixture-এ। বাস্তব ব্যবহারকারীর chat-এ test message, block, reaction, delete বা leave চালানো হয়নি।
 - Production QA-র পরে group সদস্যসংখ্যা ২, QA block ০, active call ০ এবং প্রকাশিত QA media ৩২। Dedicated QA account/fixture দলীয় পরীক্ষার জন্য private mode-এ রাখা হয়েছে।
-- Release main branch-এর working tree-এ uncommitted। পরের GitHub release-এ এই একই source changes commit না করলে সেই release পুরোনো code ফিরিয়ে দিতে পারে।
+- Initial overlay source snapshot-এর কিছু অংশ তখন working tree-এ uncommitted ছিল; পরের `947100c1` UI change commit/push করা হয়েছে। অন্য uncommitted workspace changes এই Messenger commit-এর অংশ নয়।
