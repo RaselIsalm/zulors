@@ -91,26 +91,12 @@
     import PullToRefreshIndicator from '@M/components/general/pull-to-refresh/PullToRefreshIndicator.vue';
 
     const initialCacheReadTimeoutMs = 120;
-    const feedLoadTimeoutMs = 10000;
     let homeFeedUpdatePromise = null;
 
     const isFeedCancellationError = (error) => error?.name === 'AbortError'
         || error?.name === 'CanceledError'
         || error?.code === 'ERR_CANCELED'
         || error?.__CANCEL__ === true;
-
-    const withFeedTimeout = (promise) => {
-        let timeoutId = null;
-        const timeout = new Promise((resolve) => {
-            timeoutId = window.setTimeout(() => resolve(false), feedLoadTimeoutMs);
-        });
-
-        return Promise.race([promise.then(() => true), timeout]).finally(() => {
-            if(timeoutId) {
-                window.clearTimeout(timeoutId);
-            }
-        });
-    };
 
     export default defineComponent({
         setup: function() {
@@ -395,17 +381,18 @@
 
                 for(let attempt = 0; attempt < 2; attempt++) {
                     try {
-                        const completed = await withFeedTimeout(request);
-                        if(completed || timelinePosts.value.length) return true;
-
-                        if(attempt === 0) {
-                            request = timelineStore.retryInitialLoad();
-                            continue;
-                        }
+                        // The API client owns the network timeout. A local timer used to
+                        // abort this in-flight request after ten seconds, even when the
+                        // server was about to return a valid first page.
+                        await request;
+                        // A successful empty page is an empty feed, not a load failure.
+                        return true;
                     }
                     catch(error) {
-                        if(isFeedCancellationError(error) && attempt === 0) {
-                            request = timelineStore.firstPagePromise || timelineStore.retryInitialLoad();
+                        if(attempt === 0) {
+                            request = isFeedCancellationError(error)
+                                ? (timelineStore.firstPagePromise || timelineStore.retryInitialLoad())
+                                : timelineStore.retryInitialLoad();
                             continue;
                         }
 
@@ -413,12 +400,12 @@
                     }
                 }
 
-                if(!timelinePosts.value.length) timelineStore.abortFeedRequest();
                 state.feedLoadFailed = ! timelinePosts.value.length;
                 return ! state.feedLoadFailed;
             };
 
             const retryInitialFeed = async () => {
+                if(state.isLoadingContent || timelinePosts.value.length) return;
                 try {
                     await loadInitialFeed(timelineStore.retryInitialLoad());
                 }
@@ -426,6 +413,13 @@
                     state.isLoadingContent = false;
                 }
             };
+
+            const recoverInitialFeed = () => {
+                if(!document.hidden && state.feedLoadFailed) retryInitialFeed();
+            };
+
+            window.addEventListener('online', recoverInitialFeed);
+            document.addEventListener('visibilitychange', recoverInitialFeed);
 
             onMounted(async () => {
                 isHomeRouteActive = true;
@@ -477,6 +471,8 @@
             });
 
             onUnmounted(() => {
+                window.removeEventListener('online', recoverInitialFeed);
+                document.removeEventListener('visibilitychange', recoverInitialFeed);
                 colibriEventBus.off(homeScrollRefreshEvent, handleHomeScrollRefresh);
 
                 if(updateIntervalId) {

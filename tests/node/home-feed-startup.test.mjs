@@ -14,7 +14,17 @@ for(const platform of ['mobile', 'desktop']) {
         assert.match(home, /loadInitialFeed/);
         assert.match(home, /isFeedCancellationError/);
         assert.match(home, /home_feed_first_post/);
-        assert.match(home, /timelineStore\.abortFeedRequest\(\)/);
+        if(platform === 'mobile') {
+            assert.doesNotMatch(home, /withFeedTimeout|feedLoadTimeoutMs|timelineStore\.abortFeedRequest\(\)/,
+                'a slow first page must not be aborted by a local startup deadline');
+            assert.match(home, /window\.addEventListener\('online', recoverInitialFeed\)/,
+                'Home retries a failed first page when connectivity returns');
+            assert.match(home, /document\.addEventListener\('visibilitychange', recoverInitialFeed\)/,
+                'Home retries a failed first page when the app is reopened');
+        }
+        else {
+            assert.match(home, /timelineStore\.abortFeedRequest\(\)/);
+        }
         assert.doesNotMatch(home, /New posts/, 'fresh posts no longer wait behind a Home button');
         assert.match(home, /refreshOnAppVisible\(\{[\s\S]*?minIntervalMs:\s*0/,
             'cached Home entry always revalidates without the old interval guard');
