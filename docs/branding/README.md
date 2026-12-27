@@ -15,7 +15,7 @@ Master supplied: `main/logo.png` (1254×1254, immutable). The original file is a
 
 [Excel tracker](Zulors-Logo-Inventory.xlsx), [structural JSON](logo-inventory.json), [baseline live snapshot](logo-live-snapshot.json).
 
-The live snapshot is the pre-replacement baseline. Final deployment/browser checks are recorded in `master-logo-verification.json` when completed. `Surface map` status cells remain pending until that verification is recorded. Preserve any manually edited workbook before regeneration; the generator rebuilds those cells from the source map.
+The live snapshot is the pre-replacement baseline. Final deployment/browser checks and Android build status are recorded in `master-logo-verification.json`. The website deploy and mobile browser checks passed; Android release build passed, but it has not been installed on a device or published to Play. Preserve any manually edited workbook before regeneration; the generator rebuilds those cells from the source map.
 
 ## Boundaries
 
