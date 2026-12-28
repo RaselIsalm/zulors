@@ -338,6 +338,8 @@ try {
             };
             await longPress(bubbles.first().locator('.chat-bubble-text'));
             await longPress(incomingBubble.locator('.chat-bubble-text'));
+            await longPress(incomingBubble.locator('time'));
+            await longPress(bubbles.nth(1).locator('.chat-bubble-text > span').first());
             await longPress(imageCard);
             await longPress(videoCard);
         } else {
@@ -350,6 +352,59 @@ try {
         await page.locator('html').evaluate(element => { element.style.fontSize = '125%'; });
         assert.ok(await bubbles.nth(1).locator('a').evaluate(link =>
             link.getBoundingClientRect().right <= window.innerWidth && document.documentElement.scrollWidth <= window.innerWidth));
+        // Menus stay inside short/zoomed viewports and align with their message.
+        for (const size of [{ width: 390, height: 440 }, { width: 320, height: 320 }, { width: 768, height: 600 }]) {
+            await page.setViewportSize(size);
+            for (const [index, side] of [[0, 'end'], [3, 'start']]) {
+                const bubble = bubbles.nth(index);
+                await bubble.scrollIntoViewIfNeeded();
+                await bubble.locator('time').click();
+                const menu = page.getByRole('dialog', { name: 'Message actions', exact: true });
+                await menu.waitFor({ state: 'visible' });
+                await page.waitForTimeout(200);
+                const rect = await menu.boundingBox();
+                assert.ok(rect.x >= 11 && rect.y >= 11 && rect.x + rect.width <= size.width - 11 && rect.y + rect.height <= size.height - 11,
+                    `${platform} ${side} menu fits short viewport: ${JSON.stringify(rect)}`);
+                const bubbleRect = await bubble.boundingBox();
+                const desiredLeft = side === 'end' ? bubbleRect.x + bubbleRect.width - rect.width : bubbleRect.x;
+                assert.ok(Math.abs(rect.x - Math.max(12, Math.min(desiredLeft, size.width - rect.width - 12))) <= 1,
+                    `${platform} menu aligns with the ${side} of the selected bubble`);
+                const actions = menu.locator('.message-context-actions');
+                const deleteAction = menu.getByText('dd.delete_message', { exact: true });
+                if (await deleteAction.count()) {
+                    await deleteAction.scrollIntoViewIfNeeded();
+                    const actionRect = await deleteAction.boundingBox();
+                    assert.ok(actionRect.y + actionRect.height <= rect.y + rect.height + 1, 'last action remains reachable');
+                }
+                assert.ok(await actions.evaluate(element => element.clientHeight > 0));
+                await page.keyboard.press('Escape');
+            }
+        }
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.evaluate(() => {
+            window.reactionCalls = [];
+            window.publicationTest.store.addReaction = (reaction, message) => window.reactionCalls.push({ reaction, message });
+        });
+        for (const index of [0, 3]) {
+            await bubbles.nth(index).locator('time').click();
+            await page.getByRole('dialog', { name: 'Message actions', exact: true }).getByRole('button', { name: 'Love', exact: true }).click();
+            await page.getByRole('dialog', { name: 'Message actions', exact: true }).waitFor({ state: 'hidden' });
+        }
+        assert.deepEqual(await page.evaluate(() => window.reactionCalls), [
+            { reaction: '2764-fe0f', message: 1 }, { reaction: '2764-fe0f', message: 4 },
+        ], 'reaction belongs to the selected incoming or outgoing message');
+        await incomingBubble.evaluate(element => {
+            const selection = window.getSelection();
+            const range = document.createRange();
+            range.selectNodeContents(element.querySelector('.chat-bubble-text'));
+            selection.removeAllRanges();
+            selection.addRange(range);
+            document.dispatchEvent(new Event('selectionchange'));
+        });
+        assert.equal(await page.evaluate(() => window.getSelection().toString()), '', 'native message selection is cleared');
+        assert.equal(await incomingBubble.evaluate(element => element.dispatchEvent(new Event('selectstart', { bubbles: true, cancelable: true }))), false,
+            'message selection is prevented before the native Copy bar');
+
         assert.equal(await page.evaluate(() => window.fixtureError), undefined);
         console.log(`${platform}: responsive composer, incoming/outgoing message actions, attachment menu, voice preview, draft isolation, and mic cleanup passed`);
         await page.close();

@@ -129,7 +129,7 @@
                     :receipt="isSender ? (isMessageSeen ? 'seen' : isMessageDelivered ? 'delivered' : 'sent') : undefined" />
 				</div>
 
-				<div class="block mt-1" v-if="isNotDeleted && hasReactions">
+				<div class="flex mt-1" :class="{ 'justify-end': isSender }" v-if="isNotDeleted && hasReactions">
 					<ReactionsViewer class="chat-message-reactions" v-on:add="addReaction" v-on:more="openReactionsPicker" v-bind:reactions="messageData.relations.reactions"></ReactionsViewer>
 				</div>
 
@@ -163,6 +163,7 @@
 	<LongPressContextMenu
 		v-bind:open="isNotDeleted && state.mainMenu.status"
 		v-bind:anchor="state.mainMenu.anchor"
+        :align="isSender ? 'end' : 'start'"
 		v-bind:actions="contextActions"
 		v-on:close="closeMainDropdown"
 		v-on:action="handleContextAction"
@@ -172,6 +173,7 @@
 </template>
 
 <script>
+import { useMessageSelectionGuard } from '@/kernel/vue/composables/chat/use-message-selection-guard.js';
 import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vue';
 	import { defineComponent, ref, computed, reactive, defineAsyncComponent } from 'vue';
     import { isPendingAudioMessage as isPendingAudioMessageHelper } from '@/kernel/helpers/chat/pending-audio-message.js';
@@ -213,6 +215,7 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 		},
 		emits: ['delete', 'reply', 'copy', 'forward'],
 		setup: function (props, context) {
+            useMessageSelectionGuard();
 			const state = reactive({
 				mainMenu: { ...useMenu(), anchor: null },
 				isReactionPickerOpen: false,
@@ -254,7 +257,7 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 			const openMainMenu = () => {
                 closeReactionsPicker();
                 if (!isNotDeleted.value || messageData.value.meta?.local_outgoing?.pending) return;
-				state.mainMenu.anchor = messageRoot.value?.getBoundingClientRect?.() || null;
+				state.mainMenu.anchor = messageRoot.value?.querySelector('.chat-bubble')?.getBoundingClientRect?.() || null;
 				state.mainMenu.open();
             };
 			const isInteractiveMessageControl = target => Boolean(target?.closest?.('button:not(.chat-media-card), a, input, textarea, select, video, audio, [role="button"], [contenteditable="true"]'));
@@ -351,6 +354,7 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 				}),
                 closeMainDropdown,
 				addReaction: (reactionId) => {
+                    closeMainDropdown();
                     closeReactionsPicker();
 
 					if (isNotDeleted.value) {

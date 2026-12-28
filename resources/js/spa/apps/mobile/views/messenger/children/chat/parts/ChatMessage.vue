@@ -128,6 +128,7 @@
 	<LongPressContextMenu
 		v-bind:open="isNotDeleted && state.mainMenu.status"
 		v-bind:anchor="state.mainMenu.anchor"
+        :align="isSender ? 'end' : 'start'"
 		v-bind:actions="contextActions"
 		v-on:close="state.mainMenu.close"
 		v-on:action="handleContextAction"
@@ -139,6 +140,7 @@
 </template>
 
 <script>
+import { useMessageSelectionGuard } from '@/kernel/vue/composables/chat/use-message-selection-guard.js';
 import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vue';
 	import { defineComponent, toRef, computed, reactive, defineAsyncComponent, ref } from 'vue';
     import { isPendingAudioMessage as isPendingAudioMessageHelper } from '@/kernel/helpers/chat/pending-audio-message.js';
@@ -179,6 +181,7 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 		},
 		emits: ['delete', 'reply', 'copy', 'forward'],
 		setup: function (props, context) {
+            useMessageSelectionGuard();
 			const chatStore = useChatStore();
 			const authStore = useAuthStore();
             const chatMediaViewerStore = useChatMediaViewerStore();
@@ -213,7 +216,7 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 			const copyContent = () => context.emit('copy', messageData.value);
 			const forwardMessage = () => context.emit('forward', messageData.value);
 			const deleteMessage = () => context.emit('delete', { messageId: messageData.value.id, isSender: isSender.value });
-			const openMainMenu = () => { if (isNotDeleted.value && !messageData.value.meta?.local_outgoing?.pending) { state.mainMenu.anchor = messageRoot.value?.getBoundingClientRect?.() || null; state.mainMenu.open(); } };
+			const openMainMenu = () => { if (isNotDeleted.value && !messageData.value.meta?.local_outgoing?.pending) { state.mainMenu.anchor = messageRoot.value?.querySelector('.chat-bubble')?.getBoundingClientRect?.() || null; state.mainMenu.open(); } };
             const isInteractiveMessageControl = target => Boolean(target?.closest?.('button:not(.chat-media-card), a, input, textarea, select, [role="button"], [contenteditable="true"]'));
             const isMessageContentTarget = target => Boolean(target?.closest?.('.chat-bubble-lane, .chat-message-avatar'));
             const handleMessageTap = event => {
