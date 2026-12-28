@@ -59,12 +59,13 @@ class PostEngagementService
             $post = $this->visible($actor)->whereKey((int) $payload['object_id'])->lockForUpdate()->first();
             if (! $post) return;
             if ($post->type->isVideo() && ((float) ($meta['watch_time_seconds'] ?? 0) < 3 || empty($meta['is_playing']))) return;
-            // Serialize qualification per post so two devices cannot win the same rolling window.
+            // Serialize qualification per post and use current reads under MySQL REPEATABLE READ.
+            // Block checks may have established an earlier snapshot while waiting for the post lock.
             $existing = DB::table('post_view_receipts')->where('event_id', $payload['event_id'])
-                ->orWhere(fn ($q) => $q->where('post_id', $post->id)->where('viewer_key', $payload['viewer_key'])->where('exposure_id', $meta['exposure_id']))->exists();
+                ->orWhere(fn ($q) => $q->where('post_id', $post->id)->where('viewer_key', $payload['viewer_key'])->where('exposure_id', $meta['exposure_id']))->lockForUpdate()->first();
             if ($existing) return;
             $last = DB::table('post_view_receipts')->where('post_id', $post->id)->where('viewer_key', $payload['viewer_key'])
-                ->where('counted', true)->where('qualified_at', '>', $at->copy()->subDay())->where('qualified_at', '<', $at->copy()->addDay())->exists();
+                ->where('counted', true)->where('qualified_at', '>', $at->copy()->subDay())->where('qualified_at', '<', $at->copy()->addDay())->lockForUpdate()->first();
             $counted = config('post_engagement.qualified_views') && ! $last
                 && $post->views_verified_since && $at->gte(Carbon::parse($post->views_verified_since));
             DB::table('post_view_receipts')->insert([
