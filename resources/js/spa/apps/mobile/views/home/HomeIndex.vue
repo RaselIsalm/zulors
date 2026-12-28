@@ -46,9 +46,6 @@
 						</div>
 					</div>
 				</div>
-				<div v-else-if="state.isLoadingContent">
-					<TimelinePublicationSkeleton v-for="i in 5" v-bind:key="i"></TimelinePublicationSkeleton>
-				</div>
 				<div v-else>
 					<div class="py-32">
 						<p class="text-lab-sc text-par-s text-center">
@@ -83,7 +80,6 @@
     import { queueMetric } from '@/kernel/services/performance/index.js';
 
     import TimelinePublication from '@M/components/timeline/feed/TimelinePublication.vue';
-    import TimelinePublicationSkeleton from '@M/components/timeline/feed/TimelinePublicationSkeleton.vue';
     import TimelineContainer from '@M/components/timeline/feed/TimelineContainer.vue';
     import VirtualizedPostList from '@/kernel/vue/components/lists/VirtualizedPostList.vue';
     import StoriesFeed from '@M/components/stories/feed/StoriesFeed.vue';
@@ -578,7 +574,6 @@
         components: {
             PublicationOutbox,
             TimelinePublication: TimelinePublication,
-            TimelinePublicationSkeleton: TimelinePublicationSkeleton,
             TimelineContainer: TimelineContainer,
             VirtualizedPostList: VirtualizedPostList,
             StoriesFeed: StoriesFeed,

@@ -91,8 +91,8 @@ class ChatController extends Controller
             'reactions',
             'media',
             'participant',
-            'user:id,first_name,last_name,username,avatar,verified',
-            'parent.user:id,first_name,last_name,username,avatar,verified',
+            'user:id,first_name,last_name,username,avatar,avatar_disk,verified',
+            'parent.user:id,first_name,last_name,username,avatar,avatar_disk,verified',
             'parent.participant',
             'parent.media',
             'parent.linkSnapshot',
@@ -613,7 +613,7 @@ class ChatController extends Controller
             $chatData = Chat::participatedChats()->where('chat_id', $chatId)->first();
 
             if($chatData) {
-                $chatParticipants = $chatData->participants()->with('user:id,first_name,last_name,username,avatar,caption,last_active,verified')->take(7)->get();
+                $chatParticipants = $chatData->participants()->with('user:id,first_name,last_name,username,avatar,avatar_disk,caption,last_active,verified')->take(7)->get();
 
                 return $this->responseSuccess([
                     'data' => ParticipantCollection::make($chatParticipants)
@@ -645,8 +645,8 @@ class ChatController extends Controller
                     'reactions',
                     'media',
                     'participant',
-                    'user:id,first_name,last_name,username,avatar,verified',
-                    'parent.user:id,first_name,last_name,username,avatar,verified',
+                    'user:id,first_name,last_name,username,avatar,avatar_disk,verified',
+                    'parent.user:id,first_name,last_name,username,avatar,avatar_disk,verified',
                     'parent.participant',
                     'parent.media',
                     'parent.linkSnapshot',
@@ -1343,7 +1343,7 @@ class ChatController extends Controller
             ->whereHas('chat.participants', function ($query): void {
                 $query->where('user_id', me()->id);
             })
-            ->with(['media', 'linkSnapshot', 'user:id,first_name,last_name,username,avatar,verified'])
+            ->with(['media', 'linkSnapshot', 'user:id,first_name,last_name,username,avatar,avatar_disk,verified'])
             ->first();
 
         if(! $sourceMessage) {

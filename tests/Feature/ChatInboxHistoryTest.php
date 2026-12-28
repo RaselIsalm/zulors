@@ -93,6 +93,30 @@ class ChatInboxHistoryTest extends TestCase
             ->assertJsonPath('data.2.id', $targetMessageId);
     }
 
+    public function test_message_and_participant_avatars_use_the_uploaded_avatars_storage_disk(): void
+    {
+        [$sender, $recipient, $chatId] = $this->createDirectConversation('message-avatar');
+        $avatarPath = 'uploads/users/avatars/message-avatar.webp';
+        config(['filesystems.static_storage_disk' => 'public']);
+        $sender->update(['avatar' => $avatarPath, 'avatar_disk' => 'local']);
+        $expectedAvatarUrl = storage_url($avatarPath, 'local');
+        $this->assertNotSame(storage_url($avatarPath, 'public'), $expectedAvatarUrl);
+
+        $this->postJson('/api/messenger/send', [
+            'chat_id' => $chatId,
+            'content' => 'Avatar storage regression',
+            'client_uid' => (string) Str::uuid(),
+        ])->assertOk()->assertJsonPath('data.relations.user.avatar_url', $expectedAvatarUrl);
+
+        Sanctum::actingAs($recipient);
+        $this->getJson('/api/messenger/chat/' . $chatId . '/messages')
+            ->assertOk()
+            ->assertJsonPath('data.0.relations.user.avatar_url', $expectedAvatarUrl);
+        $this->getJson('/api/messenger/chat/' . $chatId . '/participants')
+            ->assertOk()
+            ->assertJsonPath('data.0.relations.user.avatar_url', $expectedAvatarUrl);
+    }
+
     public function test_direct_chat_supports_mute_and_delivery_receipts(): void
     {
         [$sender, $recipient, $chatId] = $this->createDirectConversation('chat-controls');

@@ -24,7 +24,7 @@
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
 	import { useTimelineStore } from '@M/store/timeline/timeline.store.js';
 	import { useStoriesStore } from '@M/store/stories/stories.store.js';
-	import SessionLogoutScreen from '@/kernel/vue/components/SessionLogoutScreen.vue';
+	const SessionLogoutScreen = defineAsyncComponent(() => import('@/kernel/vue/components/SessionLogoutScreen.vue'));
 	import { useRoute, useRouter } from 'vue-router';
 	import { Layouts } from '@M/core/constants/layouts.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';

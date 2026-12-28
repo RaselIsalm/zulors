@@ -26,7 +26,11 @@ const longpress = {
 		};
 
 		const pointerdown = (event) => {
-			const interactiveTarget = event.target.closest?.('button, a, input, textarea, select, video, [contenteditable="true"]');
+			if (binding.modifiers?.message && !event.target.closest?.('.chat-bubble-lane, .chat-message-avatar')) return;
+			const interactiveSelector = binding.modifiers?.media
+				? 'button:not(.chat-media-card), a, input, textarea, select, [contenteditable="true"]'
+				: 'button, a, input, textarea, select, video, [contenteditable="true"]';
+			const interactiveTarget = event.target.closest?.(interactiveSelector);
 			if (interactiveTarget && interactiveTarget !== el) return;
 			if (event.isPrimary === false) return;
 			if (event.button !== undefined && event.button !== 0) return;

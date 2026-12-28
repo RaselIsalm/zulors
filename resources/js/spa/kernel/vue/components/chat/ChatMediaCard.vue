@@ -6,7 +6,7 @@
         v-bind:style="frameStyle"
         v-bind:aria-label="ariaLabel"
         v-bind:aria-disabled="!canOpen"
-        v-on:click.stop="openViewer"
+        v-on:click.stop="handleTap"
     >
         <img
             v-if="mediaType === 'image' && displaySource"
@@ -51,7 +51,9 @@ import { useChatMediaViewerStore } from '@/kernel/stores/chat-media-viewer.store
 const props = defineProps({
     messageData: { type: Object, required: true },
     variant: { type: String, default: 'mobile' },
+    messageActionsOnTap: { type: Boolean, default: false },
 });
+const emit = defineEmits(['message-action']);
 
 const viewerStore = useChatMediaViewerStore();
 const detectedRatio = ref(null);
@@ -118,6 +120,15 @@ const openViewer = () => {
         canReply: !isPending.value && !props.messageData?.meta?.is_deleted,
         canDownload: !isPending.value && /^https?:\/\//i.test(viewerSource.value),
     });
+};
+
+const handleTap = () => {
+    if(props.messageActionsOnTap) {
+        emit('message-action');
+        return;
+    }
+
+    openViewer();
 };
 </script>
 

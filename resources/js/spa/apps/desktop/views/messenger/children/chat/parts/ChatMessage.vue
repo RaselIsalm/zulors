@@ -1,5 +1,5 @@
 <template>
-	<div data-testid="chat-message" v-on:dblclick.stop="replyToMessage" v-bind:title="$t('chat.double_click_to_reply')" class="group px-4 sm:px-6" v-bind:class="[displayMessageControls ? 'bg-brand-900/5' : 'focus-within:bg-fill-fv', isCompacted ? 'py-0.5' : 'py-1.5']" v-on:contextmenu.prevent="toggleMainDropdown" @keydown.esc="state.isDropdownOpen = false; state.isReactionPickerOpen = false">
+	<div data-testid="chat-message" ref="messageRoot" v-on:dblclick.stop="replyToMessage" v-bind:title="$t('chat.double_click_to_reply')" class="chat-message group px-4 sm:px-6" v-bind:class="[displayMessageControls ? 'bg-brand-900/5' : 'focus-within:bg-fill-fv', isCompacted ? 'py-0.5' : 'py-1.5']" v-longpress:500.media.message="openMainMenu" @click="handleMessageTap" @contextmenu.prevent.stop="handleMessageContextMenu" @keydown.esc="closeMainDropdown(); closeReactionsPicker()">
 		<div class="flex items-end gap-2" v-bind:class="[isSender ? 'justify-end' : 'justify-start']">
 			<div v-if="! isSender" class="shrink-0 w-small-avatar">
 				<AvatarSmall v-if="! isCompacted" class="chat-message-avatar" v-bind:avatarSrc="messageUser.avatar_url"></AvatarSmall>
@@ -19,7 +19,7 @@
 				<div class="chat-bubble" :class="{
                     'border border-bord-pr': !isMediaOnlyMessage,
                     'chat-bubble--outgoing bg-brand-900 text-white': !isMediaOnlyMessage && isSender,
-                    'bg-fill-qt': !isMediaOnlyMessage && !isSender,
+                    'chat-bubble--incoming bg-fill-qt': !isMediaOnlyMessage && !isSender,
                     'chat-bubble--plain': !isMediaOnlyMessage && !hasMedia && !hasLinkSnapshot && !isLocationMessage,
                     'p-1': !isMediaOnlyMessage && (hasMedia || hasLinkSnapshot || isLocationMessage)
                 }">
@@ -83,6 +83,8 @@
                                 v-if="['image', 'video'].includes(messageData.type)"
                                 v-bind:messageData="messageData"
                                 variant="desktop"
+                                :message-actions-on-tap="true"
+                                @message-action="openMainMenu"
                             ></ChatMediaCard>
                             <PendingVideoMessage
                                 v-else-if="messageData.type === 'video_circle' && !messageData.relations.media.source_url && !messageData.relations.media.preview_url"
@@ -92,7 +94,9 @@
 									<CircleVideoPlayer
 										v-bind:thumbnailUrl="messageData.relations.media.thumbnail_url"
 										v-bind:duration="messageData.relations.media.metadata.duration"
-									v-bind:videoUrl="messageData.relations.media.preview_url || messageData.relations.media.source_url"></CircleVideoPlayer>
+									v-bind:videoUrl="messageData.relations.media.preview_url || messageData.relations.media.source_url"
+                                        :message-actions-on-tap="true"
+                                        @message-action="openMainMenu"></CircleVideoPlayer>
 								</div>
 							</template>
 							<template v-else-if="messageData.type === 'audio'">
@@ -150,29 +154,21 @@
 					</div>
 				</div>
 				<div class="shrink-0 relative">
-					<button ref="messageActionsButton" type="button" data-testid="message-actions-dropdown" class="min-h-10 min-w-9 rounded-lg bg-bg-pr text-lab-sc" :aria-label="$t('chat.message_actions')" :aria-expanded="state.isDropdownOpen" @click.stop="toggleMainDropdown" @keydown.esc="state.isDropdownOpen = false">⋯</button>
-                    <div v-if="state.isDropdownOpen" class="absolute z-50 overflow-y-auto rounded-2xl shadow-2xl" :style="state.dropdownStyle">
-						<DropdownMenu class="!w-full" v-outside-click="closeMainDropdown" @click="closeMainDropdown">
-							<DropdownReactions v-on:add="addReaction" v-on:more="openReactionsPicker"></DropdownReactions>
-							<DropdownMenuItem v-on:click="openReactionsPicker" iconName="heart-rounded" v-bind:textLabel="$t('dd.add_reaction')"></DropdownMenuItem>
-
-							<template v-if="isTranslatable">
-								<DropdownMenuItem v-if="state.isTranslated" v-on:click="cancelTranslation" iconName="translate-01" v-bind:textLabel="$t('dd.show_untranslated')"></DropdownMenuItem>
-								<DropdownMenuItem v-else v-on:click="translate" iconName="translate-01" v-bind:textLabel="$t('dd.translate')"></DropdownMenuItem>
-							</template>
-
-							<DropdownMenuItem v-on:click="replyToMessage" iconName="pencil-line" v-bind:textLabel="$t('dd.message.reply', { name: messageUser.name })"></DropdownMenuItem>
-							<DropdownMenuItem v-on:click="copyMessageText" iconName="type-01" v-bind:textLabel="$t('dd.copy_text')"></DropdownMenuItem>
-							<DropdownMenuItem v-on:click="forwardMessage" iconName="share-06" v-bind:textLabel="$t('chat.forward_message')"></DropdownMenuItem>
-							<Border/>
-							<DropdownMenuItem v-on:click="deleteMessage" itemColor="text-red-900" iconName="trash-04" v-bind:textLabel="$t('dd.message.delete_message')"></DropdownMenuItem>
-						</DropdownMenu>
-					</div>
+					<button ref="messageActionsButton" type="button" data-testid="message-actions-dropdown" class="min-h-10 min-w-9 rounded-lg bg-bg-pr text-lab-sc" :aria-label="$t('chat.message_actions')" :aria-expanded="state.mainMenu.status" @click.stop="openMainMenu" @keydown.esc="closeMainDropdown">⋯</button>
 				</div>
 			</div>
             </div>
 		</div>
 	</div>
+	<LongPressContextMenu
+		v-bind:open="isNotDeleted && state.mainMenu.status"
+		v-bind:anchor="state.mainMenu.anchor"
+		v-bind:actions="contextActions"
+		v-on:close="closeMainDropdown"
+		v-on:action="handleContextAction"
+		v-on:reaction="addReaction"
+		v-on:more="openReactionsPicker"
+	></LongPressContextMenu>
 </template>
 
 <script>
@@ -181,18 +177,18 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
     import { isPendingAudioMessage as isPendingAudioMessageHelper } from '@/kernel/helpers/chat/pending-audio-message.js';
 	import { useChatStore } from '@D/store/chats/chat.store.js';
 	import { useAuthStore } from '@D/store/auth/auth.store.js';
+	import { useMenu } from '@/kernel/vue/composables/menu/index.js';
+	import { useChatMediaViewerStore } from '@/kernel/stores/chat-media-viewer.store.js';
 	import { colibriTranslator } from '@/kernel/services/translator/index.js';
     import { isMediaOnlyMessage, isSharedMediaSnapshot } from '@/kernel/helpers/chat/message-presentation.js';
     import { normalizeMessageForDisplay } from '@/kernel/helpers/chat/normalize-message-for-display.js';
 
 	import AvatarSmall from '@D/components/general/avatars/AvatarSmall.vue';
 	import PrimaryIconButton from '@D/components/inter-ui/buttons/PrimaryIconButton.vue';
-    import DropdownMenu from '@D/components/general/dropdowns/parts/DropdownMenu.vue';
-    import DropdownMenuItem from '@D/components/general/dropdowns/parts/DropdownMenuItem.vue';
-	import DropdownReactions from '@D/components/general/dropdowns/parts/DropdownReactions.vue';
 	import ChatMessageReply from '@/kernel/vue/components/chat/ChatReplyQuote.vue';
     import ChatMessageMeta from '@/kernel/vue/components/chat/ChatMessageMeta.vue';
     import '@/kernel/vue/components/chat/chat-bubble.css';
+	import LongPressContextMenu from '@M/components/general/sheets/LongPressContextMenu.vue';
 	import TranslationService from '@D/components/general/TranslationService.vue';
 	import TextTranslateButton from '@D/components/inter-ui/buttons/TextTranslateButton.vue';
     import CircleVideoPlayer from '@/kernel/vue/components/players/CircleVideoPlayer.vue';
@@ -218,7 +214,7 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 		emits: ['delete', 'reply', 'copy', 'forward'],
 		setup: function (props, context) {
 			const state = reactive({
-				isDropdownOpen: false,
+				mainMenu: { ...useMenu(), anchor: null },
 				isReactionPickerOpen: false,
 				isTranslating: false,
 				isTranslated: false
@@ -227,11 +223,16 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 			const messageTranslatedContent = ref('');
 			const authStore = useAuthStore();
 			const chatStore = useChatStore();
+			const chatMediaViewerStore = useChatMediaViewerStore();
 			const userData = ref(authStore.userData);
 			const messageData = computed(() => normalizeMessageForDisplay(props.messageData));
+			const messageUser = computed(() => messageData.value.relations.user);
+			const isTranslatable = computed(() => messageData.value.meta.is_translatable);
+			const hasViewableMedia = computed(() => ['image', 'video', 'video_circle'].includes(messageData.value.type)
+				&& Boolean(messageData.value.relations?.media?.playback_url || messageData.value.relations?.media?.source_url || messageData.value.relations?.media?.preview_url));
 
 			const openReactionsPicker = function() {
-				state.isDropdownOpen = false;
+				closeMainDropdown();
 
 				if (isNotDeleted.value) {
 					debounce(() => {
@@ -248,26 +249,79 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 				return !messageData.value.meta.is_deleted;
 			});
 
-            const messageActionsButton = ref(null);
-            const closeMainDropdown = () => { state.isDropdownOpen = false; };
-            const toggleMainDropdown = () => {
+			const messageRoot = ref(null);
+			const closeMainDropdown = () => { state.mainMenu.close(); };
+			const openMainMenu = () => {
                 closeReactionsPicker();
                 if (!isNotDeleted.value || messageData.value.meta?.local_outgoing?.pending) return;
-                if (state.isDropdownOpen) return closeMainDropdown();
-                const anchor = messageActionsButton.value?.getBoundingClientRect();
-                if (!anchor) return;
-                const width = Math.min(320, window.innerWidth - 24);
-                const left = Math.max(12, Math.min(anchor.left, window.innerWidth - width - 12));
-                const spaceBelow = window.innerHeight - anchor.bottom - 12;
-                const opensAbove = spaceBelow < 240 && anchor.top > spaceBelow;
-                state.dropdownStyle = {
-                    width: width + 'px', left: (left - anchor.left) + 'px',
-                    maxHeight: Math.max(44, opensAbove ? anchor.top - 12 : spaceBelow) + 'px',
-                    ...(opensAbove ? { bottom: '100%' } : { top: '100%' }),
-                };
-                state.isDropdownOpen = true;
-                messageActionsButton.value.focus({ preventScroll: true });
+				state.mainMenu.anchor = messageRoot.value?.getBoundingClientRect?.() || null;
+				state.mainMenu.open();
             };
+			const isInteractiveMessageControl = target => Boolean(target?.closest?.('button:not(.chat-media-card), a, input, textarea, select, video, audio, [role="button"], [contenteditable="true"]'));
+			const isMessageContentTarget = target => Boolean(target?.closest?.('.chat-bubble-lane, .chat-message-avatar'));
+			const handleMessageTap = event => { if (isMessageContentTarget(event.target) && !isInteractiveMessageControl(event.target)) openMainMenu(); };
+			const handleMessageContextMenu = event => { if (isMessageContentTarget(event.target) && !isInteractiveMessageControl(event.target)) openMainMenu(); };
+			const openMessageMedia = () => {
+				const media = messageData.value.relations?.media || {};
+				const sourceUrl = media.playback_url || media.source_url || media.preview_url || '';
+				if (!sourceUrl) return;
+				chatMediaViewerStore.open({
+					chatId: messageData.value.chat_uuid,
+					messageId: messageData.value.id,
+					messageData: messageData.value,
+					sender: { id: messageUser.value.id, name: messageUser.value.name, avatarUrl: messageUser.value.avatar_url },
+					createdAt: messageData.value.date?.iso || '',
+					media: {
+						id: media.id,
+						type: messageData.value.type === 'image' ? 'image' : 'video',
+						sourceUrl,
+						originalUrl: media.source_url || sourceUrl,
+						thumbnailUrl: media.thumbnail_url || media.poster_url || '',
+						dimensions: media.metadata?.dimensions || null,
+						aspectRatio: media.metadata?.aspect_ratio || null,
+						duration: media.metadata?.duration_seconds || null,
+					},
+					canReply: true,
+					canDownload: /^https?:\/\//i.test(sourceUrl),
+				});
+			};
+			const handleContextAction = actionKey => {
+				closeMainDropdown();
+				switch (actionKey) {
+					case 'view': return openMessageMedia();
+					case 'translate': return state.isTranslated ? cancelTranslation() : translate();
+					case 'reply': return replyToMessage();
+					case 'copy': return copyMessageText();
+					case 'forward': return forwardMessage();
+					case 'delete': return deleteMessage();
+					case 'more-reactions': return openReactionsPicker();
+				}
+			};
+			const deleteMessage = () => context.emit('delete', { messageId: messageData.value.id, isSender: isSender.value });
+			const replyToMessage = () => {
+				if(messageData.value.meta?.local_outgoing?.pending) return;
+				context.emit('reply', messageData.value);
+			};
+			const copyMessageText = () => context.emit('copy', messageData.value);
+			const forwardMessage = () => context.emit('forward', messageData.value);
+			const translate = async () => {
+				if (state.isTranslating || state.isTranslated) return false;
+				state.isTranslating = true;
+				try {
+					const translatedContent = await colibriTranslator().translate(messageData.value.content);
+					if (translatedContent) {
+						messageTranslatedContent.value = translatedContent;
+						state.isTranslated = true;
+					}
+					return Boolean(translatedContent);
+				} finally {
+					state.isTranslating = false;
+				}
+			};
+			const cancelTranslation = () => {
+				state.isTranslated = false;
+				messageTranslatedContent.value = '';
+			};
 
 			const isSender = computed(() => {
 				return userData.value.id == messageData.value.user_id;
@@ -276,13 +330,16 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 			return {
                 jumpToChatMediaReply,
 				state: state,
+				messageRoot: messageRoot,
 				isSender: isSender,
 				closeReactionsPicker: closeReactionsPicker,
 				openReactionsPicker: openReactionsPicker,
+				openMainMenu: openMainMenu,
+				handleMessageTap,
+				handleMessageContextMenu,
+				handleContextAction,
 				messageData: messageData,
-				messageUser: computed(() => {
-					return messageData.value.relations.user;
-				}),
+				messageUser: messageUser,
 				messageColor: computed(() => {
 					return messageData.value.relations.participant.color;
 				}),
@@ -292,9 +349,7 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 				messageContent: computed(() => {
 					return state.isTranslated ? messageTranslatedContent.value : messageData.value.content;
 				}),
-				toggleMainDropdown: toggleMainDropdown,
                 closeMainDropdown,
-                messageActionsButton,
 				addReaction: (reactionId) => {
                     closeReactionsPicker();
 
@@ -303,7 +358,7 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 					}
                 },
 				displayMessageControls: computed(() => {
-					return state.isDropdownOpen || state.isReactionPickerOpen;
+					return state.mainMenu.status || state.isReactionPickerOpen;
 				}),
 				hasReactions: computed(() => {
                     return messageData.value.relations.reactions.length;
@@ -346,25 +401,13 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
                 isLocationMessage: computed(() => {
                     return messageData.value.type === 'location';
                 }),
-				isTranslatable: computed(() => {
-					return messageData.value.meta.is_translatable;
-				}),
-				deleteMessage: () => {
-					context.emit('delete', {
-						messageId: messageData.value.id,
-						isSender: isSender.value
-					});
-                },
-				replyToMessage: () => {
-					if(messageData.value.meta?.local_outgoing?.pending) return;
-					context.emit('reply', messageData.value);
-				},
-				copyMessageText: () => {
-					context.emit('copy', messageData.value);
-				},
-				forwardMessage: () => {
-					context.emit('forward', messageData.value);
-				},
+				isTranslatable: isTranslatable,
+				deleteMessage,
+				replyToMessage,
+				copyMessageText,
+				forwardMessage,
+				translate,
+				cancelTranslation,
 				isMessageSeen: computed(() => {
 					if(! isSender.value || ! chatStore.otherParticipants?.length) {
 						return false;
@@ -388,26 +431,20 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 					const allDelivered = chatStore.otherParticipants.every((participant) => Number(participant.last_delivered_message_id || 0) >= Number(messageData.value.id));
 					return allDelivered;
 				}),
+				hasViewableMedia,
+				contextActions: computed(() => {
+					const translateLabel = key => window.__t ? window.__t(key) : key;
+					return [
+						...(hasViewableMedia.value ? [{ key: 'view', iconName: 'eye', textLabel: translateLabel('labels.view') }] : []),
+						{ key: 'more-reactions', iconName: 'heart-rounded', textLabel: translateLabel('dd.add_reaction') },
+						...(isTranslatable.value ? [{ key: 'translate', iconName: 'translate-01', textLabel: translateLabel(state.isTranslated ? 'dd.show_untranslated' : 'dd.translate') }] : []),
+						{ key: 'reply', iconName: 'pencil-line', textLabel: translateLabel('dd.message.reply', { name: messageUser.value.name }) },
+						{ key: 'copy', iconName: 'copy-06', textLabel: translateLabel('dd.copy_text') },
+						{ key: 'forward', iconName: 'share-06', textLabel: translateLabel('chat.forward_message') },
+						{ key: 'delete', iconName: 'trash-04', itemColor: 'text-red-900', textLabel: translateLabel('dd.message.delete_message'), destructive: true },
+					];
+				}),
 
-				translate: async () => {
-                    if (state.isTranslating || state.isTranslated) {
-                        return false;
-                    }
-
-                    state.isTranslating = true;
-                    const translatedText = await colibriTranslator().translate(messageData.value.content);
-
-                    if (translatedText) {
-                        messageTranslatedContent.value = translatedText;
-                        state.isTranslated = true;
-                    }
-
-                    state.isTranslating = false;
-                },
-				cancelTranslation: () => {
-                    state.isTranslated = false;
-                    messageTranslatedContent.value = '';
-                },
 			};
 		},
 		components: {
@@ -415,13 +452,11 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
             OutgoingTextState,
             AdMessageCard,
 			AvatarSmall: AvatarSmall,
-			DropdownMenu: DropdownMenu,
-			DropdownMenuItem: DropdownMenuItem,
 			PrimaryIconButton: PrimaryIconButton,
+			LongPressContextMenu: LongPressContextMenu,
 			ChatMessageReply: ChatMessageReply,
 			TranslationService: TranslationService,
 			TextTranslateButton: TextTranslateButton,
-			DropdownReactions: DropdownReactions,
             CircleVideoPlayer: CircleVideoPlayer,
             ChatMediaCard: ChatMediaCard,
             PendingVideoMessage: PendingVideoMessage,

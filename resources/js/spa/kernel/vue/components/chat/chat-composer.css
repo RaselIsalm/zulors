@@ -9,22 +9,28 @@
 
 .chat-composer-pill {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: flex-end;
-    gap: 2px;
+    gap: 0.125rem;
     min-width: 0;
-    padding: 4px;
-    border: 1px solid var(--color-bord-pr);
-    border-radius: 1.75rem;
+    min-height: 3.25rem;
+    padding: 0.25rem;
+    border: 1px solid var(--color-bord-card, var(--color-bord-pr, rgb(120 120 120 / 24%)));
+    border-radius: 9999px;
+    background: var(--color-bg-pr);
+    box-sizing: border-box;
 }
 
 .chat-composer-pill:focus-within {
-    border-color: var(--color-brand-900);
+    border-color: var(--color-brand-900, #4f46e5);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-brand-900, #4f46e5) 18%, transparent);
 }
 
 .chat-composer-actions {
     display: flex;
-    gap: 2px;
+    flex: 0 0 auto;
+    align-items: flex-end;
+    gap: 0.125rem;
 }
 
 .chat-composer-pill .chat-composer-icon {
@@ -53,9 +59,11 @@
 
 .chat-composer-field {
     box-sizing: border-box;
-    min-width: 0;
-    min-height: 40px;
-    height: 40px;
+    flex: 1 1 5rem;
+    width: 0;
+    min-width: 4.5rem;
+    min-height: 42px;
+    height: 42px;
     max-height: 132px;
     font-size: max(16px, var(--text-par-m, 1rem));
     line-height: 1.4;
@@ -65,11 +73,10 @@
     display: block;
     border: 0;
     scrollbar-width: thin;
-    flex: 1 0 100px;
-    padding: 0.5rem;
+    padding: 0.625rem 0.5rem;
     background: transparent;
     color: var(--color-lab-pr);
-    resize: none;
+    resize: none !important;
     appearance: none;
     outline: none;
 }
@@ -77,4 +84,16 @@
 .chat-composer-field::placeholder {
     color: var(--color-lab-sc);
     white-space: nowrap;
+}
+
+@media (max-width: 360px) {
+    .chat-composer-pill .chat-composer-icon {
+        flex-basis: 40px;
+        width: 40px;
+        height: 42px;
+    }
+
+    .chat-composer-field {
+        min-width: 3.75rem;
+    }
 }

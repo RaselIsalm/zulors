@@ -8,6 +8,7 @@ import SvgIcon from '/resources/js/spa/kernel/vue/components/icons/SvgIcon.vue';
 import ChatMediaCard from '/resources/js/spa/kernel/vue/components/chat/ChatMediaCard.vue';
 import ChatMediaViewer from '/resources/js/spa/kernel/vue/components/chat/ChatMediaViewer.vue';
 import outsideClick from '/resources/js/spa/kernel/vue/directives/click.outside.js';
+import longPress from '/resources/js/spa/kernel/vue/directives/long.press.js';
 import { mdInlineRenderer } from '/resources/js/spa/kernel/helpers/md/index.js';
 import '/resources/css/spa/apps/mobile/main.css';
 
@@ -81,8 +82,9 @@ if (ThreadMessage) {
     app.component('PrimaryTransition', passthrough);
 }
 app.directive('outside-click', params.has('thread') ? outsideClick : {});
+app.directive('longpress', longPress);
 Object.assign(app.config.globalProperties, {
-    $t: window.__t, $isStandalone: () => false, $getRoute: () => '/', $asset: value => value,
+    $t: window.__t, $config: key => key, $isStandalone: () => false, $getRoute: () => '/', $asset: value => value,
     $embedder: window.embedder, $mdInline: mdInlineRenderer, $filters: { mediaDuration: () => '0:04', formatTime: seconds => String(seconds) },
 });
 app.mount('#app');
@@ -90,6 +92,10 @@ window.publicationTest = {
     manager: publicationManager, rows: publicationRows, db: publicationManager.db, PublicationDatabase, store,
     get vm() { return vm.value; },
     showThread(messages) { thread.value = messages; },
+    updateThreadUser(id, user) {
+        const message = thread.value.find(message => message.id === id);
+        Object.assign(message.relations.user, user);
+    },
     async selectStory(bytes, mime = 'image/png') {
         await store.uploadMedia(new File([new Uint8Array(bytes)], mime.startsWith('video/') ? 'video.mp4' : 'photo.png', { type: mime }));
     },

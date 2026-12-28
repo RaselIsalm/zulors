@@ -1,14 +1,14 @@
 <template>
     <div class="size-2x-small-avatar">
         <div class="size-full rounded-full bg-bg-pr overflow-hidden">
-            <img v-show="isFallback" v-bind:src="$config('user.default_avatar')" alt="Avatar">
-            <img v-show="! isFallback" class="w-full" v-on:error="onError" v-bind:src="avatarSrc" alt="Avatar">
+            <img class="size-full object-cover" v-show="isFallback" v-bind:src="$config('user.default_avatar')" alt="Avatar">
+            <img v-show="! isFallback" class="size-full object-cover" v-on:error="onError" v-bind:src="avatarSrc || undefined" alt="Avatar">
         </div>
     </div>
 </template>
 
 <script>
-    import { defineComponent, ref } from 'vue';
+    import { defineComponent, ref, watch } from 'vue';
 
     export default defineComponent({
         props: {
@@ -17,8 +17,11 @@
                 default: ''
             }
         },
-        setup: function() {
-            const isFallback = ref(false);
+        setup: function(props) {
+            const isFallback = ref(!props.avatarSrc);
+            watch(() => props.avatarSrc, source => {
+                isFallback.value = !source;
+            }, { flush: 'sync' });
 
             return {
                 isFallback: isFallback,

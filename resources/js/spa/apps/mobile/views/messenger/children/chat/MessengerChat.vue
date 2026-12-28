@@ -64,8 +64,7 @@
 	.chat-layout {
 		display: flex;
 		flex-direction: column;
-		height: var(--app-viewport-height, 100dvh);
-		min-height: var(--app-viewport-height, 100dvh);
+		min-height: 0;
 		box-sizing: border-box;
 		overflow: hidden;
 		position: fixed;
@@ -110,12 +109,6 @@
 		flex-shrink: 0;
 	}
 
-	@supports not (height: 100dvh) {
-		.chat-layout {
-			height: var(--app-viewport-height, 100vh);
-			min-height: var(--app-viewport-height, 100vh);
-		}
-	}
 </style>
 
 <script>
@@ -860,13 +853,12 @@ import VirtualChatHistory from '@/kernel/vue/components/chat/VirtualChatHistory.
 
                     colibriEventBus.emit('confirmation-modal:open', modalData);
                 },
-				handleMessageCopy: (messageData) => {
+				handleMessageCopy: async (messageData) => {
 					try {
-						navigator.clipboard.writeText(messageData.content).then(() => {
-							toastSuccess(__t('toast.chat.message_text_copied'), 1000);
-						});
+						await navigator.clipboard.writeText(messageData.content);
+						toastSuccess(__t('toast.chat.message_text_copied'), 1000);
 					} catch (error) {
-						toastError(error);
+						toastError(error?.message || error);
 					}
 				},
 				handleMessageForward: (messageData) => {

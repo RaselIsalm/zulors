@@ -34,9 +34,8 @@ const fullDate = computed(() => formatMessageDateTime(props.date));
 
 .chat-message-meta--inline {
     display: inline-flex;
-    float: right;
-    float: inline-end;
-    margin-inline-start: 8px;
+    margin-inline-start: 0.5rem;
+    vertical-align: baseline;
 }
 
 .chat-bubble--outgoing .chat-message-meta { color: rgb(255 255 255 / 88%); }

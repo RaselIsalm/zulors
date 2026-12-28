@@ -313,9 +313,19 @@ public class MainActivity extends Activity {
         rootLayout.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public WindowInsets onApplyWindowInsets(View view, WindowInsets insets) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                    Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                    int bottom = Math.max(bars.bottom, ime.bottom);
+                    if (view.getPaddingLeft() != bars.left || view.getPaddingTop() != bars.top
+                        || view.getPaddingRight() != bars.right || view.getPaddingBottom() != bottom) {
+                        view.setPadding(bars.left, bars.top, bars.right, bottom);
+                    }
+                }
                 installAndroidViewportGuards(webView);
 
-                return insets;
+                return Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM
+                    ? WindowInsets.CONSUMED : insets;
             }
         });
 
@@ -988,7 +998,9 @@ public class MainActivity extends Activity {
 
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.setDecorFitsSystemWindows(false);
+            // Android 15+ enforces edge-to-edge for this target SDK, so the root
+            // applies system bar and IME insets. Earlier versions fit the decor.
+            window.setDecorFitsSystemWindows(Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM);
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -1013,9 +1025,7 @@ public class MainActivity extends Activity {
         Window window = getWindow();
         View decorView = window.getDecorView();
         int fallbackChromeColor = Color.parseColor(isDarkTheme ? DARK_CHROME_COLOR : LIGHT_CHROME_COLOR);
-        int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
-            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
-            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+        int flags = 0;
 
         if (!isDarkTheme && !isReels && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
@@ -1083,7 +1093,8 @@ public class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setAllowFileAccess(true);
         settings.setAllowContentAccess(true);
-        settings.setLoadWithOverviewMode(true);
+        // The responsive SPA declares a device-width viewport; avoid WebView auto-fit shrinking its UI.
+        settings.setLoadWithOverviewMode(false);
         settings.setUseWideViewPort(true);
         settings.setTextZoom(100);
         settings.setSupportZoom(false);
@@ -3665,49 +3676,9 @@ public class MainActivity extends Activity {
     }
 
     private SafeAreaCssInsets getSafeAreaCssInsets() {
-        int leftInset = 0;
-        int topInset = 0;
-        int rightInset = 0;
-        int bottomInset = 0;
-        View insetsView = rootLayout != null ? rootLayout : getWindow().getDecorView();
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && insetsView != null) {
-            WindowInsets insets = insetsView.getRootWindowInsets();
-
-            if (insets != null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    Insets systemInsets = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-
-                    leftInset = Math.max(leftInset, systemInsets.left);
-                    topInset = Math.max(topInset, systemInsets.top);
-                    rightInset = Math.max(rightInset, systemInsets.right);
-                    bottomInset = Math.max(bottomInset, systemInsets.bottom);
-                }
-                else {
-                    leftInset = Math.max(leftInset, insets.getSystemWindowInsetLeft());
-                    topInset = Math.max(topInset, insets.getSystemWindowInsetTop());
-                    rightInset = Math.max(rightInset, insets.getSystemWindowInsetRight());
-                    bottomInset = Math.max(bottomInset, insets.getSystemWindowInsetBottom());
-
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && insets.getDisplayCutout() != null) {
-                        leftInset = Math.max(leftInset, insets.getDisplayCutout().getSafeInsetLeft());
-                        topInset = Math.max(topInset, insets.getDisplayCutout().getSafeInsetTop());
-                        rightInset = Math.max(rightInset, insets.getDisplayCutout().getSafeInsetRight());
-                        bottomInset = Math.max(bottomInset, insets.getDisplayCutout().getSafeInsetBottom());
-                    }
-                }
-            }
-        }
-
-        topInset = Math.max(topInset, getSystemDimensionPixelSize("status_bar_height"));
-        bottomInset = Math.max(bottomInset, getSystemDimensionPixelSize("navigation_bar_height"));
-
-        return new SafeAreaCssInsets(
-            toCssPixel(leftInset),
-            toCssPixel(topInset),
-            toCssPixel(rightInset),
-            toCssPixel(bottomInset)
-        );
+        // Android already removes the bars from the WebView's layout bounds.
+        // Passing their height to CSS again pushes controls into the viewport.
+        return new SafeAreaCssInsets(0, 0, 0, 0);
     }
 
     private int getSystemDimensionPixelSize(String name) {
@@ -3799,11 +3770,12 @@ public class MainActivity extends Activity {
                 "window.__zulorsAndroidViewportGuardsApply();" +
                 "var css='html.zulors-android-app{--zulors-android-safe-left:'+safeLeft+';--zulors-android-safe-top:'+safeTop+';--zulors-android-safe-right:'+safeRight+';--zulors-android-safe-bottom:'+safeBottom+';--mobile-safe-left:max(env(safe-area-inset-left,0px),var(--zulors-android-safe-left));--mobile-safe-top:max(env(safe-area-inset-top,0px),var(--zulors-android-safe-top));--mobile-safe-right:max(env(safe-area-inset-right,0px),var(--zulors-android-safe-right));--mobile-safe-bottom:max(env(safe-area-inset-bottom,0px),var(--zulors-android-safe-bottom));overflow-x:hidden!important;overflow-y:auto!important;}'+" +
                     "'html.zulors-android-app body,html.zulors-android-app #zulors-mobile-app{overflow-x:clip!important;overflow-y:visible!important;}'+" +
-                    "'html.zulors-android-app,html.zulors-android-app body,html.zulors-android-app #zulors-mobile-app,html.zulors-android-app .mobile-app-content,html.zulors-android-app .mobile-app-stage,html.zulors-android-app .mobile-route-view,html.zulors-android-app .base-publication,html.zulors-android-app .zulors-action-sheet-overlay,html.zulors-android-app .zulors-action-sheet{left:0!important;right:0!important;width:var(--zulors-android-viewport-width,100vw)!important;min-width:var(--zulors-android-viewport-width,100vw)!important;max-width:var(--zulors-android-viewport-width,100vw)!important;margin-left:0!important;margin-right:0!important;padding-left:0!important;padding-right:0!important;border-left:0!important;border-right:0!important;border-radius:0!important;box-shadow:none!important;filter:none!important;}'+" +
-                    "'html.zulors-android-app .mobile-app-content,html.zulors-android-app .mobile-app-stage,html.zulors-android-app .mobile-route-view,html.zulors-android-app .base-publication{overflow-x:clip!important;overflow-y:visible!important;}'+" +
+                    "'html.zulors-android-app,html.zulors-android-app body,html.zulors-android-app #zulors-mobile-app{left:0!important;right:0!important;width:var(--zulors-android-viewport-width,100vw)!important;min-width:var(--zulors-android-viewport-width,100vw)!important;max-width:var(--zulors-android-viewport-width,100vw)!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;box-shadow:none!important;filter:none!important;}'+" +
+                    "'html.zulors-android-app .mobile-app-content,html.zulors-android-app .mobile-app-stage,html.zulors-android-app .mobile-route-view{left:0!important;right:0!important;width:var(--zulors-android-viewport-width,100vw)!important;min-width:var(--zulors-android-viewport-width,100vw)!important;max-width:var(--zulors-android-viewport-width,100vw)!important;margin-left:0!important;margin-right:0!important;box-sizing:border-box!important;}'+" +
+                    "'html.zulors-android-app .mobile-app-content,html.zulors-android-app .mobile-app-stage,html.zulors-android-app .mobile-route-view{overflow-x:clip!important;overflow-y:visible!important;}' +" +
                     "'html.zulors-android-app .zulors-action-sheet-overlay,html.zulors-android-app .zulors-action-sheet{overflow-x:hidden!important;}'+" +
                     "'html.zulors-android-app .zulors-action-sheet-overlay{inset:0!important;height:var(--zulors-android-viewport-height,100vh)!important;min-height:var(--zulors-android-viewport-height,100vh)!important;padding:0!important;}'+" +
-                    "'html.zulors-android-app .zulors-action-sheet-group{width:100%!important;max-width:none!important;margin-left:0!important;margin-right:0!important;border-radius:0!important;box-shadow:none!important;filter:none!important;}'+" +
+                    "'html.zulors-android-app .zulors-action-sheet-group{width:100%!important;max-width:none!important;margin-left:0!important;margin-right:0!important;}' +" +
                     "'html.zulors-android-app .zulors-action-sheet>.flex-1{margin-bottom:0!important;padding-bottom:var(--mobile-safe-bottom)!important;}'+" +
                     "'html.zulors-android-app .mobile-safe-header{padding-top:var(--mobile-safe-top)!important;padding-left:var(--mobile-safe-left)!important;padding-right:var(--mobile-safe-right)!important;}'+" +
                     "'html.zulors-android-app .mobile-safe-sticky-top{top:var(--mobile-safe-top)!important;}'+" +
@@ -3834,9 +3806,8 @@ public class MainActivity extends Activity {
         }
         String path = uri.getPath();
         boolean isReels = path != null && (path.equals("/explore/reels") || path.startsWith("/explore/reels/"));
-        // Reels already fit the viewport. WebView's overview auto-fit can zoom
-        // out after a landscape to portrait configuration change.
-        view.getSettings().setLoadWithOverviewMode(!isReels);
+        // Keep all device-width app routes at the same 1:1 scale as mobile Chrome.
+        view.getSettings().setLoadWithOverviewMode(false);
         int orientation = isReels ? ActivityInfo.SCREEN_ORIENTATION_USER : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
         if (getRequestedOrientation() != orientation) {
             setRequestedOrientation(orientation);

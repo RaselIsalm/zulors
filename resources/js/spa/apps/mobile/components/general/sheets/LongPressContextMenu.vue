@@ -20,7 +20,7 @@
 </template>
 
 <script>
-import { defineComponent, computed, onMounted, onBeforeUnmount, watch } from 'vue';
+import { defineComponent, computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 const quickReactions = [
     { id: '2764-fe0f', emoji: '❤️', label: 'Love' }, { id: '1f602', emoji: '😂', label: 'Haha' },
     { id: '1f62e', emoji: '😮', label: 'Wow' }, { id: '1f622', emoji: '😢', label: 'Sad' },
@@ -32,6 +32,8 @@ export default defineComponent({
     emits: ['close', 'action', 'reaction', 'more'],
     setup(props, { emit }) {
         const close = () => emit('close');
+        const viewportVersion = ref(0);
+        const refreshViewport = () => { viewportVersion.value++; };
         watch(() => props.open, (isOpen) => {
             if (isOpen) {
                 if (activeClose && activeClose !== close) activeClose();
@@ -39,16 +41,30 @@ export default defineComponent({
             } else if (activeClose === close) activeClose = null;
         }, { immediate: true });
         const onKey = (event) => { if (event.key === 'Escape' && props.open) close(); };
-        onMounted(() => { window.addEventListener('keydown', onKey); });
-        onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); if (activeClose === close) activeClose = null; });
+        onMounted(() => {
+            window.addEventListener('keydown', onKey);
+            window.addEventListener('resize', refreshViewport, { passive: true });
+            window.visualViewport?.addEventListener('resize', refreshViewport, { passive: true });
+        });
+        onBeforeUnmount(() => {
+            window.removeEventListener('keydown', onKey);
+            window.removeEventListener('resize', refreshViewport);
+            window.visualViewport?.removeEventListener('resize', refreshViewport);
+            if (activeClose === close) activeClose = null;
+        });
         const position = computed(() => {
+            viewportVersion.value;
             const rect = props.anchor;
             const width = Math.min(320, window.innerWidth - 24);
             const x = rect ? Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)) : (window.innerWidth - width) / 2;
-            const topRoom = rect?.top ?? window.innerHeight / 2;
-            const bottomRoom = window.innerHeight - (rect?.bottom ?? window.innerHeight / 2);
-            const top = bottomRoom >= 220 || topRoom < 220 ? Math.min(window.innerHeight - 120, (rect?.bottom ?? window.innerHeight / 2) + 10) : Math.max(12, (rect?.top ?? window.innerHeight / 2) - 240);
-            return { left: `${x}px`, top: `${Math.max(12, Math.min(top, window.innerHeight - 220))}px` };
+            const actionHeight = Math.min(props.actions.length * 48 + 8, Math.min(420, window.innerHeight * 0.55));
+            const menuHeight = Math.min(window.innerHeight - 24, actionHeight + (props.showReactions ? 64 : 0) + 8);
+            const topRoom = rect?.top ?? (window.innerHeight - menuHeight) / 2;
+            const bottomEdge = rect?.bottom ?? topRoom + menuHeight;
+            const below = bottomEdge + 10;
+            const above = topRoom - menuHeight - 10;
+            const top = below + menuHeight <= window.innerHeight - 12 || above < 12 ? below : above;
+            return { left: `${x}px`, top: `${Math.max(12, Math.min(top, window.innerHeight - menuHeight - 12))}px` };
         });
         return { close, position, quickReactions, openMoreReactions: () => emit('more'), select: (action) => { if (!action.disabled) emit('action', action.key); }, selectReaction: (id) => emit('reaction', id) };
     }

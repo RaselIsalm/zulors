@@ -1,19 +1,18 @@
 <template>
-	<div data-testid="chat-message" ref="messageRoot" class="px-4 select-text" v-bind:class="[isCompacted ? 'py-0.5' : 'py-1.5']"  v-on:dblclick.stop="reply" v-bind:title="$t('chat.double_click_to_reply')">
+	<div data-testid="chat-message" ref="messageRoot" class="chat-message px-4" v-bind:class="[isCompacted ? 'py-0.5' : 'py-1.5']" v-longpress:500.media.message="openMainMenu" @click="handleMessageTap" @contextmenu.prevent.stop="handleMessageContextMenu" v-on:dblclick.stop="reply" v-bind:title="$t('chat.double_click_to_reply')">
 
         <div class="flex items-end gap-2.5" :class="{ 'flex-row-reverse': isSender }">
             <div v-if="!isSender" class="shrink-0" :class="{ 'opacity-0 pointer-events-none': isCompacted }">
                 <Avatar2ExtraSmall class="chat-message-avatar" :avatarSrc="messageUser.avatar_url" />
             </div>
-            <div class="chat-bubble-lane group" :class="{ 'chat-bubble-lane--outgoing': isSender, 'chat-bubble-lane--media': hasMedia || hasLinkSnapshot }"
-                v-outside-click="hideMessageActions">
-                <div class="chat-bubble" v-longpress:500="openMainMenu" :class="{
+            <div class="chat-bubble-lane group" :class="{ 'chat-bubble-lane--outgoing': isSender, 'chat-bubble-lane--media': hasMedia || hasLinkSnapshot }">
+				<div class="chat-bubble" :class="{
                     'border border-bord-pr': !isMediaOnlyMessage,
                     'chat-bubble--outgoing bg-brand-900 text-white': !isMediaOnlyMessage && isSender,
-                    'bg-fill-qt': !isMediaOnlyMessage && !isSender,
+                    'chat-bubble--incoming bg-fill-qt': !isMediaOnlyMessage && !isSender,
                     'chat-bubble--plain': !isMediaOnlyMessage && !hasMedia && !hasLinkSnapshot && !isLocationMessage,
                     'p-1': !isMediaOnlyMessage && (hasMedia || hasLinkSnapshot || isLocationMessage)
-                }" @click="toggleMessageActions">
+				}">
 
 							<AdMessageCard v-if="isNotDeleted && messageData.relations?.ad_context"
                                 :card="messageData.relations.ad_context" class="my-1" />
@@ -35,15 +34,19 @@
                                         v-if="['image', 'video'].includes(messageData.type)"
                                         v-bind:messageData="messageData"
                                         variant="mobile"
+                                        :message-actions-on-tap="true"
+                                        @message-action="openMainMenu"
                                     ></ChatMediaCard>
                             <PendingVideoMessage
                                 v-else-if="messageData.type === 'video_circle' && !messageData.relations.media.source_url && !messageData.relations.media.preview_url"
                                 :media="messageData.relations.media" />
                             <template v-else-if="messageData.type === 'video_circle'">
-	                                        <CircleVideoPlayer
+						                                        <CircleVideoPlayer
 	                                            v-bind:thumbnailUrl="messageData.relations.media.thumbnail_url"
 	                                            v-bind:duration="messageData.relations.media.metadata.duration"
-	                                        v-bind:videoUrl="messageData.relations.media.preview_url || messageData.relations.media.source_url"></CircleVideoPlayer>
+                                        v-bind:videoUrl="messageData.relations.media.preview_url || messageData.relations.media.source_url"
+                                        :message-actions-on-tap="true"
+                                        @message-action="openMainMenu"></CircleVideoPlayer>
 	                                    </template>
 
 	                                    <template v-else-if="messageData.type === 'audio'">
@@ -112,9 +115,9 @@
                 </div>
                 <button v-if="isNotDeleted && !isPendingOutgoingMessage" type="button"
                     class="chat-message-actions flex min-h-10 min-w-9 items-center justify-center rounded-lg bg-bg-pr text-lab-pr opacity-0 pointer-events-none focus-visible:opacity-100 focus-visible:pointer-events-auto"
-                    :class="{ '!opacity-100 !pointer-events-auto': state.showMessageActions || state.mainMenu.status }"
+                    :class="{ '!opacity-100 !pointer-events-auto': state.mainMenu.status }"
                     data-testid="message-actions-dropdown" :aria-label="$t('chat.message_actions')" :aria-expanded="state.mainMenu.status"
-                    @click.stop="openMainMenu" v-longpress:500="openMainMenu" @keydown.esc="hideMessageActions(); state.mainMenu.close()">⋯</button>
+                    @click.stop="openMainMenu" v-longpress:500="openMainMenu" @keydown.esc="state.mainMenu.close()">⋯</button>
                 <div v-if="isNotDeleted && hasReactions" class="mt-1 flex" :class="{ 'justify-end': isSender }">
                     <ReactionsViewer class="chat-message-reactions" @add="addReaction" @more="openMoreReactions" :reactions="messageData.relations.reactions" />
                 </div>
@@ -144,6 +147,7 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 	import { useMenu } from '@/kernel/vue/composables/menu/index.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
     import { isMediaOnlyMessage, isSharedMediaSnapshot } from '@/kernel/helpers/chat/message-presentation.js';
+    import { useChatMediaViewerStore } from '@/kernel/stores/chat-media-viewer.store.js';
 
 	import Avatar2ExtraSmall from '@M/components/general/avatars/Avatar2ExtraSmall.vue';
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
@@ -177,6 +181,7 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 		setup: function (props, context) {
 			const chatStore = useChatStore();
 			const authStore = useAuthStore();
+            const chatMediaViewerStore = useChatMediaViewerStore();
 
 			const userData = computed(() => {
 				return authStore.userData;
@@ -185,7 +190,6 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 			const messageData = toRef(props, 'messageData');
 			const messageRoot = ref(null);
 			const state = reactive({
-				showMessageActions: false,
                 mainMenu: { ...useMenu(), anchor: null },
 				reactionMenu: useMenu()
 			});
@@ -199,6 +203,8 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 			});
 
 			const messageUser = computed(() => messageData.value.relations.user);
+            const hasViewableMedia = computed(() => ['image', 'video', 'video_circle'].includes(messageData.value.type)
+                && Boolean(messageData.value.relations?.media?.playback_url || messageData.value.relations?.media?.source_url || messageData.value.relations?.media?.preview_url));
 
 			const reply = () => {
 				if(messageData.value.meta?.local_outgoing?.pending) return;
@@ -208,12 +214,40 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 			const forwardMessage = () => context.emit('forward', messageData.value);
 			const deleteMessage = () => context.emit('delete', { messageId: messageData.value.id, isSender: isSender.value });
 			const openMainMenu = () => { if (isNotDeleted.value && !messageData.value.meta?.local_outgoing?.pending) { state.mainMenu.anchor = messageRoot.value?.getBoundingClientRect?.() || null; state.mainMenu.open(); } };
-            const hideMessageActions = () => { state.showMessageActions = false; };
-            const toggleMessageActions = event => {
-                if (!isNotDeleted.value || messageData.value.meta?.local_outgoing?.pending
-                    || event.target.closest('button, a, input, textarea, video, audio, [role="button"]')
-                    || window.getSelection()?.toString()) return;
-                state.showMessageActions = !state.showMessageActions;
+            const isInteractiveMessageControl = target => Boolean(target?.closest?.('button:not(.chat-media-card), a, input, textarea, select, [role="button"], [contenteditable="true"]'));
+            const isMessageContentTarget = target => Boolean(target?.closest?.('.chat-bubble-lane, .chat-message-avatar'));
+            const handleMessageTap = event => {
+                if (!isMessageContentTarget(event.target) || isInteractiveMessageControl(event.target)) return;
+                openMainMenu();
+            };
+            const handleMessageContextMenu = event => {
+                if (!isMessageContentTarget(event.target) || isInteractiveMessageControl(event.target)) return;
+                openMainMenu();
+            };
+            const openMessageMedia = () => {
+                const media = messageData.value.relations?.media || {};
+                const sourceUrl = media.playback_url || media.source_url || media.preview_url || '';
+                if (!sourceUrl) return;
+                const isImage = messageData.value.type === 'image';
+                chatMediaViewerStore.open({
+                    chatId: messageData.value.chat_uuid,
+                    messageId: messageData.value.id,
+                    messageData: messageData.value,
+                    sender: { id: messageUser.value.id, name: messageUser.value.name, avatarUrl: messageUser.value.avatar_url },
+                    createdAt: messageData.value.date?.iso || '',
+                    media: {
+                        id: media.id,
+                        type: isImage ? 'image' : 'video',
+                        sourceUrl,
+                        originalUrl: media.source_url || sourceUrl,
+                        thumbnailUrl: media.thumbnail_url || media.poster_url || '',
+                        dimensions: media.metadata?.dimensions || null,
+                        aspectRatio: media.metadata?.aspect_ratio || null,
+                        duration: media.metadata?.duration_seconds || null,
+                    },
+                    canReply: true,
+                    canDownload: /^https?:\/\//i.test(sourceUrl),
+                });
             };
 			const openMoreReactions = () => { state.mainMenu.close(); state.reactionMenu.open(); };
 			const handleContextAction = (actionKey) => {
@@ -222,6 +256,7 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 					case 'reply': return reply();
 					case 'forward': return forwardMessage();
 					case 'copy': return copyContent();
+					case 'view': return openMessageMedia();
 					case 'delete': return deleteMessage();
 					case 'more-reactions': return openMoreReactions();
 				}
@@ -283,8 +318,8 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 					}
                 },
 				openMainMenu: openMainMenu,
-                hideMessageActions,
-                toggleMessageActions,
+                handleMessageTap,
+                handleMessageContextMenu,
 				openMoreReactions: openMoreReactions,
 				handleContextAction: handleContextAction,
 				deleteMessage: deleteMessage,
@@ -322,12 +357,14 @@ import OutgoingTextState from '@/kernel/vue/components/chat/OutgoingTextState.vu
 					return isSharedMediaSnapshot(messageData.value.relations?.link_snapshot);
 				}),
 				contextActions: computed(() => [
+                    ...(hasViewableMedia.value ? [{ key: 'view', iconName: 'eye', textLabel: __t('labels.view') }] : []),
 					{ key: 'more-reactions', iconName: 'heart-rounded', textLabel: __t('dd.add_reaction') },
 					{ key: 'reply', iconName: 'pencil-line', textLabel: __t('dd.message.reply', { name: messageUser.value.name }) },
 					{ key: 'forward', iconName: 'share-06', textLabel: __t('chat.forward_message') },
 					{ key: 'copy', iconName: 'copy-06', textLabel: __t('dd.copy_text') },
 					{ key: 'delete', iconName: 'trash-04', itemColor: 'text-red-900', textLabel: __t('dd.message.delete_message'), destructive: true }
-				])
+				]),
+				hasViewableMedia,
 			};
 		},
 		components: {
