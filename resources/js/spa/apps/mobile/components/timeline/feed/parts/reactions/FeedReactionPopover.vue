@@ -26,7 +26,7 @@
 					v-for="emoji in quickReactions"
 					v-bind:key="emoji.unified"
 					v-bind:title="emoji.short_name || emoji.unified"
-					v-longpress:500="showAllReactions"
+					v-longpress:350="showAllReactions"
 					v-on:click.stop="addReaction(emoji)"
 					type="button"
 					class="flex size-8 shrink-0 items-center justify-center rounded-full transition-transform hover:scale-110 active:scale-90"

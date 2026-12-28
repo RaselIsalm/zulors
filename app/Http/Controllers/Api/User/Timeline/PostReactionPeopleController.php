@@ -67,7 +67,8 @@ class PostReactionPeopleController extends Controller
         $frames = StoryFrame::query()->relevantStories()->visibleTo($viewer)->whereHas('story', fn ($q) => $q->whereIn('user_id', $ids))
             ->with('story:id,user_id,story_uuid')->get(['id', 'story_id', 'expires_at'])->groupBy('story.user_id');
         $seen = StoryView::where('user_id', $viewer->id)->whereIn('story_frame_id', $frames->flatten(1)->pluck('id'))->pluck('story_frame_id')->flip();
-        $rows = $users->map(function (User $user) use ($viewer, $follows, $userReactions, $frames, $seen) {
+        $observedAt = (int) floor(microtime(true) * 1000);
+        $rows = $users->map(function (User $user) use ($viewer, $follows, $userReactions, $frames, $seen, $observedAt) {
             $follow = $follows->get($user->id);
             $following = $follow?->status === FollowStatus::FOLLOWING->value;
             $self = $user->id === $viewer->id;
@@ -79,6 +80,7 @@ class PostReactionPeopleController extends Controller
                 'avatar_url' => $user->avatar_url, 'profile_url' => $user->profile_url, 'verified' => (bool) $user->verified,
                 'reactions' => $userReactions->get($user->id, collect())->pluck('unified_id')->sort()->values(),
                 'relationship' => ['following' => $following, 'requested' => $follow?->status === FollowStatus::REQUESTED->value,
+                    'observed_at' => $observedAt,
                     'can_follow' => ! $self, 'requires_approval' => $user->permitSettings?->followers === PrivacyPermit::APPROVED],
                 'permissions' => ['can_follow' => ! $self, 'can_message' => ! $self && $following && $canContact],
                 'story' => $story ? ['uuid' => $story->story_uuid, 'is_seen' => $storyFrames->every(fn ($f) => $seen->has($f->id)),

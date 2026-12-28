@@ -2,7 +2,7 @@
     <div class="relative inline-flex" v-outside-click="closePicker">
         <button
             type="button"
-            v-longpress:500="handleLongPress"
+            v-longpress:350="handleLongPress"
             v-on:click.stop="handleClick"
             v-bind:class="buttonClass"
             v-bind:aria-label="ariaLabel"

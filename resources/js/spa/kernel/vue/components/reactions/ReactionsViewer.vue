@@ -3,7 +3,7 @@
         <div class="flex flex-wrap">
             <div v-for="reactionItem in reactions" :key="reactionItem.unified_id" class="inline-flex items-center mr-1.5 mb-1.5 rounded-full" :class="reactionItem.has_reacted ? 'bg-fill-pr text-brand-900' : 'bg-fill-sc text-lab-sc'">
             <button type="button"
-                v-longpress:500="openPicker"
+                v-longpress:350="openPicker"
                 v-on:click.stop="$emit('add', reactionItem.unified_id)" :aria-label="reactionItem.unified_id"
                 v-bind:aria-pressed="Boolean(reactionItem.has_reacted)"
                 v-bind:class="[reactionItem.has_reacted ? 'bg-fill-pr text-brand-900' : 'bg-fill-sc text-lab-sc']"

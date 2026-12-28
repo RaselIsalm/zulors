@@ -20,6 +20,10 @@ Membership is unique by post/user/emoji and pagination orders by user ID, not an
 
 Message requires an accepted outgoing follow plus the same server contact policy used by chat. Chat creation/send continues to recheck current access. Story rings include only active, unexpired, audience-accessible frames; selected-user Stories currently have no persisted recipient list, so remain owner-only. Profile identity remains visible for private accounts where the existing profile rules permit it.
 
+Each compact row shows avatar, name, verified badge and username, with a centered Follow/Requested action or a privacy-permitted Message action on the right. The viewer's own row has no action. Avatar, name and username all open the profile, including avatars with a Story ring. The profile provides its normal Story entry. Fresh relationship responses include `observed_at`, so state cached by another page cannot incorrectly hide Message. A confirmed Follow refreshes only that person's permission without resetting the list.
+
+Reaction counts prefetch the lazy dialog on hover, focus and touch, and show a closeable loading state immediately while its code loads. Count tap/hold opens people; emoji tap toggles, while holding an emoji/heart for 350 ms opens the picker and suppresses the release click. Movement cancels the hold for scrolling.
+
 ## Verification
 
 ```sh
@@ -36,7 +40,7 @@ The API suite covers 100,000 real membership rows, whole-list search, indexed ke
 | Chromium mobile/tablet/desktop | 320×568, 390×844, 430×932, 768×600, 1280×800; light/dark |
 | Short viewport/landscape | 390×440, 844×390; header/search/filter/list and close remain reachable |
 | Enlarged text | 200% font with a short viewport; long Bengali names wrap |
-| Interactions | Count does not toggle; search/reset/empty; next page; Follow → Message; Message and Story routing; Close/Escape; media visibility events |
+| Interactions | Count does not toggle; search/reset/empty; next page; fresh cached follow state; Follow → Message; privacy-denied/requested/self rows; avatar/name/username profile routing; centered action label; emoji tap/hold/movement; count hold; Close/Escape; media visibility events |
 | Production | Deployed source/assets, schema/readiness/index consistency, authenticated read-only controller requests, public HTTP authentication checks |
 | Signed Android release | Signature, packaged modules/CSS, install without clearing user data, cold launch, actual viewport and reaction list when device input is available |
 | iOS Safari/WKWebView | Requires an available iOS device/browser; Chromium emulation does not count as a pass |

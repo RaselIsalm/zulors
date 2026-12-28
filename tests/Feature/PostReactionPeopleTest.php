@@ -61,6 +61,7 @@ class PostReactionPeopleTest extends TestCase
         $rows = $this->actingAs($viewer)->getJson($this->url($post))->assertOk()->assertJsonPath('meta.people_count', 4)
             ->assertJsonPath('meta.test_count', 1)->json('data');
         $rows = collect($rows)->keyBy('id');
+        $this->assertGreaterThan(0, $rows[$allowed->id]['relationship']['observed_at']);
         $this->assertTrue($rows[$allowed->id]['permissions']['can_message']);
         $this->assertNotNull($rows[$allowed->id]['story']);
         foreach ([$viewer, $denied, $requested] as $user) $this->assertFalse($rows[$user->id]['permissions']['can_message']);

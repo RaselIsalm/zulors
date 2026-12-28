@@ -155,7 +155,7 @@
                     <div class="block mb-3 -ml-1">
                         <div class="flex items-center">
                             <div class="shrink-0 relative leading-zero">
-                                <PrimaryIconButton iconSize="icon-normal" v-on:click.stop="openReactionsPicker" v-longpress:500="openReactionsPicker" iconName="heart-rounded" iconType="line"></PrimaryIconButton>
+                                <PrimaryIconButton iconSize="icon-normal" v-on:click.stop="openReactionsPicker" v-longpress:350="openReactionsPicker" iconName="heart-rounded" iconType="line"></PrimaryIconButton>
                                 <PrimaryTransition v-if="state.isReactionPickerOpen">
                                     <div class="absolute left-0 bottom-8 origin-top-left z-20">
                                         <ReactionsPicker

@@ -23,14 +23,13 @@
                 <div ref="scroller" class="reaction-people-scroll" :aria-busy="loading" @scroll.passive="onScroll">
                     <ul class="reaction-people-rows">
                         <li v-for="person in people" :key="person.id" class="reaction-people-row">
-                            <button type="button" class="reaction-people-avatar" :aria-label="person.story ? tr('labels.reaction_people.story', { name: person.name }) : person.name" @click="openPerson(person, true)">
+                            <RouterLink class="reaction-people-avatar" :to="profileRoute(person)" :aria-label="person.name" @click="close">
                                 <StoryRailAvatar :src="person.avatar_url" :ring="person.story ? (person.story.is_seen ? 'seen' : 'unseen') : ''" loading="lazy" class="size-full" />
-                            </button>
-                            <button type="button" class="reaction-people-identity text-start" @click="openPerson(person)">
-                                <span class="flex min-w-0 items-center gap-1"><span class="reaction-people-name font-semibold">{{ person.name }}</span><SvgIcon v-if="person.verified" name="check-verified-02" type="line" classes="size-4 shrink-0 text-brand-900" /></span>
+                            </RouterLink>
+                            <RouterLink class="reaction-people-identity text-start" :to="profileRoute(person)" @click="close">
+                                <span class="flex min-w-0 items-center gap-1"><span class="reaction-people-name font-semibold">{{ person.name }}</span><VerificationBadge v-if="person.verified" size="xs" class="shrink-0" /></span>
                                 <span class="block text-par-s text-lab-sc break-words">@{{ person.username }}</span>
-                                <span class="flex gap-1 mt-1"><img v-for="id in person.reactions" :key="id" :src="reactionImage(id)" :alt="id" class="size-4" /></span>
-                            </button>
+                            </RouterLink>
                             <div class="reaction-people-action">
                                 <PrimaryPillButton v-if="canMessage(person)" button-size="sm" button-role="stroked" :button-text="tr('labels.message')" :loading="sending === person.id" :is-disabled="Boolean(sending)" @click="message(person)" />
                                 <FollowPillButton v-else-if="person.permissions.can_follow" :followable-id="person.id" :relationship="person.relationship" button-size="sm" />
@@ -49,12 +48,12 @@
 
 <script setup>
 import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { RouterLink, useRouter } from 'vue-router';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import { getFollowState } from '@/kernel/services/follows/state.js';
-import { reactionImageUrl } from '@/kernel/services/reactions/story-optimistic.js';
 import { registerNativeBackHandler } from '@M/core/services/native-back/index.js';
 import StoryRailAvatar from '@/kernel/vue/components/story/StoryRailAvatar.vue';
+import VerificationBadge from '@/kernel/vue/components/general/badges/VerificationBadge.vue';
 import FollowPillButton from '@M/components/inter-ui/buttons/follows/FollowPillButton.vue';
 import PrimaryPillButton from '@M/components/inter-ui/buttons/PrimaryPillButton.vue';
 
@@ -76,7 +75,8 @@ const dialog = ref(null), overlay = ref(null), scroller = ref(null), viewport = 
 const viewportStyle = computed(() => viewport.value);
 const previousFocus = document.activeElement;
 let request = null, messageRequest = null, sequence = 0, timer, unregisterBack, closed = false;
-const reactionImage = reactionImageUrl;
+const permissionRequests = new Map();
+const profileRoute = (person) => ({ name: 'profile_index', params: { id: person.username } });
 const canMessage = (person) => getFollowState(person.id, person.relationship).following && person.permissions.can_message;
 const updateViewport = () => {
     const vv = window.visualViewport;
@@ -117,13 +117,6 @@ function onScroll() {
     const el = scroller.value;
     if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 180) load(true);
 }
-function openPerson(person, avatar = false) {
-    const story = person.story;
-    if (avatar && story && story.expires_at * 1000 > Date.now()) {
-        router.push({ name: 'stories_index', params: { story_uuid: story.uuid } });
-    } else router.push({ name: 'profile_index', params: { id: person.username } });
-    close();
-}
 async function message(person) {
     if (sending.value || !canMessage(person)) return;
     sending.value = person.id;
@@ -142,11 +135,18 @@ async function followChanged(event) {
     // Refresh only the affected permission; keep loaded pages and scroll position.
     const person = people.value.find(p => p.id === Number(event.detail?.userId));
     if (!person) return;
+    permissionRequests.get(person.id)?.abort();
+    const controller = new AbortController();
+    permissionRequests.set(person.id, controller);
     try {
-        const response = await colibriAPI().userTimeline().params({ user_id: person.id }).getFrom(`post/${encodeURIComponent(props.postHash)}/reactions`);
+        const response = await colibriAPI().userTimeline().withSignal(controller.signal).withTimeout(15000).params({ user_id: person.id }).getFrom(`post/${encodeURIComponent(props.postHash)}/reactions`);
         const updated = response.data.data.find(p => p.id === person.id);
-        if (updated && !closed) Object.assign(person, updated);
+        if (updated && !closed && !controller.signal.aborted) {
+            getFollowState(person.id, updated.relationship);
+            Object.assign(person, updated);
+        }
     } catch { /* Chat creation still rechecks permission if a refresh fails. */ }
+    finally { if (permissionRequests.get(person.id) === controller) permissionRequests.delete(person.id); }
 }
 function keydown(event) {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
@@ -158,8 +158,7 @@ function keydown(event) {
     else if (!event.shiftKey && (document.activeElement === last || document.activeElement === dialog.value)) { event.preventDefault(); first.focus(); }
 }
 onMounted(() => {
-    freezeScroll(); updateViewport();
-    window.dispatchEvent(new CustomEvent('zulors:reaction-people-visibility', { detail: { open: true } }));
+    updateViewport();
     window.addEventListener('resize', updateViewport);
     window.visualViewport?.addEventListener('resize', updateViewport);
     window.visualViewport?.addEventListener('scroll', updateViewport);
@@ -170,8 +169,9 @@ onMounted(() => {
 });
 onUnmounted(() => {
     closed = true; ++sequence; request?.abort(); messageRequest?.abort(); clearTimeout(timer);
-    unregisterBack?.(); unfreezeScroll();
-    window.dispatchEvent(new CustomEvent('zulors:reaction-people-visibility', { detail: { open: false } }));
+    for (const controller of permissionRequests.values()) controller.abort();
+    permissionRequests.clear();
+    unregisterBack?.();
     window.removeEventListener('resize', updateViewport);
     window.visualViewport?.removeEventListener('resize', updateViewport);
     window.visualViewport?.removeEventListener('scroll', updateViewport);
@@ -192,11 +192,11 @@ onUnmounted(() => {
 .reaction-people-rows { margin:0; padding:8px 16px; list-style:none; }
 .reaction-people-row { display:flex; align-items:center; gap:12px; padding:10px 0; }
 .reaction-people-avatar { width:48px; height:48px; flex-shrink:0; border-radius:50%; overflow:hidden; }
-.reaction-people-identity { flex:1; min-width:0; }
+.reaction-people-identity { flex:1; min-width:0; padding-block:6px; }
 .reaction-people-name { overflow-wrap:anywhere; }
-.reaction-people-action { flex-shrink:0; max-width:42%; }
-.reaction-people-action :deep(button) { max-width:100%; min-height:44px; }
-.reaction-people-action :deep(button span) { white-space:normal; overflow-wrap:anywhere; }
+.reaction-people-action { display:flex; align-items:center; justify-content:flex-end; flex-shrink:0; max-width:42%; }
+.reaction-people-action :deep(button) { align-items:center; justify-content:center; min-width:96px; max-width:100%; min-height:44px; }
+.reaction-people-action :deep(button span) { white-space:normal; overflow-wrap:anywhere; line-height:1.25; }
 .reaction-people-status { padding:24px 16px; text-align:center; }
 @media (max-height:520px) { .reaction-people-dialog { height:100%; } .reaction-people-header { gap:6px; padding:8px 12px; } }
 @media (min-width:1024px) { .reaction-people-overlay { align-items:center; padding:24px; } .reaction-people-dialog { max-width:520px; border-radius:24px; height:min(760px,100%); } }

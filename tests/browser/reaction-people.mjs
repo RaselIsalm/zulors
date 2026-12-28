@@ -24,7 +24,7 @@ try {
             const errors = []; page.on('pageerror', e => errors.push(e.message));
             const requests = []; let followed = false;
             await page.route('**/emoji/*.png', async route => route.fulfill({contentType:'image/png',body:await readFile(path.join(root,'public/assets/emoji/img-apple-64/1f44d.png'))}));
-            const person = i => ({id:i+2,name:i===0?'বাংলা নাম এবং একটি অনেক বড় নাম '.repeat(3):`Person ${i}`,username:`person_${i}`,avatar_url:image,verified:i===0,reactions:['1f44d'],relationship:{following:i===1 || (i===0 && followed),requested:false,can_follow:true},permissions:{can_follow:true,can_message:i===1 || (i===0 && followed)},story:i===0?{uuid:'visible-story',is_seen:false,expires_at:Math.floor(Date.now()/1000)+3600}:null});
+            const person = i => ({id:i+2,name:i===0?'বাংলা নাম এবং একটি অনেক বড় নাম '.repeat(3):`Person ${i}`,username:`person_${i}`,avatar_url:image,verified:i===0,reactions:['1f44d'],relationship:{following:i===1 || i===2 || (i===0 && followed),requested:i===3,can_follow:i!==4,observed_at:Date.now()},permissions:{can_follow:i!==4,can_message:i===1 || (i===0 && followed)},story:i===0?{uuid:'visible-story',is_seen:false,expires_at:Math.floor(Date.now()/1000)+3600}:null});
             await page.route('**/api/timeline/post/fixture/reactions*', async route => {
                 const q = new URL(route.request().url()).searchParams; requests.push(q.toString());
                 let data = Array.from({length:65},(_,i)=>person(i));
@@ -35,15 +35,33 @@ try {
             });
             await page.route('**/api/relations/follow/user', route => { followed = !followed; return route.fulfill({json:{data:{relationship:{follow:{following:followed,requested:false,observed_at:Date.now()}}}}}); });
             await page.route('**/api/messenger/chats/create', route => route.fulfill({json:{data:{chat_id:'existing-chat'}}}));
+            if(width===390 && height===844 && !dark) await page.route('**/ReactionPeopleList-*.js', async route => { await new Promise(resolve=>setTimeout(resolve,800)); await route.continue(); });
             await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/browser/reaction-people.html`);
             await page.addStyleTag({path:path.join(root,'public/build',manifest['resources/css/spa/apps/mobile/main.css'].file)});
             await page.evaluate(dark=>{ document.documentElement.dataset.theme=dark?'dark':'light'; document.body.dataset.theme=dark?'dark':'light'; },dark);
             await page.addStyleTag({content:'html,body{margin:0}'});
             await page.locator('.reaction-people-trigger').first().click();
+            if(width===390 && height===844 && !dark) {
+                await page.locator('.reaction-people-pending').waitFor();
+                await page.getByRole('button',{name:'Close',exact:true}).click();
+                assert.equal(await page.getByRole('dialog').count(),0,'Slow module loading remains closeable');
+                await page.locator('.reaction-people-trigger').first().click();
+            }
             await page.getByRole('dialog').waitFor();
             await page.getByRole('button',{name:'Follow',exact:true}).first().waitFor();
             assert.equal(await page.evaluate(()=>window.reactionToggles),0,'Count click must not toggle reactions');
             assert.equal(await page.locator('.reaction-people-row').count(),30);
+            const rows = page.locator('.reaction-people-row');
+            assert.equal(await rows.nth(1).getByRole('button',{name:'Message',exact:true}).count(),1,'Fresh followed user exposes Message despite stale cached state');
+            assert.equal(await rows.nth(2).getByRole('button',{name:'Message',exact:true}).count(),0,'Privacy-denied follows must not expose Message');
+            assert.equal(await rows.nth(3).getByRole('button',{name:'Requested',exact:true}).count(),1,'Pending approval remains requested');
+            assert.equal(await rows.nth(4).locator('.reaction-people-action button').count(),0,'Own row has no Follow or Message');
+            assert.equal(await rows.first().locator('.reaction-people-identity img').count(),0,'Identity stays compact without reaction details');
+            const labelCenter = await rows.first().locator('.reaction-people-action button').evaluate(button => {
+                const a=button.getBoundingClientRect(), b=button.querySelector('span').getBoundingClientRect();
+                return Math.abs(a.y+a.height/2-b.y-b.height/2);
+            });
+            assert.ok(labelCenter<=2,`Follow label vertically centered (${labelCenter}px)`);
             await page.waitForTimeout(180);
             assert.ok(await page.locator('.reaction-people-close svg').evaluate(el=>el.innerHTML.length>20),'Existing close SVG renders');
             assert.ok(await page.locator('.reaction-people-search svg').evaluate(el=>el.innerHTML.length>20),'Existing search SVG renders');
@@ -73,7 +91,7 @@ try {
             await page.getByRole('button',{name:'Message',exact:true}).first().waitFor();
             await page.keyboard.press('Escape');
             assert.equal(await page.getByRole('dialog').count(),0);
-            assert.deepEqual(await page.evaluate(()=>window.visibilityEvents),[true,false,true,false]);
+            assert.deepEqual(await page.evaluate(()=>window.visibilityEvents),width===390 && height===844 && !dark ? [true,false,true,false,true,false] : [true,false,true,false]);
             assert.deepEqual(errors,[]); assert.deepEqual(await page.evaluate(()=>window.fixtureErrors),[]);
             assert.ok(requests.some(q=>q.includes('cursor=30')));
             if (width === 390 && height === 844 && !dark) {
@@ -83,8 +101,29 @@ try {
                 await page.getByRole('button',{name:'Message',exact:true}).first().click();
                 await page.waitForFunction(()=>window.fixtureRoute==='/messenger/c/existing-chat');
                 await page.locator('.reel-trigger button').click();
-                await page.getByRole('button',{name:/View .* story/}).first().click();
-                await page.waitForFunction(()=>window.fixtureRoute==='/stories/visible-story');
+                await page.locator('.reaction-people-row').first().locator('.reaction-people-avatar').click();
+                await page.waitForFunction(()=>window.fixtureRoute==='/@person_0');
+                for (const part of ['.reaction-people-name','.reaction-people-identity > span:nth-child(2)']) {
+                    await page.locator('.reel-trigger button').click();
+                    await page.locator('.reaction-people-row').first().locator(part).click();
+                    await page.waitForFunction(()=>window.fixtureRoute==='/@person_0');
+                    assert.equal(await page.getByRole('dialog').count(),0,'Identity link closes list and opens profile');
+                }
+                const emoji = page.locator('button[aria-label="1f44d"] img').first();
+                await emoji.click();
+                assert.equal(await page.evaluate(()=>window.reactionToggles),1,'Emoji tap toggles once');
+                const box=await emoji.boundingBox();
+                await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+                await page.mouse.down(); await page.waitForTimeout(420); await page.mouse.up();
+                assert.equal(await page.evaluate(()=>window.reactionPickerOpens),1,'Long press opens picker');
+                assert.equal(await page.evaluate(()=>window.reactionToggles),1,'Long press release does not toggle');
+                await page.mouse.down(); await page.mouse.move(box.x+box.width/2,box.y+box.height/2+24); await page.waitForTimeout(420); await page.mouse.up();
+                assert.equal(await page.evaluate(()=>window.reactionPickerOpens),1,'Scrolling cancels long press');
+                const counter=await page.locator('.reel-trigger button').boundingBox();
+                await page.mouse.move(counter.x+counter.width/2,counter.y+counter.height/2);
+                await page.mouse.down(); await page.waitForTimeout(420); await page.mouse.up();
+                await page.locator('.reaction-people-row').first().waitFor();
+                await page.getByRole('button',{name:'Close',exact:true}).click();
             }
             await page.close(); cases++;
         }
