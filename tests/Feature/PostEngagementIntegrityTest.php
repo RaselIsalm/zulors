@@ -203,4 +203,30 @@ class PostEngagementIntegrityTest extends TestCase
         $this->assertSame(0,DB::table('ad_events')->count());
     }
 
+    public function test_blocked_viewers_cannot_read_engagement_or_owner_breakdowns_or_restore_posts(): void
+    {
+        [$owner, $viewer, $post] = $this->postFixture();
+        $this->withoutMiddleware();
+        \App\Models\Block::create(['blocker_id' => $owner->id, 'blocked_id' => $viewer->id]);
+        $this->getJson('/api/timeline/posts/engagements?ids[]='.$post->id)->assertOk()
+            ->assertJsonCount(0, 'data')->assertJsonPath('unavailable.0', $post->id);
+        $this->getJson('/api/timeline/post/'.$post->hash_id.'/insights')->assertNotFound();
+        $this->postJson('/api/timeline/post/'.$post->id.'/restore')->assertForbidden();
+        $this->assertSame(17, (int) DB::table('posts')->where('id', $post->id)->value('views_count'));
+    }
+
+    public function test_cutover_preserves_historical_counts_and_is_idempotent(): void
+    {
+        [$owner, $viewer, $post] = $this->postFixture();
+        DB::table('posts')->where('id', $post->id)->update(['historical_views' => null, 'views_verified_since' => null]);
+        $this->artisan('posts:engagement-cutover')->assertSuccessful();
+        $before = $post->fresh();
+        DB::table('posts')->where('id', $post->id)->increment('views_count');
+        $this->artisan('posts:engagement-cutover')->assertSuccessful();
+        $after = $post->fresh();
+        $this->assertSame(17, (int) $after->historical_views);
+        $this->assertSame(18, (int) $after->views_count);
+        $this->assertEquals($before->views_verified_since, $after->views_verified_since);
+    }
+
 }

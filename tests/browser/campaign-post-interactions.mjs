@@ -29,6 +29,7 @@ execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i
     '-t', '4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', video]);
 await copyFile(video, path.join(scratch, 'public/original.mp4'));
 const fixture = JSON.parse(execFileSync('php', ['tests/browser/campaign-post-seed.php'], { cwd: root, env }));
+const apiHeaders = async page => ({Accept:'application/json',Referer:origin+'/', 'X-XSRF-TOKEN':decodeURIComponent((await page.context().cookies()).find(c=>c.name==='XSRF-TOKEN')?.value || '')});
 const server = spawn('php', ['-S', '127.0.0.1:' + port, '-t', 'public', 'tests/browser/ad-builder-router.php'], { cwd: root, env });
 let serverLog = '';
 server.stderr.on('data', data => { serverLog = (serverLog + data).slice(-5000); });
@@ -37,7 +38,8 @@ try {
     await expect.poll(async () => fetch(origin + '/up').then(response => response.ok).catch(() => false)).toBe(true);
     browser = await chromium.launch({ channel: 'chrome' });
     for (const [layout, device] of [['mobile', devices['iPhone 13']], ['desktop', {viewport: {width: 1440,height: 950}}]]) {
-        const page = await browser.newPage(device);
+        const context = await browser.newContext(device);
+        const page = await context.newPage();
         const errors = [];
         const postCalls = [];
         page.on('pageerror', error => errors.push(error.message));
@@ -93,8 +95,8 @@ try {
         if(hardening){assert.equal(shareAttempts,2);await page.unroute('**/post/share/add');
             const result=await shared.json();
             await expect(card.locator('[data-post-id]').first()).toHaveAttribute('data-post-share-count',String(result.data.shares_count.raw));
-            const duplicate=await page.request.post(origin+'/api/timeline/post/share/add',{data:postCalls.find(call=>call.url.includes('/post/share/add')).data,headers:{'X-Post-Mutation-Id':retryKey}});
-            assert.equal((await duplicate.json()).data.shares_count.raw,result.data.shares_count.raw);
+            const duplicate=await page.request.post(origin+'/api/timeline/post/share/add',{data:postCalls.find(call=>call.url.includes('/post/share/add')).data,headers:{'X-Post-Mutation-Id':retryKey,...await apiHeaders(page)}});
+            const replay=await duplicate.json(); assert.ok(duplicate.ok(),JSON.stringify(replay)); assert.equal(replay.data.shares_count.raw,result.data.shares_count.raw);
             console.log(layout+': lost share response retried with same ID, no duplicate share');
         }
         assert.equal(postCalls.find(call => call.url.includes('/post/share/add')).data.id, fixture.post);
@@ -121,7 +123,7 @@ try {
                 await expect(original).toHaveAttribute('data-post-share-count',/\d+/);
                 const before=Number(await original.getAttribute('data-post-share-count'));
                 await page.bringToFront();
-                const write=await page.request.post(origin+'/api/timeline/post/share/add',{data:{id:fixture.post,mutation_id:crypto.randomUUID()}});assert.ok(write.ok());
+                const write=await page.request.post(origin+'/api/timeline/post/share/add',{data:{id:fixture.post,mutation_id:crypto.randomUUID()},headers:await apiHeaders(page)});assert.ok(write.ok());
                 await second.bringToFront();
                 await expect(original).toHaveAttribute('data-post-share-count',String(before+1),{timeout:6000});
                 await second.close();await page.bringToFront();
@@ -157,7 +159,7 @@ try {
         assert.ok(!postCalls.some(call => call.url.includes('/ads/engage')));
         assert.deepEqual(errors, []);
         console.log(layout + ': creative campaign real post reaction/share/view link; Reels media/comments passed; CTA=' + (process.env.CAMPAIGN_NO_CTA !== '1'));
-        await page.close();
+        await context.close();
     }
 } catch (error) {
     console.error(serverLog);

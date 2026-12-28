@@ -14,7 +14,7 @@ class PostEngagementController extends Controller
         abort_unless(config('post_engagement.sync'), 404);
         $data = $request->validate(['ids' => ['required', 'array', 'max:50'], 'ids.*' => ['integer', 'min:1']]);
         $posts = $service->visible($request->user())->whereIn('id', $data['ids'])->with('reactions')->get();
-        return response()->json(['data' => $posts->map(fn ($post) => $service->snapshot($post, $request)), 'unavailable' => array_values(array_diff($data['ids'], $posts->modelKeys()))])->header('Cache-Control', 'private, no-store');
+        return response()->json(['data' => $posts->map(fn ($post) => $service->snapshot($post, $request)), 'unavailable' => array_values(array_map('intval', array_diff($data['ids'], $posts->modelKeys())))])->header('Cache-Control', 'private, no-store');
     }
 
     public function insights(Request $request, string $hashId, PostEngagementService $service)
