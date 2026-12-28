@@ -371,3 +371,16 @@ Schedule::call(function (): void {
         ->where('updated_at', '<', now()->subMinutes(25))->oldest('id')->limit(50)->pluck('id')
         ->each(fn ($id) => \App\Jobs\User\Chat\PrepareChatPlayback::dispatch($id));
 })->name('messenger-playback-recovery')->everyFiveMinutes()->withoutOverlapping();
+
+Schedule::call(function (): void {
+    if (! config('post_engagement.mutations')) return;
+    DB::table('post_campaign_outbox')->whereNull('processed_at')->where('attempts', '<', 8)
+        ->where('next_attempt_at', '<=', now())->orderBy('id')->limit(100)->pluck('id')
+        ->each(fn ($id) => \App\Jobs\Ad\ProcessPostCampaignAttribution::dispatch($id));
+})->name('post-campaign-attribution-recovery')->everyMinute()->withoutOverlapping();
+
+Schedule::call(function (): void {
+    if (! config('post_engagement.mutations')) return;
+    $count = DB::table('post_campaign_outbox')->whereNull('processed_at')->where('created_at', '<', now()->subMinutes(15))->count();
+    if ($count) logger()->warning('campaign.attribution.backlog', ['count' => $count]);
+})->name('post-engagement-health')->everyFifteenMinutes()->withoutOverlapping();

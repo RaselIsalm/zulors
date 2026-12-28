@@ -9,6 +9,8 @@
 </template>
 
 <script>
+import {preserveNewerEngagement} from '@/kernel/services/post-engagement/state.js';
+
 	import { defineComponent, onMounted, onUnmounted, reactive, ref } from 'vue';
 	import { useRouter } from 'vue-router';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
@@ -57,7 +59,7 @@
 
 				const handlePostUpdated = (updatedPostData) => {
 					if(postData.value?.id == updatedPostData.id) {
-						postData.value = updatedPostData;
+						postData.value = preserveNewerEngagement(postData.value,updatedPostData);
 					}
 				};
 

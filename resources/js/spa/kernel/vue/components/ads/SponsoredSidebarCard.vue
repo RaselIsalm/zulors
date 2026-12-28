@@ -1,5 +1,5 @@
 <template>
-    <div ref="root" :data-campaign-id="adData.id" data-campaign-placement="sidebar">
+    <div v-show="!adData.engagement_post?.meta?.engagement_unavailable" ref="root" :data-campaign-id="adData.id" data-campaign-placement="sidebar">
         <AdCompactCreative :ad-data="adData" :ad-label="adLabel" :desktop="desktop"
             :aria-busy="openingMessage || undefined" interactive-cta @activate="openMessage($event, adData)">
             <template v-if="items.length" #media>

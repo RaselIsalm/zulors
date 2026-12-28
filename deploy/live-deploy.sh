@@ -237,15 +237,18 @@ fi
 
 php deploy/check-frontend-build.php
 
+if [ "${PREFLIGHT_VERIFIED:-0}" != "1" ]; then
 echo "Running PHP syntax and route preflight..."
 find app bootstrap config database routes public -type f -name '*.php' -print0 \
 	| xargs -0 -n1 php -l >/dev/null
 php artisan route:list --no-ansi >/dev/null
+fi
 
 echo "Running Laravel deployment tasks..."
 if [ "$RUN_MIGRATIONS" = "1" ]; then
 	php artisan migrate --force
 	php artisan ads:backfill-posts --no-interaction
+	if [ "${POST_VIEWS_CUTOVER:-0}" = "1" ]; then php artisan posts:engagement-cutover --no-interaction; fi
 	php artisan comments:backfill-thread-roots --chunk="${COMMENT_THREAD_BACKFILL_CHUNK:-500}"
 	php artisan reactions:backfill-people --no-interaction
 else

@@ -47,6 +47,16 @@ class Post extends Model
         'created_at' => ModelTimestampCast::class
     ];
 
+    protected static function booted(): void
+    {
+        static::creating(function (Post $post) {
+            if (config('post_engagement.qualified_views')) {
+                $post->historical_views = (int) ($post->views_count ?? 0);
+                $post->views_verified_since = now();
+            }
+        });
+    }
+
     protected $attributes = [
         'content' => ''
     ];

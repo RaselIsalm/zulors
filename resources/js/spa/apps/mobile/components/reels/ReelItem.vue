@@ -1,5 +1,7 @@
 <template>
 	<section
+        :data-post-id="postData.id" :data-post-share-count="postData.shares_count.raw" :data-post-comment-count="postData.comments_count.raw"
+        v-show="!postData.meta.engagement_unavailable"
 		ref="reelRootRef"
 		v-bind:data-reel-id="postData.hash_id"
 		class="reel-mobile-slide relative h-full snap-start snap-always overflow-hidden bg-black text-white"
@@ -142,10 +144,7 @@
 				<span class="reel-action-count font-semibold leading-none">{{ formatReelCount(postData.bookmarks_count) }}</span>
 			</button>
 
-			<RouterLink :to="{ name: 'publication_index', params: { hash_id: postData.hash_id } }" class="reel-action-count font-semibold leading-none inline-flex flex-col items-center gap-1" :aria-label="$t('labels.views')">
-				<SvgIcon name="eye" classes="size-5" />
-				{{ formatReelCount(postData.views_count) }}
-			</RouterLink>
+			<ViewsCounter :enabled="postData.meta.post_engagement?.insights" :post-hash="postData.hash_id" :counter-value="formatReelCount(postData.views_count)" />
 			<button v-if="!sponsoredAd" type="button" v-on:click.stop="state.mainMenu.open" v-bind:aria-label="$t('labels.more')" class="inline-flex size-11 items-center justify-center leading-zero text-white">
 				<SvgIcon name="dots-horizontal" type="solid" classes="size-7"></SvgIcon>
 			</button>
@@ -166,10 +165,11 @@
 	></PublicationShare>
 
 	<PublicationComments
+        :campaign="sponsoredAd"
 		v-if="state.commentsMenu.status"
 		v-bind:postData="postData"
 		v-on:close="state.commentsMenu.close"
-		v-on:created="recordSponsoredSocialEvent(sponsoredAd, 'reels', 'comment')"
+		v-on:created="recordSponsoredSocialEvent(sponsoredAd, 'reels', 'comment', postData.meta?.post_engagement?.mutations)"
 	></PublicationComments>
 
 	<ActionSheet v-if="state.mainMenu.status" v-on:close="state.mainMenu.close" v-bind:isMuted="true">
@@ -205,11 +205,12 @@
 </template>
 
 <script>
+import ViewsCounter from '@/kernel/vue/components/general/counters/ViewsCounter.vue';
 	import { computed, defineAsyncComponent, defineComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
     import { recordSponsoredSocialEvent } from '@/kernel/services/ads/sponsored-social.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
-	import { publishPostEngagement, usePostEngagementSync } from '@/kernel/vue/composables/post-engagement/index.js';
+	import { acceptPostMutationResponse, publishPostEngagement, usePostEngagementSync } from '@/kernel/vue/composables/post-engagement/index.js';
 	import { applyOptimisticReaction } from '@/kernel/services/reactions/optimistic.js';
 	import { formatReelCount } from '@/kernel/services/media/reel-count.js';
 	import { getReactionCount, getTestReactionCount } from '@/kernel/services/reactions/counts.js';
@@ -403,13 +404,14 @@
 				const rollbackReaction = applyOptimisticReaction(postData.value, reactionId);
 				colibriEventBus.emit('timeline:post-updated', postData.value);
 
-				colibriAPI().userTimeline().with({
+				colibriAPI().userTimeline().postMutation(postData.value.meta.post_engagement?.mutations).withCampaign(props.sponsoredAd, 'reels').with({
 					unified_id: reactionId,
 					post_id: postData.value.id
 				}).sendTo('post/reaction/add').then((response) => {
+                        if (!acceptPostMutationResponse(postData.value,response)) return;
 					postData.value.relations.reactions = response.data.data;
 					publishPostEngagement(postData.value, { reactions: response.data.data });
-                    if(response.data.data?.some?.(item => item.has_reacted)) recordSponsoredSocialEvent(props.sponsoredAd, 'reels', 'like');
+                    if(response.data.data?.some?.(item => item.has_reacted)) recordSponsoredSocialEvent(props.sponsoredAd, 'reels', 'like', postData.value.meta?.post_engagement?.mutations);
 					colibriEventBus.emit('timeline:post-updated', postData.value);
 				}).catch((error) => {
 					rollbackReaction();
@@ -475,7 +477,7 @@
 			};
 
 			const syncReactions = (updatedPost) => {
-				if (updatedPost?.hash_id === postData.value.hash_id && Array.isArray(updatedPost.relations?.reactions)) {
+				if (Number(updatedPost?.engagement_version||0)>=Number(postData.value.engagement_version||0) && updatedPost?.hash_id === postData.value.hash_id && Array.isArray(updatedPost.relations?.reactions)) {
 					postData.value.relations.reactions = updatedPost.relations.reactions;
 				}
 			};
@@ -543,12 +545,13 @@
 				addReaction: addReaction,
 				toggleDefaultReaction: () => addReaction(defaultReactionId),
 				sharePost: () => {
-					colibriAPI().userTimeline().with({
+					colibriAPI().userTimeline().postMutation(postData.value.meta.post_engagement?.mutations).withCampaign(props.sponsoredAd, 'reels').with({
 						id: postData.value.id
 					}).sendTo('post/share/add').then((response) => {
+                        if (!acceptPostMutationResponse(postData.value,response)) return;
 						postData.value.shares_count = response.data.data.shares_count;
 						publishPostEngagement(postData.value, { shares_count: response.data.data.shares_count });
-                        recordSponsoredSocialEvent(props.sponsoredAd, 'reels', 'share');
+                        recordSponsoredSocialEvent(props.sponsoredAd, 'reels', 'share', postData.value.meta?.post_engagement?.mutations);
 					}).catch((error) => {
 						if(error.response) {
 							toastError(error.response.data.message);
@@ -558,11 +561,12 @@
 					state.shareMenu.open();
 				},
 				bookmarkPost: () => {
-					colibriAPI().userTimeline().with({
+					colibriAPI().userTimeline().postMutation(postData.value.meta.post_engagement?.mutations).withCampaign(props.sponsoredAd, 'reels').with({
 						id: postData.value.id
 					}).sendTo('post/bookmarks/add').then((response) => {
+                        if (!acceptPostMutationResponse(postData.value,response)) return;
 						publishPostEngagement(postData.value, { bookmarked: response.data.data.bookmarked, bookmarks_count: response.data.data.bookmarks_count });
-                        if(response.data.data.bookmarked) recordSponsoredSocialEvent(props.sponsoredAd, 'reels', 'save');
+                        if(response.data.data.bookmarked) recordSponsoredSocialEvent(props.sponsoredAd, 'reels', 'save', postData.value.meta?.post_engagement?.mutations);
 
 						if(response.data.data.bookmarked) {
 							toastSuccess(__t('toast.post.bookmarked'));
@@ -611,6 +615,7 @@
 			};
 		},
 		components: {
+            ViewsCounter,
             ReactionPeopleTrigger: defineAsyncComponent(() => import('@/kernel/vue/components/reactions/ReactionPeopleTrigger.vue')),
 			ReelVideoPlayer: ReelVideoPlayer,
 			FollowPillButton: FollowPillButton,

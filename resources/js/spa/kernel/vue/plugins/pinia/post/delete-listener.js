@@ -1,10 +1,11 @@
+import {preserveNewerEngagement} from '@/kernel/services/post-engagement/state.js';
 import { colibriEventBus } from '@/kernel/events/bus/index.js';
 
 function replacePostInCollection(collection, postData) {
 	const idx = collection.findIndex(p => p.id === postData.id);
 
 	if (idx !== -1) {
-		collection.splice(idx, 1, postData);
+		collection.splice(idx, 1, preserveNewerEngagement(collection[idx],postData));
 
 		return true;
 	}

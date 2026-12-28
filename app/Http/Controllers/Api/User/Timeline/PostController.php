@@ -418,6 +418,7 @@ class PostController extends Controller
         }
 
         $this->authorize('delete', $postData);
+        if ($postData->status === PostStatus::DELETED) return $this->responseSuccess(['data' => null]);
 
         (new DeletePostAction($postData))->execute();
         CreatorDashboardUpdatedEvent::dispatchSafely((int) $postData->user_id);

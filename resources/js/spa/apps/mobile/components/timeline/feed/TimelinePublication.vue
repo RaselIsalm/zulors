@@ -1,5 +1,5 @@
 <template>
-    <div ref="publicationRootRef" :class="actionsOnly ? '' : 'min-h-40 border-b border-b-bord-tr'" class="base-publication select-none [-webkit-user-select:none] [-webkit-touch-callout:none]" v-longpress="openContextMenu">
+    <div :data-post-id="postData.id" :data-post-share-count="postData.shares_count.raw" :data-post-comment-count="postData.comments_count.raw" v-show="!postData.meta.engagement_unavailable" :data-post-surface="campaignTracking?.placement || sponsoredAdData?.placement || source" ref="publicationRootRef" :class="actionsOnly ? '' : 'min-h-40 border-b border-b-bord-tr'" class="base-publication select-none [-webkit-user-select:none] [-webkit-touch-callout:none]" v-longpress="openContextMenu">
         <div :class="actionsOnly ? 'pt-1' : 'pt-4'" class="max-w-full">
             <div v-if="!actionsOnly" v-bind:class="sponsoredAdData ? 'overflow-visible' : 'overflow-hidden'" class="relative z-20 mb-2 flex items-center gap-2 px-4">
                 <div class="flex min-w-0 items-center gap-3">
@@ -104,7 +104,7 @@
                             </div>
                         </div>
                         <div class="shrink-0 ml-auto">
-                            <ViewsCounter :post-hash="postData.hash_id" v-bind:counterValue="postData.views_count.formatted"></ViewsCounter>
+                            <ViewsCounter :enabled="postData.meta.post_engagement?.insights" :post-hash="postData.hash_id" v-bind:counterValue="postData.views_count.formatted"></ViewsCounter>
                         </div>
                     </div>
                 </div>
@@ -128,7 +128,7 @@
         v-bind:postLink="postLink"
         v-on:close="state.shareMenu.close"></PublicationShare>
 
-    <PublicationComments v-bind:postData="postData" v-if="state.commentsMenu.status" v-on:close="state.commentsMenu.close" v-on:created="recordSponsoredSocialEvent(campaignTracking || sponsoredAdData, campaignTracking?.placement || sponsoredAdData?.placement || 'feed', 'comment')"></PublicationComments>
+    <PublicationComments :campaign="campaignTracking || sponsoredAdData" v-bind:postData="postData" v-if="state.commentsMenu.status" v-on:close="state.commentsMenu.close" v-on:created="recordSponsoredSocialEvent(campaignTracking || sponsoredAdData, campaignTracking?.placement || sponsoredAdData?.placement || 'feed', 'comment', postData.meta?.post_engagement?.mutations)"></PublicationComments>
 
     <ActionSheet v-if="state.mainMenu.status" v-on:close="state.mainMenu.close" v-bind:isMuted="true">
         <div v-on:click.stop="state.mainMenu.close" class="h-full overflow-y-auto">
@@ -190,7 +190,7 @@
     import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
     import { recordSponsoredSocialEvent } from '@/kernel/services/ads/sponsored-social.js';
     import { colibriTranslator } from '@/kernel/services/translator/index.js';
-    import { publishPostEngagement, usePostEngagementSync } from '@/kernel/vue/composables/post-engagement/index.js';
+    import { acceptPostMutationResponse, publishPostEngagement, usePostEngagementSync } from '@/kernel/vue/composables/post-engagement/index.js';
     import { applyOptimisticReaction } from '@/kernel/services/reactions/optimistic.js';
     import { useLightboxStore } from '@M/store/lightbox/lightbox.store.js';
     import { useMenu } from '@/kernel/vue/composables/menu/index.js';
@@ -390,13 +390,14 @@
                     const rollbackReaction = applyOptimisticReaction(postData.value, reactionId);
                     colibriEventBus.emit('timeline:post-updated', postData.value);
 
-                    colibriAPI().userTimeline().with({
+                    colibriAPI().userTimeline().postMutation(postData.value.meta.post_engagement?.mutations).withCampaign(props.campaignTracking || props.sponsoredAdData).with({
                         unified_id: reactionId,
                         post_id: postData.value.id
                     }).sendTo('post/reaction/add').then((response) => {
+                        if (!acceptPostMutationResponse(postData.value,response)) return;
                         postData.value.relations.reactions = response.data.data;
                         publishPostEngagement(postData.value, { reactions: response.data.data });
-                    if(response.data.data?.some?.(item => item.has_reacted)) recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || props.sponsoredAdData?.placement || 'feed', 'like');
+                    if(response.data.data?.some?.(item => item.has_reacted)) recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || props.sponsoredAdData?.placement || 'feed', 'like', postData.value.meta?.post_engagement?.mutations);
                         colibriEventBus.emit('timeline:post-updated', postData.value);
                     }).catch((error) => {
                         rollbackReaction();
@@ -427,12 +428,13 @@
                         return false;
                     }
 
-                    colibriAPI().userTimeline().with({
+                    colibriAPI().userTimeline().postMutation(postData.value.meta.post_engagement?.mutations).withCampaign(props.campaignTracking || props.sponsoredAdData).with({
                         id: postData.value.id
                     }).sendTo('post/share/add').then((response) => {
+                        if (!acceptPostMutationResponse(postData.value,response)) return;
                         postData.value.shares_count = response.data.data.shares_count;
                         publishPostEngagement(postData.value, { shares_count: response.data.data.shares_count });
-                        recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || props.sponsoredAdData?.placement || 'feed', 'share');
+                        recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || props.sponsoredAdData?.placement || 'feed', 'share', postData.value.meta?.post_engagement?.mutations);
                     }).catch((error) => {
                         if (error.response) {
                             toastError(error.response.data.message);
@@ -446,11 +448,12 @@
                         return false;
                     }
 
-                    colibriAPI().userTimeline().with({
+                    colibriAPI().userTimeline().postMutation(postData.value.meta.post_engagement?.mutations).withCampaign(props.campaignTracking || props.sponsoredAdData).with({
                         id: postData.value.id
                     }).sendTo('post/bookmarks/add').then((response) => {
+                        if (!acceptPostMutationResponse(postData.value,response)) return;
                         publishPostEngagement(postData.value, { bookmarked: response.data.data.bookmarked, bookmarks_count: response.data.data.bookmarks_count });
-                        if(response.data.data.bookmarked) recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || props.sponsoredAdData?.placement || 'feed', 'save');
+                        if(response.data.data.bookmarked) recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || props.sponsoredAdData?.placement || 'feed', 'save', postData.value.meta?.post_engagement?.mutations);
 
                         if(response.data.data.bookmarked) {
                             toastSuccess(__t('toast.post.bookmarked'));

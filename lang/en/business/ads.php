@@ -182,6 +182,7 @@ return [
 	'clicks' => 'Clicks',
 	'target_topics' => 'Target topics',
 	'pause_reasons' => [
+        'post_unavailable' => 'The linked post was deleted. Restore that post before resuming this campaign.',
         'admin_pause' => 'An administrator paused this campaign.',
         'creative_unavailable' => 'A selected creative or source is unavailable. Review the campaign and replace it.',
         'schedule_expired' => 'The scheduled end time has passed.',

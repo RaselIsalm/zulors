@@ -20,6 +20,7 @@ use RuntimeException;
 class EventIngestionService
 {
     public const EVENT_NAMES = [
+        'qualified_view',
         'impression',
         'view_start',
         'playback_start',
@@ -241,6 +242,7 @@ class EventIngestionService
             'event_id' => (string) (data_get($input, 'event_id') ?: Str::uuid()),
             'idempotency_key' => mb_substr($idempotencyKey, 0, 128),
             'actor_id' => $actorId,
+            'viewer_key' => $actorId ? 'user:'.$actorId : (request()->cookie('device_id') ? 'device:'.request()->cookie('device_id') : null),
             'event_name' => $eventName,
             'object_type' => mb_substr($objectType, 0, 32),
             'object_id' => mb_substr($objectId, 0, 128),
@@ -254,6 +256,8 @@ class EventIngestionService
             'consent_state' => $this->nullableString(data_get($input, 'consent_state', 'unknown'), 24) ?: 'unknown',
             'metadata' => $this->safeMetadata(data_get($input, 'metadata', [])),
         ];
+
+        if ($eventName === 'qualified_view' && ! Str::isUuid((string) data_get($canonical, 'metadata.exposure_id'))) throw new RuntimeException('invalid_exposure_id');
 
         if ($canonical['consent_state'] === 'denied') {
             throw new RuntimeException('consent_denied');
@@ -276,7 +280,7 @@ class EventIngestionService
         $allowed = [
             'media_id', 'duration_seconds', 'watch_time_seconds', 'completion_rate',
             'dwell_time_seconds', 'current_time_seconds', 'loop_count', 'position',
-            'watch_time_seconds',
+            'watch_time_seconds', 'is_playing',
             'viewport_ratio', 'visible_ms', 'first_frame_ms', 'stall_count',
             'swipe_away_ms', '3s_view', '50p_complete', '95p_complete',
             'follow_after_view', 'share_after_view', 'is_muted', 'mute_state',
@@ -313,6 +317,10 @@ class EventIngestionService
         }
 
         $actor = $ingest->actor_id ? User::find($ingest->actor_id) : null;
+        if (($payload['event_name'] ?? null) === 'qualified_view') {
+            app(\App\Services\Timeline\PostEngagementService::class)->qualify($payload, $actor);
+            return;
+        }
         if ($actor && (bool) $actor->is_feed_test_account) {
             // QA still needs its own seen state; its views must not train public
             // engagement/affinity or qualify for creator earnings.

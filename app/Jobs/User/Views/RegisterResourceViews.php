@@ -27,6 +27,7 @@ class RegisterResourceViews implements ShouldQueue
         if(! empty($this->views)) {
             foreach($this->views as $resourceModelName => $idsArr) {
                 
+                if ($resourceModelName === \App\Models\Post::class && config('post_engagement.qualified_views')) continue;
                 $resourceModel = app()->make($resourceModelName);
                 
                 $resourceModel::whereIn('id', $idsArr)->increment('views_count');

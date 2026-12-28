@@ -18,6 +18,11 @@ class PostUpdatedEvent implements ShouldBroadcastNow
         //
     }
 
+    public static function dispatchSafely(Post $post): void
+    {
+        try { event(new self($post)); } catch (\Throwable $error) { report($error); }
+    }
+
     public function broadcastOn(): array
     {
         return [

@@ -34,6 +34,7 @@ class TimelineResource extends JsonResource
 
         $apiData = [
             'id' => $this->id,
+            'engagement_version' => (int) $this->engagement_version,
             // JSON consumers escape text at render time. Encoding here causes
             // visible entities such as `&#039;` in the feed and profile.
             'content' => html_entity_decode((string) $this->content, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
@@ -68,6 +69,7 @@ class TimelineResource extends JsonResource
                 'timestamp' => $this->created_at->getTimestamp()
             ],
             'meta' => [
+                'post_engagement' => config('post_engagement'),
                 'permissions' => [
                     'can_like' => true,
                     'can_comment' => true,

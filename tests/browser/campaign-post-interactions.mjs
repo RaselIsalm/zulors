@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { chromium, devices, expect } from '@playwright/test';
 
+const hardening = process.env.CAMPAIGN_HARDENING === '1';
 const root = path.resolve(import.meta.dirname, '../..');
 const scratch = await mkdtemp(path.join(tmpdir(), 'zulors-post-ads-'));
 const socket = createServer();
@@ -18,6 +19,7 @@ const env = {
     APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', DB_CONNECTION: 'sqlite',
     DB_DATABASE: path.join(scratch, 'testing.sqlite'), CACHE_STORE: 'array', QUEUE_CONNECTION: 'sync',
     SESSION_DRIVER: 'file', BROADCAST_CONNECTION: 'null', MAIL_MAILER: 'array',
+    ...(hardening ? Object.fromEntries(['LIFECYCLE','MUTATIONS','QUALIFIED_VIEWS','INSIGHTS','SYNC','RETIRE_AD_API'].map(flag=>['POST_ENGAGEMENT_'+flag,'true'])) : {}),
     BACKUP_EMAIL: 'tests@example.test', MAIL_FROM_ADDRESS: 'tests@example.test',
 };
 await writeFile(env.DB_DATABASE, '');
@@ -55,30 +57,76 @@ try {
             assert.ok(title < cta);
         }
         await expect(card.getByRole('button', { name: 'Comments', exact: true })).toBeVisible();
-        await expect(card.getByRole('link', { name: 'Views', exact: true })).toHaveAttribute('href', new RegExp(fixture.hash));
+        if(!hardening) await expect(card.getByRole('link', { name: 'Views', exact: true })).toHaveAttribute('href', new RegExp(fixture.hash));
+        else await expect(card.getByRole('button',{name:'Views',exact:true})).toBeVisible();
         const react = card.getByRole('button', { name: /add.*reaction/i });
         await react.click();
         const reactionResult = page.waitForResponse(r => r.url().includes('/post/reaction/add'));
         await (layout === 'mobile' ? card.locator('button[title]').filter({has: page.locator('img[alt="Reaction"]')}).first() : card.locator('swiper-slide [title]').first()).click();
         assert.ok((await reactionResult).ok());
         assert.equal(postCalls.find(call => call.url.includes('/post/reaction/add')).data.post_id, fixture.post);
-        await card.getByRole('link', {name:'Views',exact:true}).click();
+        if(hardening){
+            await card.getByRole('button',{name:'Views',exact:true}).click();
+            const dialog=page.locator('dialog[open]');
+            await expect(dialog.getByText(/50% visible/)).toBeVisible();
+            await expect(dialog.getByText('Unique qualified viewers',{exact:true})).toHaveCount(0);
+            await dialog.getByRole('link',{name:'Open post'}).click();
+        }else await card.getByRole('link', {name:'Views',exact:true}).click();
         await expect(page).toHaveURL(new RegExp('/publication/' + fixture.hash));
         await page.goBack();
         const share = card.getByRole('button', { name: 'Share post', exact: true });
-        const shareResponse = page.waitForResponse(response => response.url().includes('/post/share/add'));
+        let shareAttempts=0;
+        let retryKey;
+        if(hardening) await page.route('**/post/share/add',async route=>{
+            shareAttempts++;
+            const key=route.request().headers()['x-post-mutation-id'];
+            assert.ok(key,'Replay-safe share must include a mutation ID');
+            if(!retryKey)retryKey=key; else assert.equal(key,retryKey);
+            const response=await route.fetch();
+            if(shareAttempts===1)await route.fulfill({status:503,contentType:'application/json',body:'{"message":"Simulated lost response"}'});
+            else await route.fulfill({response});
+        });
+        const shareResponse = page.waitForResponse(response => response.url().includes('/post/share/add') && (!hardening || response.status()===200));
         await share.click();
-        assert.ok((await shareResponse).ok());
+        const shared = await shareResponse;
+        assert.ok(shared.ok());
+        if(hardening){assert.equal(shareAttempts,2);await page.unroute('**/post/share/add');
+            const result=await shared.json();
+            await expect(card.locator('[data-post-id]').first()).toHaveAttribute('data-post-share-count',String(result.data.shares_count.raw));
+            const duplicate=await page.request.post(origin+'/api/timeline/post/share/add',{data:postCalls.find(call=>call.url.includes('/post/share/add')).data,headers:{'X-Post-Mutation-Id':retryKey}});
+            assert.equal((await duplicate.json()).data.shares_count.raw,result.data.shares_count.raw);
+            console.log(layout+': lost share response retried with same ID, no duplicate share');
+        }
         assert.equal(postCalls.find(call => call.url.includes('/post/share/add')).data.id, fixture.post);
         if (layout === 'desktop') {
             await page.goto(origin + '/publication/' + fixture.hash);
             const sidebar = page.locator(`[data-campaign-id="${fixture.ad}"][data-campaign-placement="sidebar"]`);
             await expect(sidebar).toBeVisible({timeout:16000});
             await expect(sidebar.getByRole('button', {name:'Comments',exact:true})).toBeVisible();
-            await expect(sidebar.getByRole('link', {name:'Views',exact:true})).toHaveAttribute('href',new RegExp(fixture.hash));
+            if(hardening) await expect(sidebar.getByRole('button',{name:'Views',exact:true})).toBeVisible();
+            else await expect(sidebar.getByRole('link', {name:'Views',exact:true})).toHaveAttribute('href',new RegExp(fixture.hash));
             const sidebarShare=page.waitForResponse(r=>r.url().includes('/post/share/add'));
             await sidebar.getByRole('button',{name:'Share post',exact:true}).click();
             assert.ok((await sidebarShare).ok());
+            if(hardening){
+                const editor=page.getByRole('textbox',{name:'Enter your comment...'});
+                await editor.fill('Desktop saved campaign comment');
+                const saved=page.waitForResponse(r=>r.request().method()==='POST' && r.url().includes('/post/comment/create'));
+                await editor.locator('xpath=ancestor::form').locator('button[type="submit"]').click();
+                assert.ok((await saved).ok());
+                await expect(page.getByText('Desktop saved campaign comment',{exact:true})).toBeVisible();
+                const second=await page.context().newPage();
+                await second.goto(origin+'/publication/'+fixture.hash);
+                const original=second.locator('[data-post-id="'+fixture.post+'"]').first();
+                await expect(original).toHaveAttribute('data-post-share-count',/\d+/);
+                const before=Number(await original.getAttribute('data-post-share-count'));
+                await page.bringToFront();
+                const write=await page.request.post(origin+'/api/timeline/post/share/add',{data:{id:fixture.post,mutation_id:crypto.randomUUID()}});assert.ok(write.ok());
+                await second.bringToFront();
+                await expect(original).toHaveAttribute('data-post-share-count',String(before+1),{timeout:6000});
+                await second.close();await page.bringToFront();
+                console.log('desktop comment save and second-tab foreground refresh passed');
+            }
             console.log('desktop sidebar: standard post controls visible, real share and view link passed');
         }
         if (layout === 'mobile') {
@@ -102,7 +150,8 @@ try {
             await page.goto(origin + '/explore/reels/' + fixture.hash + '?ad_id=' + fixture.ad);
             const reel = page.locator('[data-reel-id="' + fixture.hash + '"]').filter({ hasText: 'Reviewed campaign engagement fixture' });
             await expect(reel.locator('video')).toHaveAttribute('data-ad-creative-id', /[0-9]+/);
-            await expect(reel.getByRole('link', {name:'Views',exact:true})).toHaveAttribute('href', new RegExp(fixture.hash));
+            if(hardening) await expect(reel.getByRole('button',{name:'Views',exact:true})).toBeVisible();
+            else await expect(reel.getByRole('link', {name:'Views',exact:true})).toHaveAttribute('href', new RegExp(fixture.hash));
             await expect(reel.locator('a[href*="ad_placement=reels"]')).toHaveAttribute('href', new RegExp(fixture.hash));
         }
         assert.ok(!postCalls.some(call => call.url.includes('/ads/engage')));

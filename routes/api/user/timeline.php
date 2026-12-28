@@ -20,6 +20,10 @@ Route::post('/feed/resume', [App\Http\Controllers\Api\User\Timeline\FeedControll
 Route::post('/feed/reels/resume', [App\Http\Controllers\Api\User\Timeline\FeedController::class, 'resumeReels']);
 Route::get('/update', [App\Http\Controllers\Api\User\Timeline\FeedController::class, 'getFeedUpdate']);
 
+Route::get('/posts/engagements', [App\Http\Controllers\Api\User\Timeline\PostEngagementController::class, 'snapshots']);
+Route::get('/post/{hashId}/insights', [App\Http\Controllers\Api\User\Timeline\PostEngagementController::class, 'insights']);
+Route::post('/post/{postId}/restore', [App\Http\Controllers\Api\User\Timeline\PostEngagementController::class, 'restore'])->whereNumber('postId');
+
 Route::get('/post/{hashId}', [App\Http\Controllers\Api\User\Timeline\FeedController::class, 'getPostData']);
 Route::get('/post/{hashId}/reactions', App\Http\Controllers\Api\User\Timeline\PostReactionPeopleController::class);
 
@@ -29,21 +33,21 @@ Route::get('/post/{hashId}/comment-threads/{rootId}/replies', [App\Http\Controll
 
 Route::post('/post/poll/vote', [App\Http\Controllers\Api\User\Timeline\PostPollController::class, 'votePoll']);
 
-Route::post('/post/bookmarks/add', [App\Http\Controllers\Api\User\Timeline\PostController::class, 'bookmarkPost']);
+Route::post('/post/bookmarks/add', [App\Http\Controllers\Api\User\Timeline\PostController::class, 'bookmarkPost'])->middleware(App\Http\Middleware\PostMutation::class);
 
-Route::post('/post/share/add', [App\Http\Controllers\Api\User\Timeline\PostController::class, 'sharePost']);
+Route::post('/post/share/add', [App\Http\Controllers\Api\User\Timeline\PostController::class, 'sharePost'])->middleware(App\Http\Middleware\PostMutation::class);
 
 Route::post('/telemetry/events', [App\Http\Controllers\Api\User\Timeline\Telemetry\TelemetryController::class, 'store']);
 
-Route::post('/post/reaction/add', [App\Http\Controllers\Api\User\Timeline\PostController::class, 'addReaction']);
+Route::post('/post/reaction/add', [App\Http\Controllers\Api\User\Timeline\PostController::class, 'addReaction'])->middleware(App\Http\Middleware\PostMutation::class);
 
-Route::post('/post/comment/create', [App\Http\Controllers\Api\User\Timeline\CommentController::class, 'createComment']);
-Route::put('/post/comment/update', [App\Http\Controllers\Api\User\Timeline\CommentController::class, 'updateComment']);
+Route::post('/post/comment/create', [App\Http\Controllers\Api\User\Timeline\CommentController::class, 'createComment'])->middleware(App\Http\Middleware\PostMutation::class);
+Route::put('/post/comment/update', [App\Http\Controllers\Api\User\Timeline\CommentController::class, 'updateComment'])->middleware(App\Http\Middleware\PostMutation::class);
 
 Route::put('/post/update', [App\Http\Controllers\Api\User\Timeline\PostController::class, 'updatePost']);
 
 Route::delete('/post/delete', [App\Http\Controllers\Api\User\Timeline\PostController::class, 'deletePost']);
 
-Route::delete('/post/comment/delete', [App\Http\Controllers\Api\User\Timeline\CommentController::class, 'deleteComment']);
+Route::delete('/post/comment/delete', [App\Http\Controllers\Api\User\Timeline\CommentController::class, 'deleteComment'])->middleware(App\Http\Middleware\PostMutation::class);
 
 Route::post('/comment/reaction/add', [App\Http\Controllers\Api\User\Timeline\CommentController::class, 'addReaction']);

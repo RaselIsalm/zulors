@@ -280,6 +280,7 @@ class Ad extends Model
 
     public function isSourceAvailable(): bool
     {
+        if (config('post_engagement.lifecycle') && $this->engagement_initialized_at && ! $this->engagement_post_id) return false;
         if ($this->engagement_post_id && ! $this->source_post_id
             && ! \Illuminate\Support\Facades\DB::table('posts')->where('id', $this->engagement_post_id)
                 ->where('status', PostStatus::ACTIVE->value)->exists()) return false;

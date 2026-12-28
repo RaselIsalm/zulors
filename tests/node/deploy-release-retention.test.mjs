@@ -53,3 +53,18 @@ test('release cleanup keeps recent folders, live uploads, symlinks and the three
         await rm(root, { recursive: true, force: true });
     }
 });
+
+test('cleanup reports one permission failure and continues to the next obsolete release', async()=>{
+    const root=await mkdtemp(path.join(tmpdir(),'zulors-release-permissions-'));
+    try{
+        const live=path.join(root,'testing.zulors.com');await mkdir(live);
+        for(const name of ['testing.zulors.com.release-denied','testing.zulors.com.release-clean']){
+            const dir=path.join(root,name);await mkdir(dir);const age=new Date(Date.now()-4*86400000);await utimes(dir,age,age);
+        }
+        const source=`import importlib.util,sys\nspec=importlib.util.spec_from_file_location('prune',sys.argv[1])\nm=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)\noriginal=m.shutil.rmtree\ndef remove(p):\n if p.name.endswith('denied'): raise PermissionError(13,'Permission denied')\n original(p)\nm.shutil.rmtree=remove\nm.prune(sys.argv[2])\n`;
+        const output=execFileSync('python3',['-c',source,script,live],{encoding:'utf8'});
+        assert.match(output,/Could not remove.*denied/);
+        assert.equal(await exists(path.join(root,'testing.zulors.com.release-clean')),false);
+        assert.equal(await exists(path.join(root,'testing.zulors.com.release-denied')),true);
+    }finally{await rm(root,{recursive:true,force:true});}
+});

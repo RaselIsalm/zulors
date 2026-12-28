@@ -1,5 +1,5 @@
 <template>
-    <div ref="publicationRootRef" class="relative border-b border-b-bord-tr last:border-none">
+    <div :data-post-id="postData.id" :data-post-share-count="postData.shares_count.raw" :data-post-comment-count="postData.comments_count.raw" v-show="!postData.meta.engagement_unavailable" :data-post-surface="campaignTracking?.placement || sponsoredAdData?.placement || source" ref="publicationRootRef" class="relative border-b border-b-bord-tr last:border-none">
         <div v-if="!actionsOnly" class="absolute overflow-hidden top-4 left-4">
             <AvatarSmall v-bind:avatarSrc="postData.relations.user.avatar_url" ></AvatarSmall>
         </div>
@@ -210,7 +210,7 @@
                                 </div>
                             </div>
                             <div class="shrink-0 self-end">
-                                <ViewsCounter :post-hash="postData.hash_id" v-bind:counterValue="postData.views_count.formatted"></ViewsCounter>
+                                <ViewsCounter :enabled="postData.meta.post_engagement?.insights" :post-hash="postData.hash_id" v-bind:counterValue="postData.views_count.formatted"></ViewsCounter>
                             </div>
                         </div>
                     </div>
@@ -230,7 +230,7 @@
     import { recordSponsoredSocialEvent } from '@/kernel/services/ads/sponsored-social.js';
     import { useLightboxStore } from '@D/store/lightbox/lightbox.store.js';
     import { colibriTranslator } from '@/kernel/services/translator/index.js';
-    import { publishPostEngagement, usePostEngagementSync } from '@/kernel/vue/composables/post-engagement/index.js';
+    import { acceptPostMutationResponse, publishPostEngagement, usePostEngagementSync } from '@/kernel/vue/composables/post-engagement/index.js';
     import { applyOptimisticReaction } from '@/kernel/services/reactions/optimistic.js';
     import { useFeedPostTelemetry } from '@/kernel/vue/composables/feed-telemetry/index.js';
 
@@ -384,13 +384,14 @@
                     const rollbackReaction = applyOptimisticReaction(postData.value, reactionId);
                     colibriEventBus.emit('timeline:post-updated', postData.value);
 
-                    colibriAPI().userTimeline().with({
+                    colibriAPI().userTimeline().postMutation(postData.value.meta.post_engagement?.mutations).withCampaign(props.campaignTracking || props.sponsoredAdData).with({
                         unified_id: reactionId,
                         post_id: postData.value.id
                     }).sendTo('post/reaction/add').then((response) => {
+                        if (!acceptPostMutationResponse(postData.value,response)) return;
                         postData.value.relations.reactions = response.data.data;
                         publishPostEngagement(postData.value, { reactions: response.data.data });
-                    if(response.data.data?.some?.(item => item.has_reacted)) recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || props.sponsoredAdData?.placement || 'feed', 'like');
+                    if(response.data.data?.some?.(item => item.has_reacted)) recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || props.sponsoredAdData?.placement || 'feed', 'like', postData.value.meta?.post_engagement?.mutations);
                         colibriEventBus.emit('timeline:post-updated', postData.value);
                     }).catch((error) => {
                         rollbackReaction();
@@ -461,11 +462,12 @@
                     });
                 },
                 bookmarkPost: () => {
-                    colibriAPI().userTimeline().with({
+                    colibriAPI().userTimeline().postMutation(postData.value.meta.post_engagement?.mutations).withCampaign(props.campaignTracking || props.sponsoredAdData).with({
                         id: postData.value.id
                     }).sendTo('post/bookmarks/add').then((response) => {
+                        if (!acceptPostMutationResponse(postData.value,response)) return;
                         publishPostEngagement(postData.value, { bookmarked: response.data.data.bookmarked, bookmarks_count: response.data.data.bookmarks_count });
-                        if(response.data.data.bookmarked) recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || props.sponsoredAdData?.placement || 'feed', 'save');
+                        if(response.data.data.bookmarked) recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || props.sponsoredAdData?.placement || 'feed', 'save', postData.value.meta?.post_engagement?.mutations);
 
                         if(response.data.data.bookmarked) {
                             toastSuccess(__t('toast.post.bookmarked'));
@@ -520,12 +522,13 @@
 					});
 				},
                 sharePost: () => {
-                    colibriAPI().userTimeline().with({
+                    colibriAPI().userTimeline().postMutation(postData.value.meta.post_engagement?.mutations).withCampaign(props.campaignTracking || props.sponsoredAdData).with({
                         id: postData.value.id
                     }).sendTo('post/share/add').then((response) => {
+                        if (!acceptPostMutationResponse(postData.value,response)) return;
                         postData.value.shares_count = response.data.data.shares_count;
                         publishPostEngagement(postData.value, { shares_count: response.data.data.shares_count });
-                        recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || props.sponsoredAdData?.placement || 'feed', 'share');
+                        recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || props.sponsoredAdData?.placement || 'feed', 'share', postData.value.meta?.post_engagement?.mutations);
                     }).catch((error) => {
                         if (error.response) {
                             toastError(error.response.data.message);

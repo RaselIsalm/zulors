@@ -291,6 +291,16 @@ class AdsController extends Controller
         return redirect()->route('business.ads.edit', $copy);
     }
 
+    public function restorePost(Request $request, int $adId)
+    {
+        abort_unless(config('post_engagement.lifecycle'), 404);
+        $ad = me()->advertising()->findOrFail($adId);
+        $post = $ad->source_post_id ? $ad->sourcePost : $ad->engagementPost;
+        abort_unless($post && $post->user_id === me()->id, 404);
+        app(\App\Services\Ad\CampaignPostLifecycle::class)->restore($post);
+        return redirect()->route('business.ads.show', $ad)->with('message', __('Post restored. Resume the campaign when ready.'));
+    }
+
     public function show(Request $request, int $adId)
     {
         $adData = me()->advertising()->excludeDraft()->with(['media', 'promotedProduct.media'])->findOrFail($adId);

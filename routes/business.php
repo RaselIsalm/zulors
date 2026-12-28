@@ -177,3 +177,5 @@ Route::get('/settings', [App\Http\Controllers\Business\Settings\SettingsControll
 
 Route::get('/settings/edit', [App\Http\Controllers\Business\Settings\SettingsController::class, 'edit'])
     ->name('business.settings.edit');
+
+Route::post('/ads/{adId}/restore-post', [App\Http\Controllers\Business\Ads\AdsController::class, 'restorePost'])->name('business.ads.post.restore')->whereNumber('adId');

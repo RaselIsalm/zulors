@@ -12,6 +12,7 @@ trait Viewable
         parent::boot();
 
         static::retrieved(function($model) {
+            if ($model instanceof \App\Models\Post && config('post_engagement.qualified_views')) return;
             $request = request();
 			$deviceId = $request->cookie('device_id');
 			

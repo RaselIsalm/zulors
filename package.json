@@ -16,6 +16,7 @@
         "test:ws": "node --test tests/node/*.test.mjs",
         "test:e2e": "playwright test",
         "test:campaign": "node tests/browser/campaign-flow.mjs",
+        "test:campaign-integrity": "CAMPAIGN_HARDENING=1 node tests/browser/campaign-post-interactions.mjs && CAMPAIGN_HARDENING=1 CAMPAIGN_NO_CTA=1 node tests/browser/campaign-post-interactions.mjs",
         "test:campaign-posts": "node tests/browser/campaign-post-interactions.mjs && CAMPAIGN_NO_CTA=1 node tests/browser/campaign-post-interactions.mjs"
     },
     "dependencies": {

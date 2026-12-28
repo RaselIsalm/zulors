@@ -50,7 +50,7 @@
 				</div>
 	
 				<div class="shrink-0 border-t border-t-bord-pr">
-				<CommentEditor v-on:created="handleCommentCreate" v-on:edited="refreshThreads" v-on:uploaded="refreshThreads" v-bind:postId="postData.id"></CommentEditor>
+				<CommentEditor :campaign="campaign" :reliable="postData.meta.post_engagement?.mutations" v-on:created="handleCommentCreate" v-on:edited="refreshThreads" v-on:uploaded="refreshThreads" v-bind:postId="postData.id"></CommentEditor>
 				</div>
 			</template>
 		</div>
@@ -58,7 +58,7 @@
 </template>
 
 <script>
-	import { defineComponent, reactive, ref, computed, onMounted, watch } from 'vue';
+	import { defineComponent, reactive, ref, computed, onMounted, onUnmounted, watch } from 'vue';
 	import { publishPostEngagement } from '@/kernel/vue/composables/post-engagement/index.js';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -74,6 +74,7 @@
 	export default defineComponent({
 		emits: ['close', 'created'],
 		props: {
+            campaign: {type:Object, default:null},
 			postData: {
 				type: Object,
 				required: true,
@@ -91,6 +92,14 @@
                 noMoreComments: false
 			});
 
+            let invalidationTimer;
+            const invalidateComments = ({postIds} = {}) => {
+                if (postIds && !postIds.includes(postData.value.id)) return;
+                clearTimeout(invalidationTimer);
+                invalidationTimer=setTimeout(()=>{refreshThreads();Object.keys(threadReplies).forEach(key=>delete threadReplies[key]);},350);
+            };
+            onMounted(()=>colibriEventBus.on('timeline:engagement-invalidated',invalidateComments));
+            onUnmounted(()=>{clearTimeout(invalidationTimer);colibriEventBus.off('timeline:engagement-invalidated',invalidateComments);});
 			const postComments = ref([]);
 			const openThreads = reactive({});
 			const threadReplies = reactive({});

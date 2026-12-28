@@ -44,7 +44,7 @@
 	import ReplyPreview from '@M/components/timeline/feed/parts/comments/editor/ReplyPreview.vue';
 
 	export default defineComponent({
-		props: { postId: { type: Number, default: 0 } },
+		props: { reliable: Boolean, campaign: {type:Object, default:null}, postId: { type: Number, default: 0 } },
 		emits: ['created', 'edited', 'uploaded'],
 		setup(props, context) {
 			const commentInputText = ref('');
@@ -134,15 +134,15 @@
 					try {
 						if (selection) {
 							pendingPreview.value = selection.native_file_id ? selection.preview_url : URL.createObjectURL(selection.file);
-							const row = await media.enqueue({ post_id: props.postId, content, parent_id: repliedComment.value?.id || null,
+							const row = await media.enqueue({ campaign_id: props.campaign?.id, delivery_id: props.campaign?.delivery_id, ad_placement: props.campaign?.placement, post_id: props.postId, content, parent_id: repliedComment.value?.id || null,
 								comment_id: editingComment.value?.id || null, comment_mode: editingComment.value ? 'edit' : 'create' });
 							pendingUid.value = row.client_uid;
 						} else if (editingComment.value) {
-							const response = await colibriAPI().userTimeline().with({ id: editingComment.value.id, content, remove_media: removeExistingPhoto.value }).putTo('post/comment/update');
+							const response = await colibriAPI().userTimeline().postMutation(props.reliable).withCampaign(props.campaign).with({ id: editingComment.value.id, content, remove_media: removeExistingPhoto.value }).putTo('post/comment/update');
 							context.emit('edited', response.data.data.comment);
 							finishComposer();
 						} else {
-						const response = await colibriAPI().userTimeline().with({ post_id: props.postId, content, parent_id: repliedComment.value?.id || null }).sendTo('post/comment/create');
+						const response = await colibriAPI().userTimeline().postMutation(props.reliable).withCampaign(props.campaign).with({ post_id: props.postId, content, parent_id: repliedComment.value?.id || null }).sendTo('post/comment/create');
 							context.emit('created', response.data.data);
 							finishComposer();
 						}

@@ -182,6 +182,9 @@ class AdController extends Controller
     {
         $adData = Ad::published()->approved()->findOrFail($adId);
         $eventType = $request->input('event_type');
+        if (config('post_engagement.retire_ad_api') && in_array($eventType, ['like', 'save', 'comment', 'share'], true)) {
+            return response()->json(['code' => 'post_mutation_required', 'update_required' => true], 410);
+        }
         abort_if($adData->objective === 'lead' && $eventType === AdEventType::LEAD->value, 422,
             'Lead campaign results must come from the consented lead form.');
         abort_if($adData->promoted_product_id && in_array($eventType, AdEventType::values(
@@ -199,6 +202,13 @@ class AdController extends Controller
 
     public function engagements(int $adId, Request $request)
     {
+        if (config('post_engagement.retire_ad_api')) {
+            logger()->notice('campaign.legacy_engagement.rejected', ['ad_id' => $adId]);
+            return response()->json(['code' => 'post_engagement_required', 'update_required' => true,
+                'message' => 'Use the linked post interaction APIs.', 'canonical_base' => '/api/timeline'], 410);
+        }
+        logger()->info('campaign.legacy_engagement.used', ['ad_id' => $adId]);
+
         $ad = Ad::published()->approved()->findOrFail($adId);
         $userId = $request->user()->id;
 
@@ -222,6 +232,13 @@ class AdController extends Controller
 
     public function engage(int $adId, Request $request, TargetedAdService $targetedAdService)
     {
+        if (config('post_engagement.retire_ad_api')) {
+            logger()->notice('campaign.legacy_engagement.rejected', ['ad_id' => $adId]);
+            return response()->json(['code' => 'post_engagement_required', 'update_required' => true,
+                'message' => 'Use the linked post interaction APIs.', 'canonical_base' => '/api/timeline'], 410);
+        }
+        logger()->info('campaign.legacy_engagement.used', ['ad_id' => $adId]);
+
         $ad = Ad::published()->approved()->findOrFail($adId);
         $data = $request->validate([
             'type' => ['required', 'in:like,save,comment,share,report'],

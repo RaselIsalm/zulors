@@ -20,7 +20,7 @@
                     </div>
                     <Border></Border>
                     <div v-if="! state.isLoading" class="sticky top-0 bg-bg-pr z-10">
-                        <PublicationCommentEditor v-bind:postId="postData.id" v-on:add="handleCommentAdding" v-on:uploaded="refreshThreads" v-on:edited="handleCommentEdited"></PublicationCommentEditor>
+                        <PublicationCommentEditor :campaign="campaignTracking" :reliable="postData.meta?.post_engagement?.mutations" v-bind:postId="postData.id" v-on:add="handleCommentAdding" v-on:uploaded="refreshThreads" v-on:edited="handleCommentEdited"></PublicationCommentEditor>
 
                         <div class="px-4 bg-fill-fv py-2">
                             <span class="text-par-s text-lab-sc text-center block font-semibold">
@@ -74,6 +74,8 @@
 </template>
 
 <script>
+import {preserveNewerEngagement} from '@/kernel/services/post-engagement/state.js';
+
     import { defineComponent, ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue';
 
     import { useRoute, useRouter } from 'vue-router';
@@ -186,15 +188,24 @@
                 });
 
                 colibriEventBus.on('timeline:post-updated', handlePostUpdated);
+                colibriEventBus.on('timeline:engagement-invalidated',invalidateComments);
             });
 
             onUnmounted(() => {
                 colibriEventBus.off('timeline:post-updated', handlePostUpdated);
+                clearTimeout(invalidationTimer);
+                colibriEventBus.off('timeline:engagement-invalidated',invalidateComments);
             });
 
+            let invalidationTimer;
+            const invalidateComments = ({postIds} = {}) => {
+                if(postIds && !postIds.includes(postData.value?.id))return;
+                clearTimeout(invalidationTimer);
+                invalidationTimer=setTimeout(()=>{fetchComments(true);Object.keys(threadReplies).forEach(key=>delete threadReplies[key]);},350);
+            };
             const handlePostUpdated = (updatedPostData) => {
                 if(postData.value?.id == updatedPostData.id) {
-                    postData.value = updatedPostData;
+                    postData.value = preserveNewerEngagement(postData.value,updatedPostData);
                 }
             };
 
@@ -255,7 +266,7 @@
                             if (openThreads[root.id]) threadReplies[root.id] = [...(threadReplies[root.id] || []), commentData.comment];
                         }
                     } else refreshThreads();
-                    recordSponsoredSocialEvent(campaignTracking.value, campaignTracking.value?.placement || 'feed', 'comment');
+                    recordSponsoredSocialEvent(campaignTracking.value, campaignTracking.value?.placement || 'feed', 'comment', postData.value.meta?.post_engagement?.mutations);
                 },
                 handleCommentEdited: () => refreshThreads(),
                 handlePostDelete: (postData) => {

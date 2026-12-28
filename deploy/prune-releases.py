@@ -9,7 +9,10 @@ import time
 
 
 def prune(live_path, dry_run=False):
-    live = Path(live_path).resolve(strict=True)
+    requested = Path(live_path)
+    if requested.is_symlink():
+        raise ValueError('Release cleanup requires a real live directory, not a symlink.')
+    live = requested.resolve(strict=True)
     parent = live.parent
     backups = []
     staged = []
@@ -46,7 +49,10 @@ def prune(live_path, dry_run=False):
             continue
         print(('Would remove: ' if dry_run else 'Removing: ') + entry.name)
         if not dry_run:
-            shutil.rmtree(entry)
+            try:
+                shutil.rmtree(entry)
+            except OSError as error:
+                print(f'Could not remove {entry.name}: {error.strerror}. Retaining it; continuing cleanup.')
 
 
 if __name__ == '__main__':

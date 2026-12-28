@@ -1,3 +1,4 @@
+import {preserveNewerEngagement} from '@/kernel/services/post-engagement/state.js';
 import { inject, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
@@ -177,7 +178,7 @@ export function useProfileTimeline(props, platform) {
         const postIndex = profilePosts.value.findIndex((item) => item.id == postData.id);
         if(postIndex === -1) return;
 
-        profilePosts.value.splice(postIndex, 1, postData);
+        profilePosts.value.splice(postIndex, 1, preserveNewerEngagement(profilePosts.value[postIndex],postData));
         saveFirstPageSnapshot(getUsername(), props.contentType, profilePosts.value);
     };
 

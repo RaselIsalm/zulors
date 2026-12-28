@@ -16,11 +16,10 @@ class BackfillCampaignPosts extends Command
     public function handle(CampaignPost $posts): int
     {
         $count = 0;
-        Ad::query()->campaigns()->whereNull('source_post_id')->whereNull('engagement_post_id')
+        Ad::query()->campaigns()->where('source_type', '!=', 'post')->whereNull('source_post_id')->whereNull('engagement_post_id')
             ->where('approval', AdApproval::APPROVED)->where('status', '!=', AdStatus::DRAFT)
             ->eachById(function (Ad $ad) use ($posts, &$count) {
-                $posts->ensure($ad);
-                $count++;
+                if ($posts->ensure($ad)) $count++;
             });
         $this->info("Attached real posts to {$count} campaigns.");
         return self::SUCCESS;

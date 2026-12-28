@@ -139,6 +139,9 @@ class CampaignLifecycle
 
     public function hasEligibleCreative(Ad $ad): bool
     {
+        if (config('post_engagement.lifecycle') && ($ad->pause_reason === 'post_unavailable'
+            || ($ad->engagement_initialized_at && ! $ad->engagement_post_id))) return false;
+
         if ($ad->source_type === 'creative' && ! $ad->promoted_product_id
             && ! $ad->displayMedia()?->status->isProcessed()) return false;
 

@@ -108,6 +108,17 @@
                     </div>
                 @endif
             </x-slot:sideContent>
+            @if(config('post_engagement.lifecycle') && $adData->pause_reason === 'post_unavailable')
+                <div class="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900">
+                    <p>{{ __('business/ads.pause_reasons.post_unavailable') }}</p>
+                    @if(($adData->sourcePost ?? $adData->engagementPost)?->status === \App\Enums\Post\PostStatus::DELETED)
+                        <form method="POST" action="{{ route('business.ads.post.restore', $adData->id) }}" class="mt-3">
+                            @csrf
+                            <button type="submit" class="underline">{{ __('Restore linked post') }}</button>
+                        </form>
+                    @endif
+                </div>
+            @endif
             <div class="mb-4">
                 <x-entity.header
                     avatarUrl="{{ $adData->user->avatar_url }}"

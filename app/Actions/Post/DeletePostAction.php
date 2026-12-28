@@ -30,6 +30,7 @@ class DeletePostAction
 
 	public function execute()
 	{
+        if (config('post_engagement.lifecycle') && app(\App\Services\Ad\CampaignPostLifecycle::class)->remove($this->postData)) return;
 		$this->postData->media->each(function ($mediaItem) {
 			(new DeleteMediaAction($mediaItem))->execute();
 		});

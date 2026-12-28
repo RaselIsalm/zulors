@@ -443,7 +443,7 @@ cd "$LIVE_PATH"
 attach_shared_public_storage "$LIVE_PATH"
 attach_shared_private_storage "$LIVE_PATH"
 attach_shared_sessions_storage "$LIVE_PATH"
-SHARED_STORAGE_PUBLIC_PATH="$SHARED_STORAGE_PUBLIC" SHARED_STORAGE_SESSIONS_PATH="$SHARED_STORAGE_SESSIONS" MEDIA_GUARD_MIN_USER_FILES="$pre_media_count" INSTALL_DEPS=0 BUILD_ASSETS=0 RUN_MIGRATIONS=1 bash deploy/live-deploy.sh
+SHARED_STORAGE_PUBLIC_PATH="$SHARED_STORAGE_PUBLIC" SHARED_STORAGE_SESSIONS_PATH="$SHARED_STORAGE_SESSIONS" MEDIA_GUARD_MIN_USER_FILES="$pre_media_count" INSTALL_DEPS=0 BUILD_ASSETS=0 PREFLIGHT_VERIFIED=1 RUN_MIGRATIONS=1 bash deploy/live-deploy.sh
 # live-deploy may recreate Laravel runtime directories; restore the shared
 # session directory mode after all framework tasks have completed.
 chmod 1777 "$SHARED_STORAGE_SESSIONS"

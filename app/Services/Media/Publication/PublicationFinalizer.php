@@ -184,6 +184,15 @@ class PublicationFinalizer
                     }
                 }
 
+                if ($entity instanceof Comment && config('post_engagement.mutations')) {
+                    DB::table('posts')->where('id', $entity->post_id)->increment('engagement_version');
+                    if (($payload['comment_mode'] ?? 'create') === 'create') {
+                        $tracking = \Illuminate\Http\Request::create('/media-comment', 'POST', $payload);
+                        $tracking->setUserResolver(fn () => $actor);
+                        app(\App\Services\Ad\PostCampaignAttribution::class)->enqueue($tracking, $entity->post_id, 'comment', $publication->client_uid);
+                    }
+                    DB::afterCommit(fn () => \App\Events\User\Timeline\PostUpdatedEvent::dispatchSafely($entity->post));
+                }
                 $cleanPayload = $publication->payload ?? [];
                 foreach (($cleanPayload['items'] ?? []) as $index => $payloadItem) {
                     unset($cleanPayload['items'][$index]['thumbnail_data_url']);
