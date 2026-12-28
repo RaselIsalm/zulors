@@ -281,7 +281,8 @@ class Ad extends Model
     public function isSourceAvailable(): bool
     {
         if ($this->engagement_post_id && ! $this->source_post_id
-            && $this->engagementPost?->status !== PostStatus::ACTIVE) return false;
+            && ! \Illuminate\Support\Facades\DB::table('posts')->where('id', $this->engagement_post_id)
+                ->where('status', PostStatus::ACTIVE->value)->exists()) return false;
 
         if ($this->promoted_product_id) {
             return config('ads.campaign_product_ads')
