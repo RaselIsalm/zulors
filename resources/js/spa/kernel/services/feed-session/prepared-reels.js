@@ -60,7 +60,8 @@ export function createPreparedReelsCache({ ttl = 60_000, limit = 2 } = {}) {
 		},
 		request,
 		schedule(key, fetchPage) {
-			if(peek(key) || pending?.key === key || (pending && !pending.speculative)) return;
+			// Home-card warmups should leave an in-flight page available for navigation.
+			if(peek(key) || pending) return;
 			clearTimeout(timer);
 			timer = setTimeout(() => {
 				timer = null;
