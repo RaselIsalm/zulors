@@ -692,6 +692,42 @@ class VideoSafetyAdsTest extends TestCase
             ->assertJsonPath('data.cta_type', 'NO_BUTTON');
     }
 
+    public function test_reviewed_creative_uses_the_original_post_for_engagement_in_feed_and_reels(): void
+    {
+        $viewer = $this->createUser('reviewed-engagement-viewer');
+        $advertiser = $this->createUser('reviewed-engagement-owner');
+        $post = $this->createPost($advertiser, 'Current post caption', now(), [
+            'type' => PostType::IMAGE,
+            'comments_count' => 3,
+            'shares_count' => 7,
+        ]);
+        $this->createImageMedia($post);
+
+        $ad = $this->createAd('Reviewed campaign', [], [
+            'owner' => $advertiser,
+            'source_type' => 'post',
+            'source_post_id' => $post->id,
+            'reviewed_post_snapshot' => true,
+            'placement_flags' => ['feed', 'reels'],
+        ]);
+        $asset = $this->createAdMedia($ad);
+
+        foreach (['feed', 'reels'] as $placement) {
+            $this->actingAs($viewer)->withoutMiddleware()
+                ->getJson("/api/ads/ad?placement={$placement}")
+                ->assertOk()
+                ->assertJsonPath('data.id', $ad->id)
+                ->assertJsonPath('data.source_type', 'creative')
+                ->assertJsonPath('data.placement_creative.kind', 'asset')
+                ->assertJsonPath('data.creative_items.0.id', $asset->id)
+                ->assertJsonPath('data.primary_text', $ad->content)
+                ->assertJsonPath('data.engagement_post.id', $post->id)
+                ->assertJsonPath('data.engagement_post.hash_id', $post->hash_id)
+                ->assertJsonPath('data.engagement_post.comments_count.raw', 3)
+                ->assertJsonPath('data.engagement_post.shares_count.raw', 7);
+        }
+    }
+
     public function test_advertiser_follow_state_and_requested_follow_cancellation(): void
     {
         $advertiser = $this->createUser('ad-follow-owner');

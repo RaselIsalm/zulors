@@ -15,7 +15,7 @@
 					v-bind:productData="productData"></ProductOverviewCard>
 					<Border></Border>
 					<ProductDescriptionCard v-bind:productData="productData"></ProductDescriptionCard>
-					<MarketplaceDetailCampaigns v-if="productData.hash_id" :product-id="productData.hash_id" />
+					<MarketplaceDetailCampaigns desktop v-if="productData.hash_id" :product-id="productData.hash_id" />
 				</template>
 			</TimelineContainer>
 		</template>

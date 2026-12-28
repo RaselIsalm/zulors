@@ -17,6 +17,9 @@ class AdResource extends JsonResource
     public function toArray(Request $request): array
     {
         $sourceType = $this->reviewed_post_snapshot ? 'creative' : ($this->source_type ?: 'creative');
+        $engagementPost = $this->isPostSourced() && $this->sourcePost?->status === \App\Enums\Post\PostStatus::ACTIVE
+            ? TimelineResource::make($this->sourcePost)->resolve($request)
+            : null;
         $destination = app(AdDestinationResolver::class)->resolve($this->resource);
         $legacyCtaType = blank($this->cta_type) && filled($this->target_url) && filled($this->cta_text)
             ? 'VISIT_WEBSITE'
@@ -81,14 +84,11 @@ class AdResource extends JsonResource
             'target_topics' => $this->target_topics ?: [],
             'source_type' => $sourceType,
             'source_post_id' => $this->source_post_id,
-            'source_post' => $sourceType === 'post' && $this->sourcePost
-                ? TimelineResource::make($this->sourcePost)
-                : null,
+            'engagement_post' => $engagementPost,
+            'source_post' => $sourceType === 'post' ? $engagementPost : null,
             'placement_creative' => [
                 'kind' => $placementSourceType,
-                'source_post' => $placementSourceType === 'post' && $this->sourcePost
-                    ? TimelineResource::make($this->sourcePost)
-                    : null,
+                'source_post' => $placementSourceType === 'post' ? $engagementPost : null,
                 'metadata' => $placementMedia?->metadata ?? [],
                 'media_type' => $placementMedia?->type->value ?: $this->type,
                 'media_url' => $placementMedia?->source_url,

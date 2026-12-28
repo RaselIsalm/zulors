@@ -77,6 +77,7 @@
     import { defineComponent, ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue';
 
     import { useRoute, useRouter } from 'vue-router';
+    import { publishPostEngagement } from '@/kernel/vue/composables/post-engagement/index.js';
     import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
     import { recordSponsoredSocialEvent } from '@/kernel/services/ads/sponsored-social.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -121,7 +122,7 @@
                 return {
                     id: route.query.ad_id,
                     delivery_id: route.query.delivery_id,
-                    placement: route.query.ad_placement === 'reels' ? 'reels' : 'feed'
+                    placement: ['feed', 'reels', 'sidebar', 'marketplace', 'marketplace_detail', 'jobs'].includes(route.query.ad_placement) ? route.query.ad_placement : 'feed'
                 };
             });
 
@@ -231,6 +232,7 @@
                             }).delete('post/comment/delete').then((response) => {
 
                                 postData.value.comments_count = response.data.data.post.comments_count;
+                                publishPostEngagement(postData.value, { comments_count: postData.value.comments_count });
 
                                 refreshThreads();
 
@@ -245,6 +247,7 @@
                 },
                 handleCommentAdding: (commentData) => {
                     postData.value.comments_count = commentData.post.comments_count;
+                    publishPostEngagement(postData.value, { comments_count: postData.value.comments_count });
                     if (commentData.comment.parent_id) {
                         const root = postComments.value.find(item => item.id === commentData.comment.thread_root_id);
                         if (root) {

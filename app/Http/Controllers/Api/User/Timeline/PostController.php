@@ -148,11 +148,16 @@ class PostController extends Controller
                 app(UserInterestService::class)->recordPostInteraction(me(), $postData, UserInterestService::EVENT_BOOKMARK);
             }
 
+            $postData->refresh();
             CreatorDashboardUpdatedEvent::dispatchSafely((int) $postData->user_id);
 
             return $this->responseSuccess([
                 'data' => [
-                    'bookmarked' => (! $bookmarkedStatus)
+                    'bookmarked' => (! $bookmarkedStatus),
+                    'bookmarks_count' => [
+                        'raw' => (int) $postData->bookmarks_count,
+                        'formatted' => Num::abbreviate($postData->bookmarks_count),
+                    ]
                 ]
             ]);
         }

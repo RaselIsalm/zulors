@@ -68,7 +68,7 @@
                         </template>
                         <template v-else>
                             <template v-if="jobs.length">
-                                <AdListingSlot v-if="jobs.length >= 6" placement="jobs" :context="selectedCategory?.name" />
+                                <AdListingSlot desktop v-if="jobs.length >= 6" placement="jobs" :context="selectedCategory?.name" />
                                 <div v-for="jobItem in jobs">
                                     <RouterLink v-bind:to="{ name: 'jobs_show', params: { job_id: jobItem.hash_id } }" class="block">
                                         <JobCard v-bind:key="jobItem.id" v-bind:jobData="jobItem"></JobCard>

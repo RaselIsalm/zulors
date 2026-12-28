@@ -43,45 +43,47 @@
 				v-bind:class="stageOrientationClass"
 				v-bind:style="stageStyle"
 			>
-				<ReelVideoPlayer
-					v-if="canPlayImmediately && (active || isNext || isPrevious)"
-			v-bind:key="mediaItem.id"
-					v-bind:mediaItem="mediaItem"
-					v-bind:postData="postData"
-			v-bind:handoff="playbackHandoff"
-					v-bind:active="active"
-					v-bind:isNear="isNear"
-					v-bind:isNext="isNext"
-				v-bind:activeReady="activeReady"
-				v-bind:isPrevious="isPrevious"
-					v-bind:distanceFromActive="distanceFromActive"
-					v-bind:blocked="isPlaybackBlocked"
-					v-bind:feedSessionId="feedSessionId"
-					v-bind:position="position"
-			v-bind:sponsoredAdId="sponsoredAdId"
-            v-bind:mediaPresentation="sponsoredAd?.media_presentation"
-					v-on:double-tap="handleDoubleTap"
-					v-on:interaction="handlePlaybackInteraction"
-			v-on:handoff-ready="clearPlaybackHandoff"
-			v-on:playback-ready="$emit('playback-ready')"
-					v-on:presentation-metadata="handlePresentationMetadata"
-				></ReelVideoPlayer>
-				<div v-else-if="canPlayImmediately" class="absolute inset-0 bg-black">
-					<img v-if="mediaItem.poster_url || mediaItem.thumbnail_url" v-bind:src="mediaItem.poster_url || mediaItem.thumbnail_url" alt="" decoding="async" class="size-full object-contain">
-				</div>
-
-				<div v-else class="absolute inset-0 bg-black inline-flex-center overflow-hidden">
-					<img v-if="mediaItem.thumbnail_url || mediaItem.poster_url || mediaItem.lqip_base64" v-bind:src="mediaItem.thumbnail_url || mediaItem.poster_url || mediaItem.lqip_base64" alt="" class="absolute inset-0 size-full object-contain opacity-50">
-					<div class="absolute inset-0 bg-black/35"></div>
-					<div class="relative z-10 max-w-64 px-6 text-center">
-						<div class="mx-auto mb-4 size-12 rounded-full bg-white/10 inline-flex-center text-white/80">
-							<SvgIcon name="video-recorder" type="line" classes="size-6"></SvgIcon>
-						</div>
-						<p class="text-par-s text-white/75">
-							{{ fallbackText }}
-						</p>
+				<slot name="sponsored-media" :playing="active && !isPlaybackBlocked">
+					<ReelVideoPlayer
+						v-if="canPlayImmediately && (active || isNext || isPrevious)"
+								v-bind:key="mediaItem.id"
+						v-bind:mediaItem="mediaItem"
+						v-bind:postData="postData"
+								v-bind:handoff="playbackHandoff"
+						v-bind:active="active"
+						v-bind:isNear="isNear"
+						v-bind:isNext="isNext"
+					v-bind:activeReady="activeReady"
+					v-bind:isPrevious="isPrevious"
+						v-bind:distanceFromActive="distanceFromActive"
+						v-bind:blocked="isPlaybackBlocked"
+						v-bind:feedSessionId="feedSessionId"
+						v-bind:position="position"
+								v-bind:sponsoredAdId="sponsoredAdId"
+					            v-bind:mediaPresentation="sponsoredAd?.media_presentation"
+						v-on:double-tap="handleDoubleTap"
+						v-on:interaction="handlePlaybackInteraction"
+								v-on:handoff-ready="clearPlaybackHandoff"
+								v-on:playback-ready="$emit('playback-ready')"
+						v-on:presentation-metadata="handlePresentationMetadata"
+					></ReelVideoPlayer>
+					<div v-else-if="canPlayImmediately" class="absolute inset-0 bg-black">
+						<img v-if="mediaItem.poster_url || mediaItem.thumbnail_url" v-bind:src="mediaItem.poster_url || mediaItem.thumbnail_url" alt="" decoding="async" class="size-full object-contain">
 					</div>
-				</div>
+
+					<div v-else class="absolute inset-0 bg-black inline-flex-center overflow-hidden">
+						<img v-if="mediaItem.thumbnail_url || mediaItem.poster_url || mediaItem.lqip_base64" v-bind:src="mediaItem.thumbnail_url || mediaItem.poster_url || mediaItem.lqip_base64" alt="" class="absolute inset-0 size-full object-contain opacity-50">
+						<div class="absolute inset-0 bg-black/35"></div>
+						<div class="relative z-10 max-w-64 px-6 text-center">
+							<div class="mx-auto mb-4 size-12 rounded-full bg-white/10 inline-flex-center text-white/80">
+								<SvgIcon name="video-recorder" type="line" classes="size-6"></SvgIcon>
+							</div>
+							<p class="text-par-s text-white/75">
+								{{ fallbackText }}
+							</p>
+						</div>
+					</div>
+				</slot>
 
 				<button
 					v-if="isPlaybackBlocked"
@@ -183,6 +185,10 @@
 				</button>
 
 				<div class="relative">
+					<span v-if="sponsoredAd" class="reel-action-button inline-flex flex-col items-center gap-1" :aria-label="$t('labels.views')">
+						<SvgIcon name="eye" classes="size-5" />
+						{{ formatReelCount(postData.views_count) }}
+					</span>
 					<button v-if="!sponsoredAd" type="button" v-on:click.stop="toggleMenu" v-bind:aria-label="$t('labels.more')" class="reel-action-button">
 						<SvgIcon name="dots-horizontal" type="solid" classes="size-8 text-white"></SvgIcon>
 					</button>
@@ -236,6 +242,7 @@
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
     import { recordSponsoredSocialEvent } from '@/kernel/services/ads/sponsored-social.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
+	import { publishPostEngagement, usePostEngagementSync } from '@/kernel/vue/composables/post-engagement/index.js';
 	import { applyOptimisticReaction } from '@/kernel/services/reactions/optimistic.js';
 	import { formatReelCount } from '@/kernel/services/media/reel-count.js';
 	import { getReactionCount, getTestReactionCount } from '@/kernel/services/reactions/counts.js';
@@ -334,6 +341,7 @@
 			const postData = computed(() => {
 				return props.postData;
 			});
+			usePostEngagementSync(postData);
 
 			const mediaItem = computed(() => {
 				return postData.value.relations?.media?.[0] || {};
@@ -494,6 +502,7 @@
 					post_id: postData.value.id
 				}).sendTo('post/reaction/add').then((response) => {
 					postData.value.relations.reactions = response.data.data;
+					publishPostEngagement(postData.value, { reactions: response.data.data });
                     if(response.data.data?.some?.(item => item.has_reacted)) recordSponsoredSocialEvent(props.sponsoredAd, 'reels', 'like');
 					colibriEventBus.emit('timeline:post-updated', postData.value);
 				}).catch((error) => {
@@ -648,6 +657,7 @@
 						id: postData.value.id
 					}).sendTo('post/share/add').then((response) => {
 						postData.value.shares_count = response.data.data.shares_count;
+						publishPostEngagement(postData.value, { shares_count: response.data.data.shares_count });
                         recordSponsoredSocialEvent(props.sponsoredAd, 'reels', 'share');
 					}).catch((error) => {
 						if(error.response) {
@@ -664,7 +674,7 @@
 					colibriAPI().userTimeline().with({
 						id: postData.value.id
 					}).sendTo('post/bookmarks/add').then((response) => {
-						postData.value.meta.activity.bookmarked = response.data.data.bookmarked;
+						publishPostEngagement(postData.value, { bookmarked: response.data.data.bookmarked, bookmarks_count: response.data.data.bookmarks_count });
                         if(response.data.data.bookmarked) recordSponsoredSocialEvent(props.sponsoredAd, 'reels', 'save');
 
 						if(response.data.data.bookmarked) {

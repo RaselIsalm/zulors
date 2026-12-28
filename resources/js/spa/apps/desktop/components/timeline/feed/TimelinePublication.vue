@@ -1,11 +1,11 @@
 <template>
     <div ref="publicationRootRef" class="relative border-b border-b-bord-tr last:border-none">
-        <div class="absolute overflow-hidden top-4 left-4">
+        <div v-if="!actionsOnly" class="absolute overflow-hidden top-4 left-4">
             <AvatarSmall v-bind:avatarSrc="postData.relations.user.avatar_url" ></AvatarSmall>
         </div>
-        <div class="px-4 pt-4 max-w-full">
-            <div class="ml-small-avatar pl-2">
-                <div class="mb-1 flex items-center gap-3">
+        <div :class="actionsOnly ? 'px-2 pt-1' : 'px-4 pt-4'" class="max-w-full">
+            <div :class="{ 'ml-small-avatar pl-2': !actionsOnly }">
+                <div v-if="!actionsOnly" class="mb-1 flex items-center gap-3">
                     <div class="flex min-w-0 items-center gap-3">
                         <div class="min-w-0 leading-4">
                             <RouterLink v-bind:to="{ name: 'profile_index', params: { id: postData.relations.user.username } }" class="flex min-w-0 items-center gap-1 cursor-pointer">
@@ -90,64 +90,68 @@
                     </div>
                 </div>
                 <div class="max-w-full">
-                    <template v-if="postHasContent">
-                        <div class="overflow-hidden mb-4">
-                            <div v-if="postData.meta.is_translatable" class="leading-none mb-1">
-                                <TextTranslateButton
-                                    v-if="state.isTranslated"
-                                    v-on:click="cancelTranslation"
-                                v-bind:buttonText="$t('labels.show_untranslated')"></TextTranslateButton>
+                    <template v-if="!actionsOnly">
+                        <slot name="sponsored-content">
+                            <template v-if="postHasContent">
+                                <div class="overflow-hidden mb-4">
+                                    <div v-if="postData.meta.is_translatable" class="leading-none mb-1">
+                                        <TextTranslateButton
+                                            v-if="state.isTranslated"
+                                            v-on:click="cancelTranslation"
+                                        v-bind:buttonText="$t('labels.show_untranslated')"></TextTranslateButton>
 
-                                <TextTranslateButton
-                                    v-else
-                                    v-on:click="translate"
-                                v-bind:buttonText="state.isTranslating ? $t('labels.translating') : $t('labels.translate_to', { language_name: userLocaleName })"></TextTranslateButton>
+                                        <TextTranslateButton
+                                            v-else
+                                            v-on:click="translate"
+                                        v-bind:buttonText="state.isTranslating ? $t('labels.translating') : $t('labels.translate_to', { language_name: userLocaleName })"></TextTranslateButton>
+                                    </div>
+                                    <PublicationText v-bind:postContent="postContent"></PublicationText>
+
+                                    <div v-if="state.isTranslated" class="mt-2">
+                                <TranslationService></TranslationService>
                             </div>
-                            <PublicationText v-bind:postContent="postContent"></PublicationText>
-
-                            <div v-if="state.isTranslated" class="mt-2">
-								<TranslationService></TranslationService>
-							</div>
-                        </div>
+                                </div>
+                            </template>
+                            <div v-bind:class="sponsoredAdData ? '-mx-4 overflow-hidden' : 'mb-2 overflow-hidden'" v-if="postHasMedia">
+                                <template v-if="PostTypeUtils.isImage(postData.type)">
+                                    <div v-on:click="lightboxImages" class="block cursor-pointer overflow-hidden" v-bind:class="{ 'rounded-2xl border border-bord-card': !sponsoredAdData }">
+                                        <PublicationImage v-bind:key="postData.hash_id" v-bind:isSensitive="isSensitive" v-bind:isPriority="position === 1" v-bind:postMedia="postMedia" v-bind:sponsoredFeed="Boolean(sponsoredAdData)" v-on:select="lightboxImages"></PublicationImage>
+                                    </div>
+                                </template>
+                                <template v-if="PostTypeUtils.isGif(postData.type)">
+                                    <PublicationGif v-on:click="lightboxImages" v-bind:postMedia="postMedia" v-bind:sponsoredFeed="Boolean(sponsoredAdData)"></PublicationGif>
+                                </template>
+                                <template v-else-if="PostTypeUtils.isVideo(postData.type)">
+                                    <PublicationVideo
+                                        v-bind:postMedia="postMedia"
+                                        v-bind:sponsoredFeed="Boolean(sponsoredAdData)"
+                                        v-bind:isPriority="position === 1"
+                                    v-bind:openReelsOnTap="true"
+                                        v-on:playback-visible="prepareReelsEntry"
+                                    v-on:open-reels="openReelsViewer"
+                                    v-bind:key="postData.id"></PublicationVideo>
+                                </template>
+                                <template v-else-if="PostTypeUtils.isDocument(postData.type)">
+                                    <PublicationDocument v-bind:postMedia="postMedia"></PublicationDocument>
+                                </template>
+                                <template v-else-if="PostTypeUtils.isAudio(postData.type)">
+                                    <PublicationAudio v-bind:postMedia="postMedia" v-bind:label="postData.relations.user.name" v-bind:key="postData.id"></PublicationAudio>
+                                </template>
+                            </div>
+                            <div class="overflow-hidden mb-4" v-else-if="postHasPoll">
+                                <PublicationPoll v-bind:postPoll="postPoll"></PublicationPoll>
+                            </div>
+                            <div v-else-if="postData.meta.is_quoting" class="overflow-hidden mb-2">
+                                <PublicationQuote v-if="quotedPost" v-bind:quotedPost="quotedPost" v-bind:key="postData.id"></PublicationQuote>
+                                <PublicationQuotePlaceholder v-else></PublicationQuotePlaceholder>
+                            </div>
+                            <div v-else-if="postLinkSnapshot" class="overflow-hidden mb-2">
+                                <a v-bind:href="postLinkSnapshot.url" target="_blank">
+                                    <LinkSnapshot v-bind:linkSnapshot="postLinkSnapshot"></LinkSnapshot>
+                                </a>
+                            </div>
+                        </slot>
                     </template>
-                    <div v-bind:class="sponsoredAdData ? '-mx-4 overflow-hidden' : 'mb-2 overflow-hidden'" v-if="postHasMedia">
-                        <template v-if="PostTypeUtils.isImage(postData.type)">
-                            <div v-on:click="lightboxImages" class="block cursor-pointer overflow-hidden" v-bind:class="{ 'rounded-2xl border border-bord-card': !sponsoredAdData }">
-                                <PublicationImage v-bind:key="postData.hash_id" v-bind:isSensitive="isSensitive" v-bind:isPriority="position === 1" v-bind:postMedia="postMedia" v-bind:sponsoredFeed="Boolean(sponsoredAdData)" v-on:select="lightboxImages"></PublicationImage>
-                            </div>
-                        </template>
-                        <template v-if="PostTypeUtils.isGif(postData.type)">
-                            <PublicationGif v-on:click="lightboxImages" v-bind:postMedia="postMedia" v-bind:sponsoredFeed="Boolean(sponsoredAdData)"></PublicationGif>
-                        </template>
-                        <template v-else-if="PostTypeUtils.isVideo(postData.type)">
-                            <PublicationVideo
-                                v-bind:postMedia="postMedia"
-                                v-bind:sponsoredFeed="Boolean(sponsoredAdData)"
-                                v-bind:isPriority="position === 1"
-                            v-bind:openReelsOnTap="true"
-                                v-on:playback-visible="prepareReelsEntry"
-                            v-on:open-reels="openReelsViewer"
-                            v-bind:key="postData.id"></PublicationVideo>
-                        </template>
-                        <template v-else-if="PostTypeUtils.isDocument(postData.type)">
-                            <PublicationDocument v-bind:postMedia="postMedia"></PublicationDocument>
-                        </template>
-                        <template v-else-if="PostTypeUtils.isAudio(postData.type)">
-                            <PublicationAudio v-bind:postMedia="postMedia" v-bind:label="postData.relations.user.name" v-bind:key="postData.id"></PublicationAudio>
-                        </template>
-                    </div>
-                    <div class="overflow-hidden mb-4" v-else-if="postHasPoll">
-                        <PublicationPoll v-bind:postPoll="postPoll"></PublicationPoll>
-                    </div>
-                    <div v-else-if="postData.meta.is_quoting" class="overflow-hidden mb-2">
-                        <PublicationQuote v-if="quotedPost" v-bind:quotedPost="quotedPost" v-bind:key="postData.id"></PublicationQuote>
-                        <PublicationQuotePlaceholder v-else></PublicationQuotePlaceholder>
-                    </div>
-                    <div v-else-if="postLinkSnapshot" class="overflow-hidden mb-2">
-                        <a v-bind:href="postLinkSnapshot.url" target="_blank">
-                            <LinkSnapshot v-bind:linkSnapshot="postLinkSnapshot"></LinkSnapshot>
-                        </a>
-                    </div>
                     <slot name="sponsored-cta"></slot>
                     <div class="block" v-if="postReactions.length">
                         <ReactionsViewer v-bind:postHash="postData.hash_id" v-on:add="addReaction" v-on:more="openReactionsPicker" v-bind:reactions="postReactions"></ReactionsViewer>
@@ -155,7 +159,7 @@
                     <div class="block mb-3 -ml-1">
                         <div class="flex items-center">
                             <div class="shrink-0 relative leading-zero">
-                                <PrimaryIconButton iconSize="icon-normal" v-on:click.stop="openReactionsPicker" v-longpress:350="openReactionsPicker" iconName="heart-rounded" iconType="line"></PrimaryIconButton>
+                                <PrimaryIconButton iconSize="icon-normal" v-on:click.stop="openReactionsPicker" v-longpress:350="openReactionsPicker" iconName="heart-rounded" :aria-label="$t('dd.add_reaction')" iconType="line"></PrimaryIconButton>
                                 <PrimaryTransition v-if="state.isReactionPickerOpen">
                                     <div class="absolute left-0 bottom-8 origin-top-left z-20">
                                         <ReactionsPicker
@@ -166,25 +170,26 @@
                             </div>
 
                             <div class="shrink-0 leading-zero relative">
-                                <PrimaryIconButton v-on:click.stop="sharePost" iconSize="icon-normal" iconName="share-06" iconType="line"></PrimaryIconButton>
+                                <PrimaryIconButton v-on:click.stop="sharePost" iconSize="icon-normal" iconName="share-06" :aria-label="$t('labels.share_post')" iconType="line"></PrimaryIconButton>
 								<PrimaryTransition v-if="state.isSharePostOpen">
 									<div class="absolute left-0 bottom-8 origin-top-left z-20">
 										<PublicationShare v-outside-click="cancelSharePost" v-on:click.stop="cancelSharePost" v-bind:postLink="postLink"></PublicationShare>
 									</div>
 								</PrimaryTransition>
 							</div>
-                            <div v-if="! postData.relations.comments.length && ! isOnPostPage" class="shrink-0">
-                                <RouterLink v-bind:to="{ name: 'publication_index', params: { hash_id: postData.hash_id }}">
-                                    <PrimaryIconButton iconSize="icon-normal" iconName="message-circle-02" iconType="line"></PrimaryIconButton>
+                            <div v-if="(actionsOnly || !postData.relations.comments.length) && !isOnPostPage" class="shrink-0">
+                                <RouterLink v-bind:to="{ name: 'publication_index', params: { hash_id: postData.hash_id }, query: postCommentQuery }">
+                                    <PrimaryIconButton iconSize="icon-normal" iconName="message-circle-02" :aria-label="$t('labels.comments')" iconType="line"></PrimaryIconButton>
+                                    <span v-if="actionsOnly && postData.comments_count.raw" class="text-par-s">{{ postData.comments_count.formatted }}</span>
                                 </RouterLink>
                             </div>
 
                             <template v-if="isOnPostPage">
-                                <PrimaryIconButton v-bind:disabled="true" iconSize="icon-normal" iconName="message-circle-02" iconType="line"></PrimaryIconButton>
+                                <PrimaryIconButton v-bind:disabled="true" iconSize="icon-normal" iconName="message-circle-02" :aria-label="$t('labels.comments')" iconType="line"></PrimaryIconButton>
                             </template>
 
                             <div class="flex-1 overflow-hidden">
-                                <div v-if="! isOnPostPage" class="flex items-center h-x-small-avatar">
+                                <div v-if="!actionsOnly && !isOnPostPage" class="flex items-center h-x-small-avatar">
                                     <div v-if="postData.relations.comments.length" class="flex ml-1">
                                         <div v-for="comment in postData.relations.comments" v-bind:key="comment.id" class="-ml-2 first:ml-0 border rounded-full border-fill-pr">
                                             <AvatarExtraSmall v-bind:avatarSrc="comment.user.avatar_url"></AvatarExtraSmall>
@@ -192,7 +197,7 @@
                                     </div>
 
                                     <div class="flex-1 overflow-hidden ml-2">
-                                        <RouterLink v-bind:to="{ name: 'publication_index', params: { hash_id: postData.hash_id }, query: sponsoredAdData ? { ad_id: sponsoredAdData.id, delivery_id: sponsoredAdData.delivery_id, ad_placement: 'feed' } : {} }" class="text-par-s text-lab-sc truncate block hover:text-brand-900">
+                                        <RouterLink v-bind:to="{ name: 'publication_index', params: { hash_id: postData.hash_id }, query: postCommentQuery }" class="text-par-s text-lab-sc truncate block hover:text-brand-900">
                                             <template v-if="postData.relations.comments.length">
                                                 {{ $t('labels.show_all_comments') }} ({{ postData.comments_count.formatted }})
                                             </template>
@@ -203,6 +208,8 @@
                                     </div>
                                 </div>
                             </div>
+                            <PrimaryIconButton v-if="actionsOnly || sponsoredAdData" v-on:click.stop="bookmarkPost" :aria-label="$t('labels.bookmarks')"
+                                iconSize="icon-normal" :iconName="postData.meta.activity.bookmarked ? 'bookmark-minus' : 'bookmark'" iconType="line" />
                             <div class="shrink-0 self-end">
                                 <ViewsCounter v-bind:counterValue="postData.views_count.formatted"></ViewsCounter>
                             </div>
@@ -224,6 +231,7 @@
     import { recordSponsoredSocialEvent } from '@/kernel/services/ads/sponsored-social.js';
     import { useLightboxStore } from '@D/store/lightbox/lightbox.store.js';
     import { colibriTranslator } from '@/kernel/services/translator/index.js';
+    import { publishPostEngagement, usePostEngagementSync } from '@/kernel/vue/composables/post-engagement/index.js';
     import { applyOptimisticReaction } from '@/kernel/services/reactions/optimistic.js';
     import { useFeedPostTelemetry } from '@/kernel/vue/composables/feed-telemetry/index.js';
 
@@ -264,6 +272,7 @@
                 type: String,
                 default: 'for_you'
             },
+            actionsOnly: Boolean,
             sponsoredAdData: { type: Object, default: null },
             campaignTracking: { type: Object, default: null },
             sponsoredAdId: {
@@ -298,6 +307,7 @@
             const postData = computed(() => {
                 return props.postData;
             });
+            usePostEngagementSync(postData);
             const publicationRootRef = ref(null);
 
             const lightboxStore = useLightboxStore();
@@ -380,7 +390,8 @@
                         post_id: postData.value.id
                     }).sendTo('post/reaction/add').then((response) => {
                         postData.value.relations.reactions = response.data.data;
-                    if(response.data.data?.some?.(item => item.has_reacted)) recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || 'feed', 'like');
+                        publishPostEngagement(postData.value, { reactions: response.data.data });
+                    if(response.data.data?.some?.(item => item.has_reacted)) recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || props.sponsoredAdData?.placement || 'feed', 'like');
                         colibriEventBus.emit('timeline:post-updated', postData.value);
                     }).catch((error) => {
                         rollbackReaction();
@@ -454,8 +465,8 @@
                     colibriAPI().userTimeline().with({
                         id: postData.value.id
                     }).sendTo('post/bookmarks/add').then((response) => {
-                        postData.value.meta.activity.bookmarked = response.data.data.bookmarked;
-                        if(response.data.data.bookmarked) recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || 'feed', 'save');
+                        publishPostEngagement(postData.value, { bookmarked: response.data.data.bookmarked, bookmarks_count: response.data.data.bookmarks_count });
+                        if(response.data.data.bookmarked) recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || props.sponsoredAdData?.placement || 'feed', 'save');
 
                         if(response.data.data.bookmarked) {
                             toastSuccess(__t('toast.post.bookmarked'));
@@ -514,7 +525,8 @@
                         id: postData.value.id
                     }).sendTo('post/share/add').then((response) => {
                         postData.value.shares_count = response.data.data.shares_count;
-                        recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || 'feed', 'share');
+                        publishPostEngagement(postData.value, { shares_count: response.data.data.shares_count });
+                        recordSponsoredSocialEvent(props.campaignTracking || props.sponsoredAdData, props.campaignTracking?.placement || props.sponsoredAdData?.placement || 'feed', 'share');
                     }).catch((error) => {
                         if (error.response) {
                             toastError(error.response.data.message);
@@ -528,8 +540,12 @@
 				cancelSharePost: () => {
 					state.isSharePostOpen = false;
 				},
+                postCommentQuery: computed(() => {
+                    const campaign = props.campaignTracking || props.sponsoredAdData;
+                    return campaign ? { ad_id: campaign.id, delivery_id: campaign.delivery_id, ad_placement: campaign.placement || 'feed' } : {};
+                }),
                 isOnPostPage: computed(() => {
-                    return route.name === 'publication_index';
+                    return !props.actionsOnly && route.name === 'publication_index';
                 })
             }
         },

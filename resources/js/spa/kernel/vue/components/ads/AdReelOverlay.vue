@@ -2,10 +2,13 @@
     <div class="ad-reel-overlay pointer-events-none absolute inset-x-0 bottom-0 z-30 text-white">
         <div class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 via-black/50 to-transparent"></div>
         <div class="ad-reel-overlay-content relative min-w-0 space-y-2.5 px-4 pb-4 pt-12">
-            <AdPlacementCta v-if="adData.cta_enabled && (preview || adData.click_url)"
-                class="ad-reel-cta pointer-events-auto min-h-12 w-full justify-start shadow-lg shadow-black/25"
-                :ad-data="adData" :preview="preview" :aria-busy="navigation?.openingMessage.value || undefined"
-                @activate="activate" />
+            <div v-if="adData.headline || adData.title || adData.cta_enabled" class="flex items-center gap-2">
+                <p class="min-w-0 flex-1 break-words text-sm font-semibold">{{ adData.headline || adData.title }}</p>
+                <AdPlacementCta v-if="adData.cta_enabled && (preview || adData.click_url)"
+                    class="ad-reel-cta pointer-events-auto max-w-[60%] shrink-0 shadow-lg shadow-black/25"
+                    :ad-data="adData" :preview="preview" :aria-busy="navigation?.openingMessage.value || undefined"
+                    @activate="activate" />
+            </div>
             <div class="flex min-w-0 items-center gap-2">
                 <RouterLink v-if="!preview && advertiser.username" class="pointer-events-auto flex min-w-0 items-center gap-2" v-bind:to="{ name: 'profile_index', params: { id: advertiser.username } }" v-on:click.stop>
                     <img v-if="advertiser.avatar_url" class="size-8 shrink-0 rounded-full object-cover ring-1 ring-white/30" v-bind:src="advertiser.avatar_url" v-bind:alt="advertiser.name">

@@ -3,7 +3,7 @@
         <h2 id="marketplace-sponsored-title" class="mb-3 text-par-l font-semibold text-lab-pr2">Sponsored</h2>
         <div class="grid grid-cols-2 gap-3 xl:grid-cols-3">
             <MarketplaceDetailCampaignCard v-for="campaign in campaigns" :key="campaign.delivery_id"
-                :ad-data="campaign" @hide="removeCampaign" />
+                :ad-data="campaign" :desktop="desktop" :class="{ 'col-span-2 sm:col-span-1': campaign.engagement_post }" @hide="removeCampaign" />
         </div>
     </section>
 </template>
@@ -13,7 +13,7 @@ import { ref, watch } from 'vue';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import MarketplaceDetailCampaignCard from './MarketplaceDetailCampaignCard.vue';
 
-const props = defineProps({ productId: { type: String, required: true } });
+const props = defineProps({ productId: { type: String, required: true }, desktop: Boolean });
 const campaigns = ref([]);
 
 watch(() => props.productId, async (productId, _, cleanup) => {

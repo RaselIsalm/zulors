@@ -1,8 +1,9 @@
 <template>
-    <aside v-if="ad" ref="root" class="relative mx-4 my-3 overflow-hidden rounded-xl border border-bord-pr bg-bg-pr">
+    <aside v-if="ad" ref="root" class="relative mx-4 my-3 rounded-xl border border-bord-pr bg-bg-pr">
         <a :href="ad.click_url" class="block">
             <AdCompactCreative :ad-data="ad" :ad-label="placement === 'jobs' ? 'Jobs' : 'Marketplace'" />
         </a>
+        <AdPostActions :ad-data="ad" :desktop="desktop" />
         <div class="absolute right-2 top-2">
             <AdDisclosureMenu :ad-data="ad" :placement="placement" @hide="ad = null" />
         </div>
@@ -10,13 +11,14 @@
 </template>
 
 <script setup>
+import AdPostActions from './AdPostActions.vue';
 import { ref, watch } from 'vue';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import { useAdViewability } from '@/kernel/services/media/ad-viewability.js';
 import AdCompactCreative from './AdCompactCreative.vue';
 import AdDisclosureMenu from './AdDisclosureMenu.vue';
 
-const props = defineProps({ placement: { type: String, required: true }, context: String, filter: Object });
+const props = defineProps({ placement: { type: String, required: true }, context: String, filter: Object, desktop: Boolean });
 const root = ref(null);
 const ad = ref(null);
 

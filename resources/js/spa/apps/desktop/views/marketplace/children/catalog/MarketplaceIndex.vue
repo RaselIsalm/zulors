@@ -81,7 +81,7 @@
                     </template>
                     <template v-else>
                         <template v-if="products.length">
-                            <AdListingSlot v-if="products.length >= 6" placement="marketplace" :context="selectedCategory?.name" :filter="filter" />
+                            <AdListingSlot desktop v-if="products.length >= 6" placement="marketplace" :context="selectedCategory?.name" :filter="filter" />
                             <div class="columns-1 sm:columns-2 xl:columns-3 px-4 gap-4">
                                 <RouterLink
                                     class="mb-4 block break-inside-avoid"

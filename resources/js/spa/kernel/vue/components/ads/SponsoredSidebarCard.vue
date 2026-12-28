@@ -6,10 +6,12 @@
                 <AdMediaSequence :key="adData.delivery_id" :items="items" :alt="adData.headline || adData.title" />
             </template>
         </AdCompactCreative>
+        <AdPostActions :ad-data="adData" :desktop="desktop" />
     </div>
 </template>
 
 <script setup>
+import AdPostActions from './AdPostActions.vue';
 import { computed, ref } from 'vue';
 import { useAdMessageNavigation } from '@/kernel/services/ads/messenger.js';
 import { useAdViewability } from '@/kernel/services/media/ad-viewability.js';

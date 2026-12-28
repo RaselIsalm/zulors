@@ -28,7 +28,8 @@
                 class="size-full object-contain" loading="lazy" decoding="async">
         </a>
 
-        <div class="p-3">
+        <AdFeedAttachment v-if="adData.cta_enabled && adData.click_url" :ad-data="adData" />
+        <div v-else class="p-3">
             <a v-if="adData.click_url" :href="adData.click_url" :target="opensNewWindow ? '_blank' : undefined"
                 :rel="opensNewWindow ? 'noopener' : undefined"
                 class="block break-words text-par-s font-semibold leading-5 text-lab-pr2 hover:underline line-clamp-2">
@@ -38,16 +39,19 @@
                 {{ adData.headline || adData.title }}
             </h3>
         </div>
+        <AdPostActions :ad-data="adData" :desktop="desktop" />
     </article>
 </template>
 
 <script setup>
+import AdFeedAttachment from './AdFeedAttachment.vue';
+import AdPostActions from './AdPostActions.vue';
 import { computed, ref } from 'vue';
 import { useAdViewability } from '@/kernel/services/media/ad-viewability.js';
 import AdDisclosureMenu from './AdDisclosureMenu.vue';
 import AdMediaSequence from './AdMediaSequence.vue';
 
-const props = defineProps({ adData: { type: Object, required: true } });
+const props = defineProps({ adData: { type: Object, required: true }, desktop: Boolean });
 defineEmits(['hide']);
 const root = ref(null);
 const advertiser = computed(() => props.adData.advertiser || {});

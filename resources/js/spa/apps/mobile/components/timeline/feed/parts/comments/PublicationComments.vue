@@ -59,6 +59,7 @@
 
 <script>
 	import { defineComponent, reactive, ref, computed, onMounted, watch } from 'vue';
+	import { publishPostEngagement } from '@/kernel/vue/composables/post-engagement/index.js';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { useTimelineStore } from '@M/store/timeline/timeline.store.js';
@@ -173,6 +174,7 @@
 
 								timelineStore.updateCommentCount(postData.value.id, response.data.data.post.comments_count);
 								postData.value.comments_count = response.data.data.post.comments_count;
+								publishPostEngagement(postData.value, { comments_count: postData.value.comments_count });
 
 								refreshThreads();
 
@@ -187,6 +189,7 @@
                 },
 				handleCommentCreate: (commentData) => {
                     postData.value.comments_count = commentData.post.comments_count;
+                    publishPostEngagement(postData.value, { comments_count: postData.value.comments_count });
 						if (commentData.comment.parent_id) {
 							const root = postComments.value.find(item => item.id === commentData.comment.thread_root_id);
 						if (root) {
