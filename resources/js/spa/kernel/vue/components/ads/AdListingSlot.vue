@@ -51,7 +51,7 @@ watch(() => [props.placement, props.context, targetFilter()], async ([placement,
             } : {}),
         }).getFrom('ad');
         const data = response.data.data;
-        if (current && data?.click_url) {
+        if (current && data?.id) {
             ad.value = { ...data, media_type: 'image', placement_creative: null };
         }
     } catch {

@@ -1,5 +1,5 @@
 <template>
-    <div ref="adRoot">
+    <div ref="adRoot" :data-campaign-id="adData.id" data-campaign-placement="feed">
         <TimelinePublication
             v-if="adData.engagement_post || adData.source_post"
             v-bind:postData="adData.engagement_post || adData.source_post"

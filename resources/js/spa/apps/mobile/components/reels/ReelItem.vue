@@ -142,10 +142,10 @@
 				<span class="reel-action-count font-semibold leading-none">{{ formatReelCount(postData.bookmarks_count) }}</span>
 			</button>
 
-			<span v-if="sponsoredAd" class="reel-action-count font-semibold leading-none inline-flex flex-col items-center gap-1" :aria-label="$t('labels.views')">
+			<RouterLink :to="{ name: 'publication_index', params: { hash_id: postData.hash_id } }" class="reel-action-count font-semibold leading-none inline-flex flex-col items-center gap-1" :aria-label="$t('labels.views')">
 				<SvgIcon name="eye" classes="size-5" />
 				{{ formatReelCount(postData.views_count) }}
-			</span>
+			</RouterLink>
 			<button v-if="!sponsoredAd" type="button" v-on:click.stop="state.mainMenu.open" v-bind:aria-label="$t('labels.more')" class="inline-flex size-11 items-center justify-center leading-zero text-white">
 				<SvgIcon name="dots-horizontal" type="solid" classes="size-7"></SvgIcon>
 			</button>

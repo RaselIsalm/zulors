@@ -185,10 +185,10 @@
 				</button>
 
 				<div class="relative">
-					<span v-if="sponsoredAd" class="reel-action-button inline-flex flex-col items-center gap-1" :aria-label="$t('labels.views')">
+					<RouterLink :to="{ name: 'publication_index', params: { hash_id: postData.hash_id } }" class="reel-action-button inline-flex flex-col items-center gap-1" :aria-label="$t('labels.views')">
 						<SvgIcon name="eye" classes="size-5" />
 						{{ formatReelCount(postData.views_count) }}
-					</span>
+					</RouterLink>
 					<button v-if="!sponsoredAd" type="button" v-on:click.stop="toggleMenu" v-bind:aria-label="$t('labels.more')" class="reel-action-button">
 						<SvgIcon name="dots-horizontal" type="solid" classes="size-8 text-white"></SvgIcon>
 					</button>

@@ -171,6 +171,7 @@
 
                             <div class="shrink-0 leading-zero relative">
                                 <PrimaryIconButton v-on:click.stop="sharePost" iconSize="icon-normal" iconName="share-06" :aria-label="$t('labels.share_post')" iconType="line"></PrimaryIconButton>
+                            <span v-if="postData.shares_count.raw" class="text-par-s text-lab-sc">{{ postData.shares_count.formatted }}</span>
 								<PrimaryTransition v-if="state.isSharePostOpen">
 									<div class="absolute left-0 bottom-8 origin-top-left z-20">
 										<PublicationShare v-outside-click="cancelSharePost" v-on:click.stop="cancelSharePost" v-bind:postLink="postLink"></PublicationShare>
@@ -208,10 +209,8 @@
                                     </div>
                                 </div>
                             </div>
-                            <PrimaryIconButton v-if="actionsOnly || sponsoredAdData" v-on:click.stop="bookmarkPost" :aria-label="$t('labels.bookmarks')"
-                                iconSize="icon-normal" :iconName="postData.meta.activity.bookmarked ? 'bookmark-minus' : 'bookmark'" iconType="line" />
                             <div class="shrink-0 self-end">
-                                <ViewsCounter v-bind:counterValue="postData.views_count.formatted"></ViewsCounter>
+                                <ViewsCounter :post-hash="postData.hash_id" v-bind:counterValue="postData.views_count.formatted"></ViewsCounter>
                             </div>
                         </div>
                     </div>

@@ -15,7 +15,8 @@
         "build:dark": "npm-run-all build:dark-desktop build:dark-mobile build:dark-auth build:dark-business build:dark-admin",
         "test:ws": "node --test tests/node/*.test.mjs",
         "test:e2e": "playwright test",
-        "test:campaign": "node tests/browser/campaign-flow.mjs"
+        "test:campaign": "node tests/browser/campaign-flow.mjs",
+        "test:campaign-posts": "node tests/browser/campaign-post-interactions.mjs && CAMPAIGN_NO_CTA=1 node tests/browser/campaign-post-interactions.mjs"
     },
     "dependencies": {
         "@cesdk/cesdk-js": "^1.82.0",

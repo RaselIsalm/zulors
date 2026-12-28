@@ -2,7 +2,6 @@
 
 namespace App\Http\Resources\Ad;
 
-use App\Enums\Ad\AdEventType;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use App\Http\Resources\User\User\UserPreviewResource;
@@ -17,8 +16,9 @@ class AdResource extends JsonResource
     public function toArray(Request $request): array
     {
         $sourceType = $this->reviewed_post_snapshot ? 'creative' : ($this->source_type ?: 'creative');
-        $engagementPost = $this->isPostSourced() && $this->sourcePost?->status === \App\Enums\Post\PostStatus::ACTIVE
-            ? TimelineResource::make($this->sourcePost)->resolve($request)
+        $post = $this->source_post_id ? $this->sourcePost : $this->engagementPost;
+        $engagementPost = $post?->status === \App\Enums\Post\PostStatus::ACTIVE
+            ? TimelineResource::make($post)->resolve($request)
             : null;
         $destination = app(AdDestinationResolver::class)->resolve($this->resource);
         $legacyCtaType = blank($this->cta_type) && filled($this->target_url) && filled($this->cta_text)
@@ -68,7 +68,7 @@ class AdResource extends JsonResource
             'headline' => $headline,
             'primary_text' => $caption,
             'content' => $caption,
-            'share_url' => $this->isPostSourced() && $this->sourcePost ? $this->sourcePost->url : url("/ads/{$this->id}/details"),
+            'share_url' => $post ? $post->url : url("/ads/{$this->id}/details"),
             // Deliberately never expose the advertiser's destination URL to clients.
             'target_url' => null,
             'click_url' => $clickThroughEnabled ? url("{$clickPath}?placement={$placement}" . ($this->delivery_id ? '&delivery_id=' . urlencode($this->delivery_id) : '')) : null,
@@ -121,14 +121,14 @@ class AdResource extends JsonResource
             'thumbnail_url' => $placementMedia?->thumbnail_url ?: $this->preview_image_url,
             'preview_image_url' => $this->preview_image_url,
             'engagement_counts' => [
-                'likes' => $this->engagements()->where('type', 'like')->count(),
-                'comments' => $this->engagements()->where('type', 'comment')->count(),
-                'shares' => $this->events()->where('event_type', AdEventType::SHARE->value)->count(),
-                'saves' => $this->engagements()->where('type', 'save')->count(),
+                'likes' => $post?->reactions->sum('reactions_count') ?? 0,
+                'comments' => $post?->comments_count ?? 0,
+                'shares' => $post?->shares_count ?? 0,
+                'saves' => $post?->bookmarks_count ?? 0,
             ],
             'viewer_engagement' => [
-                'liked' => $viewer ? $this->engagements()->where(['user_id' => $viewer->id, 'type' => 'like'])->exists() : false,
-                'saved' => $viewer ? $this->engagements()->where(['user_id' => $viewer->id, 'type' => 'save'])->exists() : false,
+                'liked' => $viewer && $post ? $post->reactions->contains(fn ($reaction) => in_array($viewer->id, $reaction->users ?? [])) : false,
+                'saved' => $viewer && $post ? $post->isBookmarkedBy($viewer->id) : false,
             ]
         ];
     }

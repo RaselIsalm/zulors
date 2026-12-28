@@ -70,6 +70,10 @@ class Ad extends Model
             }
         });
         static::saved(function (Ad $ad) {
+            if ($ad->approval === AdApproval::APPROVED && $ad->status !== AdStatus::DRAFT
+                && ! $ad->source_post_id && (! $ad->engagement_post_id || $ad->wasChanged('approved_at'))) {
+                app(\App\Services\Ad\CampaignPost::class)->ensure($ad, sync: $ad->wasChanged('approved_at'));
+            }
             if (\App\Services\Ad\CampaignRelevanceRanker::enabled()
                 && ($ad->wasRecentlyCreated || $ad->wasChanged(['title', 'content', 'target_topics', 'target_category', 'approval']))) {
                 app(\App\Services\Ad\CampaignRelevanceRanker::class)->index($ad);
@@ -146,6 +150,11 @@ class Ad extends Model
     public function sourcePost()
     {
         return $this->belongsTo(Post::class, 'source_post_id', 'id');
+    }
+
+    public function engagementPost()
+    {
+        return $this->belongsTo(Post::class, 'engagement_post_id');
     }
 
     public function reelsMedia()
@@ -271,6 +280,9 @@ class Ad extends Model
 
     public function isSourceAvailable(): bool
     {
+        if ($this->engagement_post_id && ! $this->source_post_id
+            && $this->engagementPost?->status !== PostStatus::ACTIVE) return false;
+
         if ($this->promoted_product_id) {
             return config('ads.campaign_product_ads')
                 && $this->promotedProduct?->user_id === $this->user_id

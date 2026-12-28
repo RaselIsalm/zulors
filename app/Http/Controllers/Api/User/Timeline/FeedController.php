@@ -464,7 +464,8 @@ class FeedController extends Controller
             if($isSponsoredEntry) {
                 $seedHashId = trim((string) data_get(request()->array('filter'), 'seed_hash_id', ''));
 
-                if(! $ad->isPostSourced() || blank($seedHashId) || $ad->sourcePost?->hash_id !== $seedHashId) {
+                $entryPost = $ad->source_post_id ? $ad->sourcePost : $ad->engagementPost;
+                if(blank($seedHashId) || $entryPost?->hash_id !== $seedHashId) {
                     return $payload;
                 }
             }
@@ -483,7 +484,7 @@ class FeedController extends Controller
                 ],
             ];
             if($isSponsoredEntry) {
-                $sourcePostId = (int) ($ad->source_post_id ?? 0);
+                $sourcePostId = (int) ($ad->source_post_id ?: $ad->engagement_post_id ?: 0);
                 if($sourcePostId > 0) {
                     $items = array_values(array_filter(
                         $items,
