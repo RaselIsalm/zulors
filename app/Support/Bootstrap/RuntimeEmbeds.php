@@ -51,6 +51,7 @@ final class RuntimeEmbeds
             'locale'=>app()->getLocale(), 'locale_name'=>(new Languages)->getLocaleName(),
             'available_locales'=>available_locales(), 'theme'=>theme_name(), 'theme_preference'=>theme_preference_name(),
             'config'=>[
+                'reaction_people_enabled'=>(bool) config('post.reactions.people_list_enabled'),
                 'features'=>$features, 'app'=>['name'=>config('app.name'), 'currency'=>default_currency()],
                 'verification'=>['service_url'=>config('verification.service_url')],
                 'validation'=>['user'=>['bio'=>config('user.validation.bio')]],

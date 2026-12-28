@@ -597,7 +597,7 @@ class StoryController extends Controller
     {
         return Story::query()->where(function($query) {
             $query->whereHas('frames', function($hasQuery) {
-                $hasQuery->relevantStories();
+                $hasQuery->relevantStories()->visibleTo(me());
             })->orWhere(function($ownerQuery) {
                 $ownerQuery->where('user_id', me()->id)->whereHas('frames', function($hasQuery) {
                     $this->applyVisibleProcessingFrameQuery($hasQuery);
@@ -775,6 +775,7 @@ class StoryController extends Controller
 
     private function applyVisibleStoryFrameQuery($query): void
     {
+        $query->visibleTo(me());
         $query->whereNotNull('expires_at')->where('expires_at', '>', now())->where(function($frameQuery) {
             $frameQuery->where('status', StoryStatus::ACTIVE)->orWhere(function($processingQuery) {
                 $processingQuery->where('status', StoryStatus::PROCESSING)->whereHas('story', function($storyQuery) {

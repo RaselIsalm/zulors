@@ -1,6 +1,23 @@
 <?php
 
 return [
+    'reaction_people' => [
+        'open' => 'See who reacted',
+        'title' => 'Reactions',
+        'people' => '{count} people',
+        'search' => 'Search name or username',
+        'filter' => 'Filter reactions',
+        'all' => 'All',
+        'story' => 'View {name}’s story',
+        'loading' => 'Loading reactions…',
+        'retry' => 'Try again',
+        'no_results' => 'No matching people found.',
+        'empty' => 'No reactions yet.',
+        'more' => 'Load more',
+        'unavailable' => 'This reaction list is unavailable.',
+        'failed' => 'Could not load reactions. Please try again.',
+        'message_failed' => 'Could not open this conversation.',
+    ],
 	'homepage' => 'Homepage',
 	'home' => 'Home',
 	'group' => 'Group',

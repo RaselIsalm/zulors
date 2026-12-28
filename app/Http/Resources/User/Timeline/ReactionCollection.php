@@ -85,11 +85,11 @@ class ReactionCollection extends ResourceCollection
             ]);
         }
 
-        // Keep test-account totals included in reaction counts, but never show
-        // the internal test-reaction label in post reaction UI.
+        // Keep compatible totals, explicitly distinguish automatic test counts
+        // from the actual people listed in the reaction viewer.
         $reactions = $reactions->map(function (array $reaction): array {
             if ($reaction['test_total'] > 0) {
-                $reaction['show_test_reaction_label'] = false;
+                $reaction['show_test_reaction_label'] = true;
             }
 
             return $reaction;

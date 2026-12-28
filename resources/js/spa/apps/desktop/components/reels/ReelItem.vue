@@ -155,7 +155,7 @@
 							</div>
 						</template>
 					</ReactionActionButton>
-					<span>{{ reactionCountLabel }}</span>
+					<ReactionPeopleTrigger :post-hash="postData.hash_id"><span class="reel-action-count font-semibold leading-none">{{ reactionCountLabel }}</span></ReactionPeopleTrigger>
 					<span v-if="testReactionCount" class="max-w-20 text-center text-xs leading-tight">
 						{{ $t('labels.test_reaction_count', { formatted: formatReelCount(testReactionCount) }, testReactionCount) }}
 					</span>
@@ -715,6 +715,7 @@
 			};
 		},
 		components: {
+            ReactionPeopleTrigger: defineAsyncComponent(() => import('@/kernel/vue/components/reactions/ReactionPeopleTrigger.vue')),
 			ReelVideoPlayer: ReelVideoPlayer,
 			FollowPillButton: FollowPillButton,
 			SvgIcon: SvgIcon,

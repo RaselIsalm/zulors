@@ -38,6 +38,7 @@ class AppServiceProvider extends ServiceProvider
         bcscale(2);
 
         Post::observe(PostAutoTestReactionObserver::class);
+        \App\Models\Reaction::observe(\App\Observers\PostReactionMembershipObserver::class);
 
         foreach ([
             \App\Events\User\Chat\MessageReceivedEvent::class,

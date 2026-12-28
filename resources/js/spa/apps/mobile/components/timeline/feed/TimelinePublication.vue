@@ -68,7 +68,7 @@
                 </div>
                 <slot name="sponsored-cta"></slot>
                 <div class="px-4" v-if="postReactions.length">
-                    <ReactionsViewer v-on:add="addReaction" v-on:more="openReactions" v-bind:reactions="postReactions"></ReactionsViewer>
+                    <ReactionsViewer v-bind:postHash="postData.hash_id" v-on:add="addReaction" v-on:more="openReactions" v-bind:reactions="postReactions"></ReactionsViewer>
                 </div>
                 <div class="pr-4 pl-3 mb-3">
                     <div class="flex items-center gap-1.5">
@@ -204,9 +204,9 @@
     import LinkSnapshot from '@M/components/media/links/LinkSnapshot.vue';
     import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
     import ViewsCounter from '@/kernel/vue/components/general/counters/ViewsCounter.vue';
-    import ActionSheet from '@M/components/general/sheets/ActionSheet.vue';
-    import ActionSheetItem from '@M/components/general/sheets/ActionSheetItem.vue';
-    import ActionSheetGroup from '@M/components/general/sheets/ActionSheetGroup.vue';
+    const ActionSheet = defineAsyncComponent(() => import('@M/components/general/sheets/ActionSheet.vue'));
+    const ActionSheetItem = defineAsyncComponent(() => import('@M/components/general/sheets/ActionSheetItem.vue'));
+    const ActionSheetGroup = defineAsyncComponent(() => import('@M/components/general/sheets/ActionSheetGroup.vue'));
     const ActionSheetReactions = defineAsyncComponent(() => import('@M/components/general/sheets/ActionSheetReactions.vue'));
     const LongPressContextMenu = defineAsyncComponent(() => import('@M/components/general/sheets/LongPressContextMenu.vue'));
     const PublicationComments = defineAsyncComponent(() => import('@M/components/timeline/feed/parts/comments/PublicationComments.vue'));

@@ -109,6 +109,7 @@ return [
         'driver' => 'php-embed'
     ],
     'reactions' => [
+        'people_list_enabled' => env('POST_REACTION_PEOPLE_ENABLED', true),
         'allow_multiple_reactions' => false,
         'staging_test_reactions_enabled' => env('STAGING_POST_TEST_REACTIONS_ENABLED', false),
     ],

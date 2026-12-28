@@ -150,7 +150,7 @@
                     </div>
                     <slot name="sponsored-cta"></slot>
                     <div class="block" v-if="postReactions.length">
-                        <ReactionsViewer v-on:add="addReaction" v-on:more="openReactionsPicker" v-bind:reactions="postReactions"></ReactionsViewer>
+                        <ReactionsViewer v-bind:postHash="postData.hash_id" v-on:add="addReaction" v-on:more="openReactionsPicker" v-bind:reactions="postReactions"></ReactionsViewer>
                     </div>
                     <div class="block mb-3 -ml-1">
                         <div class="flex items-center">

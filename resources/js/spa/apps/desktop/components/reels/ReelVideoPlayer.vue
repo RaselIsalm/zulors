@@ -1093,8 +1093,20 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 					}
 				};
 
-				const playVideo = () => {
-					if(props.blocked || !props.active || state.showRetry || state.showEntryPlay || state.manualPaused || state.lifecycleSuspended) {
+				let reactionPeopleOpen = false, resumeAfterReactionPeople = false;
+                const reactionPeopleVisibility = (event) => {
+                    if (event.detail?.open) {
+                        resumeAfterReactionPeople = Boolean(props.active && videoPlayerRef.value && !videoPlayerRef.value.paused && !state.manualPaused);
+                        reactionPeopleOpen = true;
+                        pauseVideo();
+                    } else {
+                        reactionPeopleOpen = false;
+                        if (resumeAfterReactionPeople && props.active && document.visibilityState !== 'hidden') playVideo();
+                        resumeAfterReactionPeople = false;
+                    }
+                };
+                const playVideo = () => {
+					if(reactionPeopleOpen || props.blocked || !props.active || state.showRetry || state.showEntryPlay || state.manualPaused || state.lifecycleSuspended) {
 						return false;
 					}
 
@@ -1306,7 +1318,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 
 				const handlePlaying = () => {
 				if(homePlaybackPending && ! state.hasStartedPlayback) return;
-					if(! props.active || ! videoPlayerRef.value || videoPlayerRef.value.paused) {
+					if(reactionPeopleOpen || ! props.active || ! videoPlayerRef.value || videoPlayerRef.value.paused) {
 						videoPlayerRef.value?.pause?.();
 						return;
 					}
@@ -1848,6 +1860,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			});
 
 			onMounted(() => {
+                window.addEventListener('zulors:reaction-people-visibility', reactionPeopleVisibility);
 				wasPreviouslyActive = Boolean(props.active);
 				setMuted();
 				document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -1869,6 +1882,7 @@ import { reelsCropStyle } from '@/kernel/services/media/ad-presentation.js';
 			});
 
 			onBeforeUnmount(() => {
+                window.removeEventListener('zulors:reaction-people-visibility', reactionPeopleVisibility);
 				cancelVisualFrameReveal();
 				playbackGestureController?.reset();
 				persistResumePosition();

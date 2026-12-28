@@ -45,6 +45,19 @@ class ReactionService implements ReactionServiceInterface
 
 	public function handleReaction(): bool
 	{
+        if ($this->reactable instanceof \App\Models\Post) {
+            return \Illuminate\Support\Facades\DB::transaction(function () {
+                $post = \App\Models\Post::whereKey($this->reactable->id)->lockForUpdate()->firstOrFail();
+                if (! $post->reaction_memberships_ready_at) app(PostReactionMemberships::class)->rebuild($post);
+                $this->lockingReads = true;
+                return $this->applyReaction();
+            }, 3);
+        }
+        return $this->applyReaction();
+	}
+
+	private function applyReaction(): bool
+	{
 		try {
 			$this->validateReaction();
 			

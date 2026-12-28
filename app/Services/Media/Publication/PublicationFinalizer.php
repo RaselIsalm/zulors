@@ -400,8 +400,16 @@ class PublicationFinalizer
 
     public static function canContact(User $actor, User $recipient, ?string $permission = null): bool
     {
+        return self::canContactUsingRelationship($actor, $recipient, $permission,
+            (new BlockService($actor, $recipient))->blockedAny(),
+            $permission !== null && (new FollowService($actor, $recipient))->isFollowing());
+    }
+
+    /** Same policy for callers that have already batch-loaded relationships. */
+    public static function canContactUsingRelationship(User $actor, User $recipient, ?string $permission, bool $blocked, bool $following): bool
+    {
         if ($actor->status !== UserStatus::ACTIVE || $recipient->status !== UserStatus::ACTIVE
-            || (new BlockService($actor, $recipient))->blockedAny()) {
+            || $blocked) {
             return false;
         }
         if ($permission === null || $actor->id === $recipient->id) {
@@ -410,7 +418,7 @@ class PublicationFinalizer
 
         return match ($recipient->permitSettings?->getAttribute($permission) ?? PrivacyPermit::ALL) {
             PrivacyPermit::ALL => true,
-            PrivacyPermit::FOLLOWERS, PrivacyPermit::APPROVED => (new FollowService($actor, $recipient))->isFollowing(),
+            PrivacyPermit::FOLLOWERS, PrivacyPermit::APPROVED => $following,
             default => false,
         };
     }

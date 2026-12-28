@@ -1,0 +1,8 @@
+<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Reaction people fixture</title></head><body><div id="app"></div><script>
+window.__zulorsBoot = {authUserId: 1};
+window.embedder = key => ({'links.assets.emoji':'/emoji/', 'config.reaction_people_enabled':true, 'config.sounds':{chat:{},notification:{}}, 'config.user.default_avatar':'/default.png'}[key] ?? '');
+window.freezeScroll = () => { document.documentElement.style.overflow = 'hidden'; };
+window.unfreezeScroll = () => { document.documentElement.style.overflow = ''; };
+window.toastError = error => { window.fixtureToast = String(error); };
+window.__t = key => key;
+</script><script type="module" src="./reaction-people-fixture.js"></script></body></html>

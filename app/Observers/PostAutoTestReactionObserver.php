@@ -31,6 +31,7 @@ class PostAutoTestReactionObserver
 
     public function created(Post $post): void
     {
+        $post->forceFill(['reaction_memberships_ready_at' => now()])->saveQuietly();
         $this->dispatchWhenPending($post);
     }
 
