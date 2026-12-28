@@ -88,7 +88,7 @@ export function useProfileTimeline(props, platform) {
                     type: contentType,
                     cursor: cursorId,
                 },
-            }).withSignal(request.signal).getFrom('profile/posts');
+            }).withSignal(request.signal).withTimeout(12000).getFrom('profile/posts');
 
             if(currentRequestId !== requestId || scope !== getScope() || viewerKey !== currentFeedViewerKey()) return;
 
