@@ -1,5 +1,5 @@
 <template>
-    <article v-show="!adData.engagement_post?.meta?.engagement_unavailable" ref="root" class="relative min-w-0 rounded-xl border border-bord-pr bg-bg-pr">
+    <article v-show="!adData.engagement_post?.meta?.engagement_unavailable" ref="root" :data-campaign-id="adData.id" data-campaign-placement="marketplace_detail" class="relative min-w-0 rounded-xl border border-bord-pr bg-bg-pr">
         <header class="flex min-w-0 items-center gap-2 p-3">
             <RouterLink v-if="advertiser.username" :to="{ name: 'profile_index', params: { id: advertiser.username } }"
                 class="flex min-w-0 flex-1 items-center gap-2">

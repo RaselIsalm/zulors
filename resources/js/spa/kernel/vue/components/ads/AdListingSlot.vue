@@ -1,5 +1,5 @@
 <template>
-    <aside v-if="ad" v-show="!ad.engagement_post?.meta?.engagement_unavailable" ref="root" class="relative mx-4 my-3 rounded-xl border border-bord-pr bg-bg-pr">
+    <aside v-if="ad" v-show="!ad.engagement_post?.meta?.engagement_unavailable" ref="root" :data-campaign-id="ad.id" :data-campaign-placement="placement" class="relative mx-4 my-3 rounded-xl border border-bord-pr bg-bg-pr">
         <a :href="ad.click_url" class="block">
             <AdCompactCreative :ad-data="ad" :ad-label="placement === 'jobs' ? 'Jobs' : 'Marketplace'" />
         </a>
