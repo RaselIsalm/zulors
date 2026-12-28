@@ -59,16 +59,19 @@ try {
         const react = card.getByRole('button', { name: /add.*reaction/i });
         await react.click();
         const reactionResult = page.waitForResponse(r => r.url().includes('/post/reaction/add'));
-        await card.locator('img[alt="Reaction"]').first().click();
+        await (layout === 'mobile' ? card.locator('button[title]').filter({has: page.locator('img[alt="Reaction"]')}).first() : card.locator('swiper-slide [title]').first()).click();
         assert.ok((await reactionResult).ok());
         assert.equal(postCalls.find(call => call.url.includes('/post/reaction/add')).data.post_id, fixture.post);
+        await card.getByRole('link', {name:'Views',exact:true}).click();
+        await expect(page).toHaveURL(new RegExp('/publication/' + fixture.hash));
+        await page.goBack();
         const share = card.getByRole('button', { name: 'Share post', exact: true });
         const shareResponse = page.waitForResponse(response => response.url().includes('/post/share/add'));
         await share.click();
         assert.ok((await shareResponse).ok());
         assert.equal(postCalls.find(call => call.url.includes('/post/share/add')).data.id, fixture.post);
         if (layout === 'desktop') {
-            await page.locator('header').first().click({force:true});
+            await page.goto(origin + '/publication/' + fixture.hash);
             const sidebar = page.locator(`[data-campaign-id="${fixture.ad}"][data-campaign-placement="sidebar"]`);
             await expect(sidebar).toBeVisible({timeout:16000});
             await expect(sidebar.getByRole('button', {name:'Comments',exact:true})).toBeVisible();
@@ -99,7 +102,8 @@ try {
             await page.goto(origin + '/explore/reels/' + fixture.hash + '?ad_id=' + fixture.ad);
             const reel = page.locator('[data-reel-id="' + fixture.hash + '"]').filter({ hasText: 'Reviewed campaign engagement fixture' });
             await expect(reel.locator('video')).toHaveAttribute('data-ad-creative-id', /[0-9]+/);
-            await expect(reel.locator('a[href*="/publication/"]')).toHaveAttribute('href', new RegExp(fixture.hash));
+            await expect(reel.getByRole('link', {name:'Views',exact:true})).toHaveAttribute('href', new RegExp(fixture.hash));
+            await expect(reel.locator('a[href*="ad_placement=reels"]')).toHaveAttribute('href', new RegExp(fixture.hash));
         }
         assert.ok(!postCalls.some(call => call.url.includes('/ads/engage')));
         assert.deepEqual(errors, []);

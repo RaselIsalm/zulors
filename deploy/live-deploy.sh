@@ -245,6 +245,7 @@ php artisan route:list --no-ansi >/dev/null
 echo "Running Laravel deployment tasks..."
 if [ "$RUN_MIGRATIONS" = "1" ]; then
 	php artisan migrate --force
+	php artisan ads:backfill-posts --no-interaction
 	php artisan comments:backfill-thread-roots --chunk="${COMMENT_THREAD_BACKFILL_CHUNK:-500}"
 	php artisan reactions:backfill-people --no-interaction
 else
