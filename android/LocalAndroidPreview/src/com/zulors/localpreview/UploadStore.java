@@ -171,6 +171,9 @@ final class UploadStore extends SQLiteOpenHelper {
         if (row.getString("status").equals("published") && !publication.optString("status").equals("published")) return;
         if (row.getString("status").equals("cancelled") && !publication.optString("status").equals("published")) return;
         JSONObject snapshot = new JSONObject(publication.toString());
+        String status = snapshot.getString("status");
+        boolean localFilesReleased = status.equals("published")
+            || (status.equals("cancelled") && row.getInt("cancel_requested") == 1);
         JSONArray localItems = row.getJSONObject("descriptor").getJSONArray("items");
         JSONArray remoteItems = snapshot.optJSONArray("items");
         if (remoteItems != null) for (int i = 0; i < remoteItems.length(); i++) {
@@ -178,11 +181,17 @@ final class UploadStore extends SQLiteOpenHelper {
             for (int j = 0; j < localItems.length(); j++) {
                 JSONObject local = localItems.getJSONObject(j);
                 if (local.getString("client_uid").equals(remote.optString("client_uid"))) {
-                    for (String key : new String[] {"native_file_id", "name", "mime", "preview_url"}) if (local.has(key)) remote.put(key, local.get(key));
+                    for (String key : new String[] {"name", "mime"}) if (local.has(key)) remote.put(key, local.get(key));
+                    if (localFilesReleased) {
+                        if (local.has("native_file_id") && local.optString("native_file_id").equals(remote.optString("native_file_id"))) remote.remove("native_file_id");
+                        if (local.has("preview_url") && local.optString("preview_url").equals(remote.optString("preview_url"))) remote.remove("preview_url");
+                    } else {
+                        if (local.has("native_file_id")) remote.put("native_file_id", local.get("native_file_id"));
+                        if (local.has("preview_url") && !remote.has("preview_url")) remote.put("preview_url", local.get("preview_url"));
+                    }
                 }
             }
         }
-        String status = snapshot.getString("status");
         ContentValues values = new ContentValues(); values.put("snapshot", snapshot.toString());
         values.put("server_id", snapshot.getString("id"));
         boolean serverCancelled = status.equals("cancelled") && row.getInt("cancel_requested") == 0;

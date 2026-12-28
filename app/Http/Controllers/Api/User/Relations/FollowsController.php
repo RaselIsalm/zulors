@@ -46,10 +46,10 @@ class FollowsController extends Controller
                 if($followService->canFollow()) {
                     $follow = $followService->follow();
 
-                    if($follow->status->isRequested()) {
+                    if($follow->status === \App\Enums\User\FollowStatus::REQUESTED->value) {
                         $userData->notify(new FollowRequestNotification());
                     }
-                    else if($follow->status->isFollowing()) {
+                    else if($follow->status === \App\Enums\User\FollowStatus::FOLLOWING->value) {
                         $userData->notify(new NewFollowerNotification());
                     }
                 }
@@ -59,6 +59,7 @@ class FollowsController extends Controller
                 'data' => [
                     'relationship' => [
                         Relationship::FOLLOW_GROUP => [
+                            'observed_at' => (int) floor(microtime(true) * 1000),
                             Relationship::FOLLOWING => $followService->isFollowing(),
                             Relationship::REQUESTED => $followService->followRequested()
                         ]

@@ -53,6 +53,8 @@ const restoreStoryViewerCache = (store, viewerId) => {
     store.stories = [];
     store.isLoadingSuggestions = false;
     store.storySuggestionsFailed = false;
+    store.storyStoriesFailed = false;
+    store.nextStoryRailOffset = null;
 };
 
 const installStoryScopeEvents = (store) => {
@@ -131,7 +133,10 @@ const useStoriesStore = defineStore('stories_store', {
             storyRail: readCache(getStoriesRailCacheKey(), [], storyCacheTtl),
             stories: [],
             isLoadingSuggestions: false,
-            storySuggestionsFailed: false
+            storySuggestionsFailed: false,
+            storyStoriesFailed: false,
+            nextStoryRailOffset: null,
+            isLoadingMoreStories: false
 		}
 	},
     getters: {
@@ -262,8 +267,16 @@ const useStoriesStore = defineStore('stories_store', {
             ).then(response => {
                 if(!currentScope()) return;
                 stories = (response.data.data?.items || []).filter(item => item.type === 'story');
+                this.nextStoryRailOffset = response.data.data?.meta?.next_offset ?? null;
                 applyParts();
+                this.storyStoriesFailed = false;
                 queueMetric('story_rail_ready', monotonicNow() - startedAt, { category: 'stories' });
+            }).catch(error => {
+                if(currentScope()) {
+                    this.storyStoriesFailed = true;
+                    queueMetric('story_rail_failure', monotonicNow() - startedAt, { category: 'stories' });
+                }
+                throw error;
             });
 
             const suggestionsRequest = requestStoryRailPart(
@@ -304,16 +317,38 @@ const useStoriesStore = defineStore('stories_store', {
 
             return promise;
         },
-        fetchStory: async function(storyUUID) {
-            if(!this.stories.some(story => story.story_uuid === storyUUID)) this.stories = [];
+        loadMoreStoryRail: async function() {
+            const offset = this.nextStoryRailOffset;
+            if(offset === null || this.isLoadingMoreStories) return;
+            const { viewerId, scope, generation } = ensureStoryViewerScope(this);
+            this.isLoadingMoreStories = true;
             try {
-                const response = await colibriAPI().stories().getFrom(`stories/${storyUUID}`);
+                const response = await colibriAPI().stories().params({ include_suggestions: 0, offset }).getFrom('rail');
+                if(generation !== storyViewerGeneration || scope !== getStoryViewerScope(getStoryViewerId())) return;
+                const known = new Set(this.storyRail.filter(item => item.type === 'story').map(item => item.story_uuid));
+                const incoming = (response.data.data?.items || []).filter(item => item.type === 'story' && !known.has(item.story_uuid));
+                const suggestions = this.storyRail.filter(item => item.type === 'suggestion');
+                this.storyRail = [...this.storyRail.filter(item => item.type === 'story'), ...incoming, ...suggestions];
+                this.storiesFeed = this.storyRail.filter(item => item.type === 'story');
+                this.nextStoryRailOffset = response.data.data?.meta?.next_offset ?? null;
+                writeCache(getStoriesRailCacheKey(viewerId), this.storyRail);
+            } finally {
+                this.isLoadingMoreStories = false;
+            }
+        },
+        fetchStory: async function(storyUUID, { focus = false, append = false } = {}) {
+            if(!append && !this.stories.some(story => story.story_uuid === storyUUID)) this.stories = [];
+            try {
+                const response = await colibriAPI().stories().params(focus ? { focus: 1 } : {}).getFrom(`stories/${storyUUID}`);
                 const payload = response.data?.data;
-                this.stories = visibleStories(payload?.data || payload);
+                const incoming = visibleStories(payload?.data || payload);
+                this.stories = append && this.stories.some(story => story.story_uuid === storyUUID)
+                    ? [...this.stories, ...incoming.filter(story => !this.stories.some(existing => existing.story_uuid === story.story_uuid))]
+                    : incoming;
                 if(!this.stories.length) throw new Error('This story is no longer available.');
                 return this.stories;
             } catch(error) {
-                this.stories = [];
+                if(!append) this.stories = [];
                 throw new Error(error.response?.data?.message || error.message || 'Unable to open this story.');
             }
         },

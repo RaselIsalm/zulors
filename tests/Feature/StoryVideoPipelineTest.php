@@ -78,6 +78,89 @@ class StoryVideoPipelineTest extends TestCase
         $this->assertDatabaseCount('media', 0);
     }
 
+    public function test_failed_story_upload_without_thumbnail_can_be_replaced_and_deleted(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('r2_temp');
+        \Illuminate\Support\Facades\Storage::fake('r2_final');
+        $service = new class extends \Tests\Support\FakeR2DirectUploadService {
+            public array $aborted = [];
+
+            public function abortMultipartUpload(string $path, string $uploadId, ?string $disk = null): void
+            {
+                $this->aborted[] = $path;
+            }
+        };
+        app()->instance(\App\Services\Media\Cloudflare\R2DirectUploadService::class, $service);
+        $this->actingAs($this->createUser('story-retry-owner'))->withoutMiddleware();
+        $payload = ['name' => 'sample.mp4', 'size' => 1024, 'duration_seconds' => 10, 'mime' => 'video/mp4', 'extension' => 'mp4'];
+        $first = $this->postJson('/api/story/editor/media/video/direct/create', $payload)->assertOk()->json('data');
+        $this->postJson('/api/story/editor/media/video/direct/progress', [
+            'media_id' => $first['media_id'], 'uid' => $first['uid'], 'upload_progress' => 0, 'upload_state' => 'failed',
+        ])->assertOk();
+
+        $second = $this->postJson('/api/story/editor/media/video/direct/create', $payload)->assertOk()->json('data');
+        $this->assertNotSame($first['media_id'], $second['media_id']);
+        $this->assertDatabaseMissing('media', ['id' => $first['media_id']]);
+        $this->assertSame([$first['uid']], $service->aborted);
+
+        $this->deleteJson('/api/story/editor/media/delete')->assertOk();
+        $this->deleteJson('/api/story/editor/media/delete')->assertOk();
+        $this->assertDatabaseMissing('media', ['id' => $second['media_id']]);
+        $this->assertSame([$first['uid'], $second['uid']], $service->aborted);
+    }
+
+    public function test_story_video_create_retry_resumes_the_same_upload_session(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('r2_temp');
+        \Illuminate\Support\Facades\Storage::fake('r2_final');
+        $service = new class extends \Tests\Support\FakeR2DirectUploadService {
+            public int $created = 0;
+
+            public function createVideoUpload(array $fileData = []): array
+            {
+                $this->created++;
+                return parent::createVideoUpload($fileData);
+            }
+
+            public function refreshPublicationUpload(array $upload): array
+            {
+                foreach($upload['parts'] as &$part) $part['upload_url'] = 'https://r2.example.test/refreshed-part';
+                unset($part);
+                $upload['expires_at'] = now()->addHour()->toIso8601String();
+                $upload['upload_concurrency'] = 3;
+                return $upload;
+            }
+        };
+        app()->instance(\App\Services\Media\Cloudflare\R2DirectUploadService::class, $service);
+        $this->actingAs($this->createUser('story-session-retry-owner'))->withoutMiddleware();
+        $payload = [
+            'name' => 'sample.mp4', 'size' => 1024, 'duration_seconds' => 10,
+            'mime' => 'video/mp4', 'extension' => 'mp4',
+            'upload_request_id' => (string) Str::uuid(),
+        ];
+
+        $first = $this->postJson('/api/story/editor/media/video/direct/create', $payload)->assertOk()->json('data');
+        $retry = $this->postJson('/api/story/editor/media/video/direct/create', $payload)->assertOk()->json('data');
+
+        $this->assertSame($first['media_id'], $retry['media_id']);
+        $this->assertSame($first['uid'], $retry['uid']);
+        $this->assertSame('https://r2.example.test/refreshed-part', $retry['parts'][0]['upload_url']);
+        $this->assertSame(1, $service->created);
+        $this->assertDatabaseCount('media', 1);
+        $media = \App\Models\Media::findOrFail($first['media_id']);
+        $metadata = $media->metadata;
+        unset($metadata['upload_request_id']);
+        $media->metadata = $metadata;
+        $media->save();
+        $legacyRetry = $this->postJson('/api/story/editor/media/video/direct/create', [
+            ...$payload, 'upload_request_id' => (string) Str::uuid(),
+        ])->assertOk()->json('data');
+        $this->assertSame($first['media_id'], $legacyRetry['media_id']);
+        $this->postJson('/api/story/editor/media/video/direct/create', [
+            ...$payload, 'upload_request_id' => (string) Str::uuid(),
+        ])->assertUnprocessable();
+    }
+
     public function test_story_publish_keeps_uploaded_r2_video_private_until_verified_processing_finishes(): void
     {
         Queue::fake();
@@ -166,6 +249,7 @@ class StoryVideoPipelineTest extends TestCase
         $created = $this->postJson('/api/story/editor/media/video/direct/create', [
             'name' => 'sample.mp4', 'size' => 1024, 'duration_seconds' => 10,
             'mime' => 'video/mp4', 'extension' => 'mp4',
+            'story_music_category' => 'reel',
         ])->assertOk()->assertJsonPath('data.direct_upload', true);
         $this->assertNull($created->json('data.source_url'));
         $this->assertNull($created->json('data.preview_url'));

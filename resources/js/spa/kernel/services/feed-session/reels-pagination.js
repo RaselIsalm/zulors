@@ -6,7 +6,8 @@ async function requestNextReelsPage(currentPage, requestPage, commitPage) {
 		throw new Error('The reels page response is invalid.');
 	}
 
-	commitPage(nextPage, response);
+	const serverPage = Number(response.data?.meta?.feed?.page);
+	commitPage(Number.isSafeInteger(serverPage) && serverPage > 0 ? serverPage : nextPage, response);
 
 	return response;
 }

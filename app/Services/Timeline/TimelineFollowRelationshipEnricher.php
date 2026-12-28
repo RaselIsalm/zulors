@@ -16,6 +16,7 @@ class TimelineFollowRelationshipEnricher
      */
     public function enrich(array $payload, User $viewer): array
     {
+        $observedAt = (int) floor(microtime(true) * 1000);
         if(empty($payload['data']) || ! is_array($payload['data'])) {
             return $payload;
         }
@@ -67,6 +68,7 @@ class TimelineFollowRelationshipEnricher
                 : (string) $permit === PrivacyPermit::APPROVED->value;
             $userMeta = data_get($item, 'relations.user.meta', []);
             $userMeta['relationship']['follow'] = [
+                'observed_at' => $observedAt,
                 'following' => $status === FollowStatus::FOLLOWING->value,
                 'requested' => $status === FollowStatus::REQUESTED->value,
                 'can_follow' => $creatorId !== (int) $viewer->id && ! $blockedIds->has($creatorId),

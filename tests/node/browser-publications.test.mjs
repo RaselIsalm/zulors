@@ -5,7 +5,7 @@ import { NativePublicationBridge } from '../../resources/js/spa/kernel/services/
 import { directAssetImageUpload } from '../../resources/js/spa/kernel/services/media/r2-direct-asset-upload.js';
 import { prepareMediaFile, prepareVideoFile } from '../../resources/js/spa/kernel/services/media/prepare-media-file.js';
 import { transferItem, uploadPart } from '../../resources/js/spa/kernel/services/media/publications/transfer.js';
-import { isPublicationMedia, materializePublicationFile, publicationMediaMime, publicationMediaType, releasePublicationSelection, selectPublicationMedia } from '../../resources/js/spa/kernel/services/media/publications/selection.js';
+import { isPublicationMedia, materializeNativePreviewFile, materializePublicationFile, publicationMediaMime, publicationMediaType, releasePublicationSelection, selectPublicationMedia } from '../../resources/js/spa/kernel/services/media/publications/selection.js';
 
 class MemoryDatabase {
     rows = new Map(); files = new Map();
@@ -14,7 +14,7 @@ class MemoryDatabase {
     async get(key) { return structuredClone(this.rows.get(key)); }
     async file(key) { return this.files.get(key); }
     async update(key, fn) { const row = fn(await this.get(key)); if (row) this.rows.set(key, structuredClone(row)); return row; }
-    async updateFileAndPublication(key, fileKey, blob, fn) { this.files.set(fileKey, blob); return this.update(key, fn); }
+    async updateFileAndPublication(key, fileKey, blob, fn) { if (blob) this.files.set(fileKey, blob); return this.update(key, fn); }
     async lease() { return true; }
     async release() {}
 }
@@ -86,6 +86,30 @@ test('selected picker files are copied while permission is available', async () 
     assert.notEqual(selection.file, original);
     assert.equal(await selection.file.text(), 'picker-video');
     releasePublicationSelection(selection);
+});
+
+test('the story editor reads the complete native picker file from the private preview URL', async (t) => {
+    const origin = 'https://zulors.com';
+    const native = {
+        native_file_id: '1234', preview_url: `${origin}/__zulors_native_media__/1234`,
+        name: 'camera.mp4', mime: 'video/mp4', size: 5, duration_seconds: 24,
+    };
+    const request = t.mock.method(globalThis, 'fetch', async () => new Response('video', {
+        headers: { 'Content-Type': 'video/mp4' },
+    }));
+
+    const file = await materializeNativePreviewFile(native, origin);
+    assert.equal(file.name, 'camera.mp4');
+    assert.equal(file.type, 'video/mp4');
+    assert.equal(file.duration_seconds, 24);
+    assert.equal(await file.text(), 'video');
+    assert.equal(request.mock.calls[0].arguments[0], native.preview_url);
+    assert.equal(request.mock.calls[0].arguments[1].redirect, 'error');
+
+    await assert.rejects(materializeNativePreviewFile({ ...native, size: 6 }, origin), /incomplete/);
+    await assert.rejects(materializeNativePreviewFile({ ...native, preview_url: 'https://testing.zulors.com/__zulors_native_media__/1234' }, origin), /Unable to open/);
+    await assert.rejects(materializeNativePreviewFile({ ...native, preview_url: `${origin}/__zulors_native_media__/other` }, origin), /Unable to open/);
+    assert.equal(request.mock.callCount(), 2);
 });
 
 test('feature disabled, unsupported privacy and GIF cannot enter the new path', async () => {
@@ -444,6 +468,27 @@ test('stale capability responses cannot restore a previous account', async () =>
     answer(capability);
     assert.equal(await pending, null);
     assert.equal(manager.account, null); assert.equal(manager.capability, null);
+});
+
+test('duplicate bootstrap of the same account preserves a pending attachment capability check', async () => {
+    let answer, requests = 0;
+    const manager = makeManager(async (method, path) => {
+        if (path !== '/capabilities') return [];
+        requests++;
+        if (requests > 1) return capability;
+        return new Promise(resolve => { answer = resolve; });
+    });
+    manager.account = null; manager.capability = null;
+    const first = manager.setAccount(1);
+    const epoch = manager.epoch;
+    const second = manager.setAccount(1);
+    const picking = manager.enabled('chat');
+    assert.equal(manager.epoch, epoch);
+    assert.equal(requests, 1);
+    answer(capability);
+    await Promise.all([first, second]);
+    assert.equal(await picking, true);
+    assert.equal(manager.account, '1');
 });
 
 test('lease loss prevents any API request', async () => {

@@ -38,6 +38,21 @@ class StoryFrame extends Model
     {
         return $query->active()->whereNotNull('expires_at')->where('expires_at', '>', now());
     }
+
+    public function scopeVisibleTo($query, User $viewer)
+    {
+        // Selected-user audiences have no persisted recipient list yet: owner only.
+        return $query->where(function ($q) use ($viewer) {
+            $q->whereHas('story', fn ($story) => $story->where('user_id', $viewer->id))
+                ->orWhere('privacy', StoryPrivacy::ALL->value)->orWhereNull('privacy')
+                ->orWhere(function ($followers) use ($viewer) {
+                    $followers->where('privacy', StoryPrivacy::FOLLOWERS->value)
+                        ->whereHas('story', fn ($story) => $story->whereExists(fn ($follow) => $follow->selectRaw('1')
+                            ->from('follows')->whereColumn('follows.following_id', 'stories.user_id')
+                            ->where('follows.follower_id', $viewer->id)->where('follows.status', 'following')));
+                });
+        });
+    }
     
     public function story()
     {

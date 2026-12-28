@@ -24,6 +24,30 @@ use Tests\TestCase;
 
 class CampaignRelevanceTest extends TestCase
 {
+    public function test_feed_policy_legacy_selection_respects_cross_placement_served_cooldown(): void
+    {
+        config(['feed.enabled' => true, 'feed.ad_selection_budget_ms' => 5000, 'ads.campaign_relevance_mode' => 'off']);
+        $viewer = $this->viewer();
+        $ad = $this->campaign('Policy cooldown campaign');
+        $selector = app(TargetedAdService::class);
+        $request = $this->slot($viewer, 'feed');
+        $winner = $selector->selectForRequest($request);
+        $this->assertSame($ad->id, $winner?->id);
+        $this->assertNotNull(app(AdDeliveryService::class)->attach($winner, $request));
+        $this->assertNull($selector->selectForRequest($this->slot($viewer, 'reels')));
+        $this->assertNull(app(AdDeliveryService::class)->attach($winner, $this->slot($viewer, 'reels')));
+        $this->travel(31)->minutes();
+        $this->assertSame($ad->id, $selector->selectForRequest($this->slot($viewer, 'reels'))?->id);
+    }
+
+    public function test_feed_policy_deadline_drops_the_ad_without_creating_delivery(): void
+    {
+        config(['feed.enabled' => true, 'feed.ad_selection_budget_ms' => 0]);
+        $viewer = $this->viewer();
+        $this->campaign('Policy deadline campaign');
+        $this->assertNull(app(TargetedAdService::class)->selectForRequest($this->slot($viewer, 'feed')));
+        $this->assertDatabaseCount('ad_deliveries', 0);
+    }
     use RefreshDatabase;
 
     public function test_committed_public_search_uses_topics_and_reset_rejects_old_activity(): void

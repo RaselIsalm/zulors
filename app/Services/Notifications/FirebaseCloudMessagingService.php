@@ -22,15 +22,37 @@ class FirebaseCloudMessagingService
             return;
         }
 
-        $user->pushTokens()
+        $tokens = $user->pushTokens()
             ->active()
             ->where('provider', 'fcm')
-            ->each(function (UserPushToken $pushToken) use ($message) {
-                $this->sendToToken($pushToken, $message);
-            });
+            ->get();
+
+        if($tokens->isEmpty()) {
+            Log::channel('push')->info('Push delivery skipped: no active FCM token.', [
+                'user_id' => $user->id,
+                'notification_type' => data_get($message, 'data.type'),
+                'reason' => 'no_active_token',
+            ]);
+
+            return;
+        }
+
+        $accepted = 0;
+        foreach($tokens as $pushToken) {
+            if($this->sendToToken($pushToken, $message)) {
+                $accepted++;
+            }
+        }
+
+        Log::channel('push')->info('Push delivery completed.', [
+            'user_id' => $user->id,
+            'notification_type' => data_get($message, 'data.type'),
+            'token_count' => $tokens->count(),
+            'accepted_count' => $accepted,
+        ]);
     }
 
-    public function sendToToken(UserPushToken $pushToken, array $message): bool
+    public function sendToToken(UserPushToken $pushToken, array $message, bool $throwOnTransientFailure = false): bool
     {
         try {
             $projectId = $this->projectId();
@@ -49,25 +71,44 @@ class FirebaseCloudMessagingService
                     'last_used_at' => now(),
                 ])->save();
 
+                Log::channel('push')->info('Firebase push accepted.', [
+                    'token_id' => $pushToken->id,
+                    'user_id' => $pushToken->user_id,
+                    'message_id' => data_get($message, 'data.message_id'),
+                ]);
+
                 return true;
             }
 
-            if($this->isInvalidTokenResponse($response->json())) {
+            $invalidToken = $this->isInvalidTokenResponse($response->json());
+
+            if($invalidToken) {
                 $pushToken->forceFill([
                     'revoked_at' => now(),
                 ])->save();
             }
 
-            Log::warning('Firebase push notification failed.', [
+            Log::channel('push')->warning('Firebase push notification failed.', [
                 'status' => $response->status(),
                 'token_id' => $pushToken->id,
                 'firebase_status' => $response->json('error.status'),
+                'firebase_error' => str_replace($pushToken->token, '[redacted]', (string) $response->json('error.message', '')),
+                'message_id' => data_get($message, 'data.message_id'),
+                'reason' => $invalidToken ? 'invalid_token_revoked' : 'firebase_rejected',
             ]);
+
+            if($throwOnTransientFailure && ! $invalidToken && ($response->status() === 429 || $response->serverError())) {
+                throw new RuntimeException('Firebase push notification failed with HTTP ' . $response->status() . '.');
+            }
         }
         catch(\Throwable $exception) {
-            Log::error('Firebase push notification error: ' . $exception->getMessage(), [
+            Log::channel('push')->error('Firebase push notification error: ' . $exception->getMessage(), [
                 'token_id' => $pushToken->id,
             ]);
+
+            if($throwOnTransientFailure) {
+                throw $exception;
+            }
         }
 
         return false;
@@ -144,10 +185,22 @@ class FirebaseCloudMessagingService
 
     private function isInvalidTokenResponse(?array $payload): bool
     {
-        $status = data_get($payload, 'error.status');
-        $message = data_get($payload, 'error.message', '');
+        $details = (array) data_get($payload, 'error.details', []);
+        foreach($details as $detail) {
+            if(data_get($detail, '@type') === 'type.googleapis.com/google.firebase.fcm.v1.FcmError'
+                && data_get($detail, 'errorCode') === 'UNREGISTERED') {
+                return true;
+            }
+        }
 
-        return in_array($status, ['INVALID_ARGUMENT', 'NOT_FOUND', 'UNREGISTERED'], true)
-            || Str::contains($message, ['registration token is not a valid', 'Requested entity was not found']);
+        $status = data_get($payload, 'error.status');
+        $message = (string) data_get($payload, 'error.message', '');
+
+        return $status === 'UNREGISTERED'
+            || Str::contains(Str::lower($message), [
+                'registration token is not a valid',
+                'requested entity was not found',
+                'registration-token-not-registered',
+            ]);
     }
 }

@@ -141,10 +141,12 @@ class OriginalAudioEligibility
     public static function metadataValidationRules(): array
     {
         return [
-            'story_music_category' => [self::categoryValidationRule()],
-            'original_audio_category' => [self::categoryValidationRule()],
-            'upload_category' => [self::categoryValidationRule()],
-            'content_category' => [self::categoryValidationRule()],
+            // Laravel treats a pipe-delimited rule as one rule when it is
+            // nested inside an array. Keep each rule as its own array item.
+            'story_music_category' => explode('|', self::categoryValidationRule()),
+            'original_audio_category' => explode('|', self::categoryValidationRule()),
+            'upload_category' => explode('|', self::categoryValidationRule()),
+            'content_category' => explode('|', self::categoryValidationRule()),
             'story_music_title' => ['nullable', 'string', 'max:120'],
             'music_title' => ['nullable', 'string', 'max:120'],
             'song_title' => ['nullable', 'string', 'max:120'],

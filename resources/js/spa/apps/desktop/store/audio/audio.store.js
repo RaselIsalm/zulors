@@ -15,7 +15,8 @@ const useAudioStore = defineStore('audio_store', {
     },
     actions: {
         add: function(audio, label = null) {
-            if(this.audio === null || (this.audio !== null && this.audio.id !== audio.id)) {
+            if(this.audio === null || this.audio.id !== audio.id
+                || (this.audio.playback_url || this.audio.source_url) !== (audio.playback_url || audio.source_url)) {
                 this.audio = audio;
                 this.label = label;
                 this.refreshState();

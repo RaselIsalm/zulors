@@ -8,6 +8,27 @@ const videoMimeByExtension = {
     '3gp': 'video/3gpp', '3g2': 'video/3gpp2', mkv: 'video/x-matroska',
 };
 const acceptedVideoMimes = new Set(Object.values(videoMimeByExtension));
+const storyUploadIds = new WeakMap();
+
+function uploadRequestId(file, options) {
+    if(options?.upload_request_id) return options.upload_request_id;
+    if(!storyUploadIds.has(file)) storyUploadIds.set(file, crypto.randomUUID());
+    return storyUploadIds.get(file);
+}
+
+async function createUpload(request, metadata) {
+    for(let attempt = 0; ; attempt++) {
+        try {
+            return await request('create', metadata);
+        } catch(error) {
+            const status = error.response?.status;
+            const retryable = [500, 502, 503, 504].includes(status)
+                || (!status && error.isAxiosError && error.code !== 'ERR_CANCELED');
+            if(!retryable || attempt >= 1) throw error;
+            await new Promise(resolve => setTimeout(resolve, 750));
+        }
+    }
+}
 
 export async function directVideoMetadata(file, options = {}) {
     options = Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined));
@@ -119,7 +140,11 @@ export async function directVideoUpload({ file, options, request, onProgress, on
 
     try {
         onStage?.({ stage: 'uploading', progress: 0, label: 'uploading_original_to_r2' });
-        const response = await request('create', await directVideoMetadata(uploadFile, options));
+        const metadata = await directVideoMetadata(uploadFile, {
+            ...options,
+            upload_request_id: uploadRequestId(uploadFile, options),
+        });
+        const response = await createUpload(request, metadata);
         const upload = response.data.data;
         if(! upload.direct_upload) return upload.already_received ? upload.result : null;
         identity = { media_id: upload.media_id || upload.id || upload.media?.id, uid: upload.uid };

@@ -283,7 +283,7 @@ class AutoTestReactionsTest extends TestCase
         $this->assertNull($post->refresh()->auto_test_reaction_users);
     }
 
-    public function test_staging_suppresses_only_the_label_and_recovers_pending_requests(): void
+    public function test_test_reaction_label_is_visible_in_all_environments_and_recovers_pending_requests(): void
     {
         Queue::fake();
         $owner = $this->createUser('owner', 'owner@example.com', UserRole::ROOT);
@@ -293,11 +293,11 @@ class AutoTestReactionsTest extends TestCase
 
         config(['post.reactions.staging_test_reactions_enabled' => true]);
         $this->app['env'] = 'production';
-        $this->assertArrayNotHasKey('show_test_reaction_label', $this->reactionsFor($post)[0]);
+        $this->assertTrue($this->reactionsFor($post)[0]['show_test_reaction_label']);
         $this->app['env'] = 'staging';
         $this->withStagingCsrfToken();
         $reaction = $this->reactionsFor($post)[0];
-        $this->assertFalse($reaction['show_test_reaction_label']);
+        $this->assertTrue($reaction['show_test_reaction_label']);
         $this->assertSame(1, $reaction['test_total']);
 
         $this->actingAs($owner)->postJson(route('admin.posts.test-reactions.store', $post->id), ['target' => 2])->assertAccepted();

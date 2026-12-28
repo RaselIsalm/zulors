@@ -1,0 +1,119 @@
+{
+  "date": "2026-12-27",
+  "release_id_utc": "messenger-20261226-191906",
+  "verified_files": 670,
+  "public_manifest_sha256": "7e69311f0cad48fe634503c9d78c877711f4db9f96a581bab75bde42f5debaed",
+  "public_manifest_http_status": 200,
+  "public_manifest_entries": 545,
+  "production": {
+    "environment": "production",
+    "debug": false,
+    "messenger_playback_enabled": true,
+    "messenger_playback_rollout_percent": 100
+  },
+  "automated_local": {
+    "php_tests": 833,
+    "php_assertions": 8364,
+    "php_failures": 0,
+    "php_skips": 0,
+    "node_tests": 386,
+    "node_failures": 0,
+    "node_skips": 0,
+    "isolated_mysql": "MySQL 8.0.46; 153 migrations and send/read/reaction/local-hide/group-history concurrency checks passed"
+  },
+  "production_browser": {
+    "status": "passed",
+    "accounts": 3,
+    "checks_passed": 18,
+    "runtime_errors": 0,
+    "browser_console_errors": 0,
+    "messenger_http_500": 0,
+    "check_names": [
+      "Three dedicated QA accounts signed in through the real login page",
+      "QA conversation identities verified",
+      "Real text send, composer unlock and second-account realtime delivery",
+      "Visible read acknowledgement and monotonic cursor on the live database",
+      "Actor mismatch, idempotency and outsider access/reaction denial",
+      "Reply, authorized reaction and forwarding to the dedicated destination",
+      "Delete for me remains local and global delete reaches the recipient",
+      "Live block prevents sending; QA relationship restored",
+      "Actual SPA clicks preserve separate conversation drafts",
+      "Live offline enqueue/cancel and chat switching recover into the original recipient only",
+      "Real image upload and recipient delivery",
+      "Real video upload and recipient delivery with compatible playback",
+      "Real audio upload and recipient delivery with compatible playback",
+      "Ten live attachments arrive as independent messages with the caption on the first only",
+      "Live mobile layout and real mobile send without horizontal overflow",
+      "Live group leave preserves both messages and replies; QA membership restored through invite",
+      "QA call answered and connected in two Chromium contexts with synthetic microphones",
+      "QA call ended and resources released"
+    ],
+    "text_timing_sample_ms": {
+      "check": "text_ui",
+      "composer_unlock_ms": 48,
+      "receiver_visible_ms": 1411,
+      "automation_wait_for_unlock_ms": 280,
+      "automation_wait_for_receiver_ms": 1961
+    },
+    "media_decode_and_playback": [
+      {
+        "type": "video",
+        "readyState": 4,
+        "seconds": 0.304458,
+        "duration": 2.007
+      },
+      {
+        "type": "audio",
+        "readyState": 4,
+        "seconds": 0.357492,
+        "duration": 2
+      }
+    ],
+    "live_call": "two Chromium accounts, synthetic microphones; answered, connected and ended"
+  },
+  "live_health_after_qa": {
+    "pending_chat_changes": 0,
+    "pending_chat_queue_jobs": [],
+    "recent_failed_chat_jobs": [],
+    "chat_media_publications_published": 32,
+    "group_members": 2,
+    "blocks": 0,
+    "active_calls": 0,
+    "group_history_foreign_keys": [
+      {
+        "COLUMN_NAME": "parent_id",
+        "DELETE_RULE": "SET NULL"
+      },
+      {
+        "COLUMN_NAME": "participant_id",
+        "DELETE_RULE": "SET NULL"
+      }
+    ],
+    "ready_reserved_delayed_queues": {
+      "high": 0,
+      "media-video": 0,
+      "media-video-normal": 0,
+      "media-audio": 0,
+      "media-image": 0,
+      "chat-media": 0
+    }
+  },
+  "live_telemetry_15m": {
+    "sample_count": 90,
+    "statuses": {
+      "200": 84,
+      "409": 1,
+      "404": 4,
+      "403": 1
+    },
+    "duration_min_ms": 2.95,
+    "duration_max_ms": 2218.59,
+    "note": "Success requests are sampled; errors/slow requests are always logged. Not a p95 sample."
+  },
+  "operations": {
+    "reverb_workers_on_stable_release": 1,
+    "high_priority_worker_idle_poll_seconds": 1,
+    "real_android_and_iphone_signoff": "pending"
+  },
+  "app_update": "Current remote WebView app normally needs no APK/AAB for these backend and website-delivered asset changes; reload or restart it. Separate native iOS packaging was not present to inspect."
+}

@@ -129,4 +129,10 @@ class FFMpegService
     {
         return $this->ffprobe;
     }
+
+    public function binaryPath(string $name): string
+    {
+        if (! in_array($name, ['ffmpeg', 'ffprobe'], true)) throw new \InvalidArgumentException('Unknown media tool.');
+        return $this->resolveBinaryPath(config('ffmpeg.'.$name.'_path'), $name);
+    }
 }

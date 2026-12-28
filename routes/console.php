@@ -38,6 +38,10 @@ use App\Services\Timeline\CreatorQualityService;
 */
 
 Schedule::command('story:clear')->hourly();
+Schedule::command('creator:settle-earnings')->dailyAt('01:00')->withoutOverlapping();
+Schedule::call(fn () => \Illuminate\Support\Facades\DB::table('creator_story_view_sessions')
+    ->where('started_at', '<', now()->subDay())->delete())
+    ->name('creator-story-session-cleanup')->dailyAt('03:20')->withoutOverlapping();
 
 Schedule::call(function () {
     \App\Models\Ad::query()->campaigns()->where('draft_deleted_at', '<=', now()->subDays(7))
@@ -49,10 +53,13 @@ Schedule::command('chat:invite-clear')->weekly();
 
 Schedule::command('interests:decay')->dailyAt('02:30');
 Schedule::command('timeline:affinity-decay')->dailyAt('02:35');
+Schedule::command('feed:prune-seen --apply')->dailyAt('02:45')->withoutOverlapping();
 Schedule::command('timeline:creator-quality-daily')->dailyAt('03:15');
 Schedule::command('timeline:reel-quality-hourly')->hourlyAt(20);
 
 Schedule::command('media:cleanup-temp --hours=72')->dailyAt('03:00')->withoutOverlapping();
+Schedule::call(fn () => app(\App\Services\Marketplace\MarketplaceImageService::class)->expire())
+    ->name('marketplace-image-editor-cleanup')->daily()->withoutOverlapping();
 Schedule::command('story-music:expire-original-audio --delete-files')->hourly()->withoutOverlapping();
 Schedule::command('horizon:snapshot')->everyFiveMinutes();
 Schedule::call(function () {
@@ -351,3 +358,16 @@ Schedule::call(function () {
 Schedule::command('payments:reconcile-stripe-pending')
     ->everyFiveMinutes()
     ->withoutOverlapping();
+
+Schedule::call(function (): void {
+    \App\Models\ChatChange::whereNull('dispatched_at')->where('created_at', '<=', now()->subMinute())
+        ->oldest('id')->limit(200)->pluck('id')
+        ->each(fn ($id) => \App\Jobs\User\Chat\DeliverChatChange::dispatch($id)->onQueue('high'));
+})->name('messenger-change-recovery')->everyMinute()->withoutOverlapping();
+
+Schedule::call(function (): void {
+    \App\Models\Media::where('mediaable_type', \App\Models\Message::class)
+        ->whereIn('metadata->chat_compatibility->state', ['queued', 'retry', 'processing'])
+        ->where('updated_at', '<', now()->subMinutes(25))->oldest('id')->limit(50)->pluck('id')
+        ->each(fn ($id) => \App\Jobs\User\Chat\PrepareChatPlayback::dispatch($id));
+})->name('messenger-playback-recovery')->everyFiveMinutes()->withoutOverlapping();

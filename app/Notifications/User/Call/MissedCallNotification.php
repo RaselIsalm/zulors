@@ -22,13 +22,9 @@ class MissedCallNotification extends Notification
 
     public function via(object $notifiable): array
     {
-        $channels = ['broadcast'];
-
-        if(config('notifications.push.enabled')) {
-            array_push($channels, WebPushChannel::class);
-        }
-
-        return $channels;
+        return config('notifications.push.enabled')
+            ? [WebPushChannel::class, 'broadcast']
+            : ['broadcast'];
     }
 
     public function toBroadcast(): BroadcastMessage

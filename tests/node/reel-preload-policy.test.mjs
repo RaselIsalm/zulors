@@ -1,14 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Hls from 'hls.js';
+import { getReelCacheWarmupShortEdge } from '../../resources/js/spa/kernel/services/media/reel-preload-policy.js';
 
-import { applyReelPreloadPolicy, applyReelStartupQualityPolicy, getPreferredReelLevelIndex, getReelPreloadPolicy, getRequiredStartupBufferSeconds, getSustainableReelLevelIndex } from '../../resources/js/spa/kernel/services/media/reel-preload-policy.js';
+test('speculative cache downloads stay on a network-appropriate startup rung', () => {
+    assert.equal(getReelCacheWarmupShortEdge({ profile: 'very_slow', downlinkMbps: .4 }), 180);
+    assert.equal(getReelCacheWarmupShortEdge({ profile: 'slow', downlinkMbps: .9 }), 240);
+    assert.equal(getReelCacheWarmupShortEdge({ profile: 'fast', downlinkMbps: 10 }), 360);
+    assert.equal(getReelCacheWarmupShortEdge({ profile: 'fast', saveData: true }), 180);
+});
+
+import { applyReelPreloadPolicy, applyReelStartupQualityPolicy, createReelStartupQualityPromoter, getPreferredReelLevelIndex, getReelBufferedAheadSeconds, getReelPlaybackStartupPolicy, getReelPreloadPolicy, getReelQualityPromotionLevelIndex, getRequiredStartupBufferSeconds, getSustainableReelLevelIndex } from '../../resources/js/spa/kernel/services/media/reel-preload-policy.js';
+
+test('an HLS segment with an initial timestamp offset is ready on the next swipe', () => {
+	const buffered = { length: 1, start: () => 0.021333, end: () => 2.021333 };
+	assert.ok(Math.abs(getReelBufferedAheadSeconds({ currentTime: 0, buffered }) - 2) < 0.000001);
+	assert.equal(getReelBufferedAheadSeconds({ currentTime: 5, buffered }), 0);
+	assert.equal(getReelBufferedAheadSeconds({ currentTime: 0, buffered: { ...buffered, start: () => 1 } }), 0);
+});
 
 test('startup buffer target is capped to the remaining duration of short videos', () => {
-	assert.equal(getRequiredStartupBufferSeconds(3, 0), 0.25);
-	assert.equal(getRequiredStartupBufferSeconds(60, 2), 0.25);
-	assert.equal(getRequiredStartupBufferSeconds(60, 58), 0.25);
-	assert.equal(getRequiredStartupBufferSeconds(Number.POSITIVE_INFINITY, 0), 0.25);
+	assert.equal(getRequiredStartupBufferSeconds(3, 0), 0.75);
+	assert.equal(getRequiredStartupBufferSeconds(60, 2), 0.75);
+	assert.equal(getRequiredStartupBufferSeconds(60, 58), 0.75);
+	assert.equal(getRequiredStartupBufferSeconds(Number.POSITIVE_INFINITY, 0), 0.75);
 });
 
 test('the next reel preloads one network-appropriate segment then keeps its buffer bounded', () => {
@@ -22,16 +37,17 @@ test('the next reel preloads one network-appropriate segment then keeps its buff
     }), {
         prewarmingNext: true,
         shouldWarm: true,
+        allowMediaLoad: true,
         startLevel: -1,
         abrEwmaDefaultEstimate: 5_000_000,
         preferredShortEdge: 360,
-		startupBufferSeconds: 0.25,
-		startupHdWaitMs: 1_000,
+		startupBufferSeconds: 0.75,
+		startupHdWaitMs: 500,
         nextBufferSeconds: 2,
         stallIndicatorDelayMs: 2_000,
         autoLevelCapping: -1,
-        maxBufferLength: 5,
-        maxMaxBufferLength: 5,
+        maxBufferLength: 3,
+        maxMaxBufferLength: 3,
     });
 });
 
@@ -48,7 +64,12 @@ test('the next reel is not prefetched offline or with data saver enabled', () =>
 });
 
 test('only the direction-selected neighbor warms on a normal connection', () => {
-    assert.equal(getReelPreloadPolicy({ isNext: true, networkProfile: { profile: 'slow' } }).shouldWarm, false);
+    const slow = getReelPreloadPolicy({ isNext: true, activeReady: false, networkProfile: { profile: 'slow' } });
+    assert.equal(slow.shouldWarm, true);
+    assert.equal(slow.allowMediaLoad, false);
+    assert.equal(slow.preferredShortEdge, 240);
+    assert.equal(slow.nextBufferSeconds, 1);
+    assert.equal(getReelPreloadPolicy({ isNext: true, networkProfile: { profile: 'slow' } }).allowMediaLoad, true);
     assert.equal(getReelPreloadPolicy({ isNext: true, networkProfile: { profile: 'normal' } }).shouldWarm, true);
     assert.equal(getReelPreloadPolicy({ distanceFromActive: 1, networkProfile: { profile: 'normal' } }).shouldWarm, false);
     assert.equal(getReelPreloadPolicy({ isNext: true, distanceFromActive: 2, networkProfile: { profile: 'normal' } }).shouldWarm, false);
@@ -77,15 +98,15 @@ test('startup uses measured capacity to choose the initial quality target', () =
     const coarseLowDownlink = getReelPreloadPolicy({ active: true, networkProfile: { profile: 'very_slow', downlinkMbps: 1.2 } });
 
     assert.equal(slow.startLevel, -1);
-	assert.equal(slow.abrEwmaDefaultEstimate, 1_800_000);
-	assert.equal(slow.preferredShortEdge, 360);
+	assert.equal(slow.abrEwmaDefaultEstimate, 1_200_000);
+	assert.equal(slow.preferredShortEdge, 240);
     assert.equal(fast.abrEwmaDefaultEstimate, 8_000_000);
 	assert.equal(fast.preferredShortEdge, 360);
 	assert.equal(measured.abrEwmaDefaultEstimate, 4_500_000);
-    assert.equal(measured.preferredShortEdge, 720);
+    assert.equal(measured.preferredShortEdge, 480);
 	assert.equal(coarseLowDownlink.abrEwmaDefaultEstimate, 1_080_000);
-	assert.equal(coarseLowDownlink.preferredShortEdge, 360);
-	assert.equal(getReelPreloadPolicy({ active: true, networkProfile: { profile: 'very_slow' } }).preferredShortEdge, 360);
+	assert.equal(coarseLowDownlink.preferredShortEdge, 180);
+	assert.equal(getReelPreloadPolicy({ active: true, networkProfile: { profile: 'very_slow' } }).preferredShortEdge, 180);
 });
 
 test('startup fallback selects the highest rendition sustainable by measured throughput', () => {
@@ -100,6 +121,48 @@ test('startup fallback selects the highest rendition sustainable by measured thr
 	assert.equal(getSustainableReelLevelIndex(levels, 2_500_000), 2);
 	assert.equal(getSustainableReelLevelIndex(levels, 5_000_000), 3);
 	assert.equal(getSustainableReelLevelIndex(levels, 0), 0);
+});
+
+test('startup starts conservatively and only targets 480p when the network has a strong signal', () => {
+    assert.equal(getReelPlaybackStartupPolicy({ profile: 'normal' }).preferredShortEdge, 360);
+    assert.equal(getReelPlaybackStartupPolicy({ profile: 'normal', downlinkMbps: 2.4 }).preferredShortEdge, 360);
+    assert.equal(getReelPlaybackStartupPolicy({ profile: 'normal', downlinkMbps: 5 }).preferredShortEdge, 480);
+    assert.equal(getReelPlaybackStartupPolicy({ profile: 'fast' }).preferredShortEdge, 480);
+    assert.equal(getReelPlaybackStartupPolicy({ profile: 'slow', downlinkMbps: 2, saveData: false }).preferredShortEdge, 240);
+    assert.equal(getReelPlaybackStartupPolicy({ profile: 'fast', saveData: true }).preferredShortEdge, 180);
+});
+
+test('quality promotion stays below 720p and requires a sustainable higher rung', () => {
+    const levels = [
+        { width: 360, height: 640, bitrate: 950_000 },
+        { width: 480, height: 854, bitrate: 1_700_000 },
+        { width: 720, height: 1280, bitrate: 3_400_000 },
+        { width: 1080, height: 1920, bitrate: 6_200_000 },
+    ];
+
+    assert.equal(getReelQualityPromotionLevelIndex(levels, 2_300_000, 0), 1);
+    assert.equal(getReelQualityPromotionLevelIndex(levels, 4_600_000, 1), 2);
+    assert.equal(getReelQualityPromotionLevelIndex(levels, 10_000_000, 1), 2);
+    assert.equal(getReelQualityPromotionLevelIndex(levels, 1_000_000, 0), -1);
+});
+
+test('quality cap only rises after buffer and bandwidth remain stable for five seconds', () => {
+    const levels = [
+        { width: 360, height: 640, bitrate: 950_000 },
+        { width: 480, height: 854, bitrate: 1_700_000 },
+        { width: 720, height: 1280, bitrate: 3_400_000 },
+    ];
+    const hls = { levels, bandwidthEstimate: 2_300_000, autoLevelCapping: 0 };
+    const video = { currentTime: 0, buffered: { length: 1, start: () => 0, end: () => 4 } };
+    const promoter = createReelStartupQualityPromoter();
+    promoter.start(0);
+
+    assert.equal(promoter.update(hls, video, 100), false);
+    assert.equal(promoter.update(hls, video, 4_900), false);
+    assert.equal(hls.autoLevelCapping, 0);
+    assert.equal(promoter.update(hls, video, 5_100), true);
+    assert.equal(hls.autoLevelCapping, 1);
+    assert.equal(promoter.update(hls, video, 10_100), false);
 });
 
 test('the initial HLS rendition selects the highest rung at or below the network target', () => {
@@ -146,6 +209,7 @@ test('automatic reel quality can step down after a conservative startup estimate
 		minAutoBitrate: 0,
     });
     assert.equal(hls.startLevel, 4);
+	assert.equal(hls.autoLevelCapping, 4);
 	assert.equal(hls.config.minAutoBitrate, 0);
 });
 
@@ -215,11 +279,11 @@ test('smooth playback warms only the direction-selected neighbor at 360p', () =>
 });
 
 test('smooth active playback starts conservatively on slow and unmeasured networks', () => {
-    for (const networkProfile of [{}, { profile: 'slow', downlinkMbps: 1.4 }, { profile: 'fast', saveData: true }]) {
+    for (const [networkProfile, preferredShortEdge] of [[{}, 360], [{ profile: 'slow', downlinkMbps: 1.4 }, 240], [{ profile: 'fast', saveData: true }, 180]]) {
         const policy = getReelPreloadPolicy({ smooth: true, active: true, networkProfile });
-        assert.equal(policy.preferredShortEdge, 360);
+        assert.equal(policy.preferredShortEdge, preferredShortEdge);
         assert.equal(policy.autoLevelCapping, -1);
     }
     const measured = getReelPreloadPolicy({ smooth: true, active: true, networkProfile: { profile: 'fast', downlinkMbps: 10 } });
-    assert.equal(measured.preferredShortEdge, 720);
+    assert.equal(measured.preferredShortEdge, 480);
 });

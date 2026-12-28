@@ -5,10 +5,10 @@
 </template>
 
 <script>
-    import { defineComponent, computed } from 'vue';
+    import { defineComponent, computed, defineAsyncComponent } from 'vue';
     import { useAudioStore } from '@M/store/audio/audio.store.js';
 
-    import SoundbarPlayer from '@M/components/soundbar/SoundbarPlayer.vue';
+    const SoundbarPlayer = defineAsyncComponent(() => import('@M/components/soundbar/SoundbarPlayer.vue'));
 
     export default defineComponent({
         setup: function(props) {

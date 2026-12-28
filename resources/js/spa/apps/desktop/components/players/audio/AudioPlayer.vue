@@ -80,7 +80,11 @@
                     colibriEventBus.emit('soundbar:reinitialize');
                 },
                 togglePlay: () => {
-                    colibriEventBus.emit('soundbar:play');
+                    if ((props.mediaItem.playback_url || props.mediaItem.source_url)
+                        !== (audioStore.audioData?.playback_url || audioStore.audioData?.source_url)) {
+                        audioStore.add(props.mediaItem, props.label);
+                        colibriEventBus.emit('soundbar:reinitialize');
+                    } else colibriEventBus.emit('soundbar:play');
                 },
                 visualBars: computed(() => {
                     return buildStableWaveformBars(props.mediaItem);

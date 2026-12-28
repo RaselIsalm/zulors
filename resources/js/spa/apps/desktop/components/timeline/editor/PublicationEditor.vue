@@ -34,7 +34,7 @@
                         </template>
                     </div>
                     <div class="shrink-0 opacity-90">
-                        <EmojisPickerButton v-on:click.stop="state.emojisMenu.open"></EmojisPickerButton>
+                        <EmojisPickerButton v-on:click.stop="state.emojisMenu.open" v-longpress:500="state.emojisMenu.open"></EmojisPickerButton>
                     </div>
                 </div>
                 <div v-if="isAiGeneratedPost" class="block mb-3">

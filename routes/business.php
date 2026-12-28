@@ -30,6 +30,13 @@ Route::middleware('sided.layout')->get('/market/{productId}/show', [App\Http\Con
 Route::middleware('sided.layout')->get('/market/{productId}/edit', [App\Http\Controllers\Business\Market\MarketController::class, 'edit'])
     ->name('business.market.edit');
 
+Route::prefix('/market/{productId}/images')->middleware('throttle:120,1,marketplace-images:')->group(function () {
+    Route::post('/open', [App\Http\Controllers\Business\Market\MarketImageController::class, 'open'])->name('business.market.images.open');
+    Route::get('/{token}', [App\Http\Controllers\Business\Market\MarketImageController::class, 'show']);
+    Route::post('/{token}/{key}', [App\Http\Controllers\Business\Market\MarketImageController::class, 'upload']);
+    Route::delete('/{token}/{key}', [App\Http\Controllers\Business\Market\MarketImageController::class, 'remove']);
+});
+
 Route::post('/market/{productId}/delete', [App\Http\Controllers\Business\Market\MarketController::class, 'destroy'])
     ->name('business.market.destroy');
 

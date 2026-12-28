@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'packaged_shell_enabled' => (bool) env('PACKAGED_SHELL_ENABLED', true),
 
     'app_url' => env('APP_URL', 'http://localhost'),
 

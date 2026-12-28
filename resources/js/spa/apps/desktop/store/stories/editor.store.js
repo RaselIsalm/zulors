@@ -87,7 +87,7 @@ const useStoriesEditorStore = defineStore('stories_editor_store', {
 				await colibriAPI().storyEditor().with({
 					content: state.storyData.content,
 					...storyMusicPublishPayload(state.selectedMusicTrack)
-				}).sendTo('create').then((response) => {
+				}).withTimeout(90000).sendTo('create').then((response) => {
 					if(response.data.data) {
 						storiesStore.prependFeedItem(response.data.data);
 					}
@@ -95,6 +95,7 @@ const useStoriesEditorStore = defineStore('stories_editor_store', {
 					if(error.response) {
 						throw new Error(error.response.data.message);
 					}
+					throw error;
 				});
 			}
 		},
@@ -122,7 +123,9 @@ const useStoriesEditorStore = defineStore('stories_editor_store', {
 						options: uploadOptions,
 						includePoster: true,
 						retryCompletion: true,
-						request: (action, payload) => colibriAPI().storyEditor().with(payload).sendTo('media/video/direct/' + action),
+						request: (action, payload) => colibriAPI().storyEditor().with(payload)
+							.withTimeout(action === 'create' || action === 'complete' ? 90000 : 30000)
+							.sendTo('media/video/direct/' + action),
 						onProgress: progress => { this.uploadProgress = progress; },
 						onCreated: upload => {
 							uploadCreated = true;
@@ -176,6 +179,7 @@ const useStoriesEditorStore = defineStore('stories_editor_store', {
 							const total = Number(event?.total || mediaFile.size || 1);
 							this.uploadProgress = Math.min(100, Math.round((Number(event?.loaded || 0) / total) * 100));
 						})
+						.withTimeout(120000)
 						.sendTo('media/upload');
 					const media = response.data?.data;
 					if(!media) throw new Error('The story image upload returned no media.');

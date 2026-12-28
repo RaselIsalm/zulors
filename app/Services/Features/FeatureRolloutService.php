@@ -36,6 +36,11 @@ class FeatureRolloutService
             return false;
         }
 
+        $subjectId = $subjectId ?: auth()->id();
+        if (in_array((string) $subjectId, array_map('strval', config("features.{$key}.qa_user_ids", [])), true)) {
+            return true;
+        }
+
         $percentage = max(0, min(100, (int) data_get($cached, 'rollout_percentage', 0)));
 
         if ($percentage >= 100) {
@@ -47,7 +52,8 @@ class FeatureRolloutService
         }
 
         $subjectId = $subjectId ?: auth()->id();
-        $cohortKey = in_array($key, ['reels_compact_feed', 'reels_home_handoff'], true) ? 'reels_compact_feed' : $key;
+        $cohortKey = in_array($key, ['reels_compact_feed', 'reels_home_handoff', 'reels_smooth_playback'], true)
+            ? 'reels_compact_feed' : $key;
         $bucket = hexdec(substr(hash('sha256', $cohortKey.'|'.($subjectId ?: 'guest')), 0, 8)) % 100;
 
         return $bucket < $percentage;

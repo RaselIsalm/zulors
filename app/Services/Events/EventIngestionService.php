@@ -9,6 +9,7 @@ use App\Models\PlatformEvent;
 use App\Models\Media;
 use App\Models\Post;
 use App\Models\User;
+use App\Events\User\Creator\CreatorDashboardUpdatedEvent;
 use App\Services\Timeline\FeedTelemetryService;
 use App\Services\Timeline\VideoIntelligenceService;
 use Illuminate\Support\Carbon;
@@ -21,6 +22,7 @@ class EventIngestionService
     public const EVENT_NAMES = [
         'impression',
         'view_start',
+        'playback_start',
         'view_3s',
         'completion',
         'like',
@@ -64,15 +66,15 @@ class EventIngestionService
 
     public function process(EventIngest $ingest): void
     {
-        DB::transaction(function () use ($ingest): void {
+        $creatorId = DB::transaction(function () use ($ingest): ?int {
             $locked = EventIngest::query()->whereKey($ingest->id)->lockForUpdate()->first();
 
             if (! $locked || $locked->status === 'processed') {
-                return;
+                return null;
             }
 
             if ($locked->status === 'dead') {
-                return;
+                return null;
             }
 
             $payload = (array) $locked->payload;
@@ -82,6 +84,7 @@ class EventIngestionService
                 ->where('object_type', data_get($payload, 'object_type'))
                 ->where('object_id', data_get($payload, 'object_id'))
                 ->where('playback_session_id', $playbackSessionId)
+                ->whereIn('event_name', ['view_start', 'view_3s', 'completion'])
                 ->exists();
 
             PlatformEvent::query()->firstOrCreate(
@@ -101,17 +104,33 @@ class EventIngestionService
                     'experiment_id' => data_get($payload, 'experiment_id'),
                     'consent_state' => data_get($payload, 'consent_state', 'unknown'),
                     'metadata' => data_get($payload, 'metadata', []),
+                    // Preserve server receipt order even when queued jobs finish out of order.
+                    'created_at' => $locked->created_at,
+                    'updated_at' => $locked->created_at,
                 ]
             );
 
             $this->projectToTimeline($locked, $payload, $hasPriorPlaybackEvent);
+
+            $creatorId = null;
+            if (($payload['object_type'] ?? null) === 'post'
+                && is_numeric($payload['object_id'] ?? null)
+                && in_array($locked->event_name, ['view_start', 'view_3s', 'completion', 'like', 'comment', 'share', 'save'], true)) {
+                $creatorId = Post::query()->whereKey((int) $payload['object_id'])->value('user_id');
+            }
 
             $locked->forceFill([
                 'status' => 'processed',
                 'processed_at' => now(),
                 'last_error' => null,
             ])->save();
+
+            return $creatorId ? (int) $creatorId : null;
         }, 3);
+
+        if ($creatorId) {
+            CreatorDashboardUpdatedEvent::dispatchSafely($creatorId);
+        }
     }
 
     public function markDead(EventIngest $ingest, \Throwable $exception): void
@@ -257,11 +276,12 @@ class EventIngestionService
         $allowed = [
             'media_id', 'duration_seconds', 'watch_time_seconds', 'completion_rate',
             'dwell_time_seconds', 'current_time_seconds', 'loop_count', 'position',
+            'watch_time_seconds',
             'viewport_ratio', 'visible_ms', 'first_frame_ms', 'stall_count',
             'swipe_away_ms', '3s_view', '50p_complete', '95p_complete',
             'follow_after_view', 'share_after_view', 'is_muted', 'mute_state',
             'visible_window_index', 'feed_type', 'source', 'refresh_reason',
-            'playback_session_id', 'legacy_event_type',
+            'playback_session_id', 'legacy_event_type', 'playback_clock_version', 'exposure_id',
         ];
 
         return collect($input)
@@ -292,15 +312,78 @@ class EventIngestionService
             return;
         }
 
+        $actor = $ingest->actor_id ? User::find($ingest->actor_id) : null;
+        if ($actor && (bool) $actor->is_feed_test_account) {
+            // QA still needs its own seen state; its views must not train public
+            // engagement/affinity or qualify for creator earnings.
+            $seenType = match (data_get($payload, 'event_name')) {
+                'impression' => FeedTelemetryService::EVENT_POST_IMPRESSION,
+                'hide' => FeedTelemetryService::EVENT_POST_HIDE,
+                'playback_start' => VideoIntelligenceService::EVENT_PLAY,
+                'view_start', 'view_3s' => VideoIntelligenceService::EVENT_WATCH,
+                'completion' => VideoIntelligenceService::EVENT_COMPLETE,
+                default => null,
+            };
+            if ($seenType) {
+                $event = new \App\Models\FeedEvent(['user_id' => $actor->id, 'post_id' => $post->id,
+                    'event_type' => $seenType, 'session_id' => data_get($payload, 'session_id')]);
+                $event->created_at = $ingest->created_at;
+                app(\App\Services\Timeline\FeedSeenService::class)->record($event,
+                    array_merge((array) data_get($payload, 'metadata', []), [
+                        'occurred_at' => data_get($payload, 'occurred_at'),
+                        'exposure_id' => data_get($payload, 'metadata.exposure_id')
+                            ?: data_get($payload, 'playback_session_id') ?: data_get($payload, 'session_id') ?: 'ingest:'.$ingest->id,
+                    ]));
+            }
+            return;
+        }
+
         $metadata = (array) data_get($payload, 'metadata', []);
         $legacyPayload = array_merge($metadata, [
             'session_id' => data_get($payload, 'session_id'),
             'feed_type' => data_get($payload, 'surface'),
             'source' => data_get($payload, 'surface'),
             'event_type' => data_get($payload, 'event_name'),
+            'occurred_at' => data_get($payload, 'occurred_at'),
         ]);
 
         $eventName = (string) data_get($payload, 'event_name');
+
+        if (in_array($eventName, ['playback_start', 'view_start', 'view_3s', 'completion'], true)) {
+            $lastWatch = null;
+            if ($post->type?->value === 'video') {
+                $playbackSessionId = data_get($metadata, 'playback_session_id') ?: data_get($payload, 'session_id');
+                if ($playbackSessionId) {
+                    $sessionEvents = PlatformEvent::query()
+                        ->where('actor_id', $ingest->actor_id)
+                        ->where('object_type', 'post')
+                        ->where('object_id', (string) $post->id)
+                        ->where('playback_session_id', $playbackSessionId)
+                        ->where('created_at', '>=', $ingest->created_at->copy()->subMinutes(30))
+                        ->orderBy('created_at')->get();
+                    $metadata['server_playback_started_at'] = $sessionEvents->firstWhere('event_name', 'playback_start')?->created_at?->toIso8601String();
+                    $metadata['watch_time_seconds'] = $sessionEvents
+                        ->whereIn('event_name', ['view_start', 'view_3s', 'completion'])
+                        ->sum(fn (PlatformEvent $event): float => max(0, (float) data_get($event->metadata, 'watch_time_seconds', 0)));
+                    if ($eventName === 'playback_start') {
+                        $lastWatch = $sessionEvents->whereIn('event_name', ['view_start', 'view_3s', 'completion'])->last();
+                        if ($lastWatch) {
+                            $metadata['duration_seconds'] = data_get($lastWatch->metadata, 'duration_seconds');
+                            $metadata['legacy_event_type'] = data_get($lastWatch->metadata, 'legacy_event_type');
+                        }
+                    }
+                }
+            }
+            if ($eventName !== 'playback_start' || isset($lastWatch)) {
+                app(\App\Services\Creator\CreatorMonetizationService::class)->recordQualifiedPostView(
+                    $ingest->actor_id,
+                    $post,
+                    $metadata,
+                    (string) data_get($metadata, 'legacy_event_type', ''),
+                    $lastWatch?->created_at ?? $ingest->created_at ?? now(),
+                );
+            }
+        }
 
         if ($eventName === 'impression' || $eventName === 'hide') {
             app(FeedTelemetryService::class)->record($ingest->actor_id, $post, array_merge($legacyPayload, [
@@ -309,12 +392,16 @@ class EventIngestionService
         }
 
         if ($eventName === 'view_start' && ($metadata['legacy_event_type'] ?? null) === FeedTelemetryService::EVENT_POST_DWELL) {
+            app(FeedTelemetryService::class)->record($ingest->actor_id, $post, array_merge($legacyPayload, [
+                'event_type' => FeedTelemetryService::EVENT_POST_DWELL,
+            ]), $this->dateOrNow(data_get($payload, 'occurred_at')));
             app(\App\Services\Ad\AdRelevanceSignals::class)->postDwell(
                 $ingest->actor_id, $post, $metadata, $ingest->created_at);
         }
 
+        $progressClock = data_get($payload, 'surface') === 'reels' && (int) data_get($legacyPayload, 'playback_clock_version') === 2;
         if (in_array($eventName, ['view_start', 'view_3s', 'completion'], true)
-            && ! ($eventName !== 'completion' && $hasPriorPlaybackEvent)) {
+            && ($progressClock || ! ($eventName !== 'completion' && $hasPriorPlaybackEvent))) {
             $mediaId = data_get($metadata, 'media_id');
             $media = $post->media->first(function (Media $item) use ($mediaId): bool {
                 return $item->type->isVideo() && (! $mediaId || $item->id === (int) $mediaId);
@@ -323,6 +410,8 @@ class EventIngestionService
             if ($media) {
                 $legacyEventType = (string) data_get($metadata, 'legacy_event_type', '');
                 $mappedType = match (true) {
+                    $progressClock && $legacyEventType === 'video_loop' => VideoIntelligenceService::EVENT_LOOP,
+                    $progressClock && $legacyEventType === 'video_skip' => VideoIntelligenceService::EVENT_SKIP,
                     $eventName === 'completion' => VideoIntelligenceService::EVENT_COMPLETE,
                     $legacyEventType === 'video_skip' => VideoIntelligenceService::EVENT_SKIP,
                     $legacyEventType === 'video_loop' => VideoIntelligenceService::EVENT_LOOP,

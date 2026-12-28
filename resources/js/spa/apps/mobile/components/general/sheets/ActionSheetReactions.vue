@@ -4,7 +4,7 @@
 			{{ $t('labels.leave_reaction') }}
 		</h5>
 		<div class="flex hidden-scroll gap-4">
-			<div v-for="reactionItem in reactionsList" v-bind:key="reactionItem.unified"
+			<div v-for="reactionItem in reactionsList" v-bind:key="reactionItem.unified" v-longpress:500="openMoreReactions"
 				v-bind:title="reactionItem.unified" 
 				v-on:click="addReaction(reactionItem)" 
 			class="cursor-pointer size-9 shrink-0">

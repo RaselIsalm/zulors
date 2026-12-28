@@ -24,7 +24,7 @@ let browser;
 try {
     await server.listen();
     const { chromium } = await import('playwright');
-    browser = await chromium.launch({ channel: 'chrome', headless: true });
+    browser = await chromium.launch({ channel: process.env.CI ? undefined : 'chrome', headless: true });
     const page = await browser.newPage();
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/browser/messenger-inbox-preview.html`);
     await page.waitForFunction(() => Boolean(window.messengerPreviewTest));

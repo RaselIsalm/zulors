@@ -5,7 +5,8 @@
 				v-on:click="$emit('close')"
 				buttonColor="text-lab-pr"
 				iconSize="icon-medium"
-			iconName="chevron-left"></PrimaryIconButton>
+			iconName="chevron-left"
+			:icon-type="iconType"></PrimaryIconButton>
 		</div>
 		<div class="flex-1 overflow-hidden">
 			<h4 class="text-title-3 font-medium text-lab-pr text-center truncate">
@@ -28,6 +29,10 @@
 			title: {
 				type: String,
 				required: true
+			},
+			iconType: {
+				type: String,
+				default: 'solid'
 			}
 		},
 		components: {

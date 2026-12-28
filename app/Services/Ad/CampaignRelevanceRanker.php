@@ -20,7 +20,7 @@ final class CampaignRelevanceRanker
 
     public static function mode(?User $viewer, string $placement): string
     {
-        if (! $viewer || ! app()->environment('staging', 'testing')
+        if (! $viewer || ! (app()->environment('staging', 'testing') || app(\App\Services\Timeline\FeedPolicy::class)->enabled($viewer))
             || ! in_array($placement, ['feed', 'reels', 'sidebar'], true)
             || ! in_array((string) $viewer->id, array_map('strval', config('ads.campaign_ranking_pilot_users', [])), true)) {
             return 'off';
@@ -36,7 +36,7 @@ final class CampaignRelevanceRanker
 
     public static function enabled(): bool
     {
-        return app()->environment('staging', 'testing')
+        return (app()->environment('staging', 'testing') || app(\App\Services\Timeline\FeedPolicy::class)->enabled(auth()->user()))
             && in_array(config('ads.campaign_relevance_mode'), ['shadow', 'pilot'], true);
     }
 

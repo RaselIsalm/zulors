@@ -69,6 +69,12 @@ class TopicExtractionService
 
     public function ensurePostTopics(Post $post): Collection
     {
+        if ($post->getAttribute('feed_compact_candidate')) {
+            if ($post->relationLoaded('topics') && $post->topics->isNotEmpty()) return $post->topics;
+            return collect($this->extractFromText($post->content))->map(fn ($topic) =>
+                new \App\Models\PostTopic(['topic' => $topic, 'weight' => 1, 'source' => 'hashtag']));
+        }
+
         if($post->relationLoaded('topics')) {
             if($post->topics->isNotEmpty()) {
                 return $post->topics;

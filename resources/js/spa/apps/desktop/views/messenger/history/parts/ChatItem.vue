@@ -24,7 +24,7 @@
 							<template v-if="isTyping">
 								<span class="text-green-900 font-medium">
 									<template v-if="chatData.is_group">
-									{{ $t('chat.user_is_typing', { name: state.typing.user.name }) }}
+									{{ $t('chat.user_is_typing', { name: typingState.user?.name || '' }) }}
 								</template>
 								<template v-else>
 									{{ $t('chat.typing') }}
@@ -39,7 +39,7 @@
 							</template>
 							<template v-else>
 								<time class="text-par-s text-lab-sc whitespace-nowrap">
-								{{ $t('labels.was_online_at', { time: chatData.last_activity.formatted }) }}
+								{{ $t('chat.conversation_started', { time: chatData.last_activity.formatted }) }}
 							</time>
 						</template>
 						</p>
@@ -84,6 +84,7 @@
 			});
 
 			return {
+                typingState: computed(() => inboxStore.typingByChat[chatData.value.chat_id] || {}),
 				state: state,
 					isSelectedChat: computed(() => {
 						const activeChatId = inboxStore.activeChatId || route.params.chat_id || chatStore.chatId;
@@ -97,7 +98,7 @@
 						return chatData.value.chat_info?.presence || {};
 					}),
 					isTyping: computed(() => {
-	                    return state.typing.is_typing;
+	                    return Boolean(inboxStore.typingByChat[chatData.value.chat_id]?.is_typing);
 	                }),
 				prefetchChat: () => {
 					chatStore.prefetchChatForRoute(chatData.value.chat_id);
@@ -106,13 +107,13 @@
 					if(route.name === 'messenger_chat' && route.params.chat_id === chatData.value.chat_id) {
 						event?.preventDefault();
 						inboxStore.setActiveChatId(chatData.value.chat_id);
-						inboxStore.markChatAsRead(chatData.value.chat_id);
+
 
 						return;
 					}
 
 					inboxStore.setActiveChatId(chatData.value.chat_id);
-					inboxStore.markChatAsRead(chatData.value.chat_id);
+
 					chatStore.prepareChatForRoute(chatData.value.chat_id, {
 						preferCache: true,
 						primeChatData: chatData.value

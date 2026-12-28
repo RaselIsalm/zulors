@@ -8,11 +8,13 @@ import {
     feedSnapshotMaxAgeMs,
     feedSnapshotStaleAfterMs,
     isNotModifiedResponse,
+    markFeedPostSeen,
     mergeFeedSnapshots,
     readFeedSnapshot,
     readFeedSnapshotSync,
     writeFeedSnapshot,
 } from '../../resources/js/spa/kernel/services/cache/feed-cache.js';
+import { profileFeedCacheKey } from '../../resources/js/spa/kernel/services/cache/profile-feed-cache.js';
 
 const makeStorage = () => {
     const store = new Map();
@@ -39,6 +41,26 @@ const makeStorage = () => {
     };
 };
 
+test('logout evicts policy-specific feed caches without removing another viewer', async () => {
+    globalThis.localStorage = makeStorage();
+    delete globalThis.indexedDB;
+    const keys = ['colibri.mobile.timeline.public_feed.first_page.v3.10.legacy',
+        'colibri.mobile.timeline.public_feed.first_page.v3.10.home-reels-v3:general',
+        'colibri.mobile.timeline.public_feed.first_page.v3.100.home-reels-v3:general',
+        'colibri.desktop.profile_posts.first_page.v1.founder.posts.10',
+        'colibri.desktop.profile_posts.first_page.v1.other.posts.10'];
+    keys.forEach(key => globalThis.localStorage.setItem(key, '{}'));
+    globalThis.localStorage.setItem(`${keys[3]}.swr_meta`, JSON.stringify({ viewer_key: 'user:10' }));
+    globalThis.localStorage.setItem(`${keys[4]}.swr_meta`, JSON.stringify({ viewer_key: 'user:11' }));
+    await evictViewerFeedSnapshots('user:10');
+    assert.equal(globalThis.localStorage.getItem(keys[0]), null);
+    assert.equal(globalThis.localStorage.getItem(keys[1]), null);
+    assert.equal(globalThis.localStorage.getItem(keys[2]), '{}');
+    assert.equal(globalThis.localStorage.getItem(keys[3]), null);
+    assert.equal(globalThis.localStorage.getItem(`${keys[3]}.swr_meta`), null);
+    assert.equal(globalThis.localStorage.getItem(keys[4]), '{}');
+});
+
 test('feed snapshots keep a hot local copy with validators for instant Home render', async () => {
     globalThis.localStorage = makeStorage();
     delete globalThis.indexedDB;
@@ -61,6 +83,36 @@ test('feed snapshots keep a hot local copy with validators for instant Home rend
     assert.equal(snapshot.meta.feed.type, 'for_you');
 });
 
+test('profile post snapshots are separated by viewer, profile, platform, and content type', async () => {
+    globalThis.localStorage = makeStorage();
+    delete globalThis.indexedDB;
+
+    const postsKey = profileFeedCacheKey('desktop', 'founder', 'posts');
+    const mediaKey = profileFeedCacheKey('desktop', 'founder', 'media');
+    const otherProfileKey = profileFeedCacheKey('desktop', 'another-user', 'posts');
+    const mobileKey = profileFeedCacheKey('mobile', 'founder', 'posts');
+
+    await writeFeedSnapshot('user:10', postsKey, { posts: [{ id: 10 }] });
+
+    assert.deepEqual(readFeedSnapshotSync('user:10', postsKey).posts.map(post => post.id), [10]);
+    assert.deepEqual(readFeedSnapshotSync('user:11', postsKey).posts, []);
+    assert.deepEqual(readFeedSnapshotSync('user:10', mediaKey).posts, []);
+    assert.deepEqual(readFeedSnapshotSync('user:10', otherProfileKey).posts, []);
+    assert.deepEqual(readFeedSnapshotSync('user:10', mobileKey).posts, []);
+});
+
+test('server rotation can restore a previously seen post from the viewer-scoped cache', async () => {
+    globalThis.localStorage = makeStorage();
+    delete globalThis.indexedDB;
+
+    const key = 'colibri.mobile.timeline.public_feed.first_page.v3.10.home-reels-v3';
+    await writeFeedSnapshot('user:10', key, { posts: [{ id: 10 }, { id: 11 }] });
+    markFeedPostSeen('user:10', 10);
+
+    assert.deepEqual(readFeedSnapshotSync('user:10', key).posts.map(post => post.id), [10, 11]);
+    assert.deepEqual(readFeedSnapshotSync('user:11', key, [{ id: 99 }]).posts.map(post => post.id), [99]);
+});
+
 test('stale Home feed snapshots remain readable until the offline max age expires', async () => {
     globalThis.localStorage = makeStorage();
     delete globalThis.indexedDB;
@@ -72,6 +124,9 @@ test('stale Home feed snapshots remain readable until the offline max age expire
         data: [{ id: 77 }],
         timestamp: staleTimestamp,
     }));
+    globalThis.localStorage.setItem(`${key}.swr_meta`, JSON.stringify({
+        viewer_key: 'user:77', timestamp: staleTimestamp,
+    }));
 
     const snapshot = await readFeedSnapshot('user:77', key);
 
@@ -82,6 +137,9 @@ test('stale Home feed snapshots remain readable until the offline max age expire
     globalThis.localStorage.setItem(key, JSON.stringify({
         data: [{ id: 88 }],
         timestamp: Date.now() - feedSnapshotMaxAgeMs - 1000,
+    }));
+    globalThis.localStorage.setItem(`${key}.swr_meta`, JSON.stringify({
+        viewer_key: 'user:77', timestamp: Date.now() - feedSnapshotMaxAgeMs - 1000,
     }));
 
     const expiredSnapshot = await readFeedSnapshot('user:77', key);

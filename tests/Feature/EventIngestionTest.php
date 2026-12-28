@@ -119,13 +119,15 @@ class EventIngestionTest extends TestCase
         Cache::forget('feature-rollout:reels_ranking_v2');
     }
 
-    public function test_reels_compact_and_handoff_rollout_share_a_cohort(): void
+    public function test_reels_playback_rollouts_share_a_cohort(): void
     {
         $service = app(FeatureRolloutService::class);
         $service->update('reels_compact_feed', true, 10);
         $service->update('reels_home_handoff', true, 10);
+        $service->update('reels_smooth_playback', true, 10);
         foreach(range(1, 100) as $userId) {
             $this->assertSame($service->enabled('reels_compact_feed', $userId), $service->enabled('reels_home_handoff', $userId));
+            $this->assertSame($service->enabled('reels_compact_feed', $userId), $service->enabled('reels_smooth_playback', $userId));
         }
         $service->update('reels_compact_feed', true, 100);
         $service->kill('reels_home_handoff');

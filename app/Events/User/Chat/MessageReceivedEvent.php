@@ -24,7 +24,7 @@ use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 
-class MessageReceivedEvent implements ShouldBroadcastNow
+class MessageReceivedEvent
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 
@@ -68,17 +68,4 @@ class MessageReceivedEvent implements ShouldBroadcastNow
         ];
     }
 
-    /**
-     * Use non-blocking broadcast for instant delivery
-     * Heavy DB operations run async after event is published
-     */
-    public function shouldBroadcast()
-    {
-        // Broadcast immediately via Redis pub/sub
-        $broadcaster = app(NonBlockingBroadcaster::class);
-        $broadcaster->broadcastInstant($this, 'high');
-
-        // Return false to prevent Laravel's default broadcasting
-        return false;
-    }
 }

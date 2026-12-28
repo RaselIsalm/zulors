@@ -71,6 +71,8 @@ class FeedTelemetryService
                 'source' => data_get($payload, 'source', 'timeline'),
                 'position' => data_get($payload, 'position'),
                 'refresh_reason' => data_get($payload, 'refresh_reason'),
+                'exposure_id' => data_get($payload, 'exposure_id'),
+                'occurred_at' => data_get($payload, 'occurred_at'),
                 'viewport_ratio' => data_get($payload, 'viewport_ratio'),
                 'visible_ms' => data_get($payload, 'visible_ms'),
                 'swipe_away_ms' => data_get($payload, 'swipe_away_ms'),
@@ -84,6 +86,7 @@ class FeedTelemetryService
             ],
         ]);
 
+        app(FeedSeenService::class)->record($event, $payload);
         $this->updateInterest($user, $post, $eventType, $dwellSeconds, $payload, $occurredAt);
         Log::channel('timeline')->info('feed.telemetry.recorded', [
             'user_id' => $userId,

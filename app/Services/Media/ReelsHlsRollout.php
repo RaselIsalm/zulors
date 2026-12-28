@@ -15,6 +15,16 @@ final class ReelsHlsRollout
         return (bool) config('media.reels_hls.enabled', false);
     }
 
+    public function eligibleSource(Media $media): bool
+    {
+        if (!$media->type->isVideo() || !$media->status->isProcessed() || blank($media->source_path)) {
+            return false;
+        }
+
+        return $media->disk === config('media.cloudflare.r2.final_disk', 'r2_final')
+            && in_array(data_get($media->metadata, 'provider'), [null, 'r2_direct', 'r2'], true);
+    }
+
     public function dispatch(Media $media, bool $highPriority = false): void
     {
         if (! $this->processingEnabled()) {

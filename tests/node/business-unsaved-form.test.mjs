@@ -5,10 +5,18 @@ import {
   afterBusinessLivewireInitialization,
   hasBusinessFormChanges,
 } from '../../resources/js/business/unsaved-form.js';
+import { shouldConfirmBusinessFormNavigation } from '../../resources/js/business/navigation-policy.js';
 
 function field(fieldKey, value, differsFromDefault = false) {
   return { componentId: 'product-form', fieldKey, value, differsFromDefault };
 }
+
+test('job create and edit navigation bypasses the unsaved changes confirmation', () => {
+  assert.equal(shouldConfirmBusinessFormNavigation('/business/jobs/create'), false);
+  assert.equal(shouldConfirmBusinessFormNavigation('/business/jobs/42/edit'), false);
+  assert.equal(shouldConfirmBusinessFormNavigation('/business/market/create'), true);
+  assert.equal(shouldConfirmBusinessFormNavigation('/business/ads/create'), true);
+});
 
 test('restoring a radio group to its original selection clears the unsaved state', () => {
   const baselines = new Map([['product-form', new Map([

@@ -16,9 +16,12 @@
 use Illuminate\Support\Facades\Route;
 
 Route::get('/feed', [App\Http\Controllers\Api\User\Timeline\FeedController::class, 'getFeed']);
+Route::post('/feed/resume', [App\Http\Controllers\Api\User\Timeline\FeedController::class, 'resumeHome']);
+Route::post('/feed/reels/resume', [App\Http\Controllers\Api\User\Timeline\FeedController::class, 'resumeReels']);
 Route::get('/update', [App\Http\Controllers\Api\User\Timeline\FeedController::class, 'getFeedUpdate']);
 
 Route::get('/post/{hashId}', [App\Http\Controllers\Api\User\Timeline\FeedController::class, 'getPostData']);
+Route::get('/post/{hashId}/reactions', App\Http\Controllers\Api\User\Timeline\PostReactionPeopleController::class);
 
 Route::get('/post/{hashId}/comments', [App\Http\Controllers\Api\User\Timeline\FeedController::class, 'getPostComments']);
 Route::get('/post/{hashId}/comment-threads', [App\Http\Controllers\Api\User\Timeline\CommentThreadController::class, 'roots']);

@@ -152,6 +152,7 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 				type: draft.type || (file.type?.startsWith('video/') ? 'video' : 'image'),
 				clipCandidate: draft.clipCandidate || null,
 				legacyUploadOptions: draft.legacyUploadOptions || {},
+				uploadRequestId: draft.uploadRequestId || crypto.randomUUID(),
 				exportMetadata: draft.exportMetadata || {},
 				scene: draft.scene || null,
 				edited: Boolean(draft.edited),
@@ -251,6 +252,7 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 				type: file.type?.startsWith('video/') ? 'video' : 'image',
 				clipCandidate: clipCandidate,
 				legacyUploadOptions: storyClipOptionsFromCandidate(clipCandidate),
+				uploadRequestId: crypto.randomUUID(),
 				createdAt: Date.now()
 			};
 			this.creativeDraft.sourceObjectUrl = this.creativeDraft.objectUrl;
@@ -289,6 +291,7 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 			const objectUrl = URL.createObjectURL(mediaFile);
 
 			this.creativeDraft.file = mediaFile;
+			this.creativeDraft.uploadRequestId = crypto.randomUUID();
 			this.creativeDraft.objectUrl = objectUrl;
 			this.creativeDraft.mime = mediaFile.type || this.creativeDraft.mime;
 			this.creativeDraft.name = mediaFile.name || this.creativeDraft.name;
@@ -365,7 +368,7 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 						content: this.storyData.content || '',
 						story_image_transform: this.storyMedia.type === 'image' ? this.storyImageTransform : undefined,
 						...musicPayload
-					}).sendTo('create').then((response) => {
+					}).withTimeout(90000).sendTo('create').then((response) => {
 						if(response.data.data) {
 							storiesStore.prependFeedItem(response.data.data);
 						}
@@ -394,6 +397,13 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 			const mediaOptions = { ...options };
 			delete mediaOptions.skip_publication_manager;
 			const uploadOptions = storyMusicUploadOptions(mediaFile, mediaOptions);
+			if(this.creativeDraft?.file === mediaFile) {
+				if(!this.creativeDraft.uploadRequestId) {
+					this.creativeDraft.uploadRequestId = crypto.randomUUID();
+					this.persistCreativeDraft();
+				}
+				uploadOptions.upload_request_id = this.creativeDraft.uploadRequestId;
+			}
 			this.uploadError = null;
 			if(this.storyMedia?.upload_created && !this.storyMedia?.upload_complete) {
 				try {
@@ -414,7 +424,9 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 						options: uploadOptions,
 						includePoster: true,
 						retryCompletion: true,
-						request: (action, payload) => colibriAPI().storyEditor().with(payload).sendTo('media/video/direct/' + action),
+						request: (action, payload) => colibriAPI().storyEditor().with(payload)
+							.withTimeout(action === 'create' || action === 'complete' ? 90000 : 30000)
+							.sendTo('media/video/direct/' + action),
 						onProgress: progress => { this.uploadProgress = progress; },
 						onCreated: upload => {
 							uploadCreated = true;
@@ -423,9 +435,9 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 								...upload,
 								upload_created: true,
 								upload_complete: false,
-								source_url: upload.source_url || upload.preview_url || this.storyMediaObjectUrl,
-								preview_url: upload.preview_url || upload.source_url || this.storyMediaObjectUrl,
-								is_local_preview: ! (upload.source_url || upload.preview_url),
+								source_url: this.storyMediaObjectUrl,
+								preview_url: this.storyMediaObjectUrl,
+								is_local_preview: true,
 							};
 						},
 					});
@@ -435,9 +447,9 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 							...media,
 							upload_created: true,
 							upload_complete: true,
-							source_url: media.source_url || media.preview_url || this.storyMediaObjectUrl,
-							preview_url: media.preview_url || media.source_url || this.storyMediaObjectUrl,
-							is_local_preview: ! (media.source_url || media.preview_url),
+							source_url: this.storyMediaObjectUrl,
+							preview_url: this.storyMediaObjectUrl,
+							is_local_preview: true,
 						};
 						if(this.discardUploadedMedia) {
 							this.discardUploadedMedia = false;
@@ -485,6 +497,7 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 							const total = Number(event?.total || mediaFile.size || 1);
 							this.uploadProgress = Math.min(100, Math.round((Number(event?.loaded || 0) / total) * 100));
 						})
+						.withTimeout(120000)
 						.sendTo('media/upload');
 
 					const media = response.data?.data;
@@ -495,9 +508,9 @@ const useStoriesEditorStore = defineStore('mobile_stories_editor_store', {
 						...media,
 						upload_created: true,
 						upload_complete: true,
-						source_url: media.source_url || this.storyMediaObjectUrl,
-						preview_url: media.preview_url || media.source_url || this.storyMediaObjectUrl,
-						is_local_preview: ! (media.source_url || media.preview_url),
+						source_url: this.storyMediaObjectUrl,
+						preview_url: this.storyMediaObjectUrl,
+						is_local_preview: true,
 					};
 
 					return media;

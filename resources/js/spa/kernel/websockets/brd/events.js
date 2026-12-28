@@ -63,6 +63,9 @@ const EVENT_GROUPS = Object.freeze({
         REEL_NOT_INTERESTED: '.reel.not-interested',
         REEL_REACTION_UPDATED: '.reel.reaction.updated',
     }),
+    creator: Object.freeze({
+        CREATOR_DASHBOARD_UPDATED: '.creator.dashboard.updated',
+    }),
     social: Object.freeze({
         FOLLOW_CREATED: '.follow.created',
         FOLLOW_ACCEPTED: '.follow.accepted',
@@ -96,6 +99,7 @@ const ACTIVE_EVENT_KEYS = new Set([
     'TIMELINE_MEDIA_UPDATED',
     'TIMELINE_POST_CREATED',
     'TIMELINE_POST_UPDATED',
+    'CREATOR_DASHBOARD_UPDATED',
     'CHAT_MESSAGE_RECEIVED',
     'CHAT_MESSAGE_DELETED',
     'CHAT_MESSAGE_REACTIONS_UPDATED',

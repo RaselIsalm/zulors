@@ -2,6 +2,7 @@ import { ref, onBeforeUnmount, watch } from 'vue';
 import { publicationManager, publicationRows } from '@/kernel/services/media/publications/index.js';
 import { colibriEventBus } from '@/kernel/events/bus/index.js';
 import { messageClientUid } from '@/kernel/helpers/chat/message-identity.js';
+import { inferAudioExtension } from '@/kernel/helpers/media/audio/index.js';
 import { assertPublicationMediaType, isPublicationMedia, publicationMediaType, selectPublicationMedia, releasePublicationSelection } from '@/kernel/services/media/publications/selection.js';
 
 export function useMediaPublication(kind) {
@@ -25,13 +26,17 @@ export function useMediaPublication(kind) {
         selecting.value = true;
         try {
             if (!file) return false;
+            if (kind === 'chat' && (/image\/(gif|hei[cf])/.test(file.type || '') || /\.(gif|heic|heif)$/i.test(file.name || ''))) throw new Error(globalThis.__t?.('chat.unsupported_photo_format') || 'Choose JPEG, PNG or WebP. GIF and HEIC/HEIF are not supported.');
             const expectedType = options?.expectedType || null;
             if (expectedType) assertPublicationMediaType(file, expectedType);
             else if (!isPublicationMedia(file)) return false;
             if (!await publicationManager.enabled(kind)) return false;
             if (!mounted || selectionSequence !== sequence) return false;
-            if (kind !== 'post' && selections.value.length) clear();
-            if (selections.value.length >= 10 || (selections.value.length && (selections.value[0].type !== 'image' || publicationMediaType(file) !== 'image'))) throw new Error('Choose one media file, or up to 10 photos.');
+            if (!['post', 'chat'].includes(kind) && selections.value.length) clear();
+            if (selections.value.length >= 10 || (kind !== 'chat' && selections.value.length && (selections.value[0].type !== 'image' || publicationMediaType(file) !== 'image'))) throw new Error(kind === 'chat' ? 'Choose up to 10 attachments.' : 'Choose one media file, or up to 10 photos.');
+            const type = publicationMediaType(file);
+            const limit = publicationManager.capability?.chat_limits?.max_bytes?.[type];
+            if (kind === 'chat' && limit && file.size > limit) throw new Error('This file exceeds the ' + Math.round(limit / 1048576) + ' MB limit.');
             const token = sequence;
             const account = publicationManager.account;
             const item = await selectPublicationMedia(file, account, { expectedType, chatMedia: kind === 'chat' });
@@ -71,6 +76,44 @@ export function useChatMediaPublication(chatStore, content, reply, state) {
     const composer = useMediaPublication('chat');
     const cancelledBeforeEnqueue = new Set();
     const refreshingPublished = new Set();
+    const voiceTarget = () => ({ chatId: chatStore.chatId, viewer: chatStore.cacheViewerId,
+        account: publicationManager.account, reply: reply.value });
+    const voiceTargetIsCurrent = target => target.chatId === chatStore.chatId
+        && target.viewer === chatStore.cacheViewerId && target.account === publicationManager.account;
+
+    const submitVoice = async (target, recording, isActive) => {
+        const assertTarget = () => {
+            if (!isActive() || !target.chatId || !target.account || !voiceTargetIsCurrent(target)) {
+                throw new Error(globalThis.__t('chat.voice_conversation_changed'));
+            }
+        };
+        assertTarget();
+        if (state.isSubmitting || composer.selecting.value) throw new Error(globalThis.__t('chat.preparing_attachments'));
+        state.isSubmitting = true;
+        let selection;
+        try {
+            const enabled = await publicationManager.enabled('chat');
+            assertTarget();
+            const mime = (recording.mimeType || recording.blob.type || 'audio/webm').replace(/^video\/webm/, 'audio/webm');
+            const extension = inferAudioExtension(mime, 'webm');
+            const file = new File([recording.blob], `voice-note-${recording.clientUid}.${extension}`, { type: mime });
+            file.duration_seconds = recording.duration;
+            assertPublicationMediaType(file, 'audio');
+            const limit = publicationManager.capability?.chat_limits?.max_bytes?.audio;
+            if (!enabled || (limit && file.size > limit)) throw new Error(globalThis.__t('chat.attachment_unavailable'));
+            selection = await selectPublicationMedia(file, target.account, { expectedType: 'audio', chatMedia: true });
+            assertTarget();
+            selection.client_uid = recording.clientUid;
+            await publicationManager.enqueue({
+                kind: 'chat', chat_id: target.chatId, expected_actor_id: Number(target.account),
+                client_uid: recording.clientUid, ...(target.reply ? { parent_id: target.reply.id } : {}),
+            }, [selection], { beforePersist: assertTarget });
+            if (isActive() && voiceTargetIsCurrent(target) && reply.value?.id === target.reply?.id) reply.value = null;
+        } finally {
+            if (selection) releasePublicationSelection(selection);
+            state.isSubmitting = false;
+        }
+    };
     watch(() => chatStore.chatId, () => composer.clear());
     watch([publicationRows, () => chatStore.chatId], ([rows]) => {
         for (const oldRow of rows) {
@@ -104,51 +147,54 @@ export function useChatMediaPublication(chatStore, content, reply, state) {
         }
     }, { immediate: true });
     const submit = async () => {
-        if (!composer.selections.value.length) return false;
-        if (state.isSubmitting || composer.selecting.value) return true;
+        if (!composer.selections.value.length || state.isSubmitting || composer.selecting.value) return false;
         const chatId = chatStore.chatId;
-        state.isSubmitting = true;
-        const publicationClientUid = composer.getClientUid();
-        const selection = composer.selections.value[0];
+        const actor = publicationManager.account;
+        const selected = [...composer.selections.value];
         const submittedContent = content.value;
         const submittedReply = reply.value;
-        chatStore.appendOptimisticMediaMessage({
-            selection,
-            content: submittedContent,
-            parentMessage: submittedReply,
-            parentId: submittedReply?.id || null,
-            clientUid: publicationClientUid,
+        if (Array.from(submittedContent).length > 2200) throw new Error('Captions can contain up to 2200 characters.');
+        selected.forEach((selection, index) => {
+            selection.chat_send ||= { kind: 'chat', chat_id: chatId, expected_actor_id: Number(actor), client_uid: selection.client_uid,
+                content: index === 0 ? submittedContent : '', ...(submittedReply ? { parent_id: submittedReply.id } : {}) };
         });
-        selection.poster_promise?.then(poster => {
-            if (!poster || chatStore.chatId !== chatId) return;
-            const pending = chatStore.chatMessages.find(message =>
-                messageClientUid(message) === publicationClientUid && message.meta?.local_outgoing?.pending
-            );
-            if (pending?.relations?.media) pending.relations.media.thumbnail_url = poster;
-        });
+        state.isSubmitting = true;
         try {
-            const row = await composer.enqueue({ chat_id: chatId, content: submittedContent, ...(submittedReply ? { parent_id: submittedReply.id } : {}) });
-            if (cancelledBeforeEnqueue.delete(publicationClientUid)) {
-                await publicationManager.cancel(row);
-                return true;
+            for (const [index, selection] of selected.entries()) {
+                if (publicationManager.account !== actor) throw new Error('Your account changed. Open the conversation again.');
+                const uid = selection.client_uid;
+                if (chatStore.chatId === chatId) chatStore.appendOptimisticMediaMessage({ selection,
+                    content: index === 0 ? submittedContent : '', parentMessage: submittedReply,
+                    parentId: submittedReply?.id || null, clientUid: uid });
+                try {
+                    await publicationManager.enqueue(selection.chat_send, [selection]);
+                    // Preview ownership transfers to the optimistic row until acknowledgement.
+                    composer.selections.value = composer.selections.value.filter(item => item.client_uid !== uid);
+                    if (index === 0 && chatStore.chatId === chatId && publicationManager.account === actor && content.value === submittedContent && reply.value?.id === submittedReply?.id) {
+                        content.value = ''; reply.value = null;
+                    }
+                } catch (error) {
+                    if (chatStore.chatId === chatId) chatStore.setOptimisticMediaState(uid, { stage: 'failed', error: error.message });
+                    throw error;
+                }
             }
-            if (composer.getClientUid() === publicationClientUid) composer.clear(selection.file ? null : selection.preview_url);
-            if (chatStore.chatId === chatId) { content.value = ''; reply.value = null; }
+            if (chatStore.chatId === chatId && publicationManager.account === actor && content.value === submittedContent && reply.value?.id === submittedReply?.id) {
+                content.value = ''; reply.value = null;
+            }
+            return true;
         } catch (error) {
-            cancelledBeforeEnqueue.delete(publicationClientUid);
-            chatStore.setOptimisticMediaState(publicationClientUid, { stage: 'failed', error: error.message });
             globalThis.toastError?.(error.message);
-        }
-        finally { state.isSubmitting = false; }
-        return true;
+            return false;
+        } finally { state.isSubmitting = false; }
     };
     const retryUnqueued = uid => {
-        if (uid === composer.getClientUid() && !state.isSubmitting) submit();
+        if (composer.selections.value.some(item => item.client_uid === uid) && !state.isSubmitting) submit();
     };
     const removeUnqueued = uid => {
-        if (uid !== composer.getClientUid()) return;
+        if (!composer.selections.value.some(item => item.client_uid === uid)) return;
         if (state.isSubmitting) cancelledBeforeEnqueue.add(uid);
-        composer.clear();
+        const selection = composer.selections.value.find(item => item.client_uid === uid);
+        if (selection) composer.remove(selection);
         chatStore.removeOptimisticMediaByUid(uid);
     };
     colibriEventBus.on('chat-media:retry-unqueued', retryUnqueued);
@@ -157,5 +203,5 @@ export function useChatMediaPublication(chatStore, content, reply, state) {
         colibriEventBus.off('chat-media:retry-unqueued', retryUnqueued);
         colibriEventBus.off('chat-media:remove-unqueued', removeUnqueued);
     });
-    return { ...composer, submit };
+    return { ...composer, submit, submitVoice, voiceTarget };
 }

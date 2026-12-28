@@ -27,8 +27,9 @@
     </div>
 </template>
 <script>
-    import { computed, defineComponent, ref } from 'vue';
+    import { computed, defineComponent, ref, onMounted, onBeforeUnmount, nextTick } from 'vue';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
+    import { queueMetric } from '@/kernel/services/performance/index.js';
     import { elementImageDimensions, shouldUseStoryBlurBackdrop, storyMediaObjectFitClass } from '@/kernel/services/media/story-media-presentation.js';
     
     import StoryMediaLoader from '@M/views/stories/parts/media/StoryMediaLoader.vue';
@@ -45,6 +46,20 @@
             const hasError = ref(false);
             const reloadToken = ref(0);
             const loadedDimensions = ref({});
+            let loadTimer = null;
+            const clearLoadTimer = () => { clearTimeout(loadTimer); loadTimer = null; };
+            const armLoadTimer = () => {
+                clearLoadTimer();
+                loadTimer = setTimeout(() => {
+                    if(isLoading.value) {
+                        queueMetric('story_media_error', 1, { category: 'stories' });
+                        isLoading.value = false;
+                        hasError.value = true;
+                    }
+                }, 20_000);
+            };
+            onMounted(armLoadTimer);
+            onBeforeUnmount(clearLoadTimer);
             const mediaItem = computed(() => {
                 return props.frameData.media || {};
             });
@@ -67,12 +82,15 @@
                 }),
                 foregroundStyle: foregroundStyle,
                 onLoaded: (event) => {
+                    clearLoadTimer();
                     loadedDimensions.value = elementImageDimensions(event.target);
                     hasError.value = false;
                     isLoading.value = false;
-                    colibriEventBus.emit('story:play');
+                    colibriEventBus.emit('story:media-ready');
                 },
                 onError: () => {
+                    clearLoadTimer();
+                    queueMetric('story_media_error', 1, { category: 'stories' });
                     isLoading.value = false;
                     hasError.value = true;
                 },
@@ -80,6 +98,7 @@
                     isLoading.value = true;
                     hasError.value = false;
                     reloadToken.value += 1;
+                    nextTick(armLoadTimer);
                 }
             };
         },

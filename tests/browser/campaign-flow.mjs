@@ -399,13 +399,19 @@ try {
                 display: getComputedStyle(row).display,
                 width: bounds.width,
                 buttonWhiteSpace: getComputedStyle(button).whiteSpace,
-                buttonInside: buttonBounds.left >= bounds.left && buttonBounds.right <= bounds.right,
+                buttonLeftOverflow: bounds.left - buttonBounds.left,
+                buttonRightOverflow: buttonBounds.right - bounds.right,
+                rowScrollOverflow: row.scrollWidth - row.clientWidth,
+                buttonScrollOverflow: button.scrollWidth - button.clientWidth,
             };
         });
         assert.equal(targetingLayout.display, 'grid');
         assert.ok(targetingLayout.width <= 561, 'Detailed targeting stays compact');
         assert.equal(targetingLayout.buttonWhiteSpace, 'nowrap', 'Add button label does not wrap');
-        assert.ok(targetingLayout.buttonInside, 'Add button remains inside the keyword field row');
+        assert.ok(targetingLayout.buttonLeftOverflow <= 1 && targetingLayout.buttonRightOverflow <= 1,
+            'Add button remains inside the keyword field row: ' + JSON.stringify(targetingLayout));
+        assert.ok(targetingLayout.rowScrollOverflow <= 1 && targetingLayout.buttonScrollOverflow <= 1,
+            'Keyword field and Add button content do not overflow: ' + JSON.stringify(targetingLayout));
         await openStep(5);
         await expect(section(5)).toContainText('When to start');
         await openStep(6);

@@ -17,7 +17,10 @@ class MessageReceivedNotification extends Notification
 {
     public $notificationType = Notifications::CHAT_MESSAGE_RECEIVED;
 
-    public function __construct(private ?Message $messageData = null) {}
+    public function __construct(
+        private ?Message $messageData = null,
+        private bool $includePush = true,
+    ) {}
 
     public function broadcastType(): string
     {
@@ -26,16 +29,40 @@ class MessageReceivedNotification extends Notification
 
     public function via(object $notifiable): array
     {
-        $channels = ['broadcast'];
-
-        if($this->messageData
+        if($this->includePush
+            && $this->messageData
             && $notifiable->pushNotificationSettings?->direct_messages
             && ! $this->isMutedFor($notifiable)
             && config('notifications.push.enabled')) {
-            array_push($channels, WebPushChannel::class);
+            return [WebPushChannel::class, 'broadcast'];
         }
 
-        return $channels;
+        return ['broadcast'];
+    }
+
+    public function pushSkipReason(object $notifiable): ?string
+    {
+        if(! $this->includePush) {
+            return 'push_deferred';
+        }
+
+        if(! $this->messageData) {
+            return 'message_missing';
+        }
+
+        if(! config('notifications.push.enabled')) {
+            return 'push_disabled';
+        }
+
+        if(! $notifiable->pushNotificationSettings?->direct_messages) {
+            return 'notification_setting_disabled';
+        }
+
+        if($this->isMutedFor($notifiable)) {
+            return 'chat_muted';
+        }
+
+        return null;
     }
 
     public function toBroadcast(): BroadcastMessage
@@ -92,7 +119,7 @@ class MessageReceivedNotification extends Notification
                 'chat_pk' => $this->messageData?->chat_id,
                 'message_id' => $this->messageData?->id,
                 'message_text' => $showPreview ? html_entity_decode(strip_tags($text)) : null,
-                'message_type' => $messageType,
+                'chat_message_type' => $messageType,
                 'type' => $payloadType,
                 'preview_label' => $previewLabel,
                 'preview_text' => $body,
@@ -100,7 +127,6 @@ class MessageReceivedNotification extends Notification
                 'notification_id' => $chatUuid && $this->messageData?->id
                     ? "chat:{$chatUuid}:{$this->messageData->id}"
                     : null,
-                'collapse_key' => $chatUuid ? "chat:{$chatUuid}" : null,
                 'sender_id' => $sender?->id,
                 'sender_name' => $sender?->name,
                 'sender_username' => $sender?->username,

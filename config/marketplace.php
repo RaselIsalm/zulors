@@ -21,7 +21,7 @@ return [
 			],
 			'price' => [
 				'min' => 0.10,
-				'max' => 100000
+				'max' => 10000000
 			],
 			'address' => [
 				'max' => 120
@@ -41,7 +41,7 @@ return [
 					'image/jpg',
 					'image/gif'
 				]),
-				'max' => '2048' // 2MB
+				'max' => '25600' // 25 MB original image
 			]
 		],
 		'default_preview' => 'assets/products/default-preview.png',

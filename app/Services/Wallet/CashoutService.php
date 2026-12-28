@@ -10,6 +10,7 @@ use App\Enums\Wallet\TransactionDirection;
 use App\Enums\Wallet\TransactionType;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 class CashoutService
@@ -36,6 +37,20 @@ class CashoutService
     {
         return DB::transaction(function () use ($data) {
             $wallet = Wallet::query()->where('user_id', $this->userData->id)->lockForUpdate()->firstOrFail();
+            if (isset($data['request_key']) && ! Str::isUuid((string) $data['request_key'])) {
+                throw ValidationException::withMessages(['formData.amount' => 'Invalid withdrawal request.']);
+            }
+            if (! empty($data['request_key'])) {
+                $existing = $this->userData->cashouts()->where('request_key', $data['request_key'])->first();
+                if ($existing) {
+                    if ((int) round((float) $existing->amount * 100) !== (int) round((float) $data['amount'] * 100)
+                        || $existing->payment_method !== ($data['payment_method'] ?? null)
+                        || $existing->credentials !== ($data['credentials'] ?? null)) {
+                        throw ValidationException::withMessages(['formData.amount' => 'This withdrawal request was already used with different details.']);
+                    }
+                    return $existing;
+                }
+            }
             if ($this->userData->cashouts()->pending()->exists()) {
                 throw ValidationException::withMessages([
                     'formData.amount' => __('business/wallet.validation.amount.pending_request'),
@@ -43,8 +58,21 @@ class CashoutService
             }
 
             $amountCents = (int) round((float) $data['amount'] * 100);
-            $balanceCents = (int) round((float) $wallet->balance->getAmount() * 100);
-            if ($amountCents < 1 || $amountCents > $balanceCents) {
+            $minimumCents = (int) round((float) config('wallet.withdraw.min_amount') * 100);
+            $maximumCents = (int) round((float) config('wallet.withdraw.max_amount') * 100);
+            $allowedMethods = array_values(array_filter(array_map('trim', (array) config('wallet.cashout.methods'))));
+            if ($amountCents < max(1, $minimumCents) || $amountCents > $maximumCents) {
+                throw ValidationException::withMessages([
+                    'formData.amount' => __('business/wallet.validation.amount.insufficient_balance'),
+                ]);
+            }
+            if (! in_array($data['payment_method'] ?? null, $allowedMethods, true)
+                || mb_strlen(trim((string) ($data['credentials'] ?? ''))) < 10) {
+                throw ValidationException::withMessages([
+                    'formData.payment_method' => 'Choose a valid withdrawal method and provide its payment details.',
+                ]);
+            }
+            if ($amountCents > app(WalletPostingService::class)->availableCents($wallet)) {
                 throw ValidationException::withMessages([
                     'formData.amount' => __('business/wallet.validation.amount.insufficient_balance'),
                 ]);
@@ -86,9 +114,12 @@ class CashoutService
         $this->finishCashout($cashoutId, CashoutStatus::REJECTED, true);
     }
 
-    public function markAsPaid(int $cashoutId): void
+    public function markAsPaid(int $cashoutId, ?string $paymentReference = null): void
     {
-        $this->finishCashout($cashoutId, CashoutStatus::PAID, false);
+        if (! filled($paymentReference)) {
+            throw ValidationException::withMessages(['payment_reference' => 'A payment reference is required.']);
+        }
+        $this->finishCashout($cashoutId, CashoutStatus::PAID, false, $paymentReference);
     }
 
     public function deletePendingCashout(int $cashoutId): void
@@ -110,14 +141,17 @@ class CashoutService
         }, 3);
     }
 
-    private function finishCashout(int $cashoutId, CashoutStatus $status, bool $refund): void
+    private function finishCashout(int $cashoutId, CashoutStatus $status, bool $refund, ?string $paymentReference = null): void
     {
-        DB::transaction(function () use ($cashoutId, $status, $refund) {
+        DB::transaction(function () use ($cashoutId, $status, $refund, $paymentReference) {
             $wallet = Wallet::query()->where('user_id', $this->userData->id)->lockForUpdate()->firstOrFail();
             $cashout = $this->userData->cashouts()->lockForUpdate()->findOrFail($cashoutId);
             if (! $cashout->status->isPending()) return;
 
-            $cashout->update(['status' => $status]);
+            $cashout->update([
+                'status' => $status,
+                'payment_reference' => $paymentReference ?: $cashout->payment_reference,
+            ]);
             if (! $refund) return;
 
             app(WalletPostingService::class)->postLocked(

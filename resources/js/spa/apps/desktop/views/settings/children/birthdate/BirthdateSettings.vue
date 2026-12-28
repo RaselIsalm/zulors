@@ -2,7 +2,18 @@
     <div class="mb-8">
         <PageTitle v-bind:hasBack="true" v-bind:titleText="$t('settings.birth_date_settings')"></PageTitle>
     </div>
-    <div v-if="! state.isLoading" class="block">
+    <div v-if="state.isLoading" class="block">
+        <div class="flex-center h-96">
+            <PrimarySpinAnimation></PrimarySpinAnimation>
+        </div>
+    </div>
+    <div v-else-if="state.loadFailed" class="block py-8 text-center">
+        <p class="mb-3 text-par-m text-lab-sc">{{ $t('labels.something_went_wrong') }}</p>
+        <button type="button" class="text-par-m font-medium text-brand-900 underline" v-on:click="loadSettings">
+            {{ $t('labels.retry') }}
+        </button>
+    </div>
+    <div v-else class="block">
         <div class="mb-8">
             <h6 class="text-par-m text-lab-sc">
                 {{ $t('settings.forms.personal_info.birth_date_helper', { app_name: $embedder('config.app.name') }) }}   
@@ -48,11 +59,6 @@
             </div>
         </form>
     </div>
-    <div v-else class="block">
-        <div class="flex-center h-96">
-            <PrimarySpinAnimation></PrimarySpinAnimation>
-        </div>
-    </div>
 </template>
 
 <script>
@@ -68,27 +74,39 @@
         setup: function() {
             const state = reactive({
                 isLoading: true,
-                isSubmitting: false
+                isSubmitting: false,
+                loadFailed: false
             });
             const calendar = ref({});
             const formData = ref({});
 
-            onMounted(async () => {
-                await colibriAPI().userSettings().getFrom('personal/birthdate').then((response) => {
+            const loadSettings = async () => {
+                state.isLoading = true;
+                state.loadFailed = false;
+
+                try {
+                    const response = await colibriAPI().userSettings().getFrom('personal/birthdate');
                     let settings = response.data.data;
 
                     calendar.value = settings.calendar;
                     formData.value.birth_date = settings.birth_date;
                     formData.value.birthdate_privacy = settings.privacy_settings.birthdate_privacy;
-                    
+
+                } catch (error) {
+                    state.loadFailed = true;
+                    toastError(error.response?.data?.message || __t('labels.something_went_wrong'));
+                } finally {
                     state.isLoading = false;
-                });
-            });
+                }
+            };
+
+            onMounted(loadSettings);
 
             return {
                 state: state,
                 formData: formData,
                 calendar: calendar,
+                loadSettings: loadSettings,
                 submitForm: async() => {
                     if (state.isSubmitting === false) {
                         state.isSubmitting = true;

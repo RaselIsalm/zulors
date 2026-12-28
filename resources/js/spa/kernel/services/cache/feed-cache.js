@@ -45,6 +45,14 @@ const snapshotKey = (viewerKey, feedKey) => {
 const localFeedMetaKey = (feedKey) => {
     return `${normalizeFeedKey(feedKey)}.swr_meta`;
 };
+const legacySeenPostStorageKey = (viewerKey) => `zulors.feed_seen_posts.v1.${encodeURIComponent(normalizeViewerKey(viewerKey))}`;
+
+// Seen state is server-owned. A local permanent deny-list can hide posts after
+// the server intentionally rotates them back into the feed, so cache reads and
+// fresh server pages must preserve the ordered post list exactly.
+const filterSeenFeedPosts = (_viewerKey, posts = []) => normalizePosts(posts);
+
+const markFeedPostSeen = (_viewerKey, postId) => postId !== null && postId !== undefined && postId !== '';
 
 const normalizePosts = (posts = [], limit = feedSnapshotIdbLimit) => {
     return Array.isArray(posts) ? posts.filter(Boolean).slice(0, limit) : [];
@@ -71,7 +79,7 @@ const responseSnapshotHash = (response) => {
 
 const buildSnapshot = (viewerKey, feedKey, data = {}) => {
     const timestamp = Number(data.timestamp || data.cached_at || now());
-    const posts = normalizePosts(data.posts ?? data.data ?? []);
+    const posts = filterSeenFeedPosts(viewerKey, data.posts ?? data.data ?? []);
 
     return {
         key: snapshotKey(viewerKey, feedKey),
@@ -167,7 +175,6 @@ const readFeedSnapshotSync = (viewerKey, feedKey, fallbackPosts = []) => {
         feedSnapshotStaleAfterMs,
         feedSnapshotMaxAgeMs
     );
-    const localPosts = normalizePosts(localSnapshot.data, feedSnapshotHotLimit);
     let localMeta = null;
 
     if(canUseStorage()) {
@@ -179,6 +186,12 @@ const readFeedSnapshotSync = (viewerKey, feedKey, fallbackPosts = []) => {
         }
     }
 
+    const normalizedViewerKey = normalizeViewerKey(viewerKey);
+    const localScopeMatches = localMeta?.viewer_key === normalizedViewerKey
+        || (!localMeta && normalizedViewerKey === 'guest');
+    const localPosts = filterSeenFeedPosts(normalizedViewerKey,
+        localScopeMatches ? normalizePosts(localSnapshot.data, feedSnapshotHotLimit) : normalizePosts(fallbackPosts, feedSnapshotHotLimit));
+
     return {
         posts: localPosts,
         meta: localMeta?.meta ?? null,
@@ -188,7 +201,7 @@ const readFeedSnapshotSync = (viewerKey, feedKey, fallbackPosts = []) => {
         isFresh: localSnapshot.isFresh,
         isStale: localSnapshot.isStale,
         isExpired: localSnapshot.isExpired,
-        viewerKey: normalizeViewerKey(viewerKey),
+        viewerKey: normalizedViewerKey,
         feedKey: normalizeFeedKey(feedKey),
     };
 };
@@ -216,6 +229,7 @@ const readFeedSnapshot = async (viewerKey, feedKey, fallbackPosts = []) => {
 
         return {
             ...state,
+            posts: filterSeenFeedPosts(viewerKey, state.posts),
             viewerKey: normalizeViewerKey(viewerKey),
             feedKey: normalizeFeedKey(feedKey),
         };
@@ -312,15 +326,45 @@ const knownViewerFeedStorageKeys = (viewerKey) => {
         : normalizedViewerKey;
     const suffix = normalizedViewerKey === 'guest' ? 'guest' : userId;
     const keys = [
+        `colibri.desktop.timeline.public_feed.first_page.v3.${suffix}`,
+        `colibri.mobile.timeline.public_feed.first_page.v3.${suffix}`,
         `colibri.desktop.timeline.public_feed.first_page.v2.${suffix}`,
         `colibri.mobile.timeline.public_feed.first_page.v2.${suffix}`,
     ];
 
     if(normalizedViewerKey === 'guest') {
         keys.push(
+            'colibri.desktop.timeline.public_feed.first_page.shared.v2',
+            'colibri.mobile.timeline.public_feed.first_page.shared.v2',
             'colibri.desktop.timeline.public_feed.first_page.shared.v1',
             'colibri.mobile.timeline.public_feed.first_page.shared.v1'
         );
+    }
+
+    // Policy changes create separate caches. Logout must evict every policy
+    // version for this viewer, including the previous release's fixed keys.
+    if(canUseStorage()) {
+        for(let index = 0; index < storage().length; index++) {
+            const key = storage().key(index);
+            if(!key) continue;
+
+            if(keys.some(base => key.startsWith(base + '.'))) {
+                keys.push(key);
+                continue;
+            }
+
+            if(key.endsWith('.swr_meta')) {
+                try {
+                    const metadata = JSON.parse(storage().getItem(key));
+                    if(metadata?.viewer_key === normalizedViewerKey) {
+                        keys.push(key.slice(0, -'.swr_meta'.length));
+                    }
+                }
+                catch (error) {
+                    // Malformed metadata is ignored; it cannot identify a viewer safely.
+                }
+            }
+        }
     }
 
     return keys;
@@ -350,6 +394,7 @@ const evictViewerFeedSnapshots = async (viewerKey) => {
                 storage().removeItem(key);
                 storage().removeItem(localFeedMetaKey(key));
             });
+            storage().removeItem(legacySeenPostStorageKey(normalizedViewerKey));
         }
         catch (error) {
             //
@@ -392,6 +437,7 @@ const currentFeedViewerKey = () => {
     }
 
     const userId = window.__zulorsBoot?.authUserId
+        ?? window.__zulorsBoot?.serverAuthUserId
         ?? window.__zulorsBoot?.cachedBootstrap?.auth?.user?.id
         ?? null;
 
@@ -431,6 +477,8 @@ export {
     evictViewerFeedSnapshots,
     evictCurrentFeedViewerSnapshots,
     currentFeedViewerKey,
+    filterSeenFeedPosts,
+    markFeedPostSeen,
     buildFeedValidatorHeaders,
     isNotModifiedResponse,
     isAuthCachePurgeError,

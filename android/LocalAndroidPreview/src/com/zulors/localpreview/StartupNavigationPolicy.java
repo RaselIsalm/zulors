@@ -33,10 +33,18 @@ final class StartupNavigationPolicy {
         String launchContext = rendererRestore
             ? "renderer_restore"
             : (taskRestore
-                ? "task_restore"
+                ? "cold_home"
                 : (googleCallback ? "oauth" : (requestedUrl == null || requestedUrl.trim().isEmpty()
                     ? "cold_home"
                     : "notification")));
+
+        // A recreated Android task is a cold app entry. Resume the user at Home
+        // so the fresh unseen feed is visible; warm resumes keep their existing
+        // WebView and route, while renderer recovery and explicit deep links
+        // continue to preserve their target.
+        if (taskRestore) {
+            return new LaunchPlan(homeUrl, false, launchContext);
+        }
 
         if (requestedUrl == null || requestedUrl.trim().isEmpty()) {
             return new LaunchPlan(homeUrl, false, launchContext);

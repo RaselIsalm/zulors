@@ -75,6 +75,8 @@ const fallbackMessages = {
         reels_loading_next: 'Loading more reels…',
         reels_end_of_feed: 'You’re all caught up.',
         reels_load_failed: 'Could not load these reels.',
+        home_feed_refresh_failed: 'Could not refresh the Home feed.',
+        profile_posts_load_failed: 'Could not load these profile items.',
         reels_more_caption: 'Show full caption',
         reels_less_caption: 'Show less',
         reels_closed_captions: 'Closed captions',
@@ -167,7 +169,7 @@ const fallbackMessages = {
 
 const rawKeyPattern = /^[a-z][a-z0-9_]*(\.[a-zA-Z0-9_]+)+$/;
 const translationsCacheTtl = 1000 * 60 * 60 * 24;
-const translationsCacheVersion = 'v2';
+const translationsCacheVersion = 'v3';
 const backendEmbeds = () => {
     return typeof BackendEmbeds === 'object' && BackendEmbeds !== null ? BackendEmbeds : {};
 };

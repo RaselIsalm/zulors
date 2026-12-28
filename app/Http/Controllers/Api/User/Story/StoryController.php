@@ -21,6 +21,8 @@ use App\Database\Configs\Table;
 use App\Enums\Media\MediaStatus;
 use App\Enums\Story\StoryStatus;
 use App\Events\User\Story\StoryCreatedEvent;
+use App\Events\User\Story\StoryRailChangedEvent;
+use App\Events\User\Creator\CreatorDashboardUpdatedEvent;
 use App\Jobs\User\Story\ProcessStoryVideo;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\User\Story\FeedCollection;
@@ -61,6 +63,10 @@ class StoryController extends Controller
             $storyData = $this->visibleStoriesQuery()->where('story_uuid', $storyId)->with($this->storyViewerRelations())->first();
 
             if($storyData) {
+                if($request->boolean('focus')) {
+                    return $this->responseSuccess(['data' => StoryCollection::make(collect([$storyData]))]);
+                }
+
                 $otherRelevantStories = $this->visibleStoriesQuery()->whereNot('story_uuid', $storyId)->with($this->storyViewerRelations())->get();
                 $stories = $otherRelevantStories->prepend($storyData);
 
@@ -85,6 +91,8 @@ class StoryController extends Controller
     public function getRail(Request $request)
     {
         $suggestionsOnly = $request->query('part') === 'suggestions';
+        $storyOffset = min(10000, max(0, $request->integer('offset', 0)));
+        $storyLimit = min(48, max(1, $request->integer('story_limit', 24)));
         $storyItems = collect();
 
         if($suggestionsOnly) {
@@ -100,9 +108,14 @@ class StoryController extends Controller
                 ->map(function (Story $story) use ($request) {
                     $feed = FeedResource::make($story)->resolve($request);
                     $user = $story->user;
+                    $previewFrame = $story->frames->first(fn ($frame) => $frame->status === StoryStatus::ACTIVE);
+                    $previewMedia = $previewFrame?->media?->first();
 
                     return array_merge($feed, [
                         'type' => 'story',
+                        'preview_url' => $previewMedia?->type?->isVideo()
+                            ? ($previewMedia->thumbnail_url ?: $previewMedia->lqip_base64)
+                            : ($previewMedia?->lqip_base64 ?: $previewMedia?->thumbnail_url ?: $previewMedia?->source_url),
                         'user' => [
                             'id' => $user?->id,
                             'name' => $user?->name,
@@ -124,10 +137,11 @@ class StoryController extends Controller
         if(! $suggestionsOnly && ! $request->boolean('include_suggestions', true)) {
             return $this->responseSuccess([
                 'data' => [
-                    'items' => $storyItems->take(24)->values()->all(),
+                    'items' => $storyItems->slice($storyOffset, $storyLimit)->values()->all(),
                     'meta' => [
                         'generated_at' => now()->toIso8601String(),
                         'story_count' => $storyItems->count(),
+                        'next_offset' => $storyOffset + $storyLimit < $storyItems->count() ? $storyOffset + $storyLimit : null,
                         'suggestion_count' => 0,
                     ],
                 ],
@@ -168,7 +182,7 @@ class StoryController extends Controller
         $suggestionLimit = $hasOtherStories ? 3 : 8;
         $displayedSuggestions = $suggestions->take($suggestionLimit);
 
-        $items = $suggestionsOnly ? $displayedSuggestions : $storyItems->take(24)->concat($displayedSuggestions);
+        $items = $suggestionsOnly ? $displayedSuggestions : $storyItems->slice($storyOffset, $storyLimit)->concat($displayedSuggestions);
 
         return $this->responseSuccess([
             'data' => [
@@ -176,6 +190,7 @@ class StoryController extends Controller
                 'meta' => [
                     'generated_at' => now()->toIso8601String(),
                     'story_count' => count($storyOwnerIds),
+                    'next_offset' => $storyOffset + $storyLimit < $storyItems->count() ? $storyOffset + $storyLimit : null,
                     'suggestion_count' => $displayedSuggestions->count(),
                 ],
             ],
@@ -330,6 +345,10 @@ class StoryController extends Controller
             }
 
             event(new StoryCreatedEvent($this->draftStoryFrame));
+            if($this->draftStoryFrame->status === StoryStatus::ACTIVE) {
+                StoryRailChangedEvent::dispatchSafely();
+            }
+            CreatorDashboardUpdatedEvent::dispatchSafely((int) $request->user()->id);
 
             $myStory = $this->draftStoryFrame->story()->with($this->storyFeedRelations())->first();
 
@@ -347,7 +366,9 @@ class StoryController extends Controller
             $frameData = $this->findVisibleStoryFrame($storyFrameId);
 
             if($frameData) {
-                $this->ensureStoryFrameViewed($frameData);
+                if($this->ensureStoryFrameViewed($frameData)) {
+                    CreatorDashboardUpdatedEvent::dispatchSafely((int) $frameData->story()->value('user_id'));
+                }
 
                 return $this->responseSuccess([
                    'data' => null
@@ -356,6 +377,38 @@ class StoryController extends Controller
         }
 
         return $this->responseResourceNotFoundError('StoryFrame', $storyFrameId);
+    }
+
+    public function startCreatorViewSession(Request $request)
+    {
+        $data = $request->validate([
+            'frame_id' => ['required', 'integer', 'min:1'],
+        ]);
+        $frame = $this->findVisibleStoryFrame((int) $data['frame_id'], ['story']);
+        if (! $frame) return $this->responseResourceNotFoundError('StoryFrame', (int) $data['frame_id']);
+
+        $token = app(\App\Services\Creator\CreatorMonetizationService::class)->startStoryViewSession(me(), $frame);
+
+        return $this->responseSuccess(['data' => ['token' => $token]]);
+    }
+
+    public function completeCreatorViewSession(Request $request)
+    {
+        $data = $request->validate([
+            'frame_id' => ['required', 'integer', 'min:1'],
+            'token' => ['required', 'uuid'],
+        ]);
+        $frame = $this->findVisibleStoryFrame((int) $data['frame_id'], ['story']);
+        if (! $frame) return $this->responseResourceNotFoundError('StoryFrame', (int) $data['frame_id']);
+
+        $qualified = app(\App\Services\Creator\CreatorMonetizationService::class)->completeStoryViewSession(
+            me(), $frame, $data['token']);
+
+        if ($qualified) {
+            CreatorDashboardUpdatedEvent::dispatchSafely((int) $frame->story->user_id);
+        }
+
+        return $this->responseSuccess(['data' => ['qualified' => $qualified]]);
     }
 
     private function findSelectedStoryMusicTrack(Request $request): ?StoryMusicTrack
@@ -443,6 +496,7 @@ class StoryController extends Controller
                 }
 
                 $frameData->load('reactions');
+                CreatorDashboardUpdatedEvent::dispatchSafely((int) $frameData->story->user_id);
 
                 if($hasReacted) {
                     $frameData->story->user?->notify(new StoryLikedNotification($frameData, $reactionUnifiedId));
@@ -472,8 +526,11 @@ class StoryController extends Controller
                 $this->authorize('delete', $frameData);
 
                 $storyId = $frameData->story_id;
+                $creatorId = (int) $frameData->story->user_id;
 
                 (new DeleteStoryFrameAction($frameData))->execute();
+                StoryRailChangedEvent::dispatchSafely();
+                CreatorDashboardUpdatedEvent::dispatchSafely($creatorId);
 
                 $updatedStory = $this->visibleStoriesQuery()->where('id', $storyId)->with($this->storyFeedRelations())->first();
 
@@ -540,7 +597,7 @@ class StoryController extends Controller
     {
         return Story::query()->where(function($query) {
             $query->whereHas('frames', function($hasQuery) {
-                $hasQuery->relevantStories();
+                $hasQuery->relevantStories()->visibleTo(me());
             })->orWhere(function($ownerQuery) {
                 $ownerQuery->where('user_id', me()->id)->whereHas('frames', function($hasQuery) {
                     $this->applyVisibleProcessingFrameQuery($hasQuery);
@@ -563,7 +620,7 @@ class StoryController extends Controller
             'frames' => function($withQuery) {
                 $this->applyVisibleStoryFrameQuery($withQuery);
             },
-            'frames.views',
+            'frames.views' => fn ($query) => $query->where('user_id', me()->id),
             'frames.reactions',
             'frames.media'
         ];
@@ -578,7 +635,7 @@ class StoryController extends Controller
             'frames' => function($withQuery) {
                 $this->applyVisibleStoryFrameQuery($withQuery);
             },
-            'frames.views',
+            'frames.views' => fn ($query) => $query->where('user_id', me()->id),
             'frames.media'
         ];
     }
@@ -592,19 +649,26 @@ class StoryController extends Controller
 
     private function ensureStoryFrameViewed(StoryFrame $frameData): bool
     {
-        $isSeen = $frameData->views()->where('user_id', me()->id)->exists();
+        $recorded = \Illuminate\Support\Facades\DB::transaction(function () use ($frameData): bool {
+            StoryFrame::query()->whereKey($frameData->id)->lockForUpdate()->firstOrFail();
+            if ($frameData->views()->where('user_id', me()->id)->exists()) return false;
 
-        if($isSeen) {
-            return false;
-        }
+            $frameData->views()->create(['user_id' => me()->id, 'viewed_at' => now()]);
+            $frameData->increment('views_count');
 
-        $frameData->views()->create([
-            'user_id' => me()->id,
-            'viewed_at' => now(),
-        ]);
+            $creatorId = $frameData->story()->value('user_id');
+            if ($creatorId) {
+                \Illuminate\Support\Facades\DB::table('creator_story_views')->insertOrIgnore([
+                    'creator_id' => $creatorId,
+                    'viewer_id' => me()->id,
+                    'frame_id' => $frameData->id,
+                    'viewed_at' => now(),
+                ]);
+            }
 
-        $frameData->increment('views_count');
-        $frameData->views_count += 1;
+            return true;
+        }, 3);
+        if (! $recorded) return false;
 
         try {
             $media = $frameData->media()->first();
@@ -711,6 +775,7 @@ class StoryController extends Controller
 
     private function applyVisibleStoryFrameQuery($query): void
     {
+        $query->visibleTo(me());
         $query->whereNotNull('expires_at')->where('expires_at', '>', now())->where(function($frameQuery) {
             $frameQuery->where('status', StoryStatus::ACTIVE)->orWhere(function($processingQuery) {
                 $processingQuery->where('status', StoryStatus::PROCESSING)->whereHas('story', function($storyQuery) {

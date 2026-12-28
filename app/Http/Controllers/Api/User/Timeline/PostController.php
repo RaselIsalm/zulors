@@ -37,6 +37,7 @@ use Illuminate\Http\Response;
 use App\Events\User\Timeline\PostCreatedEvent;
 use App\Events\User\Timeline\PostUpdatedEvent;
 use App\Events\User\Timeline\PublicTimelinePostCreatedEvent;
+use App\Events\User\Creator\CreatorDashboardUpdatedEvent;
 use App\Http\Resources\User\Timeline\QuoteResource;
 use App\Http\Resources\User\Timeline\TimelineResource;
 use App\Http\Resources\User\Morph\LinkSnapshotResource;
@@ -116,6 +117,7 @@ class PostController extends Controller
         $finalPost->user->increment('publications_count', 1);
 
         event(new PostCreatedEvent($finalPost));
+        CreatorDashboardUpdatedEvent::dispatchSafely((int) $finalPost->user_id);
 
         if($finalPost->status === PostStatus::ACTIVE) {
             broadcast(new PublicTimelinePostCreatedEvent($finalPost))->toOthers();
@@ -146,6 +148,8 @@ class PostController extends Controller
                 app(UserInterestService::class)->recordPostInteraction(me(), $postData, UserInterestService::EVENT_BOOKMARK);
             }
 
+            CreatorDashboardUpdatedEvent::dispatchSafely((int) $postData->user_id);
+
             return $this->responseSuccess([
                 'data' => [
                     'bookmarked' => (! $bookmarkedStatus)
@@ -167,7 +171,18 @@ class PostController extends Controller
             $postData->increment('shares_count');
             $postData->refresh();
 
+            DB::table('creator_post_interactions')->insert([
+                'creator_id' => $postData->user_id,
+                'actor_id' => me()->id,
+                'post_id' => $postData->id,
+                'interaction_type' => 'share',
+                'source' => mb_substr((string) $request->input('source', 'unknown'), 0, 32),
+                'session_id' => mb_substr((string) $request->input('session_id', ''), 0, 128) ?: null,
+                'occurred_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+            ]);
+
             app(UserInterestService::class)->recordPostInteraction(me(), $postData, UserInterestService::EVENT_SHARE);
+            CreatorDashboardUpdatedEvent::dispatchSafely((int) $postData->user_id);
 
             return $this->responseSuccess([
                 'data' => [
@@ -208,6 +223,7 @@ class PostController extends Controller
         $postData->save();
 
         $topicExtractionService->syncPostTopics($postData);
+        CreatorDashboardUpdatedEvent::dispatchSafely((int) $postData->user_id);
 
         $updatedPost = Post::timelineFormatPosts(true)->findOrFail($postData->id);
 
@@ -399,6 +415,7 @@ class PostController extends Controller
         $this->authorize('delete', $postData);
 
         (new DeletePostAction($postData))->execute();
+        CreatorDashboardUpdatedEvent::dispatchSafely((int) $postData->user_id);
 
         $postData->user->decrementValue('publications_count', 1);
 
@@ -447,6 +464,8 @@ class PostController extends Controller
             } else {
                 app(\App\Services\Ad\AdRelevanceSignals::class)->post(me(), $postData, UserInterestService::EVENT_REACTION, undo: true);
             }
+
+            CreatorDashboardUpdatedEvent::dispatchSafely((int) $postData->user_id);
 
             return $this->responseSuccess([
                 'data' => ReactionCollection::forPost($postData)

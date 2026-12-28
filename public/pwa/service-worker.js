@@ -27,6 +27,10 @@ const sameOrigin = (url) => {
     return url.origin === self.location.origin;
 };
 
+const isNativeMediaPreview = (url) => {
+    return sameOrigin(url) && url.pathname.startsWith('/__zulors_native_media__/');
+};
+
 const normalizeAssetUrl = (assetPath) => {
     if(! assetPath) {
         return null;
@@ -169,6 +173,7 @@ const normalizeCachePriorityUrl = (value) => {
         const url = new URL(String(value || ''), self.location.origin);
         if(! ['http:', 'https:'].includes(url.protocol)
             || !trustedMediaOrigins.has(url.origin)
+            || isNativeMediaPreview(url)
             || url.username || url.password) {
             return null;
         }
@@ -512,6 +517,13 @@ const mediaStaleWhileRevalidate = async (request) => {
         return fetch(request);
     }
 
+    const pendingPrefetch = mediaPrefetchPromises.get(normalizeCachePriorityUrl(request.url));
+    if (pendingPrefetch && request.mode === 'cors'
+        && (request.credentials === 'omit' || (request.credentials === 'same-origin' && new URL(request.url).origin !== self.location.origin))) {
+        const response = await pendingPrefetch;
+        if (response?.ok) return response.clone();
+    }
+
     const cache = await caches.open(mediaCacheName);
     const cachedResponse = await cache.match(request);
     if(cachedResponse) {
@@ -604,8 +616,8 @@ self.addEventListener('message', (event) => {
         const prefetchPlayback = event.data?.prefetch === false
             ? Promise.resolve()
             : prefetchHlsWindow(
-                event.data?.current,
-                event.data?.next,
+                event.data?.prefetchCurrent ?? event.data?.current,
+                event.data?.prefetchNext ?? event.data?.next,
                 event.data?.preferredShortEdge,
                 event.data?.prefetchCurrentBufferSeconds || event.data?.currentBufferSeconds,
                 event.data?.nextBufferSeconds,
@@ -691,7 +703,9 @@ self.addEventListener('fetch', (event) => {
 
     const url = new URL(request.url);
 
-    if(isApiRequest(url)) {
+    // These URLs resolve exclusively through Android's private WebView file
+    // loader. A worker fetch sends them to the website instead of that loader.
+    if(isApiRequest(url) || isNativeMediaPreview(url)) {
         return;
     }
 

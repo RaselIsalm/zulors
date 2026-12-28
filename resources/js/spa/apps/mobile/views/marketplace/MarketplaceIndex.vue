@@ -1,8 +1,6 @@
 <template>
 	<Toolbar v-on:close="$router.back" v-bind:title="$t('market.market_title')">
-		<a v-if="$config('features.business_accounts.enabled')" v-bind:href="$getRoute('business_market_create')">
-			<PrimaryIconButton iconName="plus" iconType="line"></PrimaryIconButton>
-		</a>
+		<CommerceHeaderActions kind="market"></CommerceHeaderActions>
 	</Toolbar>
 
 	<div class="px-4 pb-6">
@@ -99,7 +97,7 @@
 	import { useInfiniteScroll } from '@/kernel/vue/composables/infinite-scroll/index.js';
 
 	import Toolbar from '@M/components/layout/Toolbar.vue';
-	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
+	import CommerceHeaderActions from '@M/components/layout/CommerceHeaderActions.vue';
 	import ContentImage from '@/kernel/vue/components/media/image/ContentImage.vue';
 	import MarketplaceLocationFilter from '@/kernel/vue/components/marketplace/MarketplaceLocationFilter.vue';
 
@@ -194,7 +192,7 @@
 		components: {
             AdListingSlot,
 			Toolbar: Toolbar,
-			PrimaryIconButton: PrimaryIconButton,
+			CommerceHeaderActions,
 			ContentImage: ContentImage,
 			MarketplaceLocationFilter: MarketplaceLocationFilter
 		}

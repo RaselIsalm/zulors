@@ -42,20 +42,23 @@
 					<div class="mx-auto mt-3 h-3 w-16 rounded bg-fill-qt"></div>
 				</div>
 			</div>
+            <button v-if="storiesStore.nextStoryRailOffset !== null" type="button" class="w-[96px] shrink-0 snap-start rounded-2xl text-cap-s font-semibold text-lab-pr underline" :disabled="storiesStore.isLoadingMoreStories" @click="loadMoreStories">More stories</button>
         </div>
-		<div v-if="storiesStore.storySuggestionsFailed && ! hasSuggestions" class="px-2 pt-2" role="status">
+		<div v-if="railRefreshFailed || (storiesStore.storySuggestionsFailed && ! hasSuggestions)" class="px-2 pt-2" role="status">
+			<span v-if="railRefreshFailed" class="mr-2 text-cap-s text-lab-sc">Stories may be out of date.</span>
 			<button type="button" class="text-cap-s text-lab-sc underline" v-on:click="retrySuggestions">{{ $t('labels.retry') }}</button>
 		</div>
     </div>
 </template>
 
 <script>
-    import { computed, defineComponent, onMounted, onUnmounted, watch } from 'vue';
+    import { computed, defineComponent, onMounted, onUnmounted, ref, watch } from 'vue';
     import { useStoriesStore } from '@M/store/stories/stories.store.js';
     import { useAuthStore } from '@M/store/auth/auth.store.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
     import { nextStoryExpiry, storyHasActiveStory, storyIsExpired } from '@/kernel/helpers/story/rail.js';
     import { canOpenStory } from '@/kernel/helpers/story/can-open-story.js';
+    import BRD from '@/kernel/websockets/brd/index.js';
     import StoryRailAvatar from '@/kernel/vue/components/story/StoryRailAvatar.vue';
     import StoryRailSuggestion from '@/kernel/vue/components/story/StoryRailSuggestion.vue';
 
@@ -66,6 +69,11 @@
             let processingPollTimer = null;
             let storyExpiryTimer = null;
             let lastStoryRefreshAt = 0;
+            let fallbackTimer = null;
+            let realtimeChannel = null;
+            let realtimeDebounce = null;
+            let realtimeAttachTimer = null;
+            const railRefreshFailed = ref(false);
 
             const userData = computed(() => authStore.userData);
             const hasSuggestions = computed(() => (storiesStore.storyRail || []).some(item => item.type === 'suggestion'));
@@ -96,9 +104,11 @@
                     else {
                         await storiesStore.fetchStoriesFeed();
                     }
+                    railRefreshFailed.value = config('features.story_discovery.enabled', true)
+                        && Boolean(storiesStore.storyStoriesFailed);
                 }
                 catch(error) {
-                    /* Keep the cached rail visible. */
+                    railRefreshFailed.value = true;
                 }
                 finally {
                     scheduleStoryExpiry();
@@ -106,7 +116,7 @@
             };
 
             const refreshStoriesOnResume = () => {
-                if(document.visibilityState !== 'visible' || Date.now() - lastStoryRefreshAt < 60_000) {
+                if(document.visibilityState !== 'visible' || Date.now() - lastStoryRefreshAt < 2_000) {
                     return;
                 }
 
@@ -114,6 +124,20 @@
             };
 
             const retrySuggestions = () => refreshStoriesFeed();
+            const loadMoreStories = () => storiesStore.loadMoreStoryRail().catch(() => { railRefreshFailed.value = true; });
+            const onRailChanged = () => {
+                if(document.visibilityState !== 'visible') return;
+                clearTimeout(realtimeDebounce);
+                realtimeDebounce = setTimeout(() => refreshStoriesFeed(), 150);
+            };
+            const attachRealtime = () => {
+                if(! realtimeChannel && window.ColibriBRD) {
+                    realtimeChannel = window.ColibriBRD.channel(BRD.getChannel('PUBLIC_STORIES'));
+                    realtimeChannel.listen('.story.rail.changed', onRailChanged);
+                    clearInterval(realtimeAttachTimer);
+                    realtimeAttachTimer = null;
+                }
+            };
 
             const stopStoryExpiryTimer = () => {
                 if(storyExpiryTimer) {
@@ -152,6 +176,12 @@
             onMounted(async () => {
                 window.addEventListener('online', refreshStoriesOnResume);
                 document.addEventListener('visibilitychange', refreshStoriesOnResume);
+                attachRealtime();
+                if(!realtimeChannel) realtimeAttachTimer = setInterval(attachRealtime, 1_000);
+                fallbackTimer = setInterval(() => {
+                    attachRealtime();
+                    if(document.visibilityState === 'visible') refreshStoriesFeed();
+                }, 30_000);
                 await refreshStoriesFeed({ maxAgeMs: 10000 });
                 if(storiesStore.hasProcessingStories) startProcessingPoll();
             });
@@ -159,6 +189,10 @@
             onUnmounted(stopProcessingPoll);
             onUnmounted(stopStoryExpiryTimer);
             onUnmounted(() => {
+                clearInterval(fallbackTimer);
+                clearInterval(realtimeAttachTimer);
+                clearTimeout(realtimeDebounce);
+                realtimeChannel?.stopListening('.story.rail.changed', onRailChanged);
                 window.removeEventListener('online', refreshStoriesOnResume);
                 document.removeEventListener('visibilitychange', refreshStoriesOnResume);
             });
@@ -188,7 +222,9 @@
                 hasSuggestions: hasSuggestions,
                 showSuggestionSkeleton: showSuggestionSkeleton,
                 storiesStore: storiesStore,
+                railRefreshFailed: railRefreshFailed,
                 retrySuggestions: retrySuggestions,
+                loadMoreStories: loadMoreStories,
                 itemKey: (item) => item.type === 'suggestion' ? `suggestion:${item.user?.id}` : `story:${item.story_uuid}`,
                 hasOwnActiveStory: hasOwnActiveStory,
                 isStoryProcessing: isStoryProcessing,

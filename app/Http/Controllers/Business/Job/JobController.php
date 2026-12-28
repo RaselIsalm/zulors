@@ -89,7 +89,10 @@ class JobController extends Controller
 
     private function defaultCurrency(): string
     {
-        return app(FiatCurrencyService::class)->getDefaultCurrencyCodeForUser(me());
+        $currencies = app(FiatCurrencyService::class);
+
+        return $currencies->getCurrencyCodeForCountry('BD')
+            ?? $currencies->getDefaultCurrencyCodeForUser(me());
     }
 
     public function destroy($jobId)
@@ -104,7 +107,7 @@ class JobController extends Controller
 
     public function unpublish($jobId)
     {
-        $jobData = me()->jobListings()->where('id', $jobId)->firstOrFail();
+        $jobData = me()->jobListings()->excludeDraft()->where('id', $jobId)->firstOrFail();
 
         $jobData->status = JobStatus::INACTIVE;
         $jobData->save();
@@ -115,7 +118,7 @@ class JobController extends Controller
 
     public function publish($jobId)
     {
-        $jobData = me()->jobListings()->where('id', $jobId)->firstOrFail();
+        $jobData = me()->jobListings()->excludeDraft()->where('id', $jobId)->firstOrFail();
 
         $jobData->status = JobStatus::ACTIVE;
         $jobData->save();

@@ -15,7 +15,8 @@ final class AdRelevanceSignals
 
     public static function collecting(): bool
     {
-        return app()->environment('staging', 'testing') && config('ads.campaign_relevance_signals');
+        return (app()->environment('staging', 'testing') || app(\App\Services\Timeline\FeedPolicy::class)->enabled(auth()->user()))
+            && config('ads.campaign_relevance_signals');
     }
 
     public function enabled(?User $user): bool

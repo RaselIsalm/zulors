@@ -26,8 +26,10 @@ use App\Notifications\User\Job\JobRejectedNotification;
 use App\Services\Currency\Fiat\FiatCurrencyService;
 use App\Services\Filesystem\RoundRobin\RoundRobinService;
 use App\Services\Filesystem\Upload\ImageUploadService;
+use App\Services\Marketplace\MarketplaceImageService;
 use Livewire\Livewire;
 use App\Livewire\Business\Market\Upsert as ProductUpsert;
+use App\Livewire\Business\Jobs\Upsert as JobUpsert;
 
 class MarketplaceJobsFlowTest extends TestCase
 {
@@ -113,7 +115,7 @@ class MarketplaceJobsFlowTest extends TestCase
 
     public function test_business_market_create_initializes_a_draft_product_with_currency(): void
     {
-        config(['app.default_currency' => 'BDT']);
+        config(['app.default_currency' => 'USD']);
 
         $owner = $this->createUser(username: 'market-draft-owner', email: 'market-draft-owner@example.com');
 
@@ -127,6 +129,28 @@ class MarketplaceJobsFlowTest extends TestCase
             'status' => ProductStatus::DRAFT->value,
             'currency' => 'BDT',
         ]);
+    }
+
+    public function test_marketplace_create_defaults_to_bdt_and_allows_a_different_currency(): void
+    {
+        $owner = $this->createUser(
+            username: 'market-currency-default-owner',
+            email: 'market-currency-default-owner@example.com',
+            country: 'US',
+        );
+        $category = $this->createCategory(CategoryType::PRODUCT, 'Currency default items');
+        $draft = $this->createProduct($owner, $category);
+        $draft->update([
+            'status' => ProductStatus::DRAFT,
+            'currency' => 'USD',
+            'country_code' => 'US',
+        ]);
+
+        Livewire::actingAs($owner)
+            ->test(ProductUpsert::class, ['productData' => $draft->fresh(), 'upsertType' => 'create'])
+            ->assertSet('formData.currency', 'BDT')
+            ->set('formData.currency', 'USD')
+            ->assertSet('formData.currency', 'USD');
     }
 
     public function test_business_market_create_cancel_removes_its_draft(): void
@@ -161,6 +185,40 @@ class MarketplaceJobsFlowTest extends TestCase
 
         $this->assertDatabaseMissing('products', ['id' => $draft->id]);
         $this->assertDatabaseHas('products', ['id' => $published->id, 'status' => ProductStatus::ACTIVE->value]);
+    }
+
+    public function test_marketplace_cancel_with_image_editor_token_removes_draft_and_cancels_editor(): void
+    {
+        $owner = $this->createUser(username: 'market-editor-cancel', email: 'market-editor-cancel@example.com', country: 'BD');
+        $category = $this->createCategory(CategoryType::PRODUCT, 'Image editor cancel');
+        $draft = $this->createProduct($owner, $category);
+        $draft->update(['status' => ProductStatus::DRAFT]);
+        $editor = app(MarketplaceImageService::class)->open($draft);
+
+        Livewire::actingAs($owner)
+            ->test(ProductUpsert::class, ['productData' => $draft, 'upsertType' => 'create'])
+            ->call('cancelForm', $editor->token)
+            ->assertRedirect(route('business.market.index'));
+
+        $this->assertDatabaseMissing('products', ['id' => $draft->id]);
+        $this->assertDatabaseHas('marketplace_image_editors', ['id' => $editor->id, 'state' => 'cancelled']);
+    }
+
+    public function test_marketplace_cancel_retries_draft_cleanup_after_editor_already_closed(): void
+    {
+        $owner = $this->createUser(username: 'market-editor-cancel-retry', email: 'market-editor-cancel-retry@example.com', country: 'BD');
+        $category = $this->createCategory(CategoryType::PRODUCT, 'Image editor cancel retry');
+        $draft = $this->createProduct($owner, $category);
+        $draft->update(['status' => ProductStatus::DRAFT]);
+        $editor = app(MarketplaceImageService::class)->open($draft);
+        app(MarketplaceImageService::class)->discard($editor);
+
+        Livewire::actingAs($owner)
+            ->test(ProductUpsert::class, ['productData' => $draft, 'upsertType' => 'create'])
+            ->call('cancelForm', $editor->token)
+            ->assertRedirect(route('business.market.index'));
+
+        $this->assertDatabaseMissing('products', ['id' => $draft->id]);
     }
 
     public function test_marketplace_upload_throttle_is_independent_of_catalog_api_requests(): void
@@ -231,7 +289,10 @@ class MarketplaceJobsFlowTest extends TestCase
         $owner = $this->createUser(username: 'market-location-owner', email: 'market-location-owner@example.com', country: 'BD');
         $category = $this->createCategory(CategoryType::PRODUCT, 'Structured location items');
         $draft = $this->createProduct($owner, $category);
-        $draft->update(['status' => ProductStatus::DRAFT]);
+        $draft->update([
+            'status' => ProductStatus::DRAFT,
+            'approval' => ProductApproval::PENDING,
+        ]);
         $draft->media()->create([
             'source_path' => 'products/test.webp',
             'disk' => 'public',
@@ -254,6 +315,7 @@ class MarketplaceJobsFlowTest extends TestCase
             ->set('formData.upazila_code', null)
             ->set('formData.area', 'Halishahar')
             ->set('formData.currency', 'BDT')
+            ->set('formData.price', '10000000')
             ->call('submitForm')
             ->assertRedirect(route('business.market.index'))
             ->assertHasNoErrors();
@@ -261,6 +323,8 @@ class MarketplaceJobsFlowTest extends TestCase
         $this->assertDatabaseHas('products', [
             'id' => $draft->id,
             'status' => ProductStatus::ACTIVE->value,
+            'approval' => ProductApproval::APPROVED->value,
+            'price' => '10000000',
             'country_code' => 'BD',
             'division_code' => 'BD20',
             'district_code' => 'BD2015',
@@ -273,6 +337,44 @@ class MarketplaceJobsFlowTest extends TestCase
 
         $details = $this->actingAs($owner)->get(route('business.market.show', $draft->id))->assertOk();
         $this->assertSame(1, substr_count($details->getContent(), 'Halishahar, Chattogram, Bangladesh'));
+    }
+
+    public function test_saving_an_existing_marketplace_product_automatically_approves_it(): void
+    {
+        $owner = $this->createUser(username: 'market-edit-approval-owner', email: 'market-edit-approval-owner@example.com', country: 'BD');
+        $category = $this->createCategory(CategoryType::PRODUCT, 'Auto-approved edit items');
+        $product = $this->createProduct($owner, $category, ProductApproval::PENDING);
+        $product->update([
+            'country_code' => 'BD',
+            'division_code' => 'BD20',
+            'district_code' => 'BD2015',
+            'currency' => 'BDT',
+        ]);
+        $product->media()->create([
+            'source_path' => 'products/test.webp',
+            'disk' => 'public',
+            'type' => \App\Enums\Media\MediaType::IMAGE,
+            'status' => \App\Enums\Media\MediaStatus::PROCESSED,
+            'extension' => 'webp',
+            'mime' => 'image/webp',
+            'size' => 10,
+            'order' => 0,
+            'metadata' => [],
+        ]);
+
+        Livewire::actingAs($owner)
+            ->test(ProductUpsert::class, ['productData' => $product->fresh(), 'upsertType' => 'edit'])
+            ->set('formData.title', 'Updated marketplace product')
+            ->call('submitForm')
+            ->assertRedirect(route('business.market.index'))
+            ->assertHasNoErrors();
+
+        $this->assertDatabaseHas('products', [
+            'id' => $product->id,
+            'status' => ProductStatus::ACTIVE->value,
+            'approval' => ProductApproval::APPROVED->value,
+            'title' => 'Updated marketplace product',
+        ]);
     }
 
     public function test_marketplace_product_can_be_published_with_a_foreign_country_and_city(): void
@@ -398,9 +500,13 @@ class MarketplaceJobsFlowTest extends TestCase
 
     public function test_business_jobs_create_initializes_a_draft_job_with_currency(): void
     {
-        config(['app.default_currency' => 'BDT']);
+        config(['app.default_currency' => 'USD']);
 
-        $owner = $this->createUser(username: 'job-draft-owner', email: 'job-draft-owner@example.com');
+        $owner = $this->createUser(
+            username: 'job-draft-owner',
+            email: 'job-draft-owner@example.com',
+            country: 'US',
+        );
 
         $this->actingAs($owner)
             ->withoutMiddleware()
@@ -412,6 +518,177 @@ class MarketplaceJobsFlowTest extends TestCase
             'status' => JobStatus::DRAFT->value,
             'currency' => 'BDT',
         ]);
+    }
+
+    public function test_business_job_create_defaults_to_bdt_and_allows_a_different_currency(): void
+    {
+        $owner = $this->createUser(
+            username: 'job-currency-default-owner',
+            email: 'job-currency-default-owner@example.com',
+            country: 'US',
+        );
+        $draft = $owner->jobListings()->create(['currency' => 'USD', 'status' => JobStatus::DRAFT]);
+
+        Livewire::actingAs($owner)
+            ->test(JobUpsert::class, ['jobData' => $draft->fresh(), 'upsertType' => 'create'])
+            ->assertSet('formData.currency', 'BDT')
+            ->set('formData.currency', 'USD')
+            ->assertSet('formData.currency', 'USD');
+    }
+
+    public function test_business_job_draft_without_address_shows_validation_and_stays_draft(): void
+    {
+        $owner = $this->createUser();
+        $category = $this->createCategory(CategoryType::JOB, 'Engineering');
+        $draft = $owner->jobListings()->create(['currency' => 'USD', 'status' => JobStatus::DRAFT]);
+
+        Livewire::actingAs($owner)->test(JobUpsert::class, ['jobData' => $draft->fresh(), 'upsertType' => 'create'])
+            ->set('formData.title', 'Software engineer')
+            ->set('formData.overview', 'Build and maintain our application')
+            ->set('formData.description', 'We are looking for a software engineer to join our team.')
+            ->set('formData.category_id', $category->id)
+            ->set('formData.income', '2500')
+            ->set('formData.location', '')
+            ->call('submitForm')
+            ->assertHasErrors(['formData.location']);
+
+        $this->assertDatabaseHas('job_listings', [
+            'id' => $draft->id,
+            'status' => JobStatus::DRAFT->value,
+            'approval' => JobApproval::PENDING->value,
+        ]);
+    }
+
+    public function test_business_job_with_address_is_auto_approved_and_visible(): void
+    {
+        $owner = $this->createUser(username: 'approved-job-owner', email: 'approved-job-owner@example.com');
+        $category = $this->createCategory(CategoryType::JOB, 'Engineering');
+        $draft = $owner->jobListings()->create(['currency' => 'BDT', 'status' => JobStatus::DRAFT]);
+        $createdAt = $draft->fresh()->getRawOriginal('created_at');
+
+        $component = Livewire::actingAs($owner)->test(JobUpsert::class, ['jobData' => $draft->fresh(), 'upsertType' => 'create'])
+            ->set('formData.title', 'Software engineer')
+            ->set('formData.overview', 'Build and maintain our application')
+            ->set('formData.description', 'We are looking for a software engineer to join our team.')
+            ->set('formData.income', '2500')
+            ->set('formData.location', 'Dhaka, Bangladesh')
+            ->call('submitForm')
+            ->assertHasErrors(['formData.category_id' => 'required']);
+
+        $component->set('formData.category_id', (string) $category->id)
+            ->call('submitForm')
+            ->assertHasNoErrors()
+            ->assertRedirect(route('business.jobs.index'));
+
+        $this->assertDatabaseHas('job_listings', [
+            'id' => $draft->id,
+            'status' => JobStatus::ACTIVE->value,
+            'approval' => JobApproval::APPROVED->value,
+            'location' => 'Dhaka, Bangladesh',
+            'is_remote' => false,
+            'created_at' => $createdAt,
+        ]);
+
+        $viewer = $this->createUser(username: 'approved-job-viewer', email: 'approved-job-viewer@example.com');
+        $this->actingAs($viewer)->postJson('/api/jobs/jobs', [])->assertOk()->assertSee('Software engineer');
+    }
+
+    public function test_business_job_submission_saves_and_shows_a_provided_address(): void
+    {
+        $owner = $this->createUser(username: 'job-address-owner', email: 'job-address-owner@example.com');
+        $category = $this->createCategory(CategoryType::JOB, 'Office jobs');
+        $draft = $owner->jobListings()->create(['currency' => 'BDT', 'status' => JobStatus::DRAFT]);
+
+        Livewire::actingAs($owner)->test(JobUpsert::class, ['jobData' => $draft->fresh(), 'upsertType' => 'create'])
+            ->set('formData.title', 'Office coordinator')
+            ->set('formData.overview', 'Coordinate the office team')
+            ->set('formData.description', 'Support the day to day office operations.')
+            ->set('formData.category_id', $category->id)
+            ->set('formData.income', '40000')
+            ->set('formData.location', 'Dhaka, Bangladesh')
+            ->call('submitForm')
+            ->assertHasNoErrors()
+            ->assertRedirect(route('business.jobs.index'));
+
+        $this->assertDatabaseHas('job_listings', [
+            'id' => $draft->id,
+            'approval' => JobApproval::APPROVED->value,
+            'location' => 'Dhaka, Bangladesh',
+            'is_remote' => false,
+        ]);
+
+        $this->actingAs($owner)->withoutMiddleware()
+            ->get(route('business.jobs.show', $draft->id))
+            ->assertOk()
+            ->assertSee('Dhaka, Bangladesh');
+    }
+
+    public function test_business_new_job_page_handles_legacy_category_localization(): void
+    {
+        $owner = $this->createUser();
+        $category = $this->createCategory(CategoryType::JOB, 'Engineering');
+        // Older imported data may contain a JSON string instead of a locale map.
+        $category->update(['localization' => 'Engineering']);
+
+        $this->actingAs($owner)->withoutMiddleware()
+            ->get(route('business.jobs.create'))->assertOk()->assertSee('Engineering');
+    }
+
+    public function test_business_legacy_incomplete_job_does_not_break_the_jobs_list(): void
+    {
+        $owner = $this->createUser();
+        // The old publish endpoint could mark an incomplete draft active.
+        $job = $owner->jobListings()->create(['currency' => 'USD', 'status' => JobStatus::ACTIVE]);
+
+        $this->actingAs($owner)->withoutMiddleware()
+            ->get(route('business.jobs.index'))->assertOk()->assertSee(__('labels.not_specified'));
+        $this->get(route('business.jobs.show', $job->id))->assertOk();
+    }
+
+    public function test_business_draft_cannot_be_published_or_archived_without_submitting_form(): void
+    {
+        $owner = $this->createUser();
+        $draft = $owner->jobListings()->create(['currency' => 'USD', 'status' => JobStatus::DRAFT]);
+
+        $this->actingAs($owner)->withoutMiddleware()
+            ->post(route('business.jobs.publish', $draft->id))->assertNotFound();
+        $this->post(route('business.jobs.unpublish', $draft->id))->assertNotFound();
+        $this->assertSame(JobStatus::DRAFT, $draft->fresh()->status);
+    }
+
+    public function test_job_form_validates_category_and_income_using_server_data(): void
+    {
+        $owner = $this->createUser();
+        $category = $this->createCategory(CategoryType::JOB, 'Engineering');
+        $draft = $owner->jobListings()->create(['currency' => 'USD', 'status' => JobStatus::DRAFT]);
+        $component = Livewire::actingAs($owner)->test(JobUpsert::class, [
+            'jobData' => $draft->fresh(), 'upsertType' => 'create',
+        ]);
+        $category->update(['status' => CategoryStatus::INACTIVE]);
+        $this->assertNotContains($category->id, array_column(Category::getJobCategories(), 'key'));
+
+        $component->set('formData.title', 'Software engineer')
+            ->set('formData.overview', 'Build and maintain applications')
+            ->set('formData.description', 'Join our engineering team.')
+            ->set('formData.category_id', $category->id)
+            ->set('formData.income', '1e309')
+            ->call('submitForm')
+            ->assertStatus(200)
+            ->assertHasErrors(['formData.category_id', 'formData.income']);
+
+        $this->assertSame(JobStatus::DRAFT, $draft->fresh()->status);
+    }
+
+    public function test_pending_job_is_only_visible_to_its_owner_or_root(): void
+    {
+        $owner = $this->createUser();
+        $viewer = $this->createUser(username: 'job-viewer', email: 'job-viewer@example.com');
+        $category = $this->createCategory(CategoryType::JOB, 'Engineering');
+        $job = $this->createJob($owner, $category, approval: JobApproval::PENDING);
+
+        $this->actingAs($viewer)->withoutMiddleware()
+            ->getJson('/api/jobs/jobs/'.$job->hash_id)->assertNotFound();
+        $this->actingAs($owner)->getJson('/api/jobs/jobs/'.$job->hash_id)->assertOk();
     }
 
     public function test_bangladesh_business_user_gets_bdt_as_default_market_currency(): void

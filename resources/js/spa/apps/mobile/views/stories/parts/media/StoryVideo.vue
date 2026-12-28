@@ -1,6 +1,9 @@
 <template>
     <div class="story-media-stage">
-        <StoryMediaLoader v-if="((isLoading || sourceSwitching) && !hasVisualFrame) || hasError" class="absolute inset-0 z-20" v-bind:lqipBase64="previewUrl" v-bind:showSpinner="isLoading && !hasError"></StoryMediaLoader>
+        <StoryMediaLoader v-if="((isLoading || sourceSwitching || slowLoading) && !hasVisualFrame) || hasError" class="absolute inset-0 z-20" v-bind:lqipBase64="previewUrl" v-bind:showSpinner="isLoading && !hasError"></StoryMediaLoader>
+        <div v-if="slowLoading && !hasVisualFrame && !hasError" class="absolute inset-x-0 bottom-16 z-30 flex items-center justify-center gap-3 text-sm text-white">
+            <span>Video is taking longer to load.</span><button type="button" class="underline" @click="retryMedia">Retry</button>
+        </div>
         <div v-if="hasError" class="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-black/45 px-6 text-center text-white">
             <p class="text-sm">{{ errorMessage }}</p>
             <button type="button" class="rounded-full bg-white px-4 py-2 text-xs font-semibold text-black" v-on:click="retryMedia">Retry</button>
@@ -23,11 +26,15 @@
             webkit-playsinline
             muted
             playsinline
-            preload="metadata"
+            preload="auto"
             v-on:loadedmetadata="handleLoadedMetadata"
             v-on:loadeddata="onLoaded"
+            v-on:timeupdate="onPlaybackProgress"
+            v-on:ended="onPlaybackEnded"
             v-on:error="onMediaError"
             v-on:stalled="onMediaStalled"
+            v-on:waiting="onMediaStalled"
+            v-on:playing="onMediaPlaying"
             class="story-media-foreground"
         >
             <source v-if="! hlsUrl" v-bind:src="mediaSourceUrl" v-bind:type="frameData.media.mime || 'video/mp4'">
@@ -42,6 +49,7 @@
     import { buildAdaptiveVideoSource, getDirectPlaybackFallback } from '@/kernel/services/media/adaptive-video/index.js';
     import { revealAfterDecodedFrame } from '@/kernel/services/media/visual-frame.js';
     import { storyVideoHlsUrl, storyVideoPlaybackUrl } from '@/kernel/services/media/story-video-readiness.js';
+    import { queueMetric } from '@/kernel/services/performance/index.js';
     import StoryMediaLoader from '@M/views/stories/parts/media/StoryMediaLoader.vue';
 
     export default defineComponent({
@@ -57,6 +65,7 @@
             const sourceSwitching = ref(false);
             const hasVisualFrame = ref(false);
             const hasError = ref(false);
+            const slowLoading = ref(false);
             const reloadToken = ref(0);
             const frameData = ref(props.frameData);
             const playerState = inject('playerState');
@@ -65,6 +74,7 @@
             let cancelVisualFrameReveal = () => {};
             let firstFrameTimer = null;
             let storyPlayEmitted = false;
+            let stallStartedAt = 0;
             const mediaItem = computed(() => {
                 return frameData.value.media || {};
             });
@@ -86,6 +96,7 @@
                     hasError.value = true;
                 } else if(previousUrl !== url) {
                     isLoading.value = true;
+                    slowLoading.value = false;
                     hasError.value = false;
                     hasVisualFrame.value = false;
                     if(storyVideo.value) {
@@ -118,7 +129,7 @@
                     if(!hasVisualFrame.value) {
                         isLoading.value = false;
                         sourceSwitching.value = false;
-                        hasError.value = true;
+                        slowLoading.value = true;
                     }
                 }, 15000);
             };
@@ -231,10 +242,11 @@
                     isLoading.value = false;
                     sourceSwitching.value = false;
                     hasError.value = false;
+                    slowLoading.value = false;
                     clearFirstFrameTimer();
                     if(! storyPlayEmitted) {
                         storyPlayEmitted = true;
-                        colibriEventBus.emit('story:play');
+                        colibriEventBus.emit('story:media-ready');
                     }
                 });
             };
@@ -251,6 +263,7 @@
                 hlsUrl: hlsUrl,
                 previewUrl: previewUrl,
                 hasError: hasError,
+                slowLoading: slowLoading,
                 errorMessage: errorMessage,
                 reloadToken: reloadToken,
                 foregroundFitClass: computed(() => {
@@ -264,13 +277,26 @@
                 },
                 onLoaded: () => {
                     hasError.value = false;
+                    slowLoading.value = false;
                     revealForegroundFrame();
-                    playVideo(storyVideo.value);
+                    if(!playerState.isPaused) playVideo(storyVideo.value);
                 },
+                onPlaybackProgress: (event) => colibriEventBus.emit('story:video-progress', {
+                    frameId: frameData.value.id,
+                    currentTime: event.target.currentTime,
+                    duration: event.target.duration
+                }),
+                onPlaybackEnded: () => colibriEventBus.emit('story:video-ended', frameData.value.id),
                 onMediaStalled: () => {
+                    if(hasVisualFrame.value && !stallStartedAt) stallStartedAt = performance.now();
                     armFirstFrameTimer();
                 },
+                onMediaPlaying: () => {
+                    if(stallStartedAt) queueMetric('story_video_stall', performance.now() - stallStartedAt, { category: 'stories' });
+                    stallStartedAt = 0;
+                },
                 onMediaError: () => {
+                    queueMetric('story_media_error', 1, { category: 'stories' });
                     clearFirstFrameTimer();
                     isLoading.value = false;
                     sourceSwitching.value = false;
@@ -279,6 +305,7 @@
                 retryMedia: () => {
                     clearFirstFrameTimer();
                     hasError.value = false;
+                    slowLoading.value = false;
                     isLoading.value = true;
                     hasVisualFrame.value = false;
                     sourceSwitching.value = true;

@@ -9,6 +9,7 @@ const defaultFeedMeta = Object.freeze({
 	nextCursor: null,
 	reelsContinuation: false,
 	reelsCompact: false,
+	reelsStableSession: false,
 	hasMore: null,
 });
 
@@ -34,6 +35,7 @@ const extractFeedMeta = function(payload = {}, fallback = {}) {
 		nextCursor: feedMeta.next_cursor ?? null,
 		reelsContinuation: feedMeta.reels_continuation === true,
 		reelsCompact: feedMeta.reels_compact === true,
+		reelsStableSession: feedMeta.reels_stable_session === true || feedMeta.reels_continuation === true,
 		hasMore: typeof feedMeta.has_more === 'boolean' ? feedMeta.has_more : null,
 	};
 };

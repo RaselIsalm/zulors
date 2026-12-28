@@ -24,7 +24,7 @@
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
 	import { useTimelineStore } from '@M/store/timeline/timeline.store.js';
 	import { useStoriesStore } from '@M/store/stories/stories.store.js';
-	import SessionLogoutScreen from '@/kernel/vue/components/SessionLogoutScreen.vue';
+	const SessionLogoutScreen = defineAsyncComponent(() => import('@/kernel/vue/components/SessionLogoutScreen.vue'));
 	import { useRoute, useRouter } from 'vue-router';
 	import { Layouts } from '@M/core/constants/layouts.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -34,9 +34,9 @@
 	import { cancelDeferredStartupTask, deferStartupTask, markStartupEvent, signalAppShellReady, signalFirstVisualReadyAfterPaint } from '@/kernel/services/startup/index.js';
 
 	import ApplicationMainLayout from '@M/layouts/ApplicationMainLayout.vue';
-	import PostEditorLayout from '@M/layouts/PostEditorLayout.vue';
-	import MessengerLayout from '@M/layouts/MessengerLayout.vue';
-	import FlatLayout from '@M/layouts/FlatLayout.vue';
+	const PostEditorLayout = defineAsyncComponent(() => import('@M/layouts/PostEditorLayout.vue'));
+	const MessengerLayout = defineAsyncComponent(() => import('@M/layouts/MessengerLayout.vue'));
+	const FlatLayout = defineAsyncComponent(() => import('@M/layouts/FlatLayout.vue'));
 
 	const maxBootScreenMs = 120;
 
@@ -47,16 +47,85 @@
 			const appStore = useAppStore();
 			const authStore = useAuthStore();
 			const hasCachedBootstrap = appStore.hydrateCachedBootstrap();
+            const applyValidatedShell = event => {
+                if (!window.__zulorsPackaged || authStore.logoutStatus || !event.detail?.auth?.user) return;
+                appStore.applyBootstrapData({ auth: event.detail.auth, home_feed: null });
+                ensureRealtimeConnection();
+            };
+            window.addEventListener('zulors:shell-validated', applyValidatedShell);
+            onUnmounted(() => window.removeEventListener('zulors:shell-validated', applyValidatedShell));
 			const timelineStore = useTimelineStore();
 			// Keep the boot shell visible until the initial async route has resolved.
 			// A cached bootstrap can be ready before the Messenger route chunks are.
 			const appLoading = ref(true);
+            const rejectShell = () => {
+                appLoading.value = true;
+                authStore.setUser(null);
+            };
+            window.addEventListener('zulors:shell-rejected', rejectShell);
+            onUnmounted(() => window.removeEventListener('zulors:shell-rejected', rejectShell));
 			let realtimeChannel = null;
 			let appShellReady = false;
 			let initialRouteReady = false;
 			let appShellRevealPending = false;
 			let bootDeadlineTimer = null;
 			let postVisualStartupHandle = null;
+			let messengerSyncService = null;
+			let messengerSyncPromise = null;
+			let mobileBootUnmounted = false;
+
+			const isMessengerRoute = (routeName) => String(routeName ?? '').startsWith('messenger_');
+
+			const isMessengerLaunch = () => isMessengerRoute(route.name)
+				|| (typeof window !== 'undefined' && /^\/messenger(?:\/|$)/.test(window.location.pathname));
+
+			const ensureMessengerSync = () => {
+				if(messengerSyncService) {
+					messengerSyncService.start();
+					return Promise.resolve(true);
+				}
+
+				if(messengerSyncPromise) return messengerSyncPromise;
+
+				messengerSyncPromise = Promise.all([
+					import('@/kernel/vue/composables/chat/use-messenger-sync.js'),
+					import('@M/store/chats/chat.store.js')
+				]).then(([syncModule, chatModule]) => {
+					if(mobileBootUnmounted) return false;
+
+					messengerSyncService = syncModule.createMessengerSyncService(authStore, chatModule.useChatStore());
+					messengerSyncService.start();
+					return true;
+				}).catch((error) => {
+					messengerSyncPromise = null;
+					markStartupEvent('messenger_sync_start_failed', {
+						message: String(error?.message ?? 'unknown')
+					});
+					return false;
+				});
+
+				return messengerSyncPromise;
+			};
+
+			const handleStartupVisual = (event) => {
+				if(event?.detail?.name !== 'first_visual_ready') return;
+
+				window.removeEventListener('zulors:startup', handleStartupVisual);
+				window.setTimeout(() => ensureMessengerSync(), 0);
+			};
+			window.addEventListener('zulors:startup', handleStartupVisual);
+
+			watch(() => route.name, (routeName) => {
+				if(isMessengerRoute(routeName)) ensureMessengerSync();
+			});
+
+			if(isMessengerLaunch()) ensureMessengerSync();
+
+			onUnmounted(() => {
+				mobileBootUnmounted = true;
+				window.removeEventListener('zulors:startup', handleStartupVisual);
+				messengerSyncService?.stop();
+			});
 
 			const fetchUpdatedPost = async (event) => {
                 const hashId = event?.data?.hash_id;
@@ -94,7 +163,7 @@
 					return true;
 				}
 
-				if(timelineStore.hydrateBootFeed(appStore.appData?.home_feed ?? null)) {
+				if(timelineStore.hydrateBootFeed(window.__zulorsBoot?.packagedFeed ?? appStore.appData?.home_feed ?? null)) {
 					return true;
 				}
 
@@ -126,6 +195,7 @@
 
 			const runPostVisualStartupTasks = () => {
 				postVisualStartupHandle = null;
+                primeHomeStories();
 
 				if(authStore.authCheck) {
 					ensureRealtimeConnection();
@@ -161,7 +231,6 @@
 
 				appShellReady = true;
 				hydrateInstantHomeFeed();
-				primeHomeStories();
 
 				appLoading.value = false;
 
@@ -273,11 +342,11 @@
 				}, maxBootScreenMs);
 
                 try {
-                    if(window.location.pathname === '/') primeHomeStories();
+                    if(!window.__zulorsPackaged && window.location.pathname === '/') primeHomeStories();
                     const isBootstrapped = await appStore.bootstrapApplication();
 
 					if(authStore.logoutStatus) return;
-					if(route.name === 'home_index') primeHomeStories();
+					if(route.name === 'home_index' && appShellReady) primeHomeStories();
 
 					markStartupEvent('bootstrap_complete', {
 						variant: 'mobile',

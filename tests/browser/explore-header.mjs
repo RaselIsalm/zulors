@@ -152,46 +152,8 @@ try {
             await header.locator('input').click();
             await page.waitForFunction(() => window.scrollY <= 2, null, { timeout: 6000 });
             assert.ok(await header.locator('input').evaluate(el => el === document.activeElement), 'Search can be focused');
-            // Let the smooth-scroll operation release its per-target lock before
-            // changing the emulated motion preference for the instant-scroll check.
             await page.waitForFunction(() => document.scrollingElement.scrollTop <= 1, null, { timeout: 6000 });
             await page.waitForTimeout(100);
-
-            await page.emulateMedia({ reducedMotion: 'reduce' });
-            const reducedMotionResult = await page.evaluate(() => {
-                const target = document.scrollingElement;
-                target.scrollTop = 1800;
-                const before = target.scrollTop;
-                document.querySelector('.mobile-safe-navbar .grid > div:nth-child(2) button').click();
-                return { before, after: target.scrollTop };
-            });
-            assert.ok(reducedMotionResult.before > 1000 && reducedMotionResult.after <= 2, `Reduced motion resets instantly: ${JSON.stringify(reducedMotionResult)}`);
-
-            await page.emulateMedia({ reducedMotion: 'no-preference' });
-            await page.evaluate(() => {
-                const target = document.scrollingElement;
-                const nativeScrollTo = target.scrollTo.bind(target);
-                window.__scrollToTopCallCount = 0;
-                target.scrollTo = (options, ...args) => {
-                    if(options && typeof options === 'object' && options.top === 0) {
-                        window.__scrollToTopCallCount += 1;
-                    }
-                    return nativeScrollTo(options, ...args);
-                };
-                target.scrollTop = 1800;
-                const searchButton = document.querySelector('.mobile-safe-navbar .grid > div:nth-child(2) button');
-                searchButton.click();
-                searchButton.click();
-            });
-            await page.waitForFunction(() => window.scrollY <= 2, null, { timeout: 6000 });
-            assert.equal(await page.evaluate(() => window.__scrollToTopCallCount), 1, 'Repeated navbar clicks share one scroll animation');
-
-            await page.evaluate(() => window.scrollTo(0, 1800));
-            await page.waitForTimeout(350);
-            const currentExplorePath = new URL(page.url()).pathname;
-            await page.locator('.mobile-safe-navbar .grid > div:nth-child(2) button').click();
-            await page.waitForFunction(() => window.scrollY <= 2, null, { timeout: 6000 });
-            assert.equal(new URL(page.url()).pathname, currentExplorePath, 'Navbar Search keeps the current Explore tab');
 
             // Follow a real tab link after revealing the header deep in the feed.
             await header.locator(`a[href$="/explore/${route === 'posts' ? 'people' : 'posts'}"]`).click();
@@ -199,6 +161,9 @@ try {
             await page.waitForTimeout(400);
             const nextHeader = await measure(page.locator('.mobile-safe-overlay-top'));
             assert.ok(!nextHeader.hidden && nextHeader.top === 0 && nextHeader.searchClickable, 'Header works after tab navigation');
+            await page.locator('.mobile-safe-navbar button[aria-label="Reels"]').click();
+            await page.waitForURL(url => url.pathname.startsWith('/explore/reels'));
+            assert.equal(await page.locator('.mobile-safe-navbar button[aria-label="Reels"]').getAttribute('aria-current'), 'page');
             assert.deepEqual(errors, [], 'No uncaught app exceptions');
         }
 
@@ -217,8 +182,7 @@ try {
         await page.evaluate(() => window.scrollTo(0, 700));
         await page.waitForTimeout(350);
         await page.locator('.mobile-safe-navbar .grid > div:nth-child(2) button').click();
-        await page.waitForURL(url => url.pathname.endsWith('/explore/posts'));
-        await page.waitForFunction(() => window.scrollY <= 2, null, { timeout: 6000 });
+        await page.waitForURL(url => url.pathname.startsWith('/explore/reels'));
 
         await page.locator('.mobile-safe-navbar .grid > div:nth-child(5) a').click();
         await page.waitForURL(url => /^\/@[^/]+\/posts$/.test(url.pathname));
@@ -248,8 +212,6 @@ try {
         assert.deepEqual(errors, [], 'No uncaught app exceptions after profile tab navigation');
 
         await page.locator('.mobile-safe-navbar .grid > div:nth-child(2) button').click();
-        await page.waitForURL(url => url.pathname.endsWith('/explore/posts'));
-        await page.locator('.mobile-safe-overlay-top a[href$="/explore/reels"]').click();
         await page.waitForURL(url => url.pathname.startsWith('/explore/reels'));
         const reelsViewport = page.locator('.mobile-reels-viewport');
         await reelsViewport.waitFor({ state: 'visible' });
@@ -275,13 +237,11 @@ try {
             console.log(JSON.stringify({ mode: mode.name, reels: 'No reels were available in the local test account; snap gesture skipped.' }));
         }
 
+        const scrollBeforeReselect = await reelsScroller.count() ? await reelsScroller.evaluate(el => el.scrollTop) : null;
         await page.locator('.mobile-safe-navbar .grid > div:nth-child(2) button').click();
         await page.waitForURL(url => url.pathname === reelsPath);
-        if (await reelsScroller.count()) {
-            await page.waitForFunction(() => {
-                const scroller = document.querySelector('.mobile-reels-viewport .snap-y');
-                return scroller && scroller.scrollTop <= 2;
-            }, null, { timeout: 6000 });
+        if (scrollBeforeReselect !== null) {
+            assert.ok(Math.abs(await reelsScroller.evaluate(el => el.scrollTop) - scrollBeforeReselect) <= 2, 'Reselecting Reels preserves the current slide');
         }
         assert.equal(new URL(page.url()).pathname, reelsPath, 'Navbar Search stays on the current Reels route');
 

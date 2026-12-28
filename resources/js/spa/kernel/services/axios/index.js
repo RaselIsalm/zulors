@@ -67,7 +67,8 @@ const refreshCsrfCookie = (() => {
                 credentials: 'include',
                 headers: {
                     'X-Requested-With': 'XMLHttpRequest'
-                }
+                },
+                signal: AbortSignal.timeout(15000),
             }).finally(() => {
                 pendingRefresh = null;
             });
@@ -103,6 +104,7 @@ if(window.ColibriBRD) {
 // Create an Axios instance
 const AxiosAuth = Axios.create({
     baseURL: `${resolveApiBaseUrl()}/`,
+    timeout: 30000,
     headers: AxiosAuthHeaders,
     validateStatus: (status) => {
         return (status >= 200 && status < 300) || status === 304;
@@ -112,7 +114,12 @@ const AxiosAuth = Axios.create({
 AxiosAuth.defaults.withCredentials = true;
 AxiosAuth.defaults.withXSRFToken = true;
 
-AxiosAuth.interceptors.request.use((config) => {
+AxiosAuth.interceptors.request.use(async (config) => {
+    const shell = window.__zulorsPackaged;
+    if (shell) {
+        await shell.validation;
+        if (shell.session !== 'verified') throw new Axios.CanceledError('Session has not been verified');
+    }
     config.__zulorsPerformanceStartedAt = performance.now();
 
     return config;

@@ -1,10 +1,11 @@
-import { createApp, h } from 'vue';
+import { createApp, h, ref, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { createMemoryHistory, createRouter } from 'vue-router';
-import MessengerChat from '/resources/js/spa/apps/desktop/views/messenger/children/chat/MessengerChat.vue';
-import { useAuthStore } from '/resources/js/spa/apps/desktop/store/auth/auth.store.js';
-import { useChatStore } from '/resources/js/spa/apps/desktop/store/chats/chat.store.js';
-import { useInboxStore } from '/resources/js/spa/apps/desktop/store/chats/inbox.store.js';
+const platform = new URLSearchParams(location.search).get('platform') || 'desktop';
+const MessengerChat = (await import(/* @vite-ignore */ '/resources/js/spa/apps/' + platform + '/views/messenger/children/chat/MessengerChat.vue')).default;
+const { useAuthStore } = await import(/* @vite-ignore */ '/resources/js/spa/apps/' + platform + '/store/auth/auth.store.js');
+const { useChatStore } = await import(/* @vite-ignore */ '/resources/js/spa/apps/' + platform + '/store/chats/chat.store.js');
+const { useInboxStore } = await import(/* @vite-ignore */ '/resources/js/spa/apps/' + platform + '/store/chats/inbox.store.js');
 
 window.__t = key => key;
 const pinia = createPinia();
@@ -48,6 +49,8 @@ const renderableChat = {
         ChatMessage: renderedMessage,
         ChatDateSeparator: stub,
         ChatForm: stub,
+        ChatEditor: stub,
+        Soundbar: stub,
         ChatFormLock: stub,
         ForwardMessageDialog: stub,
     },
@@ -58,5 +61,6 @@ app.use(pinia);
 app.use(router);
 app.config.errorHandler = error => errors.push(error.message);
 app.config.globalProperties.$t = key => key;
-app.mount('#app');
-window.messengerThreadTest = { errors };
+app.component('SvgIcon', stub); app.component('Border', stub); app.directive('outside-click', {});
+const vm = app.mount('#app');
+window.messengerThreadTest = { errors, store: chatStore, vm, helpers: { createApp, h, ref, nextTick } };

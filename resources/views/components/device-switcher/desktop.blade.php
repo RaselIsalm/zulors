@@ -1,4 +1,4 @@
-<div class="fixed inset-0 z-[1000] flex items-center justify-center bg-bg-pr px-6 py-10 lg:hidden">
+<div class="zulors-device-switcher fixed inset-0 z-[1000] flex items-center justify-center bg-bg-pr px-6 py-10 lg:hidden">
 	<div class="mx-auto flex w-full max-w-[420px] flex-col items-center gap-5 rounded-2xl border border-bord-pr bg-bg-pr px-6 py-8 text-center shadow-2xl">
 		<div class="shrink-0 rounded-full border border-bord-pr overflow-hidden bg-bg-sc" style="width:72px;height:72px;">
 			<img src="{{ $logotypeUrl }}" alt="{{ config('app.name') }}" class="w-full" style="width:72px;height:72px;object-fit:contain;display:block;">

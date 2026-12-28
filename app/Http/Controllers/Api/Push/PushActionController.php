@@ -7,6 +7,7 @@ use App\Enums\Chat\MessageType;
 use App\Events\User\Chat\CallSessionEvent;
 use App\Events\User\Chat\MessageReadEvent;
 use App\Events\User\Chat\MessageReceivedEvent;
+use App\Jobs\User\Chat\SendChatPushNotificationJob;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\User\Chat\CallSessionResource;
 use App\Http\Resources\User\Chat\MessageResource;
@@ -43,54 +44,30 @@ class PushActionController extends Controller
 
         $payload = $tokens->verify((string) $request->input('token'), 'reply');
         [$user, $chat] = $this->resolveActionContext($payload);
-        $participant = $chat->participants()->where('user_id', $user->id)->firstOrFail();
-        $messageContent = $request->string('content')->toString();
-
-        $message = $chat->messages()->create([
-            'content' => e($messageContent),
-            'user_id' => $user->id,
-            'chat_uuid' => $chat->chat_id,
-            'participant_id' => $participant->id,
-            'type' => MessageType::TEXT,
-            'text_language' => detect_text_language($messageContent),
-        ]);
-
-        $participant->update([
-            'last_read_message_id' => $message->id,
-            'last_read_at' => now(),
-        ]);
-
-        $message = $this->loadMessageRealtimeRelations($message);
-
-        try {
-            event(new MessageReceivedEvent($message));
-
-            $chat->participants()
-                ->whereNot('user_id', $user->id)
-                ->with('user')
-                ->get()
-                ->each(function ($participant) use ($message) {
-                    $participant->user?->notify(new MessageReceivedNotification($message));
-                });
-        }
-        catch(Throwable $exception) {
-            // Notification shade replies should never fail because realtime delivery is temporarily unavailable.
-        }
-
-        $chat->update([
-            'last_activity' => now(),
-        ]);
-
-        if($chat->type->isDirect()) {
-            HiddenChat::where('chat_id', $chat->id)->delete();
-        }
-
-        return $this->responseSuccess([
-            'data' => [
-                'message' => MessageResource::make($message),
-                'badge_count' => $badges->forUser($user),
-            ],
-        ]);
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($request, $payload, $user, $chat, $badges) {
+            return \App\Services\Media\Publication\PublicationFinalizer::asActor($user, function () use ($request, $payload, $user, $chat, $badges) {
+                Chat::whereKey($chat->id)->lockForUpdate()->firstOrFail();
+                app(\App\Services\Chat\ConversationAccess::class)->assertMaySend($chat, $user);
+                $uid = 'push:'.$payload['nonce'];
+                $hash = hash('sha256', $request->string('content')->toString());
+                $message = $chat->messages()->where('user_id', $user->id)->where('client_uid', $uid)->first();
+                if ($message) abort_unless(hash_equals((string) $message->client_payload_hash, $hash), 409, 'This notification reply was already used for different content.');
+                else {
+                    $message = $chat->messages()->create([
+                        'content' => e($request->string('content')->toString()), 'user_id' => $user->id, 'chat_uuid' => $chat->chat_id,
+                        'participant_id' => $chat->participants()->where('user_id', $user->id)->value('id'), 'type' => MessageType::TEXT,
+                        'text_language' => detect_text_language($request->string('content')->toString()), 'client_uid' => $uid, 'client_payload_hash' => $hash,
+                    ]);
+                    $chat->update(['last_activity' => now()]);
+                    if ($chat->type->isDirect()) HiddenChat::where('chat_id', $chat->id)->delete();
+                    app(\App\Services\Chat\ChatChangeJournal::class)->append($chat, 'chat.message.received', [], $message->id);
+                }
+                return $this->responseSuccess(['data' => [
+                    'message' => MessageResource::make($this->loadMessageRealtimeRelations($message))->resolve(),
+                    'badge_count' => $badges->forUser($user),
+                ]]);
+            });
+        }, 3);
     }
 
     public function read(Request $request, NotificationActionTokenService $tokens, UnreadBadgeCountService $badges)
@@ -106,7 +83,7 @@ class PushActionController extends Controller
         $payload = $tokens->verify((string) $request->input('token'), 'read');
         [$user, $chat] = $this->resolveActionContext($payload);
         $participant = $chat->participants()->where('user_id', $user->id)->firstOrFail();
-        $lastMessage = $chat->messages()->latest('id')->first();
+        $lastMessage = ! empty($payload['message_id']) ? $chat->messages()->whereKey($payload['message_id'])->first() : null;
         $statusUpdated = false;
 
         if($lastMessage && $participant->last_read_message_id < $lastMessage->id) {
@@ -250,7 +227,7 @@ class PushActionController extends Controller
 
     private function resolveActionContext(array $payload): array
     {
-        $user = User::query()->findOrFail((int) $payload['user_id']);
+        $user = User::active()->findOrFail((int) $payload['user_id']);
         $chat = Chat::query()
             ->where('chat_id', $payload['chat_uuid'])
             ->whereHas('participants', fn ($query) => $query->where('user_id', $user->id))

@@ -10,10 +10,12 @@ use App\Models\Post;
 use App\Models\StoryFrame;
 use App\Services\Media\ReelsHlsRollout;
 use Illuminate\Console\Command;
+use Illuminate\Queue\RedisQueue;
+use Illuminate\Support\Facades\Queue;
 
 class ReconcileReelHlsProcessing extends Command
 {
-    protected $signature = 'media:reconcile-reel-hls {--stale-after= : Override stale processing age in minutes} {--retry-failed : Requeue terminally failed HLS processing} {--missing-only : Queue videos with missing or failed HLS output} {--rebuild : Queue videos without the current HLS encoding version} {--media-id=* : Queue specific processed R2 video media IDs} {--include-stories : Include Story videos when their HLS flag is enabled} {--limit=200 : Maximum jobs to queue in this run, up to 200}';
+    protected $signature = 'media:reconcile-reel-hls {--stale-after= : Override stale processing age in minutes} {--retry-failed : Requeue terminally failed HLS processing} {--missing-only : Queue videos with missing or failed HLS output} {--rebuild : Queue videos without the current HLS encoding version} {--media-id=* : Queue specific processed R2 video media IDs} {--include-stories : Include Story videos when their HLS flag is enabled} {--limit=200 : Maximum jobs to queue in this run, up to 200} {--dry-run : Report matching media without changing metadata or dispatching jobs}';
 
     protected $description = 'Requeue stale, failed, or outdated post and optional Story video HLS jobs.';
 
@@ -32,7 +34,12 @@ class ReconcileReelHlsProcessing extends Command
         $query = Media::query()
             ->where('type', MediaType::VIDEO->value)
             ->where('status', MediaStatus::PROCESSED->value)
-            ->where('metadata->provider', 'r2')
+            ->where('disk', config('media.cloudflare.r2.final_disk', 'r2_final'))
+            ->whereNotNull('source_path')
+            ->where(function ($provider): void {
+                $provider->whereNull('metadata->provider')
+                    ->orWhereIn('metadata->provider', ['r2', 'r2_direct']);
+            })
             ->whereIn('mediaable_type', $includeStories ? [Post::class, StoryFrame::class] : [Post::class]);
 
         $requestedMediaIds = (array) $this->option('media-id');
@@ -108,6 +115,16 @@ class ReconcileReelHlsProcessing extends Command
         }
 
         $limit = max(1, min(200, (int) $this->option('limit')));
+        // Queue age is not evidence of a lost dispatch. A large backfill may
+        // outlive its uniqueness lock while its job is still waiting in Redis.
+        $pendingIds = $this->pendingRedisMediaIds();
+        if ($pendingIds !== []) {
+            $query->whereIntegerNotInRaw('id', $pendingIds);
+        }
+        if ($this->option('dry-run')) {
+            $this->info('Eligible media: '.$query->count().'. Batch limit: '.$limit.'.');
+            return self::SUCCESS;
+        }
         $mediaItems = $query->limit($limit)->get();
 
         foreach ($mediaItems as $media) {
@@ -118,10 +135,12 @@ class ReconcileReelHlsProcessing extends Command
             $metadata['background_processing_dispatched_at'] = now()->toIso8601String();
             $metadata['background_processing_error'] = null;
             $metadata['playback_state'] = 'ready';
-            $metadata['playback'] = array_merge((array) ($metadata['playback'] ?? []), [
-                'hls' => null,
-                'hls_state' => 'queued',
-            ]);
+            if (!filled(data_get($metadata, 'playback.hls')) || data_get($metadata, 'playback.hls_state') !== 'ready') {
+                $metadata['playback'] = array_merge((array) ($metadata['playback'] ?? []), [
+                    'hls' => null,
+                    'hls_state' => 'queued',
+                ]);
+            }
             $media->metadata = $metadata;
             $media->save();
 
@@ -132,5 +151,37 @@ class ReconcileReelHlsProcessing extends Command
         $this->info('Requeued '.$mediaItems->count().' '.$label.' HLS job(s).');
 
         return self::SUCCESS;
+    }
+
+    private function pendingRedisMediaIds(): array
+    {
+        $queue = Queue::connection((string) config('media.queue_connection'));
+        if (! $queue instanceof RedisQueue) {
+            return [];
+        }
+
+        $redis = $queue->getConnection();
+        $ids = [];
+        $names = array_unique(array_filter([
+            config('media.queues.video'), config('media.queues.video_high'),
+            config('media.queues.video_normal'), config('media.backpressure.deferred_video_queue', 'low'),
+        ]));
+        foreach ($names as $name) {
+            $key = $queue->getQueue($name);
+            $payloads = array_merge(
+                $redis->lrange($key, 0, -1),
+                $redis->zrange($key.':reserved', 0, -1),
+                $redis->zrange($key.':delayed', 0, -1)
+            );
+            foreach ($payloads as $payload) {
+                $data = json_decode($payload, true);
+                if (($data['displayName'] ?? null) === GeneratePostVideoHls::class
+                    && preg_match('/"mediaId";i:(\d+);/', $data['data']['command'] ?? '', $match)) {
+                    $ids[(int) $match[1]] = true;
+                }
+            }
+        }
+
+        return array_keys($ids);
     }
 }

@@ -3,6 +3,9 @@
 return [
     'max_images_count' => 10,
     'paginate_per' => 30,
+    'profile_paginate_per' => 10,
+    'reels_max_duration_seconds' => (int) env('REELS_MAX_DURATION_SECONDS', 180),
+    'reels_session_cache_store' => env('REELS_SESSION_CACHE_STORE', env('APP_ENV') === 'production' ? 'redis' : null),
     'validation' => [
         'content' => [
             'min' => 1,
@@ -106,6 +109,7 @@ return [
         'driver' => 'php-embed'
     ],
     'reactions' => [
+        'people_list_enabled' => env('POST_REACTION_PEOPLE_ENABLED', true),
         'allow_multiple_reactions' => false,
         'staging_test_reactions_enabled' => env('STAGING_POST_TEST_REACTIONS_ENABLED', false),
     ],

@@ -6,7 +6,7 @@ thumbnail, then queues HLS. When HLS processing is enabled,
 `GeneratePostVideoHls` uses the exact archived upload when it is available, so
 adaptive renditions do not re-encode the already lossy playback MP4. If an
 archive is unavailable, it falls back to the playable MP4. The job creates a
-master playlist plus 240p, 360p, 480p, 720p and 1080p renditions. Renditions are
+master playlist plus 180p, 240p, 360p, 480p, 720p and 1080p renditions. Renditions are
 capped at the source short edge, except a source within 1% of 720p is normalized
 to a 720p rung to account for small camera/crop dimension offsets. It preserves
 source aspect ratio and frame rate. Each master
@@ -18,7 +18,8 @@ segments begin with aligned keyframes to reduce the initial download and wait
 for a segment boundary. The master playlist is published only after its
 segments are uploaded. The HLS encoding version changes whenever rendition
 settings change; `--rebuild --limit=200` queues existing outputs for re-encoding
-from their original archive.
+from their original archive. The current ready playlist remains available while
+the replacement is encoded and uploaded.
 
 The production media pipeline serves these public R2 objects through the
 Cloudflare cached custom domain (`media.zulors.com`). Playlists and segments
@@ -51,8 +52,8 @@ revalidation request. It skips network
 prefetch while offline or using Data Saver; direct MP4 sources are never
 downloaded in full just to warm the cache.
 Native playback uses metadata preloading. Reels keep upcoming rendition and
-buffer lengths bounded. Startup can begin at 240p, 360p, 480p, 720p or 1080p
-based on the coarse network estimate; HLS.js adapts using measured segment
+buffer lengths bounded. Startup follows the network estimate and can use 180p
+on a very slow connection. HLS.js adapts using measured segment
 throughput and is not held above an HD bitrate floor. Reel players do not cap HLS by their CSS box dimensions, which can be smaller than
 the video's intended HD resolution. Off-screen feed players pause and stop HLS downloads while keeping
 their attached source and decoded frame. Reels keep loaded nearby sources and
@@ -116,8 +117,9 @@ reprocessing older HLS output.
 
 The additive `MediaResource` metadata reports `playback_state`,
 `background_processing_state`, and `metadata.playback.hls_state` with rendition
-readiness. The R2 MP4 `source_url` remains present for old clients. No database
-migration or new public endpoint is needed.
+readiness. The R2 MP4 `source_url` remains available for legacy clients. The
+Reels feed rollout also includes a media lookup index and the JSON resume
+endpoint described in [Reels rollout](reels-rollout.md).
 
 ## Recovery and observation
 
@@ -129,15 +131,20 @@ failed jobs remain MP4-playable and can be explicitly requeued with:
 php artisan media:reconcile-reel-hls --retry-failed
 ```
 
-Queue only missing or failed HLS outputs in bounded batches:
+Preview the missing or failed HLS output and start an approved backfill with ten videos.
 
 ```bash
-php artisan media:reconcile-reel-hls --missing-only --limit=200
+php artisan media:reconcile-reel-hls --missing-only --limit=10 --dry-run
+php artisan media:reconcile-reel-hls --missing-only --limit=10
 ```
 
 Repeat the missing-only command until it reports no remaining eligible videos
-to queue. Watch the media queue and worker capacity between batches; the code
-change enables HLS generation but does not enqueue a production backfill.
+to queue. This includes processed post video on the final R2 disk with legacy
+or absent provider metadata. Check the existing source, the new low and high
+renditions, queue age and active swap I/O before increasing batch size. Inspect
+historical failed jobs and their source assets before requeuing individual media
+IDs. The normal Horizon supervisor consumes the configured queue and both
+`media-video` and `media-video-normal` so older jobs can drain.
 
 Queue outdated renditions in bounded batches after deploying an encoding
 version change:

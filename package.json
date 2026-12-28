@@ -9,6 +9,7 @@
         "build:dark-auth": "npx @tailwindcss/cli -i ./resources/css/spa/apps/desktop/dark/auth.css -o ./public/build/assets/desktop-auth-dark.css",
         "dev": "vite",
         "build:vite": "vite build",
+        "build:android-shell": "php artisan app-shell:export android/LocalAndroidPreview/build/shell-defaults.json --no-interaction && node scripts/generate-critical-icons.mjs && vite build --config vite.android.config.js && node scripts/package-android-shell.mjs",
         "build:flatten-css-compat": "node scripts/flatten-css-compat.mjs",
         "build": "npm-run-all build:vite build:dark-desktop build:dark-mobile build:dark-auth build:dark-admin build:flatten-css-compat",
         "build:dark": "npm-run-all build:dark-desktop build:dark-mobile build:dark-auth build:dark-business build:dark-admin",

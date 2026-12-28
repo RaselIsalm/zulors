@@ -1,3 +1,4 @@
+import { saveShellSnapshot } from '@/kernel/services/packaged-shell/cache.js';
 import { defineStore } from 'pinia';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import { evictViewerAppCaches, readLocalFirstSnapshot, writeLocalFirstSnapshot } from '@/kernel/services/cache/index.js';
@@ -52,7 +53,7 @@ const useAppStore = defineStore('mobile_app_store', {
         const cachedEntry = readLocalFirstSnapshot(bootstrapCacheKey, null, bootstrapCacheTtl, bootstrapCacheMaxAge);
 
         return {
-            appData: cachedEntry?.data ?? null,
+            appData: window.__zulorsPackaged ? null : (cachedEntry?.data ?? null),
             appDataCachedAt: cachedEntry?.timestamp ?? 0,
             appDataStale: cachedEntry?.isStale ?? false,
             lastBootstrapMeta: null
@@ -63,6 +64,10 @@ const useAppStore = defineStore('mobile_app_store', {
             const authStore = useAuthStore();
             const boot = window.__zulorsBoot;
             const cachedUser = this.appData?.auth?.user;
+            if (boot?.packagedUser && boot?.serverAuthenticated !== false && window.__zulorsPackaged?.session !== 'rejected') {
+                authStore.setUser(boot.packagedUser);
+                return true;
+            }
             const userData = boot?.serverAuthenticated
                 ? boot.serverAuthUser ?? (String(cachedUser?.id) === String(boot.serverAuthUserId) ? cachedUser : null)
                 : (boot?.serverAuthenticated === false ? null : cachedUser);
@@ -105,6 +110,7 @@ const useAppStore = defineStore('mobile_app_store', {
             }
 
             writeLocalFirstSnapshot(bootstrapCacheKey, bootstrapData);
+            saveShellSnapshot({ user: bootstrapData?.auth?.user });
         },
         forgetBootstrapCache: function() {
             try {
@@ -118,6 +124,13 @@ const useAppStore = defineStore('mobile_app_store', {
             const authStore = useAuthStore();
             const loginUrl = embedder('routes.user_auth_index');
             const retryDelays = [0, 350, 900];
+            if (window.__zulorsPackaged) {
+                try {
+                    const shell = await window.__zulorsPackaged.validation;
+                    this.applyBootstrapData({ auth: shell.auth, home_feed: null });
+                    return Boolean(shell.auth?.status);
+                } catch { return false; }
+            }
             const serverAuthenticated = Boolean(
                 window.__zulorsBoot?.serverAuthenticated
                 || window.__zulorsBoot?.serverAuthUserId

@@ -14,15 +14,23 @@
         </div>
 
         <div class="block">
-            <RouterLink v-bind:to="{ name: 'explore_posts' }" v-slot="{ isActive }" class="block">
-                <div class="flex items-center"  v-bind:class="[((isActive == true) ? 'sidenav-active' : 'sidenav-inactive')]">
-                    <span class="size-icon-normal shrink-0">
-                        <SvgIcon name="hash-02"></SvgIcon>
-                    </span>
-                    <span class="ml-3 text-[19px]">
-                        {{ $t('labels.explore') }}
-                    </span>
-                </div>
+            <RouterLink v-bind:to="{ name: 'explore_reels' }" custom v-slot="{ href }">
+                <a v-bind:href="href" class="block rounded-full focus-visible:ring-2 focus-visible:ring-brand-900"
+                    v-on:click="handleReelsNavigation"
+                    v-on:pointerdown="warmReelsNavigation"
+                    v-on:focus="warmReelsNavigation"
+                    v-on:mouseenter="warmReelsNavigation"
+                    v-bind:aria-label="$t('labels.reels')"
+                    v-bind:aria-current="isReelsActive ? 'page' : undefined">
+                    <div class="flex items-center" v-bind:class="isExploreActive ? 'sidenav-active' : 'sidenav-inactive'">
+                        <span class="size-icon-normal shrink-0">
+                            <SvgIcon name="hash-02"></SvgIcon>
+                        </span>
+                        <span class="ml-3 text-[19px]">
+                            {{ $t('labels.explore') }}
+                        </span>
+                    </div>
+                </a>
             </RouterLink>
         </div>
         <div class="block">
@@ -99,7 +107,7 @@
 
 <script>
     import { defineComponent, computed, defineAsyncComponent, onMounted, onUnmounted } from 'vue';
-    import { useRoute } from 'vue-router';
+    import { useRoute, useRouter } from 'vue-router';
     import { useAuthStore } from '@D/store/auth/auth.store.js';
     import { useNotificationsStore } from '@D/store/notifications/notifications.store.js';
     import { useInboxStore } from '@D/store/chats/inbox.store.js';
@@ -108,6 +116,7 @@
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
     import { makeProfileRoute } from '@/kernel/support/profile-routing/index.js';
     import { requestHomeScrollRefresh } from '@/kernel/vue/composables/home-scroll-refresh/index.js';
+    import { createReelsNavigation, isReelsRoute } from '@/kernel/services/reels-navigation.js';
 
     import BadgeCounter from '@D/components/general/counters/BadgeCounter.vue';
     import BRD from '@/kernel/websockets/brd/index.js';
@@ -115,7 +124,13 @@
     export default defineComponent({
         setup: function() {
             const route = useRoute();
+            const router = useRouter();
             const authStore = useAuthStore();
+            const reelsNavigation = createReelsNavigation(router, () => Promise.all([
+                import('@D/views/explore/children/reels/ExploreReels.vue'),
+                import('@D/store/explore/reels.store.js').then(module => module.useExploreReelsStore().prefetchFirstPage())
+            ]));
+
             const notificationsStore = useNotificationsStore();
             const inboxStore = useInboxStore();
             const toastStore = useToastNotificationStore();
@@ -282,6 +297,10 @@
                     notificationsStore.openNotifications();
                 },
                 profileRoute: profileRoute,
+                warmReelsNavigation: reelsNavigation.warm,
+                handleReelsNavigation: reelsNavigation.navigate,
+                isReelsActive: computed(() => isReelsRoute(route)),
+                isExploreActive: computed(() => String(route.name || '').startsWith('explore_')),
                 handleHomeNavigation: (event) => {
                     if(route.name !== 'home_index') {
                         return;

@@ -48,16 +48,19 @@ test('missing or failed HLS metadata resolves directly to the original MP4', () 
     assert.equal(getDirectPlaybackFallback(media).url, media.source_url);
 });
 
-test('active Reels starts HLS loading when media attaches', async () => {
-    const source = await readFile(new URL(
-        '../../resources/js/spa/apps/mobile/components/reels/ReelVideoPlayer.vue',
-        import.meta.url,
-    ), 'utf8');
-    const mediaAttachedBlock = source.match(
-        /instance\.on\(Hls\.Events\.MEDIA_ATTACHED, \(\) => \{[\s\S]*?instance\.attachMedia\(videoElement\);/
-    )?.[0] || '';
+test('Reels prepare the HLS manifest independently of starting or stopping segment loads', async () => {
+    for (const app of ['mobile', 'desktop']) {
+        const source = await readFile(new URL(
+            `../../resources/js/spa/apps/${app}/components/reels/ReelVideoPlayer.vue`,
+            import.meta.url,
+        ), 'utf8');
+        const mediaAttachedBlock = source.split('instance.on(Hls.Events.MEDIA_ATTACHED,')[1]?.split('instance.attachMedia')[0] || '';
+        const manifestParsedBlock = source.split('instance.on(Hls.Events.MANIFEST_PARSED,')[1]?.split('instance.on(')[0] || '';
+        const playbackWindow = source.split('const syncPlaybackWindow =')[1]?.split('const suspendPlaybackForLifecycle')[0] || '';
 
-    assert.match(mediaAttachedBlock, /instance\.loadSource\(source\.url\)/);
-    assert.match(mediaAttachedBlock, /shouldWarmPlayback\.value/);
-    assert.match(mediaAttachedBlock, /instance\.startLoad\(hlsStartPosition\(\)\)/);
+        assert.match(mediaAttachedBlock, /instance\.loadSource\(source\.url\)/);
+        assert.doesNotMatch(mediaAttachedBlock, /startLoad|stopLoad/);
+        assert.match(manifestParsedBlock, /hlsManifestReady = true;[\s\S]*syncPlaybackWindow\(\)/);
+        assert.match(playbackWindow, /if\(hlsInstance && hlsManifestReady\)[\s\S]*startHlsLoad\(\)[\s\S]*stopLoad\(\)/);
+    }
 });

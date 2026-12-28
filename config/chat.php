@@ -11,7 +11,7 @@ return [
                 'types' => ['image', 'video', 'audio', 'document'],
             ],
             'message_type' => [
-                'types' => ['location'],
+                'types' => ['text', 'location'],
             ],
             'media' => [
                 'mimes' => join(',', [
@@ -123,6 +123,10 @@ return [
             'preferred_extension' => env('CHAT_AUDIO_PREFERRED_EXTENSION', 'mp3'),
             'bitrate' => (int) env('CHAT_AUDIO_BITRATE', 96),
         ],
+    ],
+    'playback' => [
+        'max_bytes' => (int) env('CHAT_PLAYBACK_MAX_BYTES', 1073741824),
+        'connection' => 'redis-chat',
     ],
     'enable_video_compression' => env('CHAT_ENABLE_VIDEO_COMPRESSION', true),
 ];

@@ -411,6 +411,8 @@ class MediaPublicationApiTest extends TestCase
         $payload = array_replace($this->payload('chat'), ['chat_id' => $chat->chat_id]);
         $this->postJson(self::API, $payload)->assertForbidden();
         $this->postJson(self::API, array_replace($payload, ['chat_id' => (string) Str::uuid()]))->assertForbidden();
+        $chat->participants()->latest('id')->firstOrFail()->delete();
+        $owner->permitSettings()->create([]);
         $chat->addParticipant($owner->id);
         $this->postJson(self::API, array_replace($payload, ['parent_id' => 999999]))->assertUnprocessable();
         $this->postJson(self::API, $payload)->assertCreated();
@@ -1053,6 +1055,9 @@ class MediaPublicationApiTest extends TestCase
     {
         $chat = Chat::create(['chat_id' => (string) Str::uuid(), 'type' => ChatType::DIRECT, 'created_at' => now()]);
         $chat->addParticipant($owner->id);
+        $recipient = $this->createUser();
+        $recipient->permitSettings()->create([]);
+        $chat->addParticipant($recipient->id);
 
         return $chat;
     }

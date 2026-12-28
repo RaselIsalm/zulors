@@ -7,6 +7,9 @@ import PublicationOutbox from '/resources/js/spa/kernel/vue/components/media/pub
 import SvgIcon from '/resources/js/spa/kernel/vue/components/icons/SvgIcon.vue';
 import ChatMediaCard from '/resources/js/spa/kernel/vue/components/chat/ChatMediaCard.vue';
 import ChatMediaViewer from '/resources/js/spa/kernel/vue/components/chat/ChatMediaViewer.vue';
+import outsideClick from '/resources/js/spa/kernel/vue/directives/click.outside.js';
+import longPress from '/resources/js/spa/kernel/vue/directives/long.press.js';
+import { mdInlineRenderer } from '/resources/js/spa/kernel/helpers/md/index.js';
 import '/resources/css/spa/apps/mobile/main.css';
 
 const params = new URLSearchParams(location.search);
@@ -53,6 +56,10 @@ if (kind === 'story') {
 }
 const vm = ref(null);
 const sampleMessage = ref(null);
+const thread = ref([]);
+const ThreadMessage = params.has('thread')
+    ? (await import(/* @vite-ignore */ `/resources/js/spa/apps/${platform}/views/messenger/children/chat/parts/ChatMessage.vue`)).default
+    : null;
 const showEditor = ref(!params.has('outbox'));
 const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/', name: 'home_index', component: passthrough },
@@ -62,6 +69,7 @@ await router.push('/editor');
 const app = createApp({ setup: () => () => [
     showEditor.value ? h(Editor, { ref: vm }) : null,
     sampleMessage.value ? h(ChatMediaCard, { messageData: sampleMessage.value, variant: platform }) : null,
+    ...(ThreadMessage ? thread.value.map(messageData => h(ThreadMessage, { key: messageData.id, messageData, isCompacted: false })) : []),
     kind === 'chat' ? h(ChatMediaViewer) : null,
     kind !== 'chat' || !showEditor.value ? h(PublicationOutbox, { chatId: kind === 'chat' ? store.chatId : null }) : null,
 ] });
@@ -69,15 +77,25 @@ app.use(pinia); app.use(router);
 app.config.errorHandler = error => { window.fixtureError = error.stack; console.error(error.stack); };
 app.component('SvgIcon', SvgIcon);
 app.component('Border', { render: () => h('hr') });
-app.directive('outside-click', {});
+if (ThreadMessage) {
+    app.component('VerificationBadge', passthrough);
+    app.component('PrimaryTransition', passthrough);
+}
+app.directive('outside-click', params.has('thread') ? outsideClick : {});
+app.directive('longpress', longPress);
 Object.assign(app.config.globalProperties, {
-    $t: window.__t, $isStandalone: () => false, $getRoute: () => '/', $asset: value => value,
-    $embedder: window.embedder, $filters: { mediaDuration: () => '0:04' },
+    $t: window.__t, $config: key => key, $isStandalone: () => false, $getRoute: () => '/', $asset: value => value,
+    $embedder: window.embedder, $mdInline: mdInlineRenderer, $filters: { mediaDuration: () => '0:04', formatTime: seconds => String(seconds) },
 });
 app.mount('#app');
 window.publicationTest = {
     manager: publicationManager, rows: publicationRows, db: publicationManager.db, PublicationDatabase, store,
     get vm() { return vm.value; },
+    showThread(messages) { thread.value = messages; },
+    updateThreadUser(id, user) {
+        const message = thread.value.find(message => message.id === id);
+        Object.assign(message.relations.user, user);
+    },
     async selectStory(bytes, mime = 'image/png') {
         await store.uploadMedia(new File([new Uint8Array(bytes)], mime.startsWith('video/') ? 'video.mp4' : 'photo.png', { type: mime }));
     },

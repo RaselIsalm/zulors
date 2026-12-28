@@ -1,3 +1,4 @@
+import { bindPublicationAccount } from './account.js';
 import { shallowRef } from 'vue';
 import { AxiosAuth } from '@/kernel/services/axios/index.js';
 import { PublicationManager } from './manager.js';
@@ -20,3 +21,5 @@ publicationManager.subscribe(rows => { publicationRows.value = rows.map(row => (
 export function setPublicationAccount(userId) {
     publicationManager.setAccount(userId).catch(() => {});
 }
+
+bindPublicationAccount(setPublicationAccount);

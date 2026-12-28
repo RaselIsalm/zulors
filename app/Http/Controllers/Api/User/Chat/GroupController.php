@@ -268,11 +268,6 @@ class GroupController extends Controller
             try {
                 $this->authorize('leave', $chatData->group);
 
-                // Delete all messages of the user from the group.
-                $chatData->messages()->where('user_id', me()->id)->each(function($messageData) {
-                    (new DeleteMessageAction($messageData))->execute();
-                });
-
                 $chatData->removeParticipant(me()->id);
 
                 return $this->responseSuccess([

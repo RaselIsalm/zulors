@@ -16,6 +16,7 @@
 				v-bind:key="mediaItem.id"
 				v-bind:postId="mediaItem.mediaable_id"
 				v-bind:mediaId="mediaItem.id"
+				v-bind:resumeOnRemount="true"
 				v-bind:mediaItem="mediaItem"
 				v-bind:thumbnailUrl="posterUrl"
 			v-bind:duration="mediaItem.metadata?.duration"

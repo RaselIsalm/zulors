@@ -9,7 +9,7 @@
                 class="pointer-events-none absolute inset-0 z-10 size-full object-contain bg-slate-950"
             >
             <video
-                v-on:click="togglePlay"
+                v-on:click.stop="handleVideoTap"
                 v-bind:class="state.hasVisualFrame ? 'relative z-0 block w-full h-auto opacity-100' : 'relative z-0 block w-full h-auto opacity-0'"
                 v-bind:poster="thumbnailUrl"
                 preload="metadata"
@@ -68,7 +68,12 @@
 				type: Object,
 				required: true
 			},
+			messageActionsOnTap: {
+				type: Boolean,
+				default: false,
+			},
 		},
+		emits: ['message-action'],
 		setup: function(props, context) {
 			const { isIntersecting, videoPlayerRef } = useIntersectionObserver({
 				threshold: 0.5
@@ -221,17 +226,18 @@
 			return {
 				videoPlayerRef: videoPlayerRef,
 				state: state,
-				toggleMute: toggleMute,
-				togglePlay: () => {
-					if(state.isLoaded) {
-						if(state.isPlaying) {
-							pauseVideo();
-						}
-						else {
-							playVideo();
-						}
+				handleVideoTap: () => {
+					if (props.messageActionsOnTap) {
+						context.emit('message-action');
+						return;
 					}
-				}
+
+					if(state.isLoaded) {
+						if(state.isPlaying) pauseVideo();
+						else playVideo();
+					}
+				},
+				toggleMute: toggleMute,
 			};
 		},
 		components: {

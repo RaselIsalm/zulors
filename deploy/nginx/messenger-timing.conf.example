@@ -1,0 +1,9 @@
+# Include log_format in the nginx http context. Add the access_log directive
+# inside the Zulors server block, then nginx -t before an operator reload.
+# $uri excludes query strings; never log message content, cookies or auth headers.
+log_format messenger_timing escape=json
+    '{"time":"$time_iso8601","request_id":"$request_id",'
+    '"method":"$request_method","uri":"$uri","status":$status,'
+    '"request_time":$request_time,"upstream_response_time":"$upstream_response_time",'
+    '"bytes":$body_bytes_sent}';
+# access_log /var/log/nginx/zulors-timing.log messenger_timing;

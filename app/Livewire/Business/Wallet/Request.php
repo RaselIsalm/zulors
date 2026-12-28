@@ -7,14 +7,17 @@ use App\Services\Wallet\CashoutService;
 use App\Support\Views\Flash;
 use Illuminate\Validation\Rule;
 use Livewire\Component;
+use Illuminate\Support\Str;
 
 class Request extends Component
 {
     public array $formData = [];
     public array $cashoutMethods = [];
+    public string $requestKey;
 
     public function mount()
     {
+        $this->requestKey = (string) Str::uuid();
         $this->cashoutMethods = collect(config('wallet.cashout.methods'))->map(function($method) {
             return [
                 'key' => $method,
@@ -55,7 +58,7 @@ class Request extends Component
         ]);
 
         $cashoutService = new CashoutService(me());
-        $cashoutService->createCashout($this->formData);
+        $cashoutService->createCashout($this->formData + ['request_key' => $this->requestKey]);
 
         return redirect()->route('business.wallet.index')->with('flashMessage', (new Flash(content: __('business/flash.wallet.request_success')))->get());
     }

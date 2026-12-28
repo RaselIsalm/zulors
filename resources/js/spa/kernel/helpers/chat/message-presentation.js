@@ -62,6 +62,8 @@ export const formatMessageDateSeparator = (value) => {
 };
 
 export const messageDateGroup = (messageData) => {
+    const date = toDate(messageData?.date?.iso);
+    if (date) return [date.getFullYear(), date.getMonth() + 1, date.getDate()].join('-');
     return messageData?.date?.generic || messageData?.date?.date || messageData?.date?.iso || '';
 };
 

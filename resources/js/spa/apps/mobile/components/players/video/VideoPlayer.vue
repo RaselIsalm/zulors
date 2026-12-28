@@ -106,6 +106,7 @@
 	import { createAdaptiveVideoPlaybackController } from '@/kernel/services/media/adaptive-video/playback.js';
 	import { getRequiredStartupBufferSeconds, getSustainableReelLevelIndex, REEL_STARTUP_BUFFER_SECONDS, REEL_STARTUP_HD_WAIT_MS, REEL_STALL_INDICATOR_DELAY_MS } from '@/kernel/services/media/reel-preload-policy.js';
 	import { queueMetric } from '@/kernel/services/performance/index.js';
+	import { clearTimelineVideoResumePosition, getTimelineVideoResumePosition, rememberTimelineVideoPosition } from '@/kernel/services/media/timeline-video-resume-state.js';
 	import { normalizeReelPlaybackState, retainReelPlaybackHandoff } from '@/kernel/services/media/reel-playback-handoff.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
@@ -161,6 +162,10 @@
 				type: [Number, String],
 				default: null
 			},
+			resumeOnRemount: {
+				type: Boolean,
+				default: false
+			},
 			surfaceClickAction: {
 				type: String,
 				default: 'toggle'
@@ -183,6 +188,9 @@
 				? getDirectPlaybackFallback(props.mediaItem)
 				: null);
 			let playbackController = null;
+			let pendingTimelineResumePosition = props.resumeOnRemount
+				? getTimelineVideoResumePosition(props.mediaId)
+				: 0;
 			let playbackAttached = false;
 			let hasBeenVisible = false;
 			let playbackSuspended = false;
@@ -454,6 +462,21 @@
 			};
 
 			const handleVideoReady = () => {
+				if(pendingTimelineResumePosition > 0 && videoPlayerRef.value?.readyState >= 1) {
+					const duration = Number(videoPlayerRef.value.duration || 0);
+					if(!duration || pendingTimelineResumePosition < duration - 0.5) {
+						try {
+							videoPlayerRef.value.currentTime = pendingTimelineResumePosition;
+							clearTimelineVideoResumePosition(props.mediaId);
+							pendingTimelineResumePosition = 0;
+						}
+						catch(error) {}
+					}
+					else {
+						clearTimelineVideoResumePosition(props.mediaId);
+						pendingTimelineResumePosition = 0;
+					}
+				}
 				state.isLoaded = true;
 				revealVideoAfterDecodedFrame();
 				updatePresentationMetadata();
@@ -503,6 +526,9 @@
 
 			onUnmounted(() => {
 				if(videoPlayerRef.value) {
+					if(props.resumeOnRemount) {
+						rememberTimelineVideoPosition(props.mediaId, videoPlayerRef.value.currentTime);
+					}
 					videoPlayerRef.value.removeEventListener('loadedmetadata', handleVideoReady);
 					videoPlayerRef.value.removeEventListener('canplay', handleVideoReady);
 					videoPlayerRef.value.removeEventListener('durationchange', handleVideoReady);
@@ -654,7 +680,7 @@
 				const recovered = state.isBuffering && state.hasStartedPlayback;
 				if(state.stallStartedAt > 0) {
 					queueMetric('media_stall_duration', Math.min(600000, Math.max(0, performance.now() - state.stallStartedAt)), {
-						category: 'feed',
+						category: 'timeline',
 						rendition: playbackController?.getHlsInstance?.() ? 'hls' : 'mp4'
 					});
 					state.stallStartedAt = 0;
@@ -666,7 +692,7 @@
 				clearStartupBufferTimer();
 				clearBufferingGraceTimer();
 				if(recovered) {
-					queueMetric('media_recovery', 1, { category: 'feed', rendition: playbackController?.getHlsInstance?.() ? 'hls' : 'mp4' });
+					queueMetric('media_recovery', 1, { category: 'timeline', rendition: playbackController?.getHlsInstance?.() ? 'hls' : 'mp4' });
 				}
 			};
 
@@ -678,7 +704,7 @@
 				cancelVisualFrameCallback();
 				state.isBuffering = true;
 				state.stallStartedAt = performance.now();
-				queueMetric('media_stall', 1, { category: 'feed', rendition: playbackController?.getHlsInstance?.() ? 'hls' : 'mp4' });
+				queueMetric('media_stall', 1, { category: 'timeline', rendition: playbackController?.getHlsInstance?.() ? 'hls' : 'mp4' });
 				showBufferingAfterGrace();
 			};
 
@@ -766,6 +792,7 @@
 			};
 
 			const pauseVideo = () => {
+                state.stallStartedAt = 0;
 				state.playRequested = false;
 				state.isBuffering = false;
 				state.showBufferIndicator = false;
@@ -798,9 +825,20 @@
 				requestVideoPlayback(playbackCandidateId);
 			};
 
+			let creatorStartKey = '';
 			const startWatchSession = () => {
 				if(! state.watchStartedAt) {
 					state.watchStartedAt = Date.now();
+				}
+				const currentKey = `${props.postId}:${state.sessionId}`;
+				if(props.postId && props.mediaId && creatorStartKey !== currentKey) {
+					creatorStartKey = currentKey;
+					ingestTimelineTelemetryEvents([{
+						event_type: 'playback_start',
+						post_id: props.postId,
+						media_id: props.mediaId,
+						session_id: state.sessionId
+					}]);
 				}
 			};
 

@@ -31,7 +31,7 @@ class Post extends Model
 
     public $guarded = [];
 
-    protected $hidden = ['auto_test_reaction_users', 'auto_test_reactions_target', 'auto_test_reactions_status'];
+    protected $hidden = ['reaction_memberships_ready_at', 'auto_test_reaction_users', 'auto_test_reactions_target', 'auto_test_reactions_status'];
 
     protected $casts = [
         'type' => PostType::class,

@@ -7,6 +7,7 @@ use App\Enums\Chat\ChatType;
 use App\Enums\User\UserRole;
 use App\Enums\User\UserStatus;
 use App\Enums\User\UserType;
+use App\Events\User\Chat\MessageReceivedEvent;
 use App\Models\Chat;
 use App\Models\Message;
 use App\Models\User;
@@ -21,8 +22,10 @@ use App\Services\Notifications\PushNotificationPayloadFactory;
 use Illuminate\Console\Command;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification as NotificationFacade;
 use Illuminate\Support\Str;
 use Illuminate\Notifications\Notification;
 use Laravel\Sanctum\Sanctum;
@@ -364,10 +367,26 @@ class PushNotificationsTest extends TestCase
             'content' => 'Reply from shade',
         ]);
 
-        $this->assertSame(
-            Message::query()->latest('id')->value('id'),
-            $chat->participants()->where('user_id', $recipient->id)->value('last_read_message_id')
-        );
+        $this->assertSame(0, (int) $chat->participants()->where('user_id', $recipient->id)->value('last_read_message_id'));
+    }
+
+    public function test_reply_push_still_notifies_the_recipient_when_realtime_delivery_fails(): void
+    {
+        [$sender, $recipient, $chat] = $this->createDirectChat();
+        NotificationFacade::fake();
+        Event::listen(MessageReceivedEvent::class, function () {
+            throw new \RuntimeException('Realtime transport unavailable');
+        });
+
+        $token = app(NotificationActionTokenService::class)->make($sender->id, $chat->chat_id, ['reply']);
+
+        $this->postJson('/api/push-actions/reply', [
+            'token' => $token,
+            'content' => 'Reply despite realtime failure',
+        ])->assertOk();
+
+        NotificationFacade::assertSentToTimes($recipient, MessageReceivedNotification::class, 1);
+        $this->assertSame(1, \App\Models\ChatChange::where('kind', 'chat.message.received')->count());
     }
 
     public function test_signed_push_read_and_mute_actions_update_chat_state(): void
@@ -426,10 +445,48 @@ class PushNotificationsTest extends TestCase
 
         $this->assertSame('zulors_messages', $payload['channel_id']);
         $this->assertSame($chat->chat_id, $payload['data']['chat_id']);
-        $this->assertSame("chat:{$chat->chat_id}", $payload['data']['collapse_key']);
+        $this->assertArrayNotHasKey('collapse_key', $payload['data']);
+        $fcmPayload = app(PushNotificationPayloadFactory::class)->make($recipient, new MessageReceivedNotification($message));
+        $this->assertArrayNotHasKey('collapse_key', $fcmPayload['android']);
         $this->assertSame($message->id, $payload['data']['message_id']);
         $this->assertNotSame('Private preview text', $payload['body']);
         $this->assertNotEmpty($payload['data']['action_token']);
+    }
+
+    public function test_marketplace_and_job_launcher_messages_send_fcm_push_to_recipient(): void
+    {
+        Cache::flush();
+        Http::fake([
+            'oauth2.googleapis.com/token' => Http::response(['access_token' => 'firebase-access-token']),
+            'fcm.googleapis.com/*' => Http::response(['name' => 'projects/zulors/messages/launcher-message']),
+        ]);
+
+        [$sender, $recipient, $chat] = $this->createDirectChat();
+        $this->createPushSettings($recipient);
+        $this->createPushToken($recipient, 'launcher-recipient-fcm-token');
+        $this->configureFirebaseCredentials();
+        Sanctum::actingAs($sender);
+
+        foreach (['product', 'job'] as $resourceType) {
+            $this->postJson('/api/messenger/chats/launcher-send', [
+                'chat_id' => $chat->chat_id,
+                'content' => "Hello from {$resourceType}",
+                'payload' => ['type' => $resourceType, 'id' => 999999999],
+            ])->assertOk()->assertJsonPath('status', 'success');
+        }
+
+        $this->assertSame(2, $chat->messages()->count());
+
+        foreach (['product', 'job'] as $resourceType) {
+            Http::assertSent(function ($request) use ($resourceType, $chat) {
+                return $request->url() === 'https://fcm.googleapis.com/v1/projects/zulors/messages:send'
+                    && $request['message']['token'] === 'launcher-recipient-fcm-token'
+                    && $request['message']['data']['channel_id'] === 'zulors_messages'
+                    && $request['message']['data']['chat_id'] === $chat->chat_id
+                    && $request['message']['data']['body'] === "Hello from {$resourceType}"
+                    && $request['message']['android']['priority'] === 'high';
+            });
+        }
     }
 
     public function test_media_message_push_payload_has_canonical_type_and_preview_label(): void
@@ -452,10 +509,79 @@ class PushNotificationsTest extends TestCase
         $payload = (new MessageReceivedNotification($message))->toPush($recipient);
 
         $this->assertSame('voice', $payload['data']['type']);
-        $this->assertSame('audio', $payload['data']['message_type']);
+        $this->assertSame('audio', $payload['data']['chat_message_type']);
         $this->assertSame('Voice message', $payload['data']['preview_label']);
         $this->assertSame('Voice message', $payload['data']['preview_text']);
         $this->assertSame('Voice message', $payload['body']);
+    }
+
+    public function test_transient_firebase_failure_is_retryable_without_revoking_the_token(): void
+    {
+        Cache::flush();
+        Http::fake([
+            'oauth2.googleapis.com/token' => Http::response(['access_token' => 'test-access-token']),
+            'fcm.googleapis.com/*' => Http::response(['error' => ['status' => 'UNAVAILABLE']], 503),
+        ]);
+        $this->configureFirebaseCredentials();
+        $token = $this->createPushToken($this->createUser('transient-user'), 'transient-token');
+        try {
+            app(FirebaseCloudMessagingService::class)->sendToToken($token, ['data' => ['body' => 'Test']], true);
+            $this->fail('503 should propagate to the queue worker.');
+        } catch(\RuntimeException $exception) {
+            $this->assertStringContainsString('503', $exception->getMessage());
+        }
+        $this->assertNull($token->fresh()->revoked_at);
+    }
+
+    public function test_invalid_payload_does_not_revoke_a_valid_device_token(): void
+    {
+        Cache::flush();
+        Http::fake([
+            'oauth2.googleapis.com/token' => Http::response(['access_token' => 'test-access-token']),
+            'fcm.googleapis.com/*' => Http::response(['error' => ['status' => 'INVALID_ARGUMENT', 'message' => 'Invalid payload field']], 400),
+        ]);
+        $this->configureFirebaseCredentials();
+        $token = $this->createPushToken($this->createUser('payload-user'), 'payload-token');
+        $this->assertFalse(app(FirebaseCloudMessagingService::class)->sendToToken($token, ['data' => []], true));
+        $this->assertNull($token->fresh()->revoked_at);
+    }
+
+    public function test_new_token_replaces_stale_token_on_same_device_and_moves_between_accounts(): void
+    {
+        $first = $this->createUser('device-first');
+        $second = $this->createUser('device-second');
+        Sanctum::actingAs($first);
+        foreach(['old-token', 'new-token'] as $token) {
+            $this->postJson('/api/settings/devices/push-token', [
+                'token' => $token, 'platform' => 'android', 'device_id' => 'one-device',
+            ])->assertOk();
+        }
+        $this->assertNotNull(UserPushToken::where('token_hash', hash('sha256', 'old-token'))->first()->revoked_at);
+        Sanctum::actingAs($second);
+        $this->postJson('/api/settings/devices/push-token', [
+            'token' => 'new-token', 'platform' => 'android', 'device_id' => 'one-device',
+        ])->assertOk();
+        $this->assertSame(0, $first->pushTokens()->active()->count());
+        $this->assertSame(1, $second->pushTokens()->active()->count());
+    }
+
+    public function test_all_chat_media_payloads_avoid_reserved_fcm_data_keys(): void
+    {
+        [$sender, $recipient, $chat] = $this->createDirectChat();
+        $this->createPushSettings($recipient);
+        foreach(['text', 'image', 'video', 'audio'] as $type) {
+            $message = $chat->messages()->create([
+                'chat_uuid' => $chat->chat_id, 'user_id' => $sender->id,
+                'participant_id' => $chat->participants()->where('user_id', $sender->id)->value('id'),
+                'content' => 'FCM contract test', 'text_language' => 'en', 'type' => $type,
+            ]);
+            $payload = app(PushNotificationPayloadFactory::class)->make($recipient, new MessageReceivedNotification($message));
+            $this->assertSame($type, $payload['data']['chat_message_type']);
+            foreach(array_keys($payload['data']) as $key) {
+                $this->assertNotContains($key, ['from', 'message_type']);
+                $this->assertFalse(str_starts_with($key, 'google.') || str_starts_with($key, 'gcm.'));
+            }
+        }
     }
 
     private function configureFirebaseCredentials(): void

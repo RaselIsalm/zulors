@@ -162,6 +162,7 @@ purgeLegacyInboxCache();
 const useInboxStore = defineStore('mobile_chats_inbox', {
     state: () => {
         return {
+            typingByChat: {},
             cacheViewerId: currentViewerId(),
             chatsHistory: [],
             groupsHistory: [],
@@ -640,6 +641,7 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
             }
 
             let chatData = this[listKey][chatIndex];
+            if (Number(chatData.last_message_id) > Number(messageData.id)) return true;
             let senderId = messageData.user_id ?? messageData.user?.id ?? messageData.relations?.sender?.id;
             let isSender = senderId == currentUserId;
             let isActiveChat = activeChatId == messageData.chat_uuid;
@@ -692,6 +694,7 @@ const useInboxStore = defineStore('mobile_chats_inbox', {
             }
 
             let chatData = this[listKey][chatIndex];
+            if (Number(chatData.last_message_id) > Number(messageId)) return true;
 
             if(chatData.last_message_id && chatData.last_message_id != messageId) {
                 return false;

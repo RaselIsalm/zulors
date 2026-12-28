@@ -33,7 +33,7 @@
 							</template>
 							<template v-else>
 								<time class="text-par-s text-lab-sc whitespace-nowrap">
-									{{ $t('labels.was_online_at', { time: chatData.last_activity.formatted }) }}
+									{{ $t('chat.conversation_started', { time: chatData.last_activity.formatted }) }}
 								</time>
 							</template>
 						</p>
@@ -79,13 +79,14 @@
 			});
 
 			return {
+                typingState: computed(() => inboxStore.typingByChat[chatData.value.chat_id] || {}),
 				state: state,
 				hasUnread: hasUnread,
 				presence: computed(() => {
 					return chatData.value.chat_info?.presence || {};
 				}),
 				isTyping: computed(() => {
-					return state.typing.is_typing;
+					return Boolean(inboxStore.typingByChat[chatData.value.chat_id]?.is_typing);
 				}),
 				prefetchChat: () => {
 					chatStore.prefetchChatForRoute(chatData.value.chat_id);
@@ -96,7 +97,7 @@
 						preferCache: true,
 						primeChatData: chatData.value
 					});
-					inboxStore.markChatAsRead(chatData.value.chat_id);
+
 				}
 			}
 		},

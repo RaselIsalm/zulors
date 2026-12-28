@@ -81,6 +81,9 @@ class TimelineResource extends JsonResource
                 'is_translatable' => $this->isContentTranslatable(),
                 'is_quoting' => $this->is_quoting,
                 'is_sensitive' => $this->is_sensitive,
+                'startup_cacheable' => !$this->is_sensitive && !$this->is_quoting
+                    && $this->status === \App\Enums\Post\PostStatus::ACTIVE
+                    && in_array($this->type->value, ['text', 'image', 'video'], true),
                 'is_edited' => $this->edited,
                 'is_ai_generated' => $this->is_ai_generated
             ],

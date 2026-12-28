@@ -10,9 +10,16 @@
 				</RouterLink>
 			</div>
 			<div class="flex items-center justify-center">
-				<div v-on:click="handleExploreNavigation" class="block rounded-full transform-gpu transition-transform duration-150 ease-out active:scale-[0.94]">
-					<PrimaryIconButton buttonColor="text-lab-pr" iconName="search-lg" iconType="solid"></PrimaryIconButton>
-				</div>
+				<PrimaryIconButton
+					class="focus-visible:ring-2 focus-visible:ring-brand-900"
+					v-on:click="handleReelsNavigation"
+					v-on:pointerdown="warmReelsNavigation"
+					v-on:focus="warmReelsNavigation"
+					v-on:mouseenter="warmReelsNavigation"
+					v-bind:aria-label="$t('labels.reels')"
+					v-bind:aria-current="isReelsActive ? 'page' : undefined"
+					v-bind:buttonColor="isReelsActive ? 'text-brand-900' : 'text-lab-pr'"
+					iconName="search-lg" iconType="solid"></PrimaryIconButton>
 			</div>
 			<div class="flex items-center justify-center">
 				<PrimaryIconButton v-on:click="state.mainMenu.open" buttonColor="text-lab-pr" iconName="plus-square-dashed" iconType="line"></PrimaryIconButton>
@@ -59,7 +66,7 @@
 </template>
 
 <script>
-	import { defineComponent, computed, reactive, onMounted, onUnmounted, nextTick } from 'vue';
+	import { defineComponent, defineAsyncComponent, computed, reactive, onMounted, onUnmounted } from 'vue';
 	import { useRoute, useRouter } from 'vue-router';
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
@@ -70,14 +77,15 @@
 	import { makeProfileRoute, normalizeProfileUsername } from '@/kernel/support/profile-routing/index.js';
 	import { requestHomeScrollRefresh } from '@/kernel/vue/composables/home-scroll-refresh/index.js';
 	import { requestScrollToTop } from '@M/core/services/auto-hide-header.js';
+	import { createReelsNavigation, isReelsRoute } from '@/kernel/services/reels-navigation.js';
 	import BRD from '@/kernel/websockets/brd/index.js';
 
 	import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
 	import ToastNotification from '@M/components/notifications/toast/ToastNotification.vue';
-	import ActionSheet from '@M/components/general/sheets/ActionSheet.vue';
-	import ActionSheetItem from '@M/components/general/sheets/ActionSheetItem.vue';
-	import ActionSheetGroup from '@M/components/general/sheets/ActionSheetGroup.vue';
-	import StoryFileUploader from '@M/views/editors/stories/StoryFileUploader.vue';
+	const ActionSheet = defineAsyncComponent(() => import('@M/components/general/sheets/ActionSheet.vue'));
+	const ActionSheetItem = defineAsyncComponent(() => import('@M/components/general/sheets/ActionSheetItem.vue'));
+	const ActionSheetGroup = defineAsyncComponent(() => import('@M/components/general/sheets/ActionSheetGroup.vue'));
+	const StoryFileUploader = defineAsyncComponent(() => import('@M/views/editors/stories/StoryFileUploader.vue'));
 	import BadgeCounter from '@M/components/general/counters/BadgeCounter.vue';
 
 	export default defineComponent({
@@ -85,6 +93,11 @@
 			const route = useRoute();
 			const router = useRouter();
 			const authStore = useAuthStore();
+			const reelsNavigation = createReelsNavigation(router, () => Promise.all([
+				import('@M/views/explore/children/reels/ExploreReels.vue'),
+				import('@M/store/explore/reels.store.js').then(module => module.useExploreReelsStore().prefetchFirstPage())
+			]));
+
 			const inboxStore = useInboxStore();
 			const toastStore = useToastNotificationStore();
 			const state = reactive({
@@ -262,6 +275,9 @@
 				inboxCount: inboxCount,
 				warmMessengerRoute: warmMessengerRoute,
 				handleMessengerNavigation: handleMessengerNavigation,
+				warmReelsNavigation: reelsNavigation.warm,
+				handleReelsNavigation: reelsNavigation.navigate,
+				isReelsActive: computed(() => isReelsRoute(route)),
 				profileRoute: profileRoute,
 				handleHomeNavigation: (event) => {
 					if(route.name !== 'home_index') {
@@ -270,19 +286,6 @@
 
 					event?.preventDefault();
 					requestHomeScrollRefresh();
-				},
-				handleExploreNavigation: async (event) => {
-					event?.preventDefault();
-
-					if(String(route.name || '').startsWith('explore_')) {
-						requestScrollToTop();
-
-						return;
-					}
-
-					await router.push({ name: 'explore_posts' }).catch(() => {});
-					await nextTick();
-					window.requestAnimationFrame(requestScrollToTop);
 				},
 				handleProfileNavigation: (event) => {
 					const isProfileRoute = String(route.name || '').startsWith('profile_');

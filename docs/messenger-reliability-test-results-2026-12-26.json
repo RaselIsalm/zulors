@@ -1,0 +1,178 @@
+{
+  "generated_at": "2026-12-26T23:19:16.756627+06:00",
+  "workspace": "/Users/muhmmadrasel/Documents/zulors-main",
+  "branch": "main",
+  "base_commit": "e95f159d0af08e3a5cea2e1d41a6a858b1977075",
+  "working_tree_changes_committed": false,
+  "deployed": false,
+  "summary": {
+    "phpunit": {
+      "tests": 830,
+      "assertions": 8348,
+      "failures": 0,
+      "skipped": 0
+    },
+    "node": {
+      "tests": 378,
+      "passed": 378,
+      "failures": 0,
+      "skipped": 0
+    },
+    "browser_reliability": "passed Chromium, desktop and mobile components; late media update and synthetic recorder race included",
+    "composer": "passed desktop/mobile at narrow viewport, before final player-only changes",
+    "chat_publications": "passed scoped chat image/video, quota/reload/leases/XHR/native/retry/cancel cases, before final player-only changes",
+    "build": "passed npm run build and php deploy/check-frontend-build.php",
+    "php_syntax": {
+      "changed_or_new_files": 52,
+      "status": "passed"
+    },
+    "deploy_syntax": "bash -n deploy/live-deploy.sh and Python compile() passed"
+  },
+  "observed_failures": [
+    {
+      "check": "Node synthetic sub-100ms messaging test during concurrent build/browser execution",
+      "outcome": "one 189.54ms timer run failed; complete isolated rerun 378/378 passed; no threshold changed; not production latency evidence"
+    },
+    {
+      "check": "First added late-video browser assertion",
+      "outcome": "fixture used a relative original URL which is intentionally not downloadable; corrected fixture to HTTP URL; complete rerun passed"
+    },
+    {
+      "check": "Full media-publications fixture including unrelated Story editor",
+      "outcome": "Story Audience fixture failure; scoped Messenger chat suite passed"
+    },
+    {
+      "check": "Playwright WebKit installation",
+      "outcome": "unsupported macOS 12 host; no Safari engine pass claimed"
+    }
+  ],
+  "pending_gates": [
+    "CI MySQL 8.4 concurrency and migration runner (local host has no MySQL/Docker)",
+    "explicit production deployment instruction required by AGENTS.md",
+    "dedicated live sender/recipient/outsider accounts and private group end-to-end checks",
+    "real Android and iPhone QA sign-off including camera/mic/120-second/background and codec matrix",
+    "production p95 latency, 500/499 correlation, worker crash/reconnect and queue health observation",
+    "inspect/recover original Stream/HLS backlog separately; production jobs were not modified"
+  ],
+  "evidence": {
+    "phpunit": {
+      "local_log": "/tmp/zulors-messenger-php-tests.log",
+      "sha256": "d1bfc5e9c3ce8fd31661377765e6828e514f3cc2f8384b9e7b0e3e20206e7c87",
+      "tail": [
+        "............................................................... 189 / 830 ( 22%)",
+        "............................................................... 252 / 830 ( 30%)",
+        "............................................................... 315 / 830 ( 37%)",
+        "............................................................... 378 / 830 ( 45%)",
+        "............................................................... 441 / 830 ( 53%)",
+        "............................................................... 504 / 830 ( 60%)",
+        "............................................................... 567 / 830 ( 68%)",
+        "............................................................... 630 / 830 ( 75%)",
+        "............................................................... 693 / 830 ( 83%)",
+        "............................................................... 756 / 830 ( 91%)",
+        "............................................................... 819 / 830 ( 98%)",
+        "...........                                                     830 / 830 (100%)",
+        "",
+        "Time: 03:10.043, Memory: 215.50 MB",
+        "",
+        "OK (830 tests, 8348 assertions)"
+      ]
+    },
+    "node": {
+      "local_log": "/tmp/zulors-messenger-node-tests.log",
+      "sha256": "7cbfebfdae98f2d965c1c0c14395d5f271e29e838f98d13ef9f2c886090841df",
+      "tail": [
+        "  ...",
+        "# Subtest: cancels a pending frame callback without revealing",
+        "ok 378 - cancels a pending frame callback without revealing",
+        "  ---",
+        "  duration_ms: 0.228086",
+        "  type: 'test'",
+        "  ...",
+        "1..378",
+        "# tests 378",
+        "# suites 0",
+        "# pass 378",
+        "# fail 0",
+        "# cancelled 0",
+        "# skipped 0",
+        "# todo 0",
+        "# duration_ms 7674.884727"
+      ]
+    },
+    "browser_reliability": {
+      "local_log": "/tmp/zulors-messenger-browser-tests.log",
+      "sha256": "78b74f6601274133fe7dd06610e4b5ea83238a2b17df903a6df854e4f8be5a2e",
+      "tail": [
+        "desktop: recipient/actor isolation, drafts, permanent retry, offline recovery and 10 independent attachments passed",
+        "mobile: recipient/actor isolation, drafts, permanent retry, offline recovery and 10 independent attachments passed",
+        "10,000 variable-height messages: DOM bound and offscreen navigation passed",
+        "11:18:04 PM [vite] (client) ✨ new dependencies optimized: swiper/element/bundle",
+        "Desktop and mobile complete thread views render without runtime errors",
+        "Forward dialog: initial focus, keyboard trap, Escape and focus return passed",
+        "Voice duration boundary: finalize awaits delayed recorder data and releases microphone"
+      ]
+    },
+    "composer": {
+      "local_log": "/tmp/zulors-composer-tests.log",
+      "sha256": "cddc51609ad8d979361d643cac16d95de274e3ce6d39fbf47957703f0416ac78",
+      "tail": [
+        "10:24:40 PM [vite] (client) Re-optimizing dependencies because vite config has changed",
+        "10:24:43 PM [vite] (client) [optimizer] bundling dependencies...",
+        "mobile: compact, multiline, capped scroll, unbroken text, narrow keyboard viewport and recorder return passed",
+        "10:24:46 PM [vite] (client) ✨ new dependencies optimized: hotkeys-js",
+        "desktop: compact, multiline, capped scroll, unbroken text, narrow keyboard viewport and recorder return passed"
+      ]
+    },
+    "chat_publications": {
+      "local_log": "/tmp/zulors-chat-publication-browser-tests.log",
+      "sha256": "7d91d67ffc91e8debb00a5132150229191f458d8fe50d63ddcdda2b97740308f",
+      "tail": [
+        "mobile/chat/image: local preview, quota retention, durable publish, reload and pending row passed",
+        "mobile/chat/video: local preview, quota retention, durable publish, reload and pending row passed",
+        "desktop/chat/image: local preview, quota retention, durable publish, reload and pending row passed",
+        "desktop/chat/video: local preview, quota retention, durable publish, reload and pending row passed",
+        "Cross-tab IndexedDB lease and shared Blob recovery passed",
+        "Real XHR: authenticated API, credential-free R2, single worker, processing gate and terminal Blob cleanup passed",
+        "Pending-row retry and cancel buttons passed",
+        "Multi-image regression: processing publication resumes remaining attachment after reload",
+        "Expiry regression: originals retained, Retry creates a new durable identity, explicit discard releases files",
+        "Cancel/publish race: DELETE 409 reconciles published, clears cancellation and releases local Blob without another DELETE",
+        "Native Home: preferred row deduplicated by server ID, native progress and actions, no browser transfer",
+        "Native Chat: preferred row deduplicated by server ID, native progress and actions, no browser transfer"
+      ]
+    },
+    "build": {
+      "local_log": "/tmp/zulors-messenger-final-build.log",
+      "sha256": "176511f189e20fd7826cbbbd6db6662f725985ff352cb32349fde6d3c1bdd2d6",
+      "tail": [
+        "> build:dark-admin",
+        "> npx @tailwindcss/cli -i ./resources/css/admin/dark/main.css -o ./public/build/assets/admin-main-dark.css",
+        "",
+        "≈ tailwindcss v4.2.2",
+        "",
+        "Done in 541ms",
+        "",
+        "> build:flatten-css-compat",
+        "> node scripts/flatten-css-compat.mjs",
+        "",
+        "Generated legacy WebView stylesheets for 12 entries.",
+        "npm notice",
+        "npm notice New major version of npm available! 10.9.9 -> 12.2.3",
+        "npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3",
+        "npm notice To update run: npm install -g npm@12.2.3",
+        "npm notice"
+      ]
+    }
+  },
+  "commands": {
+    "phpunit": "PATH=/tmp/zulors-messenger-media-tools/bin:$PATH AD_TEST_FFMPEG=/tmp/zulors-messenger-media-tools/bin/ffmpeg AD_TEST_FFPROBE=/tmp/zulors-messenger-media-tools/bin/ffprobe REDIS_HOST=127.0.0.1 REDIS_PORT=63786 REDIS_URL=redis://127.0.0.1:63786 HORIZON_PREFIX=zulors-messenger-qa: php -d memory_limit=512M vendor/bin/phpunit",
+    "node": "npm run test:ws",
+    "browser_reliability": "node tests/browser/messenger-reliability.mjs",
+    "composer": "node tests/browser/chat-composer.mjs",
+    "chat_publications": "PUBLICATION_KIND=chat node tests/browser/media-publications.mjs",
+    "build": "npm run build",
+    "build_validation": "php deploy/check-frontend-build.php",
+    "diff_check": "git diff --check",
+    "mysql_ci_gate": "APP_ENV=testing DB_CONNECTION=mysql DB_DATABASE=zulors_campaign_qa php tests/Support/messenger-mysql-concurrency.php (isolated CI MySQL 8.4 only; not run locally)"
+  }
+}

@@ -22,16 +22,14 @@ class ReelQualityService
             return [];
         }
 
+        $keys = $postIds->mapWithKeys(fn ($postId) => [$postId => $this->cacheKey($postId)])->all();
+        $cached = Cache::many(array_values($keys));
         $cachedScores = [];
         $missingPostIds = [];
-
-        foreach($postIds as $postId) {
-            $cachedScore = Cache::get($this->cacheKey($postId));
-
-            if(is_numeric($cachedScore)) {
-                $cachedScores[$postId] = (float) $cachedScore;
-            }
-            else {
+        foreach ($keys as $postId => $key) {
+            if (is_numeric($cached[$key] ?? null)) {
+                $cachedScores[$postId] = (float) $cached[$key];
+            } else {
                 $missingPostIds[] = $postId;
             }
         }
@@ -42,9 +40,9 @@ class ReelQualityService
 
         $computedScores = $this->computeScores($missingPostIds);
 
-        foreach($computedScores as $postId => $score) {
-            Cache::put($this->cacheKey($postId), $score, now()->addSeconds(self::CACHE_TTL_SECONDS));
-        }
+        Cache::putMany(collect($computedScores)->mapWithKeys(
+            fn ($score, $postId) => [$this->cacheKey($postId) => $score]
+        )->all(), now()->addSeconds(self::CACHE_TTL_SECONDS));
 
         return $cachedScores + $computedScores;
     }
@@ -73,8 +71,18 @@ class ReelQualityService
             ->get()
             ->keyBy('post_id');
 
+        // Aggregate in the database so hot ranking paths never materialize
+        // seven days of video events in PHP memory.
+        $sqlite = DB::getDriverName() === 'sqlite';
+        $firstFrame = $sqlite
+            ? "CAST(json_extract(metadata, '$.first_frame_ms') AS REAL)"
+            : "CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.first_frame_ms')), 'null') AS DECIMAL(12,3))";
+        $stallCount = $sqlite
+            ? "CAST(json_extract(metadata, '$.stall_count') AS REAL)"
+            : "CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.stall_count')), 'null') AS DECIMAL(12,3))";
         $eventStats = DB::table(Table::FEED_EVENTS)
-            ->select('post_id', 'metadata')
+            ->select('post_id')
+            ->selectRaw("AVG({$firstFrame}) as avg_first_frame_ms, AVG({$stallCount}) as avg_stall_count")
             ->whereIn('post_id', $postIds)
             ->whereIn('event_type', [
                 VideoIntelligenceService::EVENT_PLAY,
@@ -84,29 +92,9 @@ class ReelQualityService
                 VideoIntelligenceService::EVENT_LOOP,
             ])
             ->where('created_at', '>=', now()->subDays(7))
-            ->get()
             ->groupBy('post_id')
-            ->map(function($events) {
-                $firstFrameValues = [];
-                $stallValues = [];
-
-                foreach($events as $event) {
-                    $metadata = is_array($event->metadata) ? $event->metadata : json_decode((string) $event->metadata, true);
-
-                    if(is_numeric(data_get($metadata, 'first_frame_ms'))) {
-                        $firstFrameValues[] = (float) data_get($metadata, 'first_frame_ms');
-                    }
-
-                    if(is_numeric(data_get($metadata, 'stall_count'))) {
-                        $stallValues[] = (float) data_get($metadata, 'stall_count');
-                    }
-                }
-
-                return (object) [
-                    'avg_first_frame_ms' => empty($firstFrameValues) ? 0.0 : array_sum($firstFrameValues) / count($firstFrameValues),
-                    'avg_stall_count' => empty($stallValues) ? 0.0 : array_sum($stallValues) / count($stallValues),
-                ];
-            });
+            ->get()
+            ->keyBy('post_id');
 
         $scores = [];
 
@@ -138,6 +126,6 @@ class ReelQualityService
 
     private function cacheKey(int $postId): string
     {
-        return "timeline.reel_quality.v1.{$postId}";
+        return "timeline.reel_quality.v2.{$postId}";
     }
 }

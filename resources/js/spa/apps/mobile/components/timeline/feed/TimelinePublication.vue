@@ -68,12 +68,12 @@
                 </div>
                 <slot name="sponsored-cta"></slot>
                 <div class="px-4" v-if="postReactions.length">
-                    <ReactionsViewer v-on:add="addReaction" v-bind:reactions="postReactions"></ReactionsViewer>
+                    <ReactionsViewer v-bind:postHash="postData.hash_id" v-on:add="addReaction" v-on:more="openReactions" v-bind:reactions="postReactions"></ReactionsViewer>
                 </div>
                 <div class="pr-4 pl-3 mb-3">
                     <div class="flex items-center gap-1.5">
                         <div class="shrink-0 relative leading-zero">
-                            <PrimaryIconButton v-on:click.stop="openReactions" v-bind:disabled="isPendingPost" buttonColor="text-lab-pr2" iconSize="6" iconName="heart-rounded" iconType="line"></PrimaryIconButton>
+                            <PrimaryIconButton v-on:click.stop="openReactions" v-longpress:350="openReactions" v-bind:disabled="isPendingPost" buttonColor="text-lab-pr2" iconSize="6" iconName="heart-rounded" iconType="line"></PrimaryIconButton>
                             <FeedReactionPopover
                                 v-if="state.reactionMenu.status"
                                 v-on:add="addReaction"
@@ -128,7 +128,7 @@
     <ActionSheet v-if="state.mainMenu.status" v-on:close="state.mainMenu.close" v-bind:isMuted="true">
         <div v-on:click.stop="state.mainMenu.close" class="h-full overflow-y-auto">
             <div v-if="! isPendingPost" class="mb-4">
-                <ActionSheetReactions v-on:add="addReaction"></ActionSheetReactions>
+                <ActionSheetReactions v-on:add="addReaction" v-on:more="openReactions"></ActionSheetReactions>
             </div>
 
             <div class="mb-4">
@@ -197,20 +197,20 @@
     import PublicationText from '@M/components/timeline/feed/parts/text/PublicationText.vue';
     import PublicationImage from '@M/components/timeline/feed/parts/media/PublicationImage.vue';
     import PublicationVideo from '@M/components/timeline/feed/parts/media/PublicationVideo.vue';
-    import PublicationGif from '@M/components/timeline/feed/parts/media/PublicationGif.vue';
-    import PublicationDocument from '@M/components/timeline/feed/parts/media/PublicationDocument.vue';
-    import PublicationPoll from '@M/components/timeline/feed/parts/poll/PublicationPoll.vue';
+    const PublicationGif = defineAsyncComponent(() => import('@M/components/timeline/feed/parts/media/PublicationGif.vue'));
+    const PublicationDocument = defineAsyncComponent(() => import('@M/components/timeline/feed/parts/media/PublicationDocument.vue'));
+    const PublicationPoll = defineAsyncComponent(() => import('@M/components/timeline/feed/parts/poll/PublicationPoll.vue'));
     import DropdownButton from '@M/components/general/dropdowns/DropdownButton.vue';
     import LinkSnapshot from '@M/components/media/links/LinkSnapshot.vue';
     import PrimaryIconButton from '@M/components/inter-ui/buttons/PrimaryIconButton.vue';
     import ViewsCounter from '@/kernel/vue/components/general/counters/ViewsCounter.vue';
-    import ActionSheet from '@M/components/general/sheets/ActionSheet.vue';
-    import ActionSheetItem from '@M/components/general/sheets/ActionSheetItem.vue';
-    import ActionSheetGroup from '@M/components/general/sheets/ActionSheetGroup.vue';
-    import ActionSheetReactions from '@M/components/general/sheets/ActionSheetReactions.vue';
-    import LongPressContextMenu from '@M/components/general/sheets/LongPressContextMenu.vue';
-    import PublicationComments from '@M/components/timeline/feed/parts/comments/PublicationComments.vue';
-    import { useExploreReelsStore } from '@M/store/explore/reels.store.js';
+    const ActionSheet = defineAsyncComponent(() => import('@M/components/general/sheets/ActionSheet.vue'));
+    const ActionSheetItem = defineAsyncComponent(() => import('@M/components/general/sheets/ActionSheetItem.vue'));
+    const ActionSheetGroup = defineAsyncComponent(() => import('@M/components/general/sheets/ActionSheetGroup.vue'));
+    const ActionSheetReactions = defineAsyncComponent(() => import('@M/components/general/sheets/ActionSheetReactions.vue'));
+    const LongPressContextMenu = defineAsyncComponent(() => import('@M/components/general/sheets/LongPressContextMenu.vue'));
+    const PublicationComments = defineAsyncComponent(() => import('@M/components/timeline/feed/parts/comments/PublicationComments.vue'));
+
 
     // This component is used to display a publication in the timeline feed.
     // It is used in the BookmarksPostsPage component.
@@ -253,7 +253,7 @@
         setup: function(props, context) {
             const router = useRouter();
             const lightboxStore = useLightboxStore();
-            const reelsStore = useExploreReelsStore();
+            const getReelsStore = () => import('@M/store/explore/reels.store.js').then(module => module.useExploreReelsStore());
             const publicationRootRef = ref(null);
 
             const state = reactive({
@@ -456,6 +456,8 @@
                 },
                 openReactions: () => {
                     if(! isPendingPost.value) {
+                        state.contextMenu.close();
+                        state.mainMenu.close();
                         state.reactionMenu.open();
                     }
                 },
@@ -466,16 +468,17 @@
                 },
 				prepareReelsEntry: () => {
                     if(props.source === 'home' && !props.sponsoredAdId && !props.sponsoredAdData && postData.value?.hash_id) {
-                        reelsStore.prepareHomeEntry(postData.value.hash_id);
+                        getReelsStore().then(store => store.prepareHomeEntry(postData.value.hash_id)).catch(() => {});
                     }
                 },
-                openReelsViewer: (playbackState = {}) => {
+                openReelsViewer: async (playbackState = {}) => {
                     if(isOptimisticPost.value || ! postData.value.hash_id) {
                         return false;
                     }
 
                     if(! props.sponsoredAdId) {
-						reelsStore.primeWithPost(postData.value, { ...playbackState, fromHome: props.source === 'home' });
+						const reelsStore = await getReelsStore();
+                        reelsStore.primeWithPost(postData.value, { ...playbackState, fromHome: props.source === 'home' });
                     }
 
                     router.push({

@@ -2,7 +2,7 @@
     <div v-if="items.length" class="publication-selection px-4 py-2">
         <div v-for="item in items" :key="item.client_uid" class="publication-preview">
             <video v-if="item.type === 'video' && item.preview_url" :src="item.preview_url" controls playsinline preload="metadata" />
-            <img v-else-if="item.preview_url" :src="item.preview_url" :alt="item.name" />
+            <audio v-else-if="item.type === 'audio' && item.preview_url" :src="item.preview_url" controls preload="metadata" /><img v-else-if="item.preview_url" :src="item.preview_url" :alt="item.name" />
             <span v-else class="text-par-s text-lab-pr break-words">{{ item.name }}</span>
             <button type="button" class="publication-remove" title="Remove media" aria-label="Remove media" :disabled="disabled" @click="$emit('remove', item)">
                 <SvgIcon type="solid" name="x" classes="size-icon-small" />

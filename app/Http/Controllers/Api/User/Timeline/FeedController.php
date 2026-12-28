@@ -35,6 +35,7 @@ use App\Http\Resources\User\Timeline\TimelineResource;
 use App\Http\Resources\User\Timeline\CommentCollection;
 use App\Http\Resources\User\Timeline\TimelineCollection;
 use App\Http\Resources\User\Overview\UserOverviewResource;
+use Illuminate\Support\Arr;
 
 class FeedController extends Controller
 {
@@ -76,6 +77,9 @@ class FeedController extends Controller
             'data' => $this->timelineCollectionData($feedResult->posts),
             'meta' => $feedResult->meta,
         ];
+        if ($filter['reels_compact']) {
+            $payload['data'] = $this->compactReelPayload($payload['data']);
+        }
 
         if(! $canUseHomeSwr) {
             return $this->responseSuccess($this->withNativeSponsoredAd(
@@ -122,6 +126,33 @@ class FeedController extends Controller
 
     public function getFeedUpdate()
     {
+        return $this->getFeed();
+    }
+
+    public function resumeReels()
+    {
+        request()->validate([
+            'filter.type' => 'required|in:reels',
+            'filter.session_id' => 'required|string|max:80',
+            'filter.reels_resume_ids' => 'required|array|max:10000',
+            'filter.reels_resume_ids.*' => 'integer|min:1',
+        ]);
+
+        return $this->getFeed();
+    }
+
+    public function resumeHome(Request $request)
+    {
+        $request->validate([
+            'filter.type' => 'required|in:for_you,following,latest',
+            'filter.session_id' => 'required|string|max:80',
+            'filter.resume_post_ids' => 'required|array|max:200',
+            'filter.resume_post_ids.*' => 'integer|min:1',
+        ]);
+        $filter = $request->array('filter');
+        $filter['page'] = 1;
+        unset($filter['cursor'], $filter['onset']);
+        $request->merge(['filter' => $filter]);
         return $this->getFeed();
     }
 
@@ -278,6 +309,28 @@ class FeedController extends Controller
             ->getData(true)['data'] ?? [];
     }
 
+    private function compactReelPayload(array $posts): array
+    {
+        return array_map(static function (array $post): array {
+            foreach ($post['relations']['media'] ?? [] as $index => $media) {
+                if ($media['type'] !== 'video') continue;
+                $media['metadata'] = Arr::only($media['metadata'] ?? [], [
+                    'duration', 'duration_seconds', 'dimensions', 'display_dimensions', 'rotation',
+                    'aspect_ratio', 'is_portrait', 'provider', 'playback_state',
+                    'processing_state', 'playback', 'caption_tracks',
+                ]);
+                if (is_array($media['metadata']['playback'] ?? null)) {
+                    $media['metadata']['playback'] = Arr::only($media['metadata']['playback'], [
+                        'hls', 'dash', 'hls_state', 'encoding_version', 'source_dimensions',
+                    ]);
+                }
+                $post['relations']['media'][$index] = $media;
+            }
+
+            return $post;
+        }, $posts);
+    }
+
     /**
      * Add the viewer's follow state to feed creators in a few batched queries.
      * This runs after cached feed payloads are read so relationship state stays fresh.
@@ -300,6 +353,8 @@ class FeedController extends Controller
             'fast_start' => filter_var(data_get($filter, 'fast_start', false), FILTER_VALIDATE_BOOLEAN),
             'refresh_profile' => $this->homeFeedRefreshProfile($filter),
             'session_id' => substr(trim((string) data_get($filter, 'session_id', '')), 0, 80),
+            'policy_version' => app(\App\Services\Timeline\FeedPolicy::class)->cacheVersion($this->me),
+            'resume_post_ids' => data_get($filter, 'resume_post_ids', []),
         ]));
     }
 
@@ -443,6 +498,7 @@ class FeedController extends Controller
             $payload['data'] = $items;
         }
         catch(\Throwable $error) {
+            report($error);
             \App\Services\Ad\AdDeliveryDiagnostics::record($request, $placement, 'delivery_error', data: ['type' => $error::class]);
         }
 
@@ -478,7 +534,7 @@ class FeedController extends Controller
                 'id' => data_get($postData, 'id'),
                 'hash_id' => data_get($postData, 'hash_id'),
                 'updated_at' => data_get($postData, 'date.updated_at') ?? data_get($postData, 'updated_at'),
-                'follow' => data_get($postData, 'relations.user.meta.relationship.follow'),
+                'follow' => collect(data_get($postData, 'relations.user.meta.relationship.follow', []))->except('observed_at')->all(),
             ];
         })->values()->all();
 
@@ -486,7 +542,7 @@ class FeedController extends Controller
             'viewer' => $this->me->id,
             'session_id' => data_get($payload, 'meta.feed.session_id'),
             'posts' => $postMarkers,
-            'meta' => collect(data_get($payload, 'meta.feed', []))->except('session_id')->all(),
+            'meta' => collect(data_get($payload, 'meta.feed', []))->except(['session_id', 'expires_at'])->all(),
         ]));
     }
 

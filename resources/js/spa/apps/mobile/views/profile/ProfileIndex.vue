@@ -1,7 +1,9 @@
 <template>
-	<template v-if="state.isLoading && !profileData.id">
-		<HeaderSkeleton></HeaderSkeleton>
-	</template>
+	<HeaderSkeleton v-if="state.isLoading && !profileData.id"></HeaderSkeleton>
+	<div v-else-if="state.loadFailed" class="flex items-center justify-between gap-4 px-4 py-6 text-par-s text-lab-sc" role="status">
+		<span>{{ $t('labels.profile_posts_load_failed') }}</span>
+		<button type="button" class="shrink-0 font-semibold text-brand-900" v-on:click="fetchProfile()">{{ $t('labels.retry') }}</button>
+	</div>
 	<template v-else>
 		<div class="mobile-safe-page-start sticky top-0 z-30 bg-bg-pr transition-transform duration-300 will-change-transform"
 			v-bind:class="{ '-translate-y-full pointer-events-none': isHeaderHidden }">
@@ -39,10 +41,10 @@
 				</TabsLink>
 			</ContentTabs>
 		</div>
-		<div class="block border-t border-t-bord-pr">
-			<RouterView></RouterView>
-		</div>
 	</template>
+	<div class="block border-t border-t-bord-pr">
+		<RouterView v-if="!state.isLoading || isTimelineRoute"></RouterView>
+	</div>
 </template>
 
 <script>
@@ -73,13 +75,15 @@
 		setup: function(props) {
 			const route = useRoute();
 			const router = useRouter();
+			const isTimelineRoute = computed(() => ['profile_posts', 'profile_media'].includes(route.name));
 			const authStore = useAuthStore();
 			const { isHeaderHidden } = useAutoHideHeader();
 			let profileRequestId = 0;
 			let profileRequest = null;
 
 			const state = reactive({
-				isLoading: true
+				isLoading: true,
+				loadFailed: false
 			});
 
 			const profileId = ref(normalizeProfileUsername(props.id));
@@ -123,19 +127,25 @@
 					return;
 				}
 
-				const viewerId = authStore.userData?.id;
+				const viewer = authStore.userData;
+				const viewerId = viewer?.id;
 				const request = new AbortController();
 				profileRequest = request;
+				state.loadFailed = false;
 				const cacheKey = profileHeaderCacheKey(viewerId, currentProfileId);
 				const cachedProfile = cacheKey
 					? readLocalFirstSnapshot(cacheKey, null, 30000, 5 * 60 * 1000).data
 					: null;
+				const ownProfile = viewerId && normalizeProfileUsername(viewer.username) === currentProfileId
+					? { ...viewer, verified: viewer.verification?.status }
+					: null;
+				const initialProfile = cachedProfile || ownProfile;
 
 				// Background refreshes run when the app returns from a native photo picker.
 				// Keep the already-authorized profile object in place until the fresh response
 				// arrives; the cache snapshot intentionally omits owner permissions.
-				if(cachedProfile && shouldHydrateCachedProfileSnapshot(profileData.value, showLoader)) {
-					profileData.value = profileHeaderSnapshot(cachedProfile);
+				if(initialProfile && shouldHydrateCachedProfileSnapshot(profileData.value, showLoader)) {
+					profileData.value = profileHeaderSnapshot(initialProfile);
 					state.isLoading = false;
 				}
 				else if(showLoader) {
@@ -144,7 +154,8 @@
 				}
 
 				try {
-					const response = await colibriAPI().userProfile().params({ id: currentProfileId }).withSignal(request.signal).getFrom('profile');
+					const response = await colibriAPI().userProfile().params({ id: currentProfileId })
+						.withSignal(request.signal).withTimeout(12000).getFrom('profile');
 					const freshProfile = response.data.data;
 
 					if(requestId !== profileRequestId || currentProfileId !== profileId.value || viewerId !== authStore.userData?.id) {
@@ -157,13 +168,20 @@
 						writeLocalFirstSnapshot(cacheKey, profileHeaderSnapshot(freshProfile));
 					}
 				} catch (error) {
+					if(requestId !== profileRequestId || request.signal.aborted || viewerId !== authStore.userData?.id) {
+						return;
+					}
+
 					const unavailable = [401, 403, 404].includes(error?.response?.status);
-					if (requestId === profileRequestId && !request.signal.aborted && (unavailable || !cachedProfile)) {
-						if (unavailable && cacheKey) {
+					if (unavailable) {
+						if (cacheKey) {
 							try { window.localStorage.removeItem(cacheKey); } catch {}
 						}
 						profileData.value = {};
 						await redirectProfileHome();
+					}
+					else {
+						state.loadFailed = !profileData.value.id;
 					}
 				} finally {
 					if(requestId === profileRequestId) {
@@ -185,9 +203,11 @@
 			});
 
 			return {
+				fetchProfile,
 				isHeaderHidden: isHeaderHidden,
 				state: state,
-				profileData: profileData
+				profileData: profileData,
+				isTimelineRoute: isTimelineRoute
 			};
 		},
 		components: {

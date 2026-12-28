@@ -215,7 +215,12 @@ final class ZulorsUploadBridge implements UploadCoordinator.Listener {
         }, 750);
     }
     void paused() { coordinator.visible = false; }
-    WebResourceResponse intercept(WebResourceRequest request) { return UploadFiles.preview(coordinator.store, coordinator.accountVerified ? coordinator.account() : "", topUrl, request); }
+    WebResourceResponse intercept(WebResourceRequest request) {
+        // Preview bytes are already private, durable files bound to this locally
+        // persisted account. Do not make image/video rendering wait for the
+        // background capability revalidation that sets accountVerified.
+        return UploadFiles.preview(coordinator.store, coordinator.account(), topUrl, request);
+    }
     void destroy() {
         destroyed = true; coordinator.visible = false; coordinator.listeners.remove(this); events = null; pendingPick = null;
     }

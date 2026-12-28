@@ -11,13 +11,24 @@ $assetRoute = Illuminate\Support\Facades\Route::get('/__ad-assets/{file}', funct
     return response()->file($asset);
 })->where('file', '.*');
 $loginRoute = Illuminate\Support\Facades\Route::middleware('web')->get('/__ad-builder/start', function () {
-    $user = Tests\Support\AdBuilderFixtures::createUser('browser-' . bin2hex(random_bytes(5)));
+    $user = Tests\Support\AdBuilderFixtures::createUser('browser_' . bin2hex(random_bytes(5)));
     $user->update(['theme' => request('theme') === 'dark' ? 'dark' : 'light']);
     $user->wallet()->create(['wallet_number' => 'TEST-' . $user->id, 'balance' => 0, 'currency' => 'USD']);
     Illuminate\Support\Facades\Auth::guard('web')->login($user);
     if (request('entry') === 'reels') {
+        if (request()->boolean('hls')) {
+            // The browser suite shares an isolated database between contexts.
+            // Give the earlier MP4 fixtures adaptive sources for the HLS runs.
+            App\Models\Media::query()->where('type', 'video')->whereIn('source_path', ['vertical.mp4', 'square.mp4', 'landscape.mp4'])
+                ->each(function ($media) {
+                    $shape = pathinfo($media->source_path, PATHINFO_FILENAME);
+                    $media->update(['metadata' => array_merge($media->metadata ?? [], ['playback' => [
+                        'hls' => url("/__ad-assets/$shape-hls/index.m3u8"), 'hls_state' => 'ready',
+                    ]])]);
+                });
+        }
         $author = Tests\Support\AdBuilderFixtures::createUser('reels-' . bin2hex(random_bytes(5)));
-        foreach (range(1, 14) as $index) {
+        foreach (range(1, max(1, min(150, request()->integer('count', 14)))) as $index) {
             [$shape, $ratio] = match ($index % 3) {
                 1 => ['vertical', 9 / 16],
                 2 => ['square', 1],
@@ -34,6 +45,9 @@ $loginRoute = Illuminate\Support\Facades\Route::middleware('web')->get('/__ad-bu
                 'metadata' => [
                     'duration_seconds' => 4, 'aspect_ratio' => $ratio, 'is_portrait' => $ratio < 1,
                     'caption_tracks' => [['url' => '/__ad-assets/reel-en.vtt', 'language' => 'en']],
+                    ...(request()->boolean('hls') ? ['playback' => [
+                        'hls' => url("/__ad-assets/$shape-hls/index.m3u8"), 'hls_state' => 'ready',
+                    ]] : []),
                 ],
             ]);
         }

@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       redis:
-        image: public.ecr.aws/docker/library/redis:7-alpine
+        image: redis:7-alpine
         ports:
           - 6379:6379
     env:
@@ -38,7 +38,7 @@ jobs:
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.4'
           extensions: bcmath, ctype, curl, dom, fileinfo, filter, gd, intl, json, mbstring, mysql, openssl, pdo, pdo_mysql, pdo_sqlite, tokenizer, xml, zip
           coverage: none
 
@@ -140,15 +140,43 @@ jobs:
           done
           php artisan migrate --force
           php tests/Support/campaign-mysql-concurrency.php
+          php tests/Support/messenger-mysql-concurrency.php
 
       - name: Run JavaScript unit checks
         run: npm run test:ws
+
+      - name: Check Messenger browser recovery and large history
+        run: |
+          npx playwright install --with-deps chromium
+          node tests/browser/chat-composer.mjs
+          node tests/browser/messenger-reliability.mjs
+
+      - name: Check mobile Creator profile menu
+        run: npx vitest run --config tests/vue/creator.config.mjs
 
       - name: Laravel boot check
         run: php artisan about
 
       - name: Install Chromium for browser checks
-        run: npx playwright install --with-deps chromium
+        timeout-minutes: 8
+        run: npx playwright install chromium
+
+      - name: Check Creator dashboard responsive layouts
+        env:
+          CREATOR_SCREENSHOT_DIR: ${{ runner.temp }}/creator-screenshots
+        run: node tests/browser/creator-ui.mjs
+
+      - name: Check mobile Marketplace and Jobs actions
+        run: node tests/browser/mobile-commerce-actions.mjs
+
+      - name: Save Creator dashboard screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: creator-dashboard-screenshots
+          path: ${{ runner.temp }}/creator-screenshots
+          if-no-files-found: ignore
+          retention-days: 7
 
       # PHP 8.3's built-in server crashes when opening the campaign fixture on
       # the runner. Keep the preceding PHP checks on the minimum supported version.
@@ -158,6 +186,12 @@ jobs:
           php-version: '8.5'
           extensions: bcmath, ctype, curl, dom, fileinfo, filter, gd, intl, json, mbstring, openssl, pdo, pdo_sqlite, tokenizer, xml, zip
           coverage: none
+
+      - name: Check direct Reels navigation
+        env:
+          REELS_TEST_NAVIGATION_ONLY: '1'
+          REELS_TEST_USE_BUNDLED_CHROMIUM: '1'
+        run: node tests/browser/reels-home.mjs
 
       - name: Run isolated campaign workflow checks
         env:
@@ -195,6 +229,29 @@ jobs:
           MESSENGER_E2E_DESTINATION_CHAT_NAME: ${{ secrets.MESSENGER_STAGING_DESTINATION_CHAT_NAME }}
         run: npm run test:e2e
 
+      - name: Setup production PHP runtime for release bundle
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_live == true
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: bcmath, ctype, curl, dom, fileinfo, filter, gd, intl, json, mbstring, mysql, openssl, pdo, pdo_mysql, pdo_sqlite, tokenizer, xml, zip
+          coverage: none
+
+      - name: Prepare production PHP dependencies for release bundle
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_live == true
+        run: composer install --no-dev --prefer-dist --optimize-autoloader --no-interaction --no-progress
+
+      - name: Upload production release bundle
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_live == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: zulors-production-release
+          path: |
+            public/build/
+            vendor/
+          if-no-files-found: error
+          retention-days: 1
+
   deploy:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_live == true
     name: Deploy Live
@@ -212,6 +269,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Setup PHP for deployment preflight
+        if: inputs.deploy_live == true
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: bcmath, ctype, curl, dom, fileinfo, filter, gd, intl, json, mbstring, mysql, openssl, pdo, pdo_mysql, pdo_sqlite, tokenizer, xml, zip
+          coverage: none
+
       - name: Check deploy secrets
         id: deploy_secrets
         run: |
@@ -221,6 +286,13 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "Deploy secrets are not configured. Build stays green; live deploy is skipped."
           fi
+
+      - name: Download production release bundle
+        if: steps.deploy_secrets.outputs.ready == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: zulors-production-release
+          path: .
 
       - name: Install SSH key
         if: steps.deploy_secrets.outputs.ready == 'true'
@@ -234,4 +306,5 @@ jobs:
         env:
           LIVE_SSH_KEY: ~/.ssh/zulors_live_deploy
           LIVE_PORT: ${{ secrets.LIVE_PORT || '22' }}
+          DEPLOY_PREBUILT_ASSETS: '1'
         run: bash deploy/rsync-live.sh

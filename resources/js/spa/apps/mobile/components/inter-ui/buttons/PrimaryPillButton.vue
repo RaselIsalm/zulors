@@ -1,5 +1,5 @@
 <template>
-    <button class="leading-none inline-flex justify-center rounded-full overflow-hidden font-semibold disabled:opacity-60 cursor-pointer" v-bind:type="buttonType" v-bind:disabled="disableButton" v-bind:class="[btnStylingClasses, btnSizes[buttonSize], ((buttonFluid) ? 'w-full' : '')]">
+    <button class="leading-tight inline-flex items-center justify-center rounded-full overflow-hidden font-semibold disabled:opacity-60 cursor-pointer" v-bind:type="buttonType" v-bind:disabled="disableButton" v-bind:class="[btnStylingClasses, btnSizes[buttonSize], ((buttonFluid) ? 'w-full' : '')]">
         <span v-if="loading" class="inline-block px-4">&nbsp;<span class="inline-block colibri-primary-animation"></span>&nbsp;</span>
         <span v-else class="truncate overflow-hidden">{{ buttonText }}</span>
     </button>

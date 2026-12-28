@@ -79,6 +79,7 @@ class TimelineDataIntegrityTest extends TestCase
         $this->actingAs($this->createUser('direct-ready-owner'))->withoutMiddleware();
         $this->postJson('/api/post/editor/media/video/direct/create', [
             'size' => 1024, 'duration_seconds' => 1, 'mime' => 'video/mp4', 'extension' => 'mp4',
+            'story_music_category' => 'reel',
         ])
             ->assertOk()->assertJsonPath('data.direct_upload', true);
         $this->assertDatabaseHas('media', ['disk' => 'r2_temp']);

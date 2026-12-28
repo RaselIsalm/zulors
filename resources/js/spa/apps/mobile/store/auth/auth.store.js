@@ -1,5 +1,6 @@
+import { clearShellSnapshot } from '@/kernel/services/packaged-shell/cache.js';
 import { defineStore } from 'pinia';
-import { setPublicationAccount } from '@/kernel/services/media/publications/index.js';
+import { setPublicationAccount } from '@/kernel/services/media/publications/account.js';
 import { requestSessionLogout } from '@/kernel/services/session/logout.js';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import { evictViewerAppCaches, readCacheEntry } from '@/kernel/services/cache/index.js';
@@ -17,7 +18,9 @@ const useAuthStore = defineStore('mobile_auth_store', {
         queueMicrotask(() => setPublicationAccount(useAuthStore().user?.id));
 
 		return {
-            user: boot?.serverAuthUser ?? (canReuseCachedUser ? cachedUser : null),
+            user: window.__zulorsPackaged
+                ? (boot?.serverAuthenticated === false ? null : (boot?.serverAuthUser ?? boot?.packagedUser ?? null))
+                : (boot?.serverAuthUser ?? (canReuseCachedUser ? cachedUser : null)),
             logoutStatus: null,
 		}
 	},
@@ -33,6 +36,7 @@ const useAuthStore = defineStore('mobile_auth_store', {
         setUser: function(userData) {
             const previousUserId = this.user?.id ?? null;
             this.user = userData;
+            if (!userData || String(previousUserId ?? '') !== String(userData.id)) clearShellSnapshot();
             window.__zulorsBoot = window.__zulorsBoot || {};
             window.__zulorsBoot.authUserId = userData?.id ?? null;
             window.__zulorsBoot.isAuthenticated = Boolean(userData);

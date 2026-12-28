@@ -28,7 +28,8 @@ test('campaign navigation prefetches lists and a blank create form, but never a 
   assert.equal(canPrefetchBusinessPage('/business/ads/create?draft_session=opaque'), false);
   assert.equal(canPrefetchBusinessPage('/business/ads/42/edit'), false);
   assert.equal(canPrefetchBusinessPage('/business/ads/42/show'), false);
-  assert.equal(canPrefetchBusinessPage('/business/market/create'), true);
+  assert.equal(canPrefetchBusinessPage('/business/market/create'), false);
+  assert.equal(canPrefetchBusinessPage('/business/jobs/create'), false);
 });
 
 test('only campaign editor routes receive the immediate editor layout', () => {

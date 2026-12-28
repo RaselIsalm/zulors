@@ -26,7 +26,7 @@ class FeedSessionSnapshotService
         ];
 
         Cache::put(
-            $this->cacheKey($user->id, $type, $sessionId),
+            $this->cacheKey($user, $type, $sessionId),
             $snapshot,
             now()->addMinutes(self::CACHE_TTL_MINUTES)
         );
@@ -42,7 +42,7 @@ class FeedSessionSnapshotService
             return [];
         }
 
-        $snapshot = Cache::get($this->cacheKey($user->id, $type, $sessionId));
+        $snapshot = Cache::get($this->cacheKey($user, $type, $sessionId));
 
         return is_array($snapshot) ? $snapshot : [];
     }
@@ -62,16 +62,15 @@ class FeedSessionSnapshotService
 
         $postIdOrder = array_flip($postIds);
 
-        return Post::query()
-            ->timelineFormatPosts()
-            ->whereIn('id', $postIds)
-            ->get()
+        return app(CandidateGenerationService::class)->visibleRankedPosts($user, $type, $postIds)
             ->sortBy(fn(Post $post) => $postIdOrder[$post->id] ?? PHP_INT_MAX)
             ->values();
     }
 
-    private function cacheKey(int $userId, string $type, string $sessionId): string
+    private function cacheKey(User $user, string $type, string $sessionId): string
     {
-        return "timeline.feed.session_snapshot.v1.{$userId}.{$type}.{$sessionId}";
+        $policyVersion = app(FeedPolicy::class)->cacheVersion($user);
+
+        return "timeline.feed.session_snapshot.v1.{$policyVersion}.{$user->id}.{$type}.{$sessionId}";
     }
 }

@@ -56,6 +56,28 @@
         min-width: 1200px;
     }
 
+    .zulors-boot-shell--reels {
+        background: #000;
+        color: #fff;
+    }
+
+    .zulors-reels-boot-spinner {
+        width: 28px;
+        height: 28px;
+        border: 2px solid #555;
+        border-top-color: #fff;
+        border-radius: 50%;
+        animation: zulors-reels-boot-spin .8s linear infinite;
+    }
+
+    @keyframes zulors-reels-boot-spin {
+        to { transform: rotate(360deg); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .zulors-reels-boot-spinner { animation: none; }
+    }
+
     .zulors-route-loader {
         position: fixed;
         inset: 0;

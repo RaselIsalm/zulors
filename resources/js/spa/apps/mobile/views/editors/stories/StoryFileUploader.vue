@@ -16,7 +16,8 @@
 	import { useRouter } from 'vue-router';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { getStoryVideoClipCandidate, storyClipUploadOptions } from '@/kernel/services/media/story-video-clip.js';
-	import { publicationMediaType } from '@/kernel/services/media/publications/selection.js';
+	import { materializeNativePreviewFile, materializePublicationFile, publicationMediaType } from '@/kernel/services/media/publications/selection.js';
+	import { publicationManager } from '@/kernel/services/media/publications/index.js';
 
 	import { useStoriesEditorStore } from '@M/store/stories/editor.store.js';
 
@@ -65,6 +66,18 @@
 			}
 
 			const selectStoryMedia = async () => {
+				if(window.ZulorsUploadBridge?.postMessage) {
+					try {
+						const files = await publicationManager.pick('story', 'media');
+						if(files !== null) {
+							if(files.length) await handleMediaUpload(await materializeNativePreviewFile(files[0]));
+							return;
+						}
+					} catch(error) {
+						toastError(error.message);
+						return;
+					}
+				}
 				stroyMediaFileInput.value?.click();
 			}
 
@@ -84,8 +97,14 @@
 				}),
 				handleMediaUpload: handleMediaUpload,
 				handleMediaSelect: async (event) => {
-					await handleMediaUpload(event.target.files[0]);
-					event.target.value = '';
+						try {
+							const file = event.target.files[0];
+							await handleMediaUpload(window.ZulorsUploadBridge?.postMessage ? await materializePublicationFile(file) : file);
+						} catch(error) {
+							toastError(error.message);
+						} finally {
+							event.target.value = '';
+						}
 				},
 			};
 		}

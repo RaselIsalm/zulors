@@ -82,6 +82,7 @@ Route::post('/mobile-auth/google', [GoogleNativeAuthController::class, 'issue'])
 Route::prefix('bootstrap')->middleware(['auth:sanctum', $readApiThrottle])->group(base_path('routes/api/user/bootstrap.php'));
 
 Route::prefix('settings')->middleware(['auth:sanctum', $interactiveApiThrottle])->group(base_path('routes/api/user/account_settings.php'));
+Route::prefix('creator')->middleware(['auth:sanctum', $readApiThrottle])->group(base_path('routes/api/user/creator.php'));
 
 // Logout uses the web session even when a WebView omits Origin or Referer.
 Route::prefix('auth')->middleware(['web', 'auth:web', $lightApiThrottle])

@@ -39,12 +39,12 @@ class MessageResource extends JsonResource
                 'reactions' => ReactionCollection::make($this->reactions),
                 'parent' => $this->getParentMessageData(),
                 'participant' => [
-                    'color' => $this->participant->metadata['color']
+                    'color' => data_get($this->participant?->metadata, 'color', '#4f46e5')
                 ],
                 'media' => []
             ],
             'date' => [
-                'iso' => $this->created_at->getIso(),
+                'iso' => $this->created_at->toJSON(),
                 'time_ago' => $this->created_at->getTimeAgo(),
                 'generic' => $this->created_at->getGeneric(),
                 'date' => $this->created_at->getDate()
@@ -53,7 +53,7 @@ class MessageResource extends JsonResource
                 'is_deleted' => $this->is_deleted,
                 'forwarded_from' => $this->forwarded_from,
                 'permissions' => [
-                    'can_edit' => true,
+                    'can_edit' => false,
                     'can_delete' => true
                 ],
                 'is_translatable' => $this->isMessageTranslatable(),
@@ -80,7 +80,10 @@ class MessageResource extends JsonResource
 
     private function getParentMessageData()
     {
-        if($this->parent) {
+        if($this->parent && ! $this->parent->is_deleted) {
+            if (\App\Models\HiddenMessage::where('message_id', $this->parent->id)->where('user_id', auth()->id())->exists()) {
+                return null;
+            }
             return [
                 'id' => $this->parent->id,
                 'content' => Str::limit($this->parent->content, 120),
@@ -96,7 +99,7 @@ class MessageResource extends JsonResource
                     'verified' => $this->parent->user->verified
                 ],
                 'participant' => [
-                    'color' => $this->parent->participant->metadata['color']
+                    'color' => data_get($this->parent->participant?->metadata, 'color', '#4f46e5')
                 ],
                 'link_snapshot' => (! empty($this->parent->linkSnapshot)) ? LinkSnapshotResource::make($this->parent->linkSnapshot) : null
             ];

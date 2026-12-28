@@ -17,6 +17,12 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/logout', function (Request $request) {
+    $user = auth()->guard('web')->user();
+    $tokenHash = $request->session()->get('push_token_hash');
+    if($user && filled($tokenHash)) {
+        $user->pushTokens()->where('token_hash', $tokenHash)->update(['revoked_at' => now()]);
+    }
+
     auth()->guard('web')->logout();
 
     $request->session()->invalidate();

@@ -126,7 +126,6 @@ RSYNC_EXCLUDES=(
 	--exclude='/.htaccess'
 	--exclude='auth.json'
 	--exclude='node_modules/'
-	--exclude='vendor/'
 	--exclude='android/**/build/'
 	--exclude='android/**/.gradle/'
 	--exclude='android/**/captures/'
@@ -153,6 +152,13 @@ RSYNC_EXCLUDES=(
 	--exclude='.DS_Store'
 	--exclude='**/.DS_Store'
 )
+
+if [ "$DEPLOY_PREBUILT_ASSETS" != "1" ]; then
+	RSYNC_EXCLUDES+=(--exclude='vendor/')
+elif [ ! -f "$ROOT_DIR/vendor/autoload.php" ]; then
+	echo "Prebuilt deployment requested, but the production PHP dependency bundle is missing."
+	exit 1
+fi
 
 RSYNC_PERMISSIONS=(
 	--no-owner
@@ -201,7 +207,7 @@ ssh "${SSH_OPTS[@]}" "${LIVE_USER}@${LIVE_HOST}" "set -e && \
 	cd '$REMOTE_RELEASE' && \
 	grep -q '^APP_ENV=${DEPLOY_APP_ENV}' .env && \
 	grep -q '^APP_KEY=' .env && \
-	INSTALL_DEPS='$((1 - DEPLOY_PREBUILT_ASSETS))' BUILD_ASSETS='$((1 - DEPLOY_PREBUILT_ASSETS))' RUN_MIGRATIONS=0 RESTART_HORIZON=0 SHARED_STORAGE_PUBLIC_PATH='$SHARED_STORAGE_PUBLIC' SHARED_STORAGE_SESSIONS_PATH='$SHARED_STORAGE_SESSIONS' bash deploy/live-deploy.sh && \
+	INSTALL_DEPS='$((1 - DEPLOY_PREBUILT_ASSETS))' BUILD_ASSETS='$((1 - DEPLOY_PREBUILT_ASSETS))' RUN_MIGRATIONS=0 RESTART_HORIZON=0 RESTART_REVERB=0 SHARED_STORAGE_PUBLIC_PATH='$SHARED_STORAGE_PUBLIC' SHARED_STORAGE_SESSIONS_PATH='$SHARED_STORAGE_SESSIONS' bash deploy/live-deploy.sh && \
 	php artisan config:clear >/dev/null && \
 		php deploy/preflight-live-connections.php && \
 	php deploy/check-r2-playback-cors.php && \
@@ -420,7 +426,11 @@ attach_shared_sessions_storage "$REMOTE_RELEASE"
 rm -rf "$REMOTE_BACKUP"
 
 put_live_down
-for runtime_directory in tmp bin; do
+# Temporary HLS workspaces belong to the worker that owns the current release.
+# Copying them while FFmpeg is writing segments makes rsync fail with code 24
+# and can roll back an otherwise valid deployment. Persistent app binaries are
+# still carried forward.
+for runtime_directory in bin; do
 	if [ -d "$LIVE_PATH/storage/app/$runtime_directory" ]; then
 		mkdir -p "$REMOTE_RELEASE/storage/app/$runtime_directory"
 		rsync -a "$LIVE_PATH/storage/app/$runtime_directory/" "$REMOTE_RELEASE/storage/app/$runtime_directory/"
@@ -450,8 +460,8 @@ trap - ERR
 if ! rm -rf "$REMOTE_RELEASE"; then
 	echo "Staged release folder could not be removed by the deploy user. Continuing because live promotion and health checks passed."
 fi
-if ! find "$(dirname "$LIVE_PATH")" -maxdepth 1 -type d -name "$(basename "$LIVE_PATH").backup-*" | sort | head -n -3 | xargs -r rm -rf; then
-	echo "Some stale backup folders could not be removed by the deploy user. Continuing because live promotion and health checks passed."
+if ! python3 "$LIVE_PATH/deploy/prune-releases.py" "$LIVE_PATH"; then
+	echo "Some stale release folders could not be removed. Continuing because live promotion and health checks passed."
 fi
 REMOTE
 

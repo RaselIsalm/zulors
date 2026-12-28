@@ -23,7 +23,7 @@ use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 
-class MessageReactionsUpdatedEvent implements ShouldBroadcastNow
+class MessageReactionsUpdatedEvent
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 

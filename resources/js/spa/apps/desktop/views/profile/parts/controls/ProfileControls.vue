@@ -33,6 +33,9 @@
 					<RouterLink v-bind:to="{ name: 'profile_info', params: { id: profileData.username } }">
 						<DropdownMenuItem iconName="info-circle" v-bind:textLabel="$t('dd.user.about')"></DropdownMenuItem>
 					</RouterLink>
+					<RouterLink v-if="profileData.meta.is_owner" to="/creator" @pointerdown="preloadCreatorDashboard" @pointerenter="preloadCreatorDashboard" @focus="preloadCreatorDashboard">
+						<DropdownMenuItem iconName="bar-chart-12" v-bind:textLabel="$t('creator.dashboard_entry')"></DropdownMenuItem>
+					</RouterLink>
 
 					<template v-if="permissions.can_block">
 						<Border/>
@@ -65,11 +68,12 @@
 </template>
 
 <script>
-	import { computed, defineComponent, reactive, inject, ref, onMounted } from 'vue';
+	import { computed, defineComponent, reactive, inject, ref, onMounted, onUnmounted } from 'vue';
 	import { useRouter } from 'vue-router';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 	import { useRelationsStore } from '@D/store/relations/relations.store.js';
+	import { useChatStore } from '@D/store/chats/chat.store.js';
 
 	import FollowPillButton from '@D/components/inter-ui/buttons/follows/FollowPillButton.vue';
 	import PrimaryPillButton from '@D/components/inter-ui/buttons/PrimaryPillButton.vue';
@@ -79,11 +83,36 @@
 
 	import ProfileEditModal from '@D/views/profile/parts/modals/ProfileEditModal.vue';
 
+	let creatorDashboardPreload = null;
+	const preloadCreatorDashboard = () => {
+		creatorDashboardPreload ||= import('@D/views/creator/CreatorIndex.vue').catch(() => {
+			creatorDashboardPreload = null;
+			return null;
+		});
+		return creatorDashboardPreload;
+	};
+
 	export default defineComponent({
 		setup: function() {
 			const router = useRouter();
 			const profileData = inject('profileData');
 			const relationsStore = useRelationsStore();
+			const chatStore = useChatStore();
+			let prefetchHandle = null;
+
+			onMounted(() => {
+				if(!profileData.value?.meta?.is_owner) return;
+				if(window.requestIdleCallback) {
+					prefetchHandle = window.requestIdleCallback(() => preloadCreatorDashboard(), { timeout: 1500 });
+				} else {
+					prefetchHandle = window.setTimeout(() => preloadCreatorDashboard(), 700);
+				}
+			});
+			onUnmounted(() => {
+				if(prefetchHandle === null) return;
+				if(window.cancelIdleCallback) window.cancelIdleCallback(prefetchHandle);
+				else window.clearTimeout(prefetchHandle);
+			});
 			const state = reactive({
                 isDropdownOpen: false,
 				sendingMessage: false,
@@ -103,6 +132,7 @@
 			return {
 				state: state,
 				profileData: profileData,
+				preloadCreatorDashboard: preloadCreatorDashboard,
                 muteRelationship: muteRelationship,
                 blockRelationship: blockRelationship,
 				toggleMainDropdown: () => {
@@ -112,31 +142,25 @@
 					return profileData.value.meta.permissions;
 				}),
 				sendMessage: async () => {
-					if(state.sendingMessage) {
-						return false;
-					}
-
-					state.sendingMessage = true;
-
-					await colibriAPI().messenger().with({
-						user_id: profileData.value.id
-					}).sendTo('chats/create').then((response) => {
-						let chatData = response.data.data;
-
-						router.push({
-							name: 'messenger_chat',
-							params: {
-								chat_id: chatData.chat_id
-							}
-						});
-					}).catch((error) => {
-						if(error.response) {
-							alert(error.response.data.message);
-						}
-					}).finally(() => {
-						state.sendingMessage = false;
-					});
-				},
+                    if(state.sendingMessage) return false;
+                    state.sendingMessage = true;
+                    const controller = new AbortController();
+                    const timeout = setTimeout(() => controller.abort(), 15000);
+                    try {
+                        const response = await colibriAPI().messenger()
+                            .withSignal(controller.signal)
+                            .with({ user_id: profileData.value.id }).sendTo('chats/create');
+                        const chatData = response.data.data;
+                        if(! chatData?.chat_id) throw new Error('Unable to open this chat. Please try again.');
+                        if(chatData.chat) chatStore.primeChatDataFromInbox(chatData.chat);
+                        await router.push({ name: 'messenger_chat', params: { chat_id: chatData.chat_id } });
+                    } catch(error) {
+                        toastError(error.response?.data?.message || 'Unable to open this chat. Please try again.');
+                    } finally {
+                        clearTimeout(timeout);
+                        state.sendingMessage = false;
+                    }
+                },
 				applySanctions: async () => {
 					// TODO
 					// Remove this API call and Remove Controller.

@@ -20,6 +20,16 @@ class MediaPublicationController extends Controller
             'enabled' => $this->service->enabled($request->user()), 'user_id' => $request->user()->id,
             'kinds' => array_values(config('media.publications.kinds')), 'upload_concurrency' => $this->service->uploadConcurrency(),
             'privacy_options' => ['all'],
+            'chat_limits' => [
+                'max_attachments' => 10, 'text_max' => (int) config('chat.message.validation.content.max', 2200),
+                'max_bytes' => [
+                    'image' => min((int) config('media.publications.image_max_bytes', 20971520), 1024 * (int) config('post.validation.image.max')),
+                    'video' => (int) config('media.uploads.video.max_bytes'),
+                    'audio' => 1024 * (int) config('chat.validation.message.media.max', 24576),
+                    'document' => 1024 * (int) config('chat.validation.message.media.max', 24576),
+                ],
+                'unsupported' => ['image/gif', 'image/heic', 'image/heif'],
+            ],
         ]]);
     }
 
@@ -37,6 +47,7 @@ class MediaPublicationController extends Controller
 
     public function store(Request $request)
     {
+        app(\App\Services\Chat\ConversationAccess::class)->assertExpectedActor($request);
         $queuedAt = hrtime(true);
         if(! $request->filled('client_uid')) $request->merge(['client_uid' => $request->header('Idempotency-Key')]);
         $data = $request->validate([

@@ -28,21 +28,21 @@
 	import { defineComponent, defineAsyncComponent, computed, onMounted, onUnmounted } from 'vue';
 	import { useRouter, useRoute } from 'vue-router';
 	import { useNotificationsStore } from '@M/store/notifications/notifications.store.js';
-	import BRD from '@/kernel/websockets/brd/index.js';
+    import { useViewerNotifications } from '@/kernel/vue/composables/notifications/use-viewer-notifications.js';
 	import { colibriEventBus } from '@/kernel/events/bus/index.js';
 	import { useAuthStore } from '@M/store/auth/auth.store.js';
 	import { useInboxStore } from '@M/store/chats/inbox.store.js';
 	import useToastNotificationStore from '@M/store/toast/toast.store.js';
 	import { colibriSounds } from '@/kernel/services/sounds/index.js';
 	import { routeRealtimeNotification } from '@/kernel/services/realtime/notification-router.js';
-	import { usePostEditorStore } from '@M/store/timeline/editor.store.js';
+
 	import { useMobileRouteTransition } from '@M/core/services/route-transition/index.js';
 
 	import ApplicationHeader from '@M/components/layout/ApplicationHeader.vue';
 	import ApplicationNavbar from '@M/components/layout/ApplicationNavbar.vue';
 	import { useLightboxStore } from '@M/store/lightbox/lightbox.store.js';
-	import ConfirmationModal from '@M/components/general/modals/prompt/ConfirmationModal.vue';
-	import ReportModal from '@M/components/reports/ReportModal.vue';
+	const ConfirmationModal = defineAsyncComponent(() => import('@M/components/general/modals/prompt/ConfirmationModal.vue'));
+	const ReportModal = defineAsyncComponent(() => import('@M/components/reports/ReportModal.vue'));
 
 
 	export default defineComponent({
@@ -51,13 +51,15 @@
 			const authStore = useAuthStore();
 			const inboxStore = useInboxStore();
 			const toastStore = useToastNotificationStore();
-			const postEditorStore = usePostEditorStore();
+
 			const routeTransition = useMobileRouteTransition();
 			const router = useRouter();
 			const route = useRoute();
-			let isListening = false;
 
-			const openEditor = (data) => {
+
+			const openEditor = async (data) => {
+                const { usePostEditorStore } = await import('@M/store/timeline/editor.store.js');
+                const postEditorStore = usePostEditorStore();
 				if(data?.editPost) {
 					postEditorStore.startEditingPost(data.editPost);
 				}
@@ -77,9 +79,7 @@
 				return `${senderName}: ${previewText}`;
 			};
 
-			const getAuthChannel = () => {
-				return BRD.getChannel('AUTH_USER', [authStore.userData.id]);
-			};
+
 
 			const syncAppNotifications = (event) => {
 				if(event.type === 'call.notification') {
@@ -106,20 +106,12 @@
 				});
 			};
 
-			onMounted(() => {
-				if(window.ColibriBRD && authStore.userData) {
-                    ColibriBRD.private(getAuthChannel()).notification(syncAppNotifications);
-					isListening = true;
-                }
-
+            useViewerNotifications(authStore, syncAppNotifications);
+            onMounted(() => {
 				colibriEventBus.on('post-editor:open', openEditor);
 			});
 
 			onUnmounted(() => {
-                if(isListening && window.ColibriBRD && authStore.userData) {
-                    ColibriBRD.private(getAuthChannel()).stopListeningForNotification(syncAppNotifications);
-                }
-
 				colibriEventBus.off('post-editor:open', openEditor);
             });
 

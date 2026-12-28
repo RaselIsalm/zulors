@@ -9,6 +9,7 @@ use App\Models\PostVideoMetric;
 use App\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
 
 class VideoIntelligenceService
 {
@@ -24,13 +25,37 @@ class VideoIntelligenceService
 
     public function record(User|int|null $user, Post $post, ?Media $media, array $payload, ?CarbonInterface $occurredAt = null): PostVideoMetric
     {
+        return DB::transaction(fn () => $this->recordEvent($user, $post, $media, $payload, $occurredAt), 3);
+    }
+
+    private function recordEvent(User|int|null $user, Post $post, ?Media $media, array $payload, ?CarbonInterface $occurredAt): PostVideoMetric
+    {
         $durationSeconds = $this->positiveFloat(data_get($payload, 'duration_seconds', 0));
         $watchTimeSeconds = $this->positiveFloat(data_get($payload, 'watch_time_seconds', 0));
-        $completionRate = $this->completionRate($watchTimeSeconds, $durationSeconds, $payload);
-        $eventType = $this->normalizeEventType((string) data_get($payload, 'event_type', self::EVENT_WATCH), $completionRate, $watchTimeSeconds);
+        // Keep the raw ratio for loop classification, but persist a true
+        // completion percentage. A looped 10s Reel watched for 22s is still
+        // 100% complete, never 220% complete.
+        $rawCompletionRate = $this->rawCompletionRate($watchTimeSeconds, $durationSeconds, $payload);
+        $completionRate = min(1.0, $rawCompletionRate);
+        $loopCount = max(0, (int) data_get($payload, 'loop_count', 0));
+        $clockVersion = (int) data_get($payload, 'playback_clock_version', 0);
+        $requestedType = (string) data_get($payload, 'event_type', self::EVENT_WATCH);
+        $eventType = $clockVersion === 2 && $requestedType === self::EVENT_WATCH
+            ? self::EVENT_WATCH
+            : $this->normalizeEventType($requestedType, $rawCompletionRate, $watchTimeSeconds, $loopCount);
         $userId = $user instanceof User ? $user->id : $user;
+        $metric = PostVideoMetric::query()->firstOrCreate(['post_id' => $post->id], ['media_id' => $media?->id]);
+        $metric = PostVideoMetric::query()->whereKey($metric->id)->lockForUpdate()->firstOrFail();
+        $playbackSession = data_get($payload, 'playback_session_id');
+        $previous = $clockVersion === 2 && filled($playbackSession)
+            ? FeedEvent::query()->where('user_id', $userId)->where('post_id', $post->id)
+                ->where('metadata->playback_session_id', $playbackSession)
+                ->where('metadata->playback_clock_version', 2)
+                ->where('created_at', '>=', now()->subDay())
+                ->get(['event_type', 'completion_rate'])
+            : null;
 
-        FeedEvent::query()->create([
+        $feedEvent = FeedEvent::query()->create([
             'user_id' => $userId,
             'post_id' => $post->id,
             'media_id' => $media?->id,
@@ -41,11 +66,15 @@ class VideoIntelligenceService
             'session_id' => data_get($payload, 'session_id'),
             'metadata' => [
                 'current_time_seconds' => $this->positiveFloat(data_get($payload, 'current_time_seconds', 0)),
-                'loop_count' => (int) data_get($payload, 'loop_count', 0),
+                'loop_count' => $loopCount,
+                'raw_completion_rate' => round($rawCompletionRate, 4),
                 'source' => data_get($payload, 'source', 'video_player'),
                 'feed_type' => data_get($payload, 'feed_type'),
                 'position' => data_get($payload, 'position'),
                 'playback_session_id' => data_get($payload, 'playback_session_id'),
+                'exposure_id' => data_get($payload, 'exposure_id'),
+                'occurred_at' => data_get($payload, 'occurred_at'),
+                'playback_clock_version' => $clockVersion,
                 'is_muted' => data_get($payload, 'is_muted'),
                 'first_frame_ms' => $this->positiveFloat(data_get($payload, 'first_frame_ms', 0)),
                 'stall_count' => (int) data_get($payload, 'stall_count', 0),
@@ -60,15 +89,23 @@ class VideoIntelligenceService
             ],
         ]);
 
-        $metric = PostVideoMetric::query()->firstOrCreate([
-            'post_id' => $post->id,
-        ], [
-            'media_id' => $media?->id,
-        ]);
+        app(FeedSeenService::class)->record($feedEvent, $payload);
 
-        $this->updateMetric($metric, $eventType, $watchTimeSeconds, $completionRate, (int) data_get($payload, 'loop_count', 0));
-        $this->updateInterest($user, $post, $eventType, $completionRate, $payload,
-            $eventType === self::EVENT_SKIP || $watchTimeSeconds < 2 ? 0 : ($completionRate >= 0.5 ? 2 : 1), $occurredAt);
+        if ($previous !== null) {
+            $lastCompletion = (float) $previous->max('completion_rate');
+            $this->updatePlaybackMetric($metric, $eventType, $watchTimeSeconds, $completionRate, $loopCount, $previous);
+            $updateInterest = $previous->isEmpty() || $eventType === self::EVENT_LOOP
+                || ($eventType === self::EVENT_SKIP && !$previous->contains('event_type', self::EVENT_SKIP))
+                || ($lastCompletion < 0.5 && $completionRate >= 0.5)
+                || ($lastCompletion < 0.9 && $completionRate >= 0.9);
+        } else {
+            $this->updateMetric($metric, $eventType, $watchTimeSeconds, $completionRate, $loopCount);
+            $updateInterest = true;
+        }
+        if ($updateInterest) {
+            $this->updateInterest($user, $post, $eventType, $completionRate, $payload,
+                $eventType === self::EVENT_SKIP || $watchTimeSeconds < 2 ? 0 : ($completionRate >= 0.5 ? 2 : 1), $occurredAt);
+        }
         Log::channel('timeline')->info('feed.video.recorded', [
             'user_id' => $userId,
             'post_id' => $post->id,
@@ -77,7 +114,7 @@ class VideoIntelligenceService
             'watch_time_seconds' => $watchTimeSeconds,
             'duration_seconds' => $durationSeconds,
             'completion_rate' => round($completionRate, 4),
-            'loop_count' => (int) data_get($payload, 'loop_count', 0),
+            'loop_count' => $loopCount,
             'session_id' => data_get($payload, 'session_id'),
             'feed_type' => data_get($payload, 'feed_type'),
             'source' => data_get($payload, 'source', 'video_player'),
@@ -88,13 +125,34 @@ class VideoIntelligenceService
         return $metric->refresh();
     }
 
+    private function updatePlaybackMetric(PostVideoMetric $metric, string $eventType, float $watchTimeSeconds,
+        float $completionRate, int $loopCount, \Illuminate\Support\Collection $previous): void
+    {
+        $prior = (float) $previous->max('completion_rate');
+        $oldPlays = (int) $metric->plays_count;
+        $metric->plays_count += (int) $previous->isEmpty();
+        $metric->completions_count += (int) ($prior < 0.9 && $completionRate >= 0.9);
+        $metric->skips_count += (int) ($eventType === self::EVENT_SKIP && !$previous->contains('event_type', self::EVENT_SKIP));
+        $metric->loops_count += max($loopCount, (int) ($eventType === self::EVENT_LOOP));
+        $metric->rewatches_count += (int) ($loopCount > 0 || $eventType === self::EVENT_LOOP);
+        $metric->watch_time_seconds = round($metric->watch_time_seconds + $watchTimeSeconds, 3);
+        $plays = max(1, $metric->plays_count);
+        $metric->avg_completion_rate = round(($metric->avg_completion_rate * $oldPlays + max(0, min(1, $completionRate) - min(1, $prior))) / $plays, 4);
+        $metric->completion_rate = round(min(1, $metric->completions_count / $plays), 4);
+        $metric->skip_rate = round(min(1, $metric->skips_count / $plays), 4);
+        $metric->rewatch_rate = round(min(1, $metric->rewatches_count / $plays), 4);
+        $metric->intelligence_score = round($this->intelligenceScore($metric), 4);
+        $metric->last_event_at = now();
+        $metric->save();
+    }
+
     private function updateMetric(PostVideoMetric $metric, string $eventType, float $watchTimeSeconds, float $completionRate, int $loopCount): void
     {
         $playsIncrement = $eventType === self::EVENT_PLAY ? 1 : 0;
         $completionsIncrement = $eventType === self::EVENT_COMPLETE || $completionRate >= 0.9 ? 1 : 0;
-        $loopsIncrement = max(0, $loopCount) + ($eventType === self::EVENT_LOOP || $completionRate > 1.05 ? 1 : 0);
+        $loopsIncrement = max(0, $loopCount, $eventType === self::EVENT_LOOP ? 1 : 0);
         $skipsIncrement = $eventType === self::EVENT_SKIP ? 1 : 0;
-        $rewatchesIncrement = $completionRate > 1.05 ? 1 : 0;
+        $rewatchesIncrement = $loopCount > 0 || $eventType === self::EVENT_LOOP ? 1 : 0;
 
         $totalMeasuredEvents = max(1, $metric->plays_count + $metric->completions_count + $metric->skips_count);
         $nextMeasuredEvents = $totalMeasuredEvents + 1;
@@ -124,7 +182,7 @@ class VideoIntelligenceService
 
         $delta = match(true) {
             $eventType === self::EVENT_SKIP => -8.0,
-            $eventType === self::EVENT_LOOP || $completionRate > 1.05 => 12.0,
+            $eventType === self::EVENT_LOOP || (int) data_get($payload, 'loop_count', 0) > 0 => 12.0,
             $eventType === self::EVENT_COMPLETE || $completionRate >= 0.9 => 8.0,
             $completionRate >= 0.5 => 4.0,
             default => 1.0,
@@ -141,13 +199,13 @@ class VideoIntelligenceService
         $this->userInterestService->recordPostInteraction($user, $post, UserInterestService::EVENT_VIEW, $delta, $adViewWeight, $occurredAt);
     }
 
-    private function normalizeEventType(string $eventType, float $completionRate, float $watchTimeSeconds): string
+    private function normalizeEventType(string $eventType, float $completionRate, float $watchTimeSeconds, int $loopCount = 0): string
     {
         if(in_array($eventType, [self::EVENT_PLAY, self::EVENT_SKIP, self::EVENT_COMPLETE, self::EVENT_LOOP], true)) {
             return $eventType;
         }
 
-        if($completionRate > 1.05) {
+        if($loopCount > 0 || $completionRate > 1.05) {
             return self::EVENT_LOOP;
         }
 
@@ -162,7 +220,7 @@ class VideoIntelligenceService
         return self::EVENT_WATCH;
     }
 
-    private function completionRate(float $watchTimeSeconds, float $durationSeconds, array $payload): float
+    private function rawCompletionRate(float $watchTimeSeconds, float $durationSeconds, array $payload): float
     {
         $explicitRate = data_get($payload, 'completion_rate');
 

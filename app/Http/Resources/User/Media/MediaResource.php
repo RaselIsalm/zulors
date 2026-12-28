@@ -22,6 +22,13 @@ class MediaResource extends JsonResource
             'id' => $this->id,
             'mediaable_id' => $this->mediaable_id,
             'source_url' => $sourceUrl,
+            'playback_url' => $this->mediaable_type === \App\Models\Message::class
+                && data_get($this->metadata, 'chat_compatibility.state') === 'ready'
+                ? \Illuminate\Support\Facades\Storage::disk(data_get($this->metadata, 'chat_compatibility.disk', $this->disk))
+                    ->url(data_get($this->metadata, 'chat_compatibility.path'))
+                : null,
+            'compatibility_state' => $this->mediaable_type === \App\Models\Message::class
+                ? data_get($this->metadata, 'chat_compatibility.state') : null,
             'playback_ready' => $this->type->isVideo()
                 && filled($sourceUrl)
                 && ($canonicalPlaybackRequired
@@ -29,7 +36,9 @@ class MediaResource extends JsonResource
                     : (data_get($this->metadata, 'playback_state', 'ready') === 'ready'
                         || $this->hasCanonicalDirectPlayback())),
             'playback_mode' => $this->type->isVideo() && data_get($this->metadata, 'provider') === 'r2' ? 'r2_direct' : null,
-            'preview_url' => $this->getPreviewUrl(),
+            'preview_url' => $this->type->isAudio() && $this->mediaable_type === \App\Models\Message::class && data_get($this->metadata, 'chat_compatibility.state') === 'ready'
+                ? \Illuminate\Support\Facades\Storage::disk(data_get($this->metadata, 'chat_compatibility.disk', $this->disk))->url(data_get($this->metadata, 'chat_compatibility.path'))
+                : $this->getPreviewUrl(),
             'extension' => $this->extension,
             'type' => $this->type->value,
             'size' => $this->size,
@@ -125,7 +134,7 @@ class MediaResource extends JsonResource
                     default => false,
                 };
 
-                if (data_get($metadata, 'provider') === 'r2' && ! $hlsEnabledForMedia) {
+                if (app(ReelsHlsRollout::class)->eligibleSource($this->resource) && ! $hlsEnabledForMedia) {
                     if (is_array($metadata['playback'] ?? null)) {
                         unset($metadata['playback']['hls']);
                     }

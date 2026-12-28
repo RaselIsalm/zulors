@@ -16,6 +16,9 @@
 namespace App\Actions\Product;
 
 use App\Models\Product;
+use App\Models\MarketplaceImageEditor;
+use App\Services\Marketplace\MarketplaceImageService;
+use Illuminate\Support\Facades\DB;
 use App\Actions\Media\DeleteMediaAction;
 
 class DeleteProductAction
@@ -27,10 +30,17 @@ class DeleteProductAction
 	}
 
 	public function execute() {
-		$this->productData->media()->each(function($mediaItem) {
-			(new DeleteMediaAction($mediaItem))->execute();
-		});
-
-		$this->productData->delete();
+        DB::transaction(function () {
+            $product = Product::query()->lockForUpdate()->find($this->productData->id);
+            if (! $product) {
+                return;
+            }
+            MarketplaceImageEditor::query()->where('product_id', $product->id)->where('state', 'open')
+                ->eachById(fn ($editor) => app(MarketplaceImageService::class)->discard($editor));
+            $product->media()->each(function ($mediaItem) {
+                (new DeleteMediaAction($mediaItem))->execute();
+            });
+            $product->delete();
+        });
 	}
 }

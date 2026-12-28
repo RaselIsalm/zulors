@@ -24,6 +24,11 @@ export default {
 
         return this;
     },
+    creator: function() {
+        this.namespace = 'creator';
+
+        return this;
+    },
     messenger: function() {
         this.namespace = 'messenger';
 

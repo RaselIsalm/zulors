@@ -1,5 +1,5 @@
 <template>
-    <div class="h-full w-full flex items-center relative overflow-hidden opacity-20 border border-[#444444] cursor-pointer hover:opacity-100 bg-center bg-no-repeat bg-cover transition-all">
+    <div data-story-group-card class="story-gesture-surface h-full w-full flex items-center relative overflow-hidden opacity-20 border border-[#444444] cursor-pointer hover:opacity-100 bg-center bg-no-repeat bg-cover transition-all">
         <div class="absolute inset-0 bg-black/60  backdrop-blur-xs"></div>
         <div class="flex flex-col items-center w-full z-10">
             <div class="size-24 rounded-full bg-purple-50 mb-2 overflow-hidden">
@@ -37,3 +37,11 @@
         }
     });
 </script>
+
+<style scoped>
+.story-gesture-surface {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+</style>

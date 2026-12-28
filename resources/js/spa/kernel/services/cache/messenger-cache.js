@@ -1,4 +1,15 @@
-const CACHE_NAMESPACE = 'colibri:messenger:v2:';
+const CACHE_NAMESPACE = 'colibri:messenger:v4:';
+const pendingWrites = new Map();
+let flushTimer;
+const flushWrites = () => {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+    for (const [key, entry] of pendingWrites) {
+        try { window.localStorage.setItem(key, JSON.stringify(entry)); } catch {}
+    }
+    pendingWrites.clear();
+};
+if (typeof window !== 'undefined') window.addEventListener?.('pagehide', flushWrites);
 const DEFAULT_TTL = 1000 * 60 * 60 * 24;
 const VIEWER_SCOPE_PREFIX = 'viewer-';
 
@@ -40,7 +51,7 @@ const readMessengerCache = (scope, key, fallback = null, ttl = DEFAULT_TTL) => {
     }
 
     try {
-        const entry = JSON.parse(window.localStorage.getItem(cacheKey(scope, key)));
+        const entry = pendingWrites.get(cacheKey(scope, key)) || JSON.parse(window.localStorage.getItem(cacheKey(scope, key)));
 
         if(! entry || typeof entry !== 'object' || ! Object.prototype.hasOwnProperty.call(entry, 'data')) {
             return fallback;
@@ -63,10 +74,9 @@ const writeMessengerCache = (scope, key, data) => {
     }
 
     try {
-        window.localStorage.setItem(cacheKey(scope, key), JSON.stringify({
-            timestamp: Date.now(),
-            data: data,
-        }));
+        pendingWrites.set(cacheKey(scope, key), { timestamp: Date.now(), data });
+        if (!flushTimer) flushTimer = setTimeout(flushWrites, 150);
+        flushTimer.unref?.();
 
         return true;
     }
@@ -81,6 +91,7 @@ const removeMessengerCache = (scope, key) => {
     }
 
     try {
+        pendingWrites.delete(cacheKey(scope, key));
         window.localStorage.removeItem(cacheKey(scope, key));
         return true;
     }

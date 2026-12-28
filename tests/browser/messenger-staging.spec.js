@@ -10,7 +10,8 @@ const stagingConfig = {
     destinationChatName: env.MESSENGER_E2E_DESTINATION_CHAT_NAME,
 };
 const isConfigured = Object.values(stagingConfig).every(Boolean)
-    && new URL(stagingConfig.baseUrl).origin === 'https://staging.zulors.com'
+    && (new URL(stagingConfig.baseUrl).origin === 'https://staging.zulors.com'
+        || (env.MESSENGER_E2E_ALLOW_PRODUCTION_QA === '1' && new URL(stagingConfig.baseUrl).origin === 'https://zulors.com' && stagingConfig.username.startsWith('messenger-qa-')))
     && stagingConfig.sourceChatId !== stagingConfig.destinationChatId;
 
 async function signIn(page) {
@@ -57,7 +58,7 @@ test('opens quickly, sends once, forwards, and fits mobile viewport', async ({ p
     await expect(sourceMessage).toHaveCount(1);
     expect(sendRequestCount).toBe(1);
 
-    await sourceMessage.getByTestId('message-actions-dropdown').locator('button').click();
+    await sourceMessage.getByTestId('message-actions-dropdown').click();
     await page.getByText('Forward message', { exact: true }).click();
 
     const forwardDialog = page.getByRole('dialog', { name: 'Forward message' });
@@ -93,7 +94,7 @@ test('opens quickly, sends once, forwards, and fits mobile viewport', async ({ p
         response.url().includes('/api/messenger/send') && response.request().method() === 'POST'
     );
     await mobileComposer.fill(mobileMessageText);
-    await mobileComposer.press('Enter');
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
     const mobileSendResponse = await mobileSendResponsePromise;
     expect(mobileSendResponse.ok()).toBeTruthy();
     await expect(page).toHaveURL(mobileChatUrl);

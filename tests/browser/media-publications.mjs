@@ -28,7 +28,7 @@ let browser;
 try {
     await server.listen();
     const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
-    browser = await chromium.launch({ channel: 'chrome', headless: true });
+    browser = await chromium.launch({ channel: process.env.CI ? undefined : 'chrome', headless: true });
     for (const platform of (process.env.PUBLICATION_WORKER_ONLY ? [] : process.env.PUBLICATION_PLATFORM ? [process.env.PUBLICATION_PLATFORM] : ['mobile', 'desktop'])) for (const kind of kinds) for (const media of mediaKinds) {
         const bytes = media === 'image' ? png : video;
         const mime = media === 'image' ? 'image/png' : 'video/mp4';
@@ -42,7 +42,12 @@ try {
         const requests = [];
         await context.route('**/api/**', route => {
             const request = route.request(); requests.push({ url: request.url(), method: request.method(), body: request.postData() });
-            const data = request.url().endsWith('/capabilities') ? { enabled: true, user_id: 1, kinds: ['post', 'story', 'chat'], privacy_options: ['all'], upload_concurrency: 2 }
+            const data = request.url().endsWith('/messenger/send') ? (() => {
+                const payload = request.postDataJSON();
+                return { id: 52, chat_uuid: payload.chat_id, user_id: 1, content: payload.content, type: 'text', has_parent: true,
+                    meta: { is_deleted: false, client_uid: payload.client_uid }, date: { iso: new Date().toISOString() },
+                    relations: { user: { id: 1, name: 'Uploader' }, reactions: [], media: [] } };
+            })() : request.url().endsWith('/capabilities') ? { enabled: true, user_id: 1, kinds: ['post', 'story', 'chat'], privacy_options: ['all'], upload_concurrency: 2 }
                 : request.url().includes('/media-publications') || request.url().endsWith('/chats') ? [] : request.url().includes('/draft') ? { draft: null } : {};
             return route.fulfill({ json: { data } });
         });
@@ -183,12 +188,9 @@ try {
         assert.equal(requests.some(request => request.method !== 'GET'), false, 'Publish saves locally before the worker sends HTTP');
         if (kind === 'chat' && media === 'image') {
             const photoInput = page.locator('input[type=file][accept^="image/"]').first();
-            const rejected = page.waitForEvent('dialog').then(async dialog => {
-                assert.match(dialog.message(), /Only JPEG, PNG, or WebP/);
-                await dialog.dismiss();
-            });
+            await page.evaluate(() => { window.lastError = ''; });
             await photoInput.setInputFiles({ name: 'movie.mp4', mimeType: 'video/mp4', buffer: png });
-            await rejected;
+            await page.waitForFunction(() => /Only JPEG, PNG, or WebP/.test(window.lastError || ''));
             assert.equal(await photoInput.inputValue(), '');
 
             await page.evaluate(source => window.publicationTest.showMedia(source), 'data:image/png;base64,' + png.toString('base64'));

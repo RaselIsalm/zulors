@@ -47,14 +47,15 @@
                 </div>
                 <div v-if="! commentData.deleted">
                     <div class="block mt-2" v-if="hasReactions">
-                        <ReactionsViewer v-on:add="addReaction" v-bind:reactions="commentData.relations.reactions"></ReactionsViewer>
+                        <ReactionsViewer v-on:add="addReaction" v-on:more="openReactionsPicker" v-bind:reactions="commentData.relations.reactions"></ReactionsViewer>
                     </div>
                 </div>
                 <div v-if="! commentData.deleted" class="flex items-center leading-none mt-2 gap-3">
                     <div class="shrink-0 relative">
                         <MarginalTextButton
                             buttonColor="text-lab-sc"
-                            v-on:click.stop="openReactionsPicker" 
+                            v-on:click.stop="openReactionsPicker"
+                            v-longpress:500="openReactionsPicker"
                         v-bind:buttonText="$t('labels.like')"></MarginalTextButton>
 
                         <PrimaryTransition>
@@ -95,7 +96,7 @@
                 </div>
                 <div class="absolute top-full right-0 z-50" v-if="state.isDropdownOpen">
                     <DropdownMenu v-outside-click="toggleMainDropdown" v-on:click="toggleMainDropdown">
-                        <DropdownReactions v-on:add="addReaction"></DropdownReactions>
+                        <DropdownReactions v-on:add="addReaction" v-on:more="openReactionsPicker"></DropdownReactions>
                         <DropdownMenuItem v-on:click="openReactionsPicker" iconName="heart-rounded" v-bind:textLabel="$t('dd.add_reaction')"></DropdownMenuItem>
                         
                         <template v-if="commentData.meta.is_translatable">
@@ -155,6 +156,7 @@
             });
 
             const openReactionsPicker = function() {
+                state.isDropdownOpen = false;
                 setTimeout(() => {
                     state.isReactionPickerOpen = true;
                 }, 50);

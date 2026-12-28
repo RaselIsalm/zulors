@@ -1,3 +1,4 @@
+import { saveShellSnapshot } from '@/kernel/services/packaged-shell/cache.js';
 import { defineStore } from 'pinia';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import { readLocalFirstSnapshot } from '@/kernel/services/cache/index.js';
@@ -9,6 +10,7 @@ import {
     feedSnapshotStaleAfterMs,
     isAuthCachePurgeError,
     isNotModifiedResponse,
+    filterSeenFeedPosts,
     readFeedSnapshot,
     readFeedSnapshotSync,
     responseEtag,
@@ -28,11 +30,11 @@ const isOptimisticPost = function(postData) {
 };
 
 const getTimelineCacheKey = function() {
-    return `colibri.mobile.timeline.public_feed.first_page.v2.${getBootAuthUserId() || 'guest'}`;
+    return `colibri.mobile.timeline.public_feed.first_page.v3.${getBootAuthUserId() || 'guest'}.${typeof window !== 'undefined' ? window.__zulorsBoot?.feedPolicyVersion || 'legacy' : 'legacy'}`;
 };
 
 const getPublicFeedCacheKey = function() {
-    return 'colibri.mobile.timeline.public_feed.first_page.shared.v1';
+    return `colibri.mobile.timeline.public_feed.first_page.shared.v2.${typeof window !== 'undefined' ? window.__zulorsBoot?.feedPolicyVersion || 'legacy' : 'legacy'}`;
 };
 
 const timelineCacheLimit = feedSnapshotIdbLimit;
@@ -252,13 +254,11 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
             firstPagePromise: null,
             cacheHydrationPromise: null,
             feedType: 'for_you',
-            feedMeta: {
-                ...defaultFeedMeta
-            },
+            feedMeta: extractFeedMeta(cachedSnapshot.meta),
             feedEtag: cachedSnapshot.etag,
             feedSnapshotHash: cachedSnapshot.snapshotHash,
             feedCacheHydratedAt: cachedSnapshot.timestamp,
-            feedSessionId: createFeedSessionId(),
+            feedSessionId: extractFeedMeta(cachedSnapshot.meta).sessionId || createFeedSessionId(),
             viewerScopeGeneration: 0,
             refreshReason: 'initial',
             isRefreshingFirstPage: false,
@@ -295,33 +295,45 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                 return false;
             }
 
-            await colibriAPI().userTimeline().params({
-                filter: {
-                    onset: latestServerPost.id,
-                    type: this.feedType,
-                    session_id: this.feedSessionId,
-                    refresh_reason: 'update'
-                }
-            }).getFrom('feed').then((response) => {
-                if(viewerScopeGeneration !== this.viewerScopeGeneration) {
-                    return;
-                }
+            try {
+                const response = await colibriAPI().userTimeline().params({
+					filter: {
+						onset: latestServerPost.id,
+						type: this.feedType,
+						session_id: this.feedSessionId,
+						refresh_reason: 'update'
+					}
+				}).getFrom('feed');
 
-                this.update = response.data.data;
-            }).catch((error) => {
-                if(viewerScopeGeneration === this.viewerScopeGeneration && error.response) {
-                    this.update = [];
-                }
-            });
+                if(viewerScopeGeneration !== this.viewerScopeGeneration) return false;
+                this.update = filterSeenFeedPosts(getFeedViewerKey(), response.data.data);
+                return true;
+            }
+            catch(error) {
+                if(viewerScopeGeneration === this.viewerScopeGeneration) this.update = [];
+                throw error;
+            }
         },
-        applyUpdate: function() {
+        applyUpdate: function({ preserveExistingPosts = false } = {}) {
             if(this.pendingSnapshot) {
                 const snapshot = this.pendingSnapshot;
                 this.pendingSnapshot = null;
                 this.feedSessionId = snapshot.sessionId;
                 this.refreshReason = 'open';
                 this.filter.page = 1;
-                this.posts = this.mergeOptimisticPosts(snapshot.posts);
+                const snapshotPostIds = new Set(snapshot.posts.map((postData) => postData.id));
+                const incrementalPosts = [];
+                this.update.forEach((postData) => {
+                    if(!snapshotPostIds.has(postData.id)) {
+                        snapshotPostIds.add(postData.id);
+                        incrementalPosts.push(postData);
+                    }
+                });
+                const snapshotPosts = incrementalPosts.concat(filterSeenFeedPosts(getFeedViewerKey(), snapshot.posts));
+                if(preserveExistingPosts) {
+                    snapshotPosts.push(...this.posts.filter((postData) => !snapshotPostIds.has(postData.id)));
+                }
+                this.posts = this.mergeOptimisticPosts(snapshotPosts);
                 this.applyFeedMeta(snapshot.meta);
                 this.feedEtag = snapshot.etag;
                 this.feedSnapshotHash = snapshot.snapshotHash;
@@ -335,15 +347,9 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
 
             const existingIds = new Set(this.posts.map((post) => post.id));
 
-            this.update.forEach((postItem) => {
-                const exists = existingIds.has(postItem.id);
-                
-                if (! exists) {
-                    prefetchTimelineMedia([postItem]);
-                    this.posts.unshift(postItem);
-                    existingIds.add(postItem.id);
-                }
-            });
+            const incoming = this.update.filter(post => !existingIds.has(post.id));
+            prefetchTimelineMedia(incoming);
+            this.posts = incoming.concat(this.posts);
 
             this.update = [];
             this.persistFirstPage();
@@ -359,13 +365,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                 }
             }
 
-            if(this.posts.length < 2) {
-                return false;
-            }
-
-            this.posts = [...this.posts.slice(1), this.posts[0]];
-
-            return true;
+            return false;
         },
         initialLoad: async function() {
             installTimelineScopeEvents(this);
@@ -523,7 +523,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                     type: this.feedType,
                     session_id: sessionId,
                     refresh_reason: refreshReason,
-                    fast_start: ['initial', 'warm', 'home_tap'].includes(refreshReason)
+                    fast_start: ['initial', 'open', 'warm', 'return', 'home_tap', 'pull'].includes(refreshReason)
                 }
             });
             const validatorHeaders = sessionId === this.feedSessionId
@@ -556,7 +556,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                     return response;
                 }
 
-                const posts = response.data.data;
+                const posts = filterSeenFeedPosts(getFeedViewerKey(), response.data.data);
 
                 warmHomeFeedMedia(posts);
 
@@ -608,7 +608,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
         },
         hydrateBootFeed: function(homeFeed) {
             installTimelineScopeEvents(this);
-            const posts = Array.isArray(homeFeed?.posts) ? homeFeed.posts : [];
+            const posts = filterSeenFeedPosts(getFeedViewerKey(), Array.isArray(homeFeed?.posts) ? homeFeed.posts : []);
 
             if(! posts.length) {
                 return false;
@@ -668,7 +668,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
             return cacheHydrationPromise;
         },
         applyCachedFeedSnapshot: function(snapshot) {
-            const posts = Array.isArray(snapshot?.posts) ? snapshot.posts : [];
+            const posts = filterSeenFeedPosts(getFeedViewerKey(), Array.isArray(snapshot?.posts) ? snapshot.posts : []);
 
             if(! posts.length) {
                 return false;
@@ -680,7 +680,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
             this.feedEtag = snapshot.etag || this.feedEtag;
             this.feedSnapshotHash = snapshot.snapshotHash || this.feedSnapshotHash;
             this.feedCacheHydratedAt = snapshot.timestamp || this.feedCacheHydratedAt;
-            this.applyFeedMeta(snapshot.meta, false);
+            this.applyFeedMeta(snapshot.meta);
 
             return true;
         },
@@ -696,11 +696,37 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
 
             try {
                 const response = await this.load({ signal: requestController?.signal });
+                if(this.feedType === 'for_you' && Array.isArray(response?.data?.data)) {
+                    response.data.data = filterSeenFeedPosts(getFeedViewerKey(), response.data.data);
+                }
                 if(sessionId === this.feedSessionId) {
                     this.applyFeedMeta(response?.data?.meta, false);
                 }
                 return response;
             } catch (error) {
+                if(viewerScopeGeneration === this.viewerScopeGeneration
+                    && sessionId === this.feedSessionId && [409, 422].includes(error?.response?.status)) {
+                    const nextSessionId = createFeedSessionId();
+                    const response = await colibriAPI().userTimeline().with({ filter: {
+                        type: this.feedType, page: 1, session_id: nextSessionId,
+                        refresh_reason: 'resume',
+                        resume_post_ids: this.posts.filter(post => post.type !== 'ad')
+                            .slice(-200).map(post => Number(post.id)).filter(Number.isFinite),
+                    } }).withSignal(requestController?.signal).sendTo('feed/resume').catch(resumeError => {
+                        if(viewerScopeGeneration === this.viewerScopeGeneration && sessionId === this.feedSessionId) this.filter.page = previousPage;
+                        throw resumeError;
+                    });
+                    if(viewerScopeGeneration !== this.viewerScopeGeneration || sessionId !== this.feedSessionId) {
+                        throw new DOMException('Feed changed during resume', 'AbortError');
+                    }
+                    if(this.feedType === 'for_you' && Array.isArray(response?.data?.data)) {
+                        response.data.data = filterSeenFeedPosts(getFeedViewerKey(), response.data.data);
+                    }
+                    this.feedSessionId = nextSessionId;
+                    this.filter.page = 1;
+                    this.applyFeedMeta(response?.data?.meta);
+                    return response;
+                }
                 if(viewerScopeGeneration === this.viewerScopeGeneration) {
                     this.filter.page = previousPage;
                 }
@@ -721,7 +747,8 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
         },
         appendPosts: function(posts) {
             const existingIds = new Set(this.posts.map((postData) => postData.id));
-            const nextPosts = posts.filter((postData) => ! existingIds.has(postData.id));
+            const nextPosts = filterSeenFeedPosts(getFeedViewerKey(), posts)
+                .filter((postData) => ! existingIds.has(postData.id));
 
             prefetchTimelineMedia(nextPosts);
             this.posts = this.posts.concat(nextPosts);
@@ -730,6 +757,9 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
             return nextPosts.length > 0;
         },
         prependPost: function(postData) {
+            if(this.feedType === 'for_you' && filterSeenFeedPosts(getFeedViewerKey(), [postData]).length === 0) {
+                return this.posts;
+            }
             this.posts = this.posts.filter((item) => {
                 return item.id != postData.id;
             });
@@ -855,6 +885,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
             this.feedCacheHydratedAt = Date.now();
 
             writeFeedSnapshot(getFeedViewerKey(), getTimelineCacheKey(), snapshot).catch(() => {});
+            saveShellSnapshot({ posts });
 
             if(! isAuthenticatedBoot()) {
                 writeFeedSnapshot('guest', getPublicFeedCacheKey(), snapshot).catch(() => {});
@@ -887,7 +918,7 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                         fast_start: false
                     }
                 });
-                const validatorHeaders = buildFeedValidatorHeaders(this.feedEtag);
+                const validatorHeaders = sessionId === this.feedSessionId ? buildFeedValidatorHeaders(this.feedEtag) : {};
 
                 if(Object.keys(validatorHeaders).length) {
                     request.withHeaders(validatorHeaders);
@@ -913,6 +944,17 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
 
                 warmHomeFeedMedia(posts);
 
+                const incomingOrganic = posts.filter(post => post.type !== 'ad');
+                const currentOrganic = this.posts.filter(post => post.type !== 'ad' && !post.meta?.is_optimistic)
+                    .slice(0, incomingOrganic.length);
+                if(incomingOrganic.length === currentOrganic.length
+                    && incomingOrganic.every((post, index) => post.id === currentOrganic[index].id)) {
+                    const freshById = new Map(incomingOrganic.map(post => [post.id, post]));
+                    this.posts = this.posts.map(post => freshById.get(post.id) || post);
+                    this.persistFirstPage();
+                    return this.posts;
+                }
+
                 const cachedPosts = posts.filter((postData) => {
                     return ! isOptimisticPost(postData);
                 }).slice(0, timelineCacheLimit);
@@ -924,7 +966,12 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                     etag: responseEtag(response),
                     snapshotHash: responseSnapshotHash(response)
                 };
-                this.update = cachedPosts.filter((postData) => ! this.posts.some((current) => current.id === postData.id));
+                const currentPostIds = new Set(this.posts.map((postData) => postData.id));
+                const snapshotUpdates = cachedPosts.filter((postData) => !currentPostIds.has(postData.id));
+                const snapshotUpdateIds = new Set(snapshotUpdates.map((postData) => postData.id));
+                const incrementalUpdates = this.update.filter((postData) => !currentPostIds.has(postData.id)
+                    && !snapshotUpdateIds.has(postData.id));
+                this.update = incrementalUpdates.concat(snapshotUpdates);
 
                 return cachedPosts;
             }
@@ -932,16 +979,26 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                 return this.posts;
             }
         },
-        refreshOnAppVisible: function(options = {}) {
-            const minIntervalMs = Number(options.minIntervalMs || 4000);
+        refreshOnAppVisible: async function(options = {}) {
+            const minIntervalMs = Number(options.minIntervalMs ?? 4000);
             const now = Date.now();
 
-            if(this.isRefreshingFirstPage || this.firstPagePromise || this.warmPromise) {
-                return Promise.resolve(this.posts);
+            const inFlightRequest = this.firstPagePromise || this.warmPromise;
+            if(inFlightRequest) {
+                try {
+                    await inFlightRequest;
+                }
+                catch {}
+
+                return this.posts;
+            }
+
+            if(this.isRefreshingFirstPage) {
+                return this.posts;
             }
 
             if((now - this.lastVisibleRefreshAt) < minIntervalMs) {
-                return Promise.resolve(this.posts);
+                return this.posts;
             }
 
             this.lastVisibleRefreshAt = now;
@@ -950,18 +1007,10 @@ const useTimelineStore = defineStore('mobile_timeline_store', {
                 return this.initialLoad();
             }
 
-            return this.updateFeed()
-                .then(() => {
-                    return this.prefetchOpenFeed({
-                        refreshReason: options.refreshReason || 'open'
-                    }).catch(() => this.posts);
-                })
-                .then(() => {
-                    return this.posts;
-                })
-                .catch(() => {
-                    return this.posts;
-                });
+            return this.refreshFirstPage({
+                refreshReason: options.refreshReason || 'open',
+                attempts: options.attempts ?? 2
+            }).then(() => this.posts);
         },
         startFeedSession: function(refreshReason = 'refresh') {
             ++this.refreshRequestId;

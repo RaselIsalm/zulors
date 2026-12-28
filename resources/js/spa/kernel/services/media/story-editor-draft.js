@@ -61,6 +61,7 @@ async function saveStoryEditorDraft(draft) {
 			edited: Boolean(draft.edited),
 			selectedMusicTrack: draft.selectedMusicTrack || null,
 			musicBaked: Boolean(draft.musicBaked),
+			uploadRequestId: draft.uploadRequestId || null,
 			updatedAt: Date.now(),
 		});
 	}).catch(() => {});

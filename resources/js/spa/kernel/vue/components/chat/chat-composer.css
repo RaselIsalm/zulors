@@ -1,0 +1,99 @@
+.chat-composer-shell {
+    position: relative;
+    z-index: 40;
+    min-width: 0;
+    flex-shrink: 0;
+    padding: var(--chat-composer-padding, 0.5rem clamp(0.5rem, 2vw, 1.5rem));
+    background: var(--color-bg-pr);
+}
+
+.chat-composer-pill {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: flex-end;
+    gap: 0.125rem;
+    min-width: 0;
+    min-height: 3.25rem;
+    padding: 0.25rem;
+    border: 1px solid var(--color-bord-card, var(--color-bord-pr, rgb(120 120 120 / 24%)));
+    border-radius: 9999px;
+    background: var(--color-bg-pr);
+    box-sizing: border-box;
+}
+
+.chat-composer-pill:focus-within {
+    border-color: var(--color-brand-900, #4f46e5);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-brand-900, #4f46e5) 18%, transparent);
+}
+
+.chat-composer-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: flex-end;
+    gap: 0.125rem;
+}
+
+.chat-composer-pill .chat-composer-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+    touch-action: manipulation;
+}
+
+.chat-composer-pill .chat-composer-icon:focus-visible {
+    outline: 2px solid var(--color-brand-900);
+    outline-offset: -3px;
+}
+
+.chat-composer-icon svg {
+    width: var(--spacing-icon-normal, 22px);
+    height: var(--spacing-icon-normal, 22px);
+}
+
+.chat-composer-send {
+    margin-inline-start: auto;
+    color: var(--color-brand-900);
+}
+
+.chat-composer-field {
+    box-sizing: border-box;
+    flex: 1 1 5rem;
+    width: 0;
+    min-width: 4.5rem;
+    min-height: 42px;
+    height: 42px;
+    max-height: 132px;
+    font-size: max(16px, var(--text-par-m, 1rem));
+    line-height: 1.4;
+    overflow-x: hidden;
+    overflow-y: hidden;
+    overflow-wrap: anywhere;
+    display: block;
+    border: 0;
+    scrollbar-width: thin;
+    padding: 0.625rem 0.5rem;
+    background: transparent;
+    color: var(--color-lab-pr);
+    resize: none !important;
+    appearance: none;
+    outline: none;
+}
+
+.chat-composer-field::placeholder {
+    color: var(--color-lab-sc);
+    white-space: nowrap;
+}
+
+@media (max-width: 360px) {
+    .chat-composer-pill .chat-composer-icon {
+        flex-basis: 40px;
+        width: 40px;
+        height: 42px;
+    }
+
+    .chat-composer-field {
+        min-width: 3.75rem;
+    }
+}

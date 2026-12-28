@@ -194,6 +194,8 @@ function evictViewerAppCaches(viewerId) {
     const viewerPrefixes = [
         `zulors.profile.header.v1.viewer-${userId}.`,
         `colibri:messenger:v2:viewer-${userId}:`,
+        `colibri:messenger:v3:viewer-${userId}:`,
+        `colibri:messenger:v4:viewer-${userId}:`,
         `colibri:mobile:messenger-inbox:v2:viewer-${userId}:`,
         `colibri:desktop:messenger-inbox:v2:viewer-${userId}:`,
     ];

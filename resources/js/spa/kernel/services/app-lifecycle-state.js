@@ -137,7 +137,9 @@ function installAppLifecycleState(router, variant = 'web') {
     window.addEventListener('zulors:app-resume', restore);
     window.addEventListener('zulors:app-pause', handleAppPause);
     window.addEventListener('zulors:startup', handleStartup);
-    router?.afterEach?.((to) => {
+    router?.afterEach?.((to, from, failure) => {
+        if (failure) return;
+        document.documentElement?.classList.toggle('zulors-reels-route', to?.name === 'explore_reels');
         rememberNativeRoute(to?.fullPath || router.currentRoute?.value?.fullPath);
         window.requestIdleCallback?.(save) || window.setTimeout(save, 0);
     });

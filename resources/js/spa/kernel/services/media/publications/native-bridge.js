@@ -51,7 +51,7 @@ export class NativePublicationBridge {
         try { return await this.request('capabilities', {}, 2000); } catch { return null; }
     }
 
-    async pick(type) {
+    async pick(type, { multiple = false } = {}) {
         const mimeTypes = type === 'video'
             ? ['video/*']
             : type === 'image'
@@ -67,7 +67,7 @@ export class NativePublicationBridge {
                         'text/plain', 'application/zip', 'application/vnd.rar'
                     ]
                     : ['image/jpeg', 'image/png', 'image/webp', 'video/*'];
-        const result = await this.request('pick', { type, kinds: type === 'media' ? ['image', 'video'] : [type], mime_types: mimeTypes, multiple: false }, 180000);
+        const result = await this.request('pick', { type, kinds: type === 'media' ? ['image', 'video'] : [type], mime_types: mimeTypes, multiple }, 180000);
         const items = Array.isArray(result) ? result : result?.items || (result?.native_file_id ? [result] : []);
         return items.filter(item => item.native_file_id && item.size > 0);
     }

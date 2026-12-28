@@ -1,17 +1,25 @@
 <template>
-	<div ref="swipeSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchmove="handlePullMove" v-on:touchend.passive="handlePullEnd" v-on:touchcancel.passive="cancelPull">
+	<div data-zulors-home ref="swipeSurfaceRef" v-on:touchstart.passive="handlePullStart" v-on:touchmove="handlePullMove" v-on:touchend.passive="handlePullEnd" v-on:touchcancel.passive="cancelPull">
 		<Teleport to="body">
 			<PullToRefreshIndicator v-bind:distance="pullDistance" v-bind:pulling="isPulling" v-bind:refreshing="isRefreshing"></PullToRefreshIndicator>
 		</Teleport>
 		<TimelineContainer>
 	        <div class="px-4 pb-3 pt-3">
 	            <StoriesFeed></StoriesFeed>
-                <PublicationOutbox @published="refreshPublishedMedia" />
+                <PublicationOutbox v-if="postVisualReady" @published="refreshPublishedMedia" />
 	        </div>
 	        <Border height="h-2" opacity="opacity-30"></Border>
 			<div class="pb-6">
 				<div v-if="timelinePosts.length">
-					<VirtualizedPostList class="block" v-bind:items="timelinePosts" v-bind:getKey="getTimelinePostKey" v-bind:estimatedItemHeight="640">
+                    <p v-if="state.refreshFailed" role="status" class="mx-4 my-3 rounded-lg bg-fill-qt px-3 py-2 text-center text-sm">
+                        {{ $t('labels.home_feed_refresh_failed') }}
+                        <button type="button" class="ml-2 underline" v-on:click="retryHomeRefresh">{{ $t('labels.retry') }}</button>
+                    </p>
+                    <p v-if="state.paginationFailed" role="status" class="py-3 text-center text-sm">
+                        Could not load more posts.
+                        <button type="button" class="underline" @click="retryNextPage">{{ $t('labels.retry') }}</button>
+                    </p>
+					<VirtualizedPostList ref="timelineListRef" class="block" v-bind:items="timelinePosts" v-bind:getKey="getTimelinePostKey" v-bind:estimatedItemHeight="640">
 						<template v-slot:default="{ item: postData, index }">
 							<NativeSponsoredPost
 								v-if="postData.type === 'ad'"
@@ -38,9 +46,6 @@
 						</div>
 					</div>
 				</div>
-				<div v-else-if="state.isLoadingContent">
-					<TimelinePublicationSkeleton v-for="i in 5" v-bind:key="i"></TimelinePublicationSkeleton>
-				</div>
 				<div v-else>
 					<div class="py-32">
 						<p class="text-lab-sc text-par-s text-center">
@@ -60,7 +65,8 @@
 </template>
 
 <script>
-    import { defineComponent, defineAsyncComponent, reactive, onMounted, computed, onUnmounted, ref, nextTick, watch } from 'vue';
+    import { defineComponent, defineAsyncComponent, reactive, onMounted, onActivated, computed, onUnmounted, ref, nextTick, watch } from 'vue';
+    import { onBeforeRouteLeave } from 'vue-router';
     import { useTimelineStore } from '@M/store/timeline/timeline.store.js';
     import { useDeletePost } from '@/kernel/vue/composables/delete-post/index.js';
     import { useInfiniteScroll } from '@/kernel/vue/composables/infinite-scroll/index.js';
@@ -70,47 +76,60 @@
     import { mobileHomeSwipeSequence, useSwipeRouteNavigation } from '@/kernel/vue/composables/swipe-route-navigation/index.js';
     import { colibriEventBus } from '@/kernel/events/bus/index.js';
     import BRD from '@/kernel/websockets/brd/index.js';
+    import { markStartupEvent } from '@/kernel/services/startup/index.js';
     import { queueMetric } from '@/kernel/services/performance/index.js';
 
     import TimelinePublication from '@M/components/timeline/feed/TimelinePublication.vue';
-    import TimelinePublicationSkeleton from '@M/components/timeline/feed/TimelinePublicationSkeleton.vue';
     import TimelineContainer from '@M/components/timeline/feed/TimelineContainer.vue';
     import VirtualizedPostList from '@/kernel/vue/components/lists/VirtualizedPostList.vue';
     import StoriesFeed from '@M/components/stories/feed/StoriesFeed.vue';
     import { useStoriesStore } from '@M/store/stories/stories.store.js';
-    import PublicationOutbox from '@/kernel/vue/components/media/publications/PublicationOutbox.vue';
+    const PublicationOutbox = defineAsyncComponent(() => import('@/kernel/vue/components/media/publications/PublicationOutbox.vue'));
     import PullToRefreshIndicator from '@M/components/general/pull-to-refresh/PullToRefreshIndicator.vue';
 
     const initialCacheReadTimeoutMs = 120;
-    const feedLoadTimeoutMs = 10000;
+    let homeFeedUpdatePromise = null;
 
     const isFeedCancellationError = (error) => error?.name === 'AbortError'
         || error?.name === 'CanceledError'
         || error?.code === 'ERR_CANCELED'
         || error?.__CANCEL__ === true;
 
-    const withFeedTimeout = (promise) => {
-        let timeoutId = null;
-        const timeout = new Promise((resolve) => {
-            timeoutId = window.setTimeout(() => resolve(false), feedLoadTimeoutMs);
-        });
-
-        return Promise.race([promise.then(() => true), timeout]).finally(() => {
-            if(timeoutId) {
-                window.clearTimeout(timeoutId);
-            }
-        });
-    };
-
     export default defineComponent({
         setup: function() {
             const homeFeedStartedAt = performance.now();
+            const postVisualReady = ref(Boolean(window.__zulorsStartup?.marks?.first_visual_ready));
+            const afterStartupVisual = event => {
+                if (event.detail?.name !== 'first_visual_ready') return;
+                postVisualReady.value = true;
+                window.removeEventListener('zulors:startup', afterStartupVisual);
+            };
+            window.addEventListener('zulors:startup', afterStartupVisual);
+            onUnmounted(() => window.removeEventListener('zulors:startup', afterStartupVisual));
+            let hasActivatedHomeOnce = false;
+            let isRefreshingOnActivation = false;
             let firstPostMetricQueued = false;
+            let readinessObserver;
+            let interactiveReported = false;
+            const reportInteractive = () => {
+                if (interactiveReported || !swipeSurfaceRef.value?.isConnected) return;
+                const card = swipeSurfaceRef.value.querySelector('.base-publication');
+                if (!card || card.querySelector('[data-zulors-content-ready="false"]')) return;
+                interactiveReported = true;
+                readinessObserver?.disconnect();
+                const detail = { route: 'home_index', cached: cachedAtEntry, posts: timelinePosts.value.length };
+                swipeSurfaceRef.value.setAttribute('aria-label', 'Home feed ready');
+                markStartupEvent('home_interactive_ready', detail);
+                window.ZulorsStartup?.homeInteractiveReady?.(JSON.stringify(detail));
+            };
             const swipeSurfaceRef = ref(null);
+            const timelineListRef = ref(null);
             const state = reactive({
                 isLoadingContent: true,
                 feedLoadFailed: false,
+                refreshFailed: false,
                 noMoreContent: false,
+                paginationFailed: false,
                 isUpdating: false,
                 isManualRefreshing: false,
                 filter: {
@@ -121,6 +140,7 @@
             let updateIntervalId = null;
             let realtimeChannel = null;
             let isHomeTapRefreshing = false;
+            let isHomeRouteActive = true;
 
             const { postDeleter } = useDeletePost();
 
@@ -130,6 +150,46 @@
             const timelinePosts = computed(() => {
                 return timelineStore.posts;
             });
+
+            const applyFetchedTimelineUpdates = async () => {
+                const hasUpdates = Boolean(timelineStore.pendingSnapshot || timelineStore.update.length);
+                if(!hasUpdates) return false;
+
+                timelineStore.applyUpdate();
+                state.noMoreContent = timelineStore.feedMeta.hasMore === false || timelinePosts.value.length === 0;
+                state.paginationFailed = false;
+
+                await nextTick();
+                timelineListRef.value?.scrollToTop?.();
+
+                return true;
+            };
+
+            const refreshHomeAfterActivation = async () => {
+                if(isRefreshingOnActivation || document.hidden) return;
+                isRefreshingOnActivation = true;
+
+                try {
+                    if(timelineStore.pendingSnapshot) {
+                        await applyFetchedTimelineUpdates();
+                    }
+                    else {
+                        const inFlightRequest = timelineStore.firstPagePromise || timelineStore.warmPromise;
+                        if(inFlightRequest) await inFlightRequest;
+                        else await timelineStore.refreshFirstPage({ refreshReason: 'return', attempts: 2 });
+                        await applyFetchedTimelineUpdates();
+                    }
+                }
+                catch (error) {
+                    if(!isFeedCancellationError(error)) {
+                        state.refreshFailed = timelinePosts.value.length > 0;
+                        console.log(error);
+                    }
+                }
+                finally {
+                    isRefreshingOnActivation = false;
+                }
+            };
 
             watch(() => Math.max(timelineStore.lastFirstPageLoadedAt, timelineStore.feedCacheHydratedAt), (timestamp) => {
                 const boot = window.__zulorsBoot;
@@ -166,6 +226,9 @@
                         cache_status: cachedAtEntry ? 'hit' : 'miss',
                     });
                     window.ZulorsStartup?.homeContentReady?.();
+                    readinessObserver = new MutationObserver(reportInteractive);
+                    readinessObserver.observe(swipeSurfaceRef.value, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-zulors-content-ready'] });
+                    reportInteractive();
                 }));
             }, { immediate: true, flush: 'post' });
 
@@ -181,6 +244,19 @@
             const getTimelinePostKey = (postData, index) => postData?.type === 'ad'
                 ? `ad:${postData.id}`
                 : (postData?.hash_id || postData?.id || index);
+
+            const updateHomeFeed = async () => {
+                if(homeFeedUpdatePromise) return homeFeedUpdatePromise;
+
+                const request = timelineStore.updateFeed();
+                homeFeedUpdatePromise = request;
+                try {
+                    return await request;
+                }
+                finally {
+                    if(homeFeedUpdatePromise === request) homeFeedUpdatePromise = null;
+                }
+            };
 
             const timelineFeedSessionId = computed(() => {
                 return timelineStore.feedSessionId;
@@ -216,21 +292,23 @@
 
             const refreshLatestFeed = async () => {
                 if(state.isUpdating || document.hidden || (!timelinePosts.value.length
-                    && (state.isLoadingContent || state.feedLoadFailed))) {
+                    && (state.isLoadingContent || state.feedLoadFailed))
+                    || timelineStore.isRefreshingFirstPage || timelineStore.firstPagePromise || timelineStore.warmPromise) {
                     return;
                 }
 
                 state.isUpdating = true;
 
                 try {
-                    await timelineStore.updateFeed();
-
-                    if(timelineStore.update.length) {
-                        timelineStore.applyUpdate();
+                    await updateHomeFeed();
+                    state.refreshFailed = false;
+                    if(isHomeRouteActive) {
+                        await applyFetchedTimelineUpdates();
                     }
 
                 } catch (error) {
-                    console.log(error);
+                    state.refreshFailed = timelinePosts.value.length > 0 && !isFeedCancellationError(error);
+                    if(!isFeedCancellationError(error)) console.log(error);
                 } finally {
                     state.isUpdating = false;
                 }
@@ -256,6 +334,13 @@
                 shouldRun: () => !state.isLoadingContent && timelinePosts.value.length > 0 && !document.hidden
             });
 
+            const retryNextPage = () => {
+                state.paginationFailed = false;
+                return loadMorePost();
+            };
+
+            const retryHomeRefresh = () => refreshLatestFeed();
+
             const handleHomeScrollRefresh = async () => {
                 if(isHomeTapRefreshing) {
                     return;
@@ -264,13 +349,16 @@
                 isHomeTapRefreshing = true;
 
                 try {
+                    state.refreshFailed = false;
                     await scrollWindowToTop();
                     await timelineStore.refreshFirstPage({
                         refreshReason: 'home_tap',
                         attempts: 3
                     });
+                    await applyFetchedTimelineUpdates();
                 } catch (error) {
-                    console.log(error);
+                    state.refreshFailed = timelinePosts.value.length > 0 && !isFeedCancellationError(error);
+                    if(!isFeedCancellationError(error)) console.log(error);
                 } finally {
                     isHomeTapRefreshing = false;
                 }
@@ -280,10 +368,13 @@
                 if(state.isManualRefreshing) return;
                 state.isManualRefreshing = true;
                 try {
-                    timelineStore.previewRefreshImmediately();
+                    state.refreshFailed = false;
                     await nextTick();
                     await timelineStore.refreshFirstPage({ refreshReason: 'pull' });
-                    timelineStore.applyUpdate();
+                    await applyFetchedTimelineUpdates();
+                }
+                catch (error) {
+                    state.refreshFailed = timelinePosts.value.length > 0 && !isFeedCancellationError(error);
                 }
                 finally {
                     state.isManualRefreshing = false;
@@ -311,17 +402,18 @@
 
                 for(let attempt = 0; attempt < 2; attempt++) {
                     try {
-                        const completed = await withFeedTimeout(request);
-                        if(completed || timelinePosts.value.length) return true;
-
-                        if(attempt === 0) {
-                            request = timelineStore.retryInitialLoad();
-                            continue;
-                        }
+                        // The API client owns the network timeout. A local timer used to
+                        // abort this in-flight request after ten seconds, even when the
+                        // server was about to return a valid first page.
+                        await request;
+                        // A successful empty page is an empty feed, not a load failure.
+                        return true;
                     }
                     catch(error) {
-                        if(isFeedCancellationError(error) && attempt === 0) {
-                            request = timelineStore.firstPagePromise || timelineStore.retryInitialLoad();
+                        if(attempt === 0) {
+                            request = isFeedCancellationError(error)
+                                ? (timelineStore.firstPagePromise || timelineStore.retryInitialLoad())
+                                : timelineStore.retryInitialLoad();
                             continue;
                         }
 
@@ -329,12 +421,12 @@
                     }
                 }
 
-                if(!timelinePosts.value.length) timelineStore.abortFeedRequest();
                 state.feedLoadFailed = ! timelinePosts.value.length;
                 return ! state.feedLoadFailed;
             };
 
             const retryInitialFeed = async () => {
+                if(state.isLoadingContent || timelinePosts.value.length) return;
                 try {
                     await loadInitialFeed(timelineStore.retryInitialLoad());
                 }
@@ -343,7 +435,15 @@
                 }
             };
 
+            const recoverInitialFeed = () => {
+                if(!document.hidden && state.feedLoadFailed) retryInitialFeed();
+            };
+
+            window.addEventListener('online', recoverInitialFeed);
+            document.addEventListener('visibilitychange', recoverInitialFeed);
+
             onMounted(async () => {
+                isHomeRouteActive = true;
                 colibriEventBus.on(homeScrollRefreshEvent, handleHomeScrollRefresh);
 
                 const earlyLoad = timelinePosts.value.length ? null : timelineStore.initialLoad();
@@ -351,16 +451,24 @@
                 const hasInstantPosts = await hydrateInstantTimeline();
 
                 try {
-                    if(hasInstantPosts) {
-                        if (!earlyLoad && Date.now() - timelineStore.lastFirstPageLoadedAt >= 4000) {
-                            timelineStore.refreshOnAppVisible({ refreshReason: 'open' }).catch(() => {});
-                        }
+                    if(timelineStore.pendingSnapshot) {
+                        await applyFetchedTimelineUpdates();
+                    }
+                    else if(hasInstantPosts) {
+                        await timelineStore.refreshOnAppVisible({
+                            refreshReason: 'open',
+                            minIntervalMs: 0,
+                            attempts: 2
+                        });
+                        await applyFetchedTimelineUpdates();
                     }
                     else {
                         await loadInitialFeed(earlyLoad || timelineStore.initialLoad());
+                        await applyFetchedTimelineUpdates();
                     }
                 } catch (error) {
                     state.feedLoadFailed = !timelinePosts.value.length && !isFeedCancellationError(error);
+                    state.refreshFailed = timelinePosts.value.length > 0 && !isFeedCancellationError(error);
                 } finally {
                     state.isLoadingContent = false;
 
@@ -369,7 +477,24 @@
                 }
             });
 
+            onActivated(() => {
+                isHomeRouteActive = true;
+                if(!hasActivatedHomeOnce) {
+                    hasActivatedHomeOnce = true;
+                    return;
+                }
+
+                refreshHomeAfterActivation();
+            });
+
+            onBeforeRouteLeave(() => {
+                isHomeRouteActive = false;
+            });
+
             onUnmounted(() => {
+                window.removeEventListener('online', recoverInitialFeed);
+                document.removeEventListener('visibilitychange', recoverInitialFeed);
+                readinessObserver?.disconnect();
                 colibriEventBus.off(homeScrollRefreshEvent, handleHomeScrollRefresh);
 
                 if(updateIntervalId) {
@@ -390,14 +515,15 @@
 							let content = response.data.data;
 
 							if(content.length) {
-								state.noMoreContent = ! timelineStore.appendPosts(content);
+								timelineStore.appendPosts(content);
+                                state.noMoreContent = response?.data?.meta?.feed?.has_more === false;
 							}
 							else{
-								state.noMoreContent = true;
+								state.noMoreContent = response?.data?.meta?.feed?.has_more !== true;
 							}
 						}).catch((error) => {
 							if(error.response) {
-								state.noMoreContent = true;
+								state.noMoreContent = response?.data?.meta?.feed?.has_more !== true;
 							}
 						});
 
@@ -414,7 +540,9 @@
             });
 
             return {
+                postVisualReady,
                 retryInitialFeed,
+                timelineListRef,
                 refreshPublishedMedia: () => {
                     refreshLatestFeed();
                     useStoriesStore().fetchStoriesFeed().catch(() => {});
@@ -429,6 +557,8 @@
                 cancelPull: cancelPull,
                 timelinePosts: timelinePosts,
                 getTimelinePostKey: getTimelinePostKey,
+                retryNextPage,
+                retryHomeRefresh,
                 timelineStore: timelineStore,
                 timelineFeedSessionId: timelineFeedSessionId,
                 timelineFeedType: timelineFeedType,
@@ -444,7 +574,6 @@
         components: {
             PublicationOutbox,
             TimelinePublication: TimelinePublication,
-            TimelinePublicationSkeleton: TimelinePublicationSkeleton,
             TimelineContainer: TimelineContainer,
             VirtualizedPostList: VirtualizedPostList,
             StoriesFeed: StoriesFeed,

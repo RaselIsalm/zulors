@@ -118,6 +118,20 @@ test('authenticated media marked private is not written to the shared worker cac
     assert.equal(await worker.cache.match(request), undefined);
 });
 
+test('Android native media previews bypass the service worker for playback and seeking', async () => {
+    const worker = createWorkerHarness();
+    const path = '/__zulors_native_media__/12345678-1234-1234-1234-123456789abc';
+
+    for (const destination of ['image', 'video', 'audio', '']) {
+        const request = new worker.Request(path, destination === 'video' ? { headers: { Range: 'bytes=0-' } } : undefined);
+        Object.defineProperty(request, 'destination', { value: destination });
+        assert.equal(await worker.dispatchFetch(request), undefined);
+    }
+
+    assert.equal(worker.requests.length, 0);
+    assert.equal(await worker.cache.match(path), undefined);
+});
+
 test('the current reel keeps its poster ahead of older low-priority media at the LRU entry limit', async () => {
     const worker = createWorkerHarness();
     const currentUrl = `${worker.origin}/media/current.jpg`;

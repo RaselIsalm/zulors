@@ -2,7 +2,18 @@
     <div class="mb-8">
         <PageTitle v-bind:hasBack="true" v-bind:titleText="$t('settings.personal_info_settings')"></PageTitle>
     </div>
-    <div v-if="! state.isLoading" class="block">
+    <div v-if="state.isLoading" class="block">
+        <div class="flex-center h-96">
+            <PrimarySpinAnimation></PrimarySpinAnimation>
+        </div>
+    </div>
+    <div v-else-if="state.loadFailed" class="block py-8 text-center">
+        <p class="mb-3 text-par-m text-lab-sc">{{ $t('labels.something_went_wrong') }}</p>
+        <button type="button" class="text-par-m font-medium text-brand-900 underline" v-on:click="loadSettings">
+            {{ $t('labels.retry') }}
+        </button>
+    </div>
+    <div v-else class="block">
         <div class="mb-8">
             <h6 class="text-par-m text-lab-sc">
                 {{ $t('settings.forms.personal_info.page_desc') }}
@@ -32,11 +43,6 @@
             v-bind:titleText="$t('settings.forms.personal_info.residence_city')"></SectionLink>
         </div>
     </div>
-    <div v-else class="block">
-        <div class="flex-center h-96">
-            <PrimarySpinAnimation></PrimarySpinAnimation>
-        </div>
-    </div>
 </template>
 
 <script>
@@ -48,22 +54,33 @@
     export default defineComponent({
         setup: function() {
             const state = reactive({
-                isLoading: true
+                isLoading: true,
+                loadFailed: false
             });
 
             const formData = ref({});
 
-            onMounted(async () => {
-                await colibriAPI().userSettings().getFrom('personal/settings').then((response) => {
-                    formData.value = response.data.data;
+            const loadSettings = async () => {
+                state.isLoading = true;
+                state.loadFailed = false;
 
+                try {
+                    const response = await colibriAPI().userSettings().getFrom('personal/settings');
+                    formData.value = response.data.data;
+                } catch (error) {
+                    state.loadFailed = true;
+                    toastError(error.response?.data?.message || __t('labels.something_went_wrong'));
+                } finally {
                     state.isLoading = false;
-                });
-            });
+                }
+            };
+
+            onMounted(loadSettings);
 
             return {
                 state: state,
-                formData: formData
+                formData: formData,
+                loadSettings: loadSettings
             }
         },
         components: {

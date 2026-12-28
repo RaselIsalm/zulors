@@ -13,6 +13,14 @@ class ReactionService implements ReactionServiceInterface
 	private $reactable;
 	private $userId;
 	private $unifiedId;
+	private bool $lockingReads = false;
+
+	public function useLockingReads(): self
+	{
+		$this->lockingReads = true;
+
+		return $this;
+	}
 
 	public function setUnifiable(string $unifiedId): self
 	{
@@ -37,10 +45,23 @@ class ReactionService implements ReactionServiceInterface
 
 	public function handleReaction(): bool
 	{
+        if ($this->reactable instanceof \App\Models\Post) {
+            return \Illuminate\Support\Facades\DB::transaction(function () {
+                $post = \App\Models\Post::whereKey($this->reactable->id)->lockForUpdate()->firstOrFail();
+                if (! $post->reaction_memberships_ready_at) app(PostReactionMemberships::class)->rebuild($post);
+                $this->lockingReads = true;
+                return $this->applyReaction();
+            }, 3);
+        }
+        return $this->applyReaction();
+	}
+
+	private function applyReaction(): bool
+	{
 		try {
 			$this->validateReaction();
 			
-			$reactionData = $this->reactable->reactions()->where('unified_id', $this->unifiedId)->first();
+			$reactionData = $this->reactionQuery()->where('unified_id', $this->unifiedId)->first();
 
             if($reactionData) {
                 return $this->toggleReaction($reactionData);
@@ -65,6 +86,17 @@ class ReactionService implements ReactionServiceInterface
 			'users' => [$this->userId],
 			'reactions_count' => 1
 		]);
+	}
+
+	private function reactionQuery()
+	{
+		$query = $this->reactable->reactions();
+		// The Messenger controller holds the parent chat/message lock. Under
+		// MySQL REPEATABLE READ, consistent reads could still see the snapshot
+		// from before that lock was acquired; locking reads see the committed row.
+		if ($this->lockingReads) $query->lockForUpdate();
+
+		return $query;
 	}
 
 	private function toggleReaction(Reaction $reactionData)
@@ -102,7 +134,7 @@ class ReactionService implements ReactionServiceInterface
 	private function undoOtherReactions()
 	{
 		if(empty(config('post.reactions.allow_multiple_reactions'))) {
-			$otherReactions = $this->reactable->reactions()->whereNot('unified_id', $this->unifiedId)->get();
+			$otherReactions = $this->reactionQuery()->whereNot('unified_id', $this->unifiedId)->get();
 	
 			if(! $otherReactions->isEmpty()) {
 				$otherReactions->each(function($item) {

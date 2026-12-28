@@ -57,12 +57,16 @@ ANDROIDX_WORK_VERSION="2.10.3"
 ANDROIDX_BENCHMARK_VERSION="1.5.0"
 ANDROIDX_PROFILEINSTALLER_VERSION="1.4.1"
 OKHTTP_VERSION="4.12.0"
+TIKTOK_BUSINESS_SDK_VERSION="${TIKTOK_BUSINESS_SDK_VERSION:-1.7.1}"
+TIKTOK_BILLING_VERSION="${TIKTOK_BILLING_VERSION:-8.0.0}"
 RUN_UPLOAD_TESTS="${RUN_UPLOAD_TESTS:-false}"
 RUN_MACROBENCHMARK_TESTS="${RUN_MACROBENCHMARK_TESTS:-false}"
 BUILD_MACROBENCHMARK_TESTS="${BUILD_MACROBENCHMARK_TESTS:-$RUN_MACROBENCHMARK_TESTS}"
 LOCAL_MAVEN_CACHE="${LOCAL_MAVEN_CACHE:-}"
 DEFAULT_GOOGLE_WEB_CLIENT_ID="92185010272-6likk4ebn353qm2mjdembk8cttaivfl3.apps.googleusercontent.com"
 GOOGLE_WEB_CLIENT_ID="${GOOGLE_WEB_CLIENT_ID:-}"
+TIKTOK_APP_ID="${TIKTOK_APP_ID:-7723528191532613640}"
+TIKTOK_APP_SECRET="${TIKTOK_APP_SECRET:-}"
 
 export JAVA_HOME="$JDK_HOME"
 export ANDROID_HOME="$SDK"
@@ -140,6 +144,27 @@ else
 	ENABLE_PLAY_FLEXIBLE_UPDATES="${ENABLE_PLAY_FLEXIBLE_UPDATES:-false}"
 	NATIVE_GOOGLE_AUTH_ENABLED="${NATIVE_GOOGLE_AUTH_ENABLED:-false}"
 	USER_AGENT_SUFFIX="${USER_AGENT_SUFFIX:-ZulorsLocalApp}"
+fi
+
+ENABLE_PACKAGED_SHELL="${ENABLE_PACKAGED_SHELL:-$([ "$APP_MODE" = "production" ] && echo true || echo false)}"
+RELEASE_MINIFY="${RELEASE_MINIFY:-true}"
+PACKAGED_SHELL_ENFORCE_BUDGET="${PACKAGED_SHELL_ENFORCE_BUDGET:-true}"
+TIKTOK_MANIFEST_PERMISSION=""
+TIKTOK_APPLICATION_ATTRIBUTE=""
+TIKTOK_REPOSITORY=""
+TIKTOK_BUILD_CONFIG_FIELDS=""
+TIKTOK_DEPENDENCIES=""
+TIKTOK_PROGUARD_CONFIG=""
+if [ "$APP_MODE" = "production" ]; then
+	TIKTOK_MANIFEST_PERMISSION='    <uses-permission android:name="com.google.android.gms.permission.AD_ID" />'
+	TIKTOK_APPLICATION_ATTRIBUTE='        android:name="com.zulors.app.ZulorsApplication"'
+	TIKTOK_REPOSITORY="        maven { url 'https://jitpack.io' }"
+	TIKTOK_DEPENDENCIES="    implementation 'com.github.tiktok:tiktok-business-android-sdk:$TIKTOK_BUSINESS_SDK_VERSION'
+    implementation 'androidx.lifecycle:lifecycle-process:2.3.1'
+    implementation 'androidx.lifecycle:lifecycle-common-java8:2.3.1'
+    implementation 'com.android.billingclient:billing:$TIKTOK_BILLING_VERSION'
+    implementation 'com.android.installreferrer:installreferrer:2.2'"
+	TIKTOK_PROGUARD_CONFIG="            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'"
 fi
 
 if [ "$APP_MODE" = "production" ]; then
@@ -246,6 +271,10 @@ if [ -z "$GOOGLE_WEB_CLIENT_ID" ]; then
 	GOOGLE_WEB_CLIENT_ID="$DEFAULT_GOOGLE_WEB_CLIENT_ID"
 fi
 
+if [ "$APP_MODE" = "production" ] && [ -z "$TIKTOK_APP_SECRET" ]; then
+	echo "TikTok SDK code will be included, but event reporting stays disabled until TIKTOK_APP_SECRET is set to a newly rotated secret."
+fi
+
 if { [ "$BUILD_MACROBENCHMARK_TESTS" = "true" ] || [ "$RUN_MACROBENCHMARK_TESTS" = "true" ]; } \
 	&& { [ "$APP_MODE" != "production" ] || [ "$BUILD_TYPE" != "release" ]; }; then
 	echo "Macrobenchmark tests require APP_MODE=production and BUILD_TYPE=release to measure the production WebView shell." >&2
@@ -259,6 +288,8 @@ fi
 
 sed \
 	-e "s/__USES_CLEARTEXT__/$(escape_sed "$USES_CLEARTEXT")/g" \
+	-e "s/__TIKTOK_AD_ID_PERMISSION__/$(escape_sed "$TIKTOK_MANIFEST_PERMISSION")/g" \
+	-e "s/__APPLICATION_ATTRIBUTE__/$(escape_sed "$TIKTOK_APPLICATION_ATTRIBUTE")/g" \
 	-e "s/__PROFILEABLE_BY_SHELL__/$(escape_sed "$PROFILEABLE_BY_SHELL")/g" \
 	-e "/__WEB_MEDIA_PERMISSIONS__/{
 		r /dev/stdin
@@ -379,6 +410,17 @@ NODE
 	echo "Authorization certificate check passed for SHA-1: $SIGNING_SHA1"
 fi
 
+if [ "$ENABLE_PACKAGED_SHELL" = "true" ]; then
+    (cd "$APP_DIR/../.." && php artisan app-shell:export android/LocalAndroidPreview/build/shell-defaults.json --no-interaction
+        node scripts/generate-critical-icons.mjs
+        npx vite build --config vite.android.config.js
+        if [ "$PACKAGED_SHELL_ENFORCE_BUDGET" = "true" ]; then
+            node scripts/package-android-shell.mjs
+        else
+            node scripts/package-android-shell.mjs --report-only
+        fi)
+fi
+
 GRADLE_PROJECT="$APP_DIR/ide-project"
 GRADLE_APP="$GRADLE_PROJECT/app"
 
@@ -386,7 +428,21 @@ rm -rf "$GRADLE_APP/src/main"
 mkdir -p "$GRADLE_APP/src/main/java/com/zulors/app" "$GRADLE_APP/src/main/res"
 cp "$BUILD/AndroidManifest.xml" "$GRADLE_APP/src/main/AndroidManifest.xml"
 cp -R "$BUILD/res/." "$GRADLE_APP/src/main/res/"
-find "$APP_DIR/src" -name '*.java' -exec cp {} "$GRADLE_APP/src/main/java/com/zulors/app/" \;
+cp "$APP_DIR/proguard-rules.pro" "$GRADLE_APP/proguard-rules.pro"
+if [ "$ENABLE_PACKAGED_SHELL" = "true" ]; then
+    mkdir -p "$GRADLE_APP/src/main/assets"
+    cp -R "$APP_DIR/build/packaged-web/." "$GRADLE_APP/src/main/assets/"
+fi
+if [ -f "$APP_DIR/profiles/baseline-prof.txt" ]; then
+    cp "$APP_DIR/profiles/baseline-prof.txt" "$GRADLE_APP/src/main/baseline-prof.txt"
+fi
+if [ -f "$APP_DIR/profiles/startup-prof.txt" ]; then
+    cp "$APP_DIR/profiles/startup-prof.txt" "$GRADLE_APP/src/main/startup-prof.txt"
+fi
+find "$APP_DIR/src" -name '*.java' ! -name 'ZulorsApplication.java' -exec cp {} "$GRADLE_APP/src/main/java/com/zulors/app/" \;
+if [ "$APP_MODE" = "production" ]; then
+	cp "$APP_DIR/src/com/zulors/localpreview/ZulorsApplication.java" "$GRADLE_APP/src/main/java/com/zulors/app/"
+fi
 
 if [ "$ENABLE_FIREBASE_MESSAGING" = "true" ]; then
 	cp "$GOOGLE_SERVICES_JSON" "$GRADLE_APP/google-services.json"
@@ -410,8 +466,10 @@ BENCHMARK_INCLUDE=""
 if [ "$BUILD_MACROBENCHMARK_TESTS" = "true" ] || [ "$RUN_MACROBENCHMARK_TESTS" = "true" ]; then
 	BENCHMARK_INCLUDE="include ':macrobenchmark'"
 	mkdir -p "$GRADLE_PROJECT/macrobenchmark/src/main/java/com/zulors/benchmark"
+    cp "$APP_DIR/benchmark/proguard-rules.pro" "$GRADLE_PROJECT/macrobenchmark/proguard-rules.pro"
 	cp "$APP_DIR/benchmark/src/main/java/com/zulors/benchmark/StartupMacrobenchmark.java" \
 		"$GRADLE_PROJECT/macrobenchmark/src/main/java/com/zulors/benchmark/StartupMacrobenchmark.java"
+	cp "$APP_DIR/benchmark/src/main/java/com/zulors/benchmark/StartupBaselineProfile.java" "$GRADLE_PROJECT/macrobenchmark/src/main/java/com/zulors/benchmark/StartupBaselineProfile.java"
 fi
 
 cat > "$GRADLE_PROJECT/settings.gradle" <<EOF
@@ -430,6 +488,7 @@ dependencyResolutionManagement {
         $LOCAL_MAVEN_REPOSITORY
         google()
         mavenCentral()
+$TIKTOK_REPOSITORY
         maven { url 'https://download.agora.io/maven/' }
     }
 }
@@ -463,6 +522,11 @@ APP_URL_FIELD="$(gradle_string_literal "$APP_URL")"
 TRUSTED_HOST_FIELD="$(gradle_string_literal "$TRUSTED_HOST")"
 USER_AGENT_SUFFIX_FIELD="$(gradle_string_literal "$USER_AGENT_SUFFIX")"
 GOOGLE_WEB_CLIENT_ID_FIELD="$(gradle_string_literal "$GOOGLE_WEB_CLIENT_ID")"
+if [ "$APP_MODE" = "production" ]; then
+	TIKTOK_APP_ID_FIELD="$(gradle_string_literal "$TIKTOK_APP_ID")"
+	TIKTOK_BUILD_CONFIG_FIELDS="        buildConfigField 'String', 'TIKTOK_APP_ID', $TIKTOK_APP_ID_FIELD
+        buildConfigField 'String', 'TIKTOK_APP_SECRET', groovy.json.JsonOutput.toJson(System.getenv('TIKTOK_APP_SECRET') ?: '')"
+fi
 KEYSTORE_FIELD="$(gradle_plain_string "$KEYSTORE")"
 VERSION_NAME_FIELD="$(gradle_plain_string "$VERSION_NAME")"
 
@@ -496,8 +560,9 @@ if [ "$BUILD_TYPE" = "release" ]; then
 
         release {
             signingConfig signingConfigs.release
-            minifyEnabled false
-            shrinkResources false
+            minifyEnabled $RELEASE_MINIFY
+            shrinkResources $RELEASE_MINIFY
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }"
 fi
 
@@ -555,6 +620,7 @@ $BUILD_TYPES
         buildConfigField 'String', 'USER_AGENT_SUFFIX', $USER_AGENT_SUFFIX_FIELD
         buildConfigField 'boolean', 'DEBUG_WEBVIEW', '$DEBUG_WEBVIEW'
         buildConfigField 'boolean', 'NO_CACHE', '$NO_CACHE'
+        buildConfigField 'boolean', 'ENABLE_PACKAGED_SHELL', '$ENABLE_PACKAGED_SHELL'
         buildConfigField 'boolean', 'ALLOW_MIXED_CONTENT', '$ALLOW_MIXED_CONTENT'
         buildConfigField 'boolean', 'ALLOW_HTTP_APP_URL', '$ALLOW_HTTP_APP_URL'
         buildConfigField 'boolean', 'ENABLE_GEOLOCATION', '$ENABLE_GEOLOCATION'
@@ -562,6 +628,7 @@ $BUILD_TYPES
         buildConfigField 'boolean', 'ENABLE_PLAY_FLEXIBLE_UPDATES', '$ENABLE_PLAY_FLEXIBLE_UPDATES'
         buildConfigField 'boolean', 'NATIVE_GOOGLE_AUTH_ENABLED', '$NATIVE_GOOGLE_AUTH_ENABLED'
         buildConfigField 'String', 'GOOGLE_WEB_CLIENT_ID', $GOOGLE_WEB_CLIENT_ID_FIELD
+$TIKTOK_BUILD_CONFIG_FIELDS
     }
 }
 
@@ -582,6 +649,7 @@ dependencies {
     implementation 'androidx.credentials:credentials-play-services-auth:$CREDENTIALS_VERSION'
     implementation 'com.google.android.libraries.identity.googleid:googleid:$GOOGLE_ID_VERSION'
     implementation 'com.google.android.gms:play-services-auth:21.4.0'
+$TIKTOK_DEPENDENCIES
 }
 
 configurations {
@@ -644,9 +712,14 @@ android {
     namespace 'com.zulors.benchmark'
     compileSdk $PLATFORM_API
     targetProjectPath ':app'
+    experimentalProperties['android.experimental.self-instrumenting'] = true
 
     buildTypes {
-        create('release')
+        create('release') {
+            minifyEnabled true
+            signingConfig signingConfigs.debug
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
     }
 
     defaultConfig {
@@ -658,6 +731,9 @@ android {
 
 dependencies {
     implementation 'androidx.benchmark:benchmark-macro-junit4:$ANDROIDX_BENCHMARK_VERSION'
+    implementation 'androidx.profileinstaller:profileinstaller:$ANDROIDX_PROFILEINSTALLER_VERSION'
+    implementation 'androidx.startup:startup-runtime:1.2.0'
+    compileOnly 'com.google.errorprone:error_prone_annotations:2.30.0'
     implementation 'androidx.test.ext:junit:1.3.0'
     implementation 'androidx.test:runner:1.7.0'
     implementation 'androidx.test.uiautomator:uiautomator:2.3.0'
@@ -683,9 +759,9 @@ fi
 	:app:exportIdeClasspath
 
 if [ "$RUN_MACROBENCHMARK_TESTS" = "true" ]; then
-	"$GRADLE_BIN" --no-daemon --project-dir "$GRADLE_PROJECT" :macrobenchmark:connectedReleaseAndroidTest
+	"$GRADLE_BIN" --no-daemon --project-dir "$GRADLE_PROJECT" :macrobenchmark:connectedRelease
 elif [ "$BUILD_MACROBENCHMARK_TESTS" = "true" ]; then
-	"$GRADLE_BIN" --no-daemon --project-dir "$GRADLE_PROJECT" :macrobenchmark:assembleReleaseAndroidTest
+	"$GRADLE_BIN" --no-daemon --project-dir "$GRADLE_PROJECT" :macrobenchmark:assembleRelease
 fi
 
 mkdir -p "$APP_DIR/build/latest"

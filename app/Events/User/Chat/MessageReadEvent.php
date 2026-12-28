@@ -21,7 +21,7 @@ use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 
-class MessageReadEvent implements ShouldBroadcastNow
+class MessageReadEvent
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 

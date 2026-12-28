@@ -12,6 +12,10 @@ const isProfileRoute = (route) => String(route?.name || '').startsWith('profile_
 const Router = createRouter({
 	history: createWebHistory(),
     scrollBehavior(to, from, savedPosition) {
+        if (to.name === 'home_index' && from.name !== 'home_index') {
+            return { top: 0 };
+        }
+
         // Entering a profile from another section or opening a different profile
         // should show its header, even when the destination has a saved position.
         const isDifferentProfile = normalizeProfileUsername(to.params?.id) !== normalizeProfileUsername(from.params?.id);
@@ -37,6 +41,12 @@ const Router = createRouter({
                 hideHeader: true
             },
             name: 'wallet_index',
+        },
+        {
+            path: '/creator',
+            component: () => import('@M/views/creator/CreatorIndex.vue'),
+            meta: { layout: Layouts.MAIN, auth: true, hideHeader: true },
+            name: 'creator_dashboard',
         },
 		{
 			path: '/',
@@ -426,7 +436,7 @@ const Router = createRouter({
                 return import('@M/views/explore/ExploreIndex.vue');
             },
             redirect: {
-                name: 'explore_posts'
+                name: 'explore_reels'
             },
             props: true,
             children: [
@@ -485,6 +495,18 @@ const Router = createRouter({
             name: 'marketplace_show'
         },
         {
+            path: '/saved/products',
+            component: () => import('@M/views/bookmarks/CommerceBookmarks.vue'),
+            props: { kind: 'market' },
+            meta: {
+                layout: Layouts.MAIN,
+                auth: true,
+                hideHeader: true,
+                feature: 'marketplace',
+            },
+            name: 'saved_products',
+        },
+        {
             path: '/jobs',
             component: function() {
                 return import('@M/views/jobs/JobsIndex.vue');
@@ -495,6 +517,18 @@ const Router = createRouter({
                 hideHeader: true
             },
             name: 'jobs_index'
+        },
+        {
+            path: '/saved/jobs',
+            component: () => import('@M/views/bookmarks/CommerceBookmarks.vue'),
+            props: { kind: 'job' },
+            meta: {
+                layout: Layouts.MAIN,
+                auth: true,
+                hideHeader: true,
+                feature: 'jobs',
+            },
+            name: 'saved_jobs',
         },
         {
             path: '/jobs/:job_id',
@@ -548,6 +582,14 @@ const Router = createRouter({
             }
         },
 	]
+});
+
+Router.beforeEach((to, from) => {
+    if(from.name !== 'home_index' || to.name === 'home_index') return;
+
+    import('@M/store/timeline/timeline.store.js')
+        .then(({ useTimelineStore }) => useTimelineStore().refreshFirstPage({ refreshReason: 'return', attempts: 2 }))
+        .catch(() => {});
 });
 
 Router.beforeEach((to, from, next) => {

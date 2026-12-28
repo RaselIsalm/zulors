@@ -179,6 +179,7 @@ class ProcessStoryVideo implements ShouldQueue
                 $this->frameData->status = StoryStatus::ACTIVE;
 
                 $this->frameData->save();
+                \App\Events\User\Story\StoryRailChangedEvent::dispatchSafely();
 
                 $this->deleteOriginalSource($oldDisk, $oldPath, $videoTempOldPath, $fileDeleteService, $frameMedia->id);
                 $fileDeleteService->setStorageDisk('local')->deleteFile($videoTempNewPath);

@@ -72,7 +72,7 @@ function createVideoElement() {
 const hlsSource = { url: 'https://media.example.test/master.m3u8', type: 'application/vnd.apple.mpegurl', transport: 'hls' };
 const mp4Source = { url: 'https://media.example.test/source.mp4', type: 'video/mp4', transport: 'direct' };
 
-test('adaptive playback starts with an HD target on slow hints and retains ABR', () => {
+test('the feed player retains ABR and its initial quality policy on slow hints', () => {
     FakeHls.instances = [];
     const video = createVideoElement();
     const controller = createAdaptiveVideoPlaybackController(video, {
@@ -85,11 +85,12 @@ test('adaptive playback starts with an HD target on slow hints and retains ABR',
     assert.equal(FakeHls.instances[0].options.autoStartLoad, false);
     assert.equal(FakeHls.instances[0].options.startLevel, -1);
     assert.equal(FakeHls.instances[0].options.testBandwidth, false);
-    assert.equal(FakeHls.instances[0].options.abrEwmaDefaultEstimate, 1_800_000);
+    assert.equal(FakeHls.instances[0].options.abrEwmaDefaultEstimate, 1_200_000);
     assert.equal(FakeHls.instances[0].options.maxBufferLength, 14);
     assert.equal(FakeHls.instances[0].calls.some(([name]) => name === 'startLoad'), false);
     FakeHls.instances[0].trigger(FakeHls.Events.MANIFEST_PARSED);
-	assert.equal(FakeHls.instances[0].startLevel, 3);
+	assert.equal(FakeHls.instances[0].startLevel, 0);
+	assert.equal(FakeHls.instances[0].autoLevelCapping, 0);
     assert.ok(FakeHls.instances[0].calls.findIndex(([name]) => name === 'startLevel') < FakeHls.instances[0].calls.findIndex(([name]) => name === 'startLoad'));
     assert.ok(FakeHls.instances[0].calls.some(([name]) => name === 'startLoad'));
     controller.destroy();
@@ -106,7 +107,7 @@ test('adaptive playback prefers HLS.js over native HLS when controllable ABR is 
     assert.equal(FakeHls.instances.length, 1);
     assert.equal(video.src, '');
     FakeHls.instances[0].trigger(FakeHls.Events.MANIFEST_PARSED);
-    assert.equal(FakeHls.instances[0].startLevel, 3);
+    assert.equal(FakeHls.instances[0].startLevel, 1);
     controller.destroy();
 });
 
@@ -138,7 +139,7 @@ test('native HLS remains available when HLS.js is unsupported', () => {
     controller.destroy();
 });
 
-test('normal feed playback starts from an HD-capable bandwidth estimate', () => {
+test('normal feed playback retains a useful initial bandwidth estimate for later ABR promotion', () => {
     const options = hlsOptionsFor({ profile: 'normal' });
 
     assert.equal(options.startLevel, -1);

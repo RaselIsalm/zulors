@@ -22,17 +22,17 @@
 			
             const handleStoryShare = () => {
 				state.isShareModalOpen = true;
-				colibriEventBus.emit('story:pause');
+				colibriEventBus.emit('story:pause', 'modal');
 			}
 			
             const handleShowContent = () => {
 				state.isContentModalOpen = true;
-				colibriEventBus.emit('story:pause');
+				colibriEventBus.emit('story:pause', 'modal');
 			}
 
             const handleShowViews = () => {
 				state.isViewsModalOpen = true;
-				colibriEventBus.emit('story:pause');
+				colibriEventBus.emit('story:pause', 'modal');
 			}
 
 			onMounted(() => {
@@ -50,16 +50,16 @@
 			return {
 				state: state,
 				handleStoryShareCancel: () => {
-					colibriEventBus.emit('story:play');
+					colibriEventBus.emit('story:play', 'modal');
 					state.isShareModalOpen = false;
 				},
 				handleHideContent: () => {
 					state.isContentModalOpen = false;
-					colibriEventBus.emit('story:play');
+					colibriEventBus.emit('story:play', 'modal');
 				},
 				handleHideViews: () => {
 					state.isViewsModalOpen = false;
-					colibriEventBus.emit('story:play');
+					colibriEventBus.emit('story:play', 'modal');
 				}
 			};
 		},
