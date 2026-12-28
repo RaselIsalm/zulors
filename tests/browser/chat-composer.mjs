@@ -370,12 +370,10 @@ try {
                 assert.ok(Math.abs(rect.x - Math.max(12, Math.min(desiredLeft, size.width - rect.width - 12))) <= 1,
                     `${platform} menu aligns with the ${side} of the selected bubble`);
                 const actions = menu.locator('.message-context-actions');
-                const deleteAction = menu.getByText('dd.delete_message', { exact: true });
-                if (await deleteAction.count()) {
-                    await deleteAction.scrollIntoViewIfNeeded();
-                    const actionRect = await deleteAction.boundingBox();
-                    assert.ok(actionRect.y + actionRect.height <= rect.y + rect.height + 1, 'last action remains reachable');
-                }
+                const lastAction = actions.locator('button').last();
+                await lastAction.scrollIntoViewIfNeeded();
+                const actionRect = await lastAction.boundingBox();
+                assert.ok(actionRect.y + actionRect.height <= rect.y + rect.height + 1, 'last action remains reachable');
                 assert.ok(await actions.evaluate(element => element.clientHeight > 0));
                 await page.keyboard.press('Escape');
             }
