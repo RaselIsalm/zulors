@@ -70,12 +70,25 @@
 
     <x-form.group>
         <x-form.text-input :labelText="__('nowpayments.minimum')" inputType="number" type="number"
-            name="nowpayments_minimum_usd" min="0.01" step="0.01" :max="config('wallet.deposit.max_amount')"
+            name="nowpayments_minimum_usd" min="0.01" step="0.01" :max="$settings->nowpayments_maximum_usd"
             required :value="$settings->minimumUsd()">
             <x-slot:feedbackInfo>{{ __('nowpayments.minimum_help') }}</x-slot:feedbackInfo>
         </x-form.text-input>
     </x-form.group>
 
+    @foreach (['maximum_usd'=>'Maximum Amount (USD)','fixed_charge'=>'Fixed Charge (USD)','percent_charge'=>'Percent Charge (%)'] as $key=>$label)
+        <x-form.group>
+            <x-form.text-input :labelText="$label" inputType="number" type="number"
+                :name="'nowpayments_'.$key" min="0" step="0.01" required :value="$settings->{'nowpayments_'.$key}" />
+        </x-form.group>
+    @endforeach
+    <x-form.group>
+        <x-form.label>API Mode</x-form.label>
+        <select name="nowpayments_mode" class="block w-full bg-input-pr text-lab-pr px-4 h-12 rounded-xl">
+            <option value="sandbox" @selected($settings->nowpayments_mode === 'sandbox')>Sandbox</option>
+            <option value="live" @selected($settings->nowpayments_mode === 'live')>Live</option>
+        </select>
+    </x-form.group>
     <x-form.group>
         <x-form.switcher :labelText="__('admin/config.form.provider_status')" name="status" value="1" :checked="$settings->nowpayments_status" />
         @error('status')

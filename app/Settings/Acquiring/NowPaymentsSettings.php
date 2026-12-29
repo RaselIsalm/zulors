@@ -9,11 +9,16 @@ class NowPaymentsSettings extends Acquiring
     public const LOGO = 'assets/payments/nowpayments.ico';
 
     public bool $nowpayments_status;
+    public float $nowpayments_maximum_usd = 1000000;
+    public float $nowpayments_fixed_charge = 0;
+    public float $nowpayments_percent_charge = 0;
+    public string $nowpayments_mode = 'sandbox';
+
     public ?float $nowpayments_minimum_usd = null;
 
     public function minimumUsd(): float
     {
-        return $this->nowpayments_minimum_usd ?? (float) config('wallet.deposit.min_amount');
+        return $this->nowpayments_minimum_usd ?? 5;
     }
 
     public string $nowpayments_api_key;

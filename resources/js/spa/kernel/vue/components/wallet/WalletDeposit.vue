@@ -28,6 +28,9 @@
                     </div>
                     <p v-if="providerErrors.length" :id="formId + '-provider-error'" class="mt-1 text-par-s text-red-900" role="alert">{{ providerErrors[0] }}</p>
                 </fieldset>
+                <p v-if="selected === 'nowpayments'" class="text-par-s text-lab-sc">
+                    Charge USD {{ charge.toFixed(2) }} · Total USD {{ (Number(amount || 0) + Number(charge.toFixed(2))).toFixed(2) }}
+                </p>
                 <p class="text-par-s leading-relaxed text-lab-sc" v-html="$t('wallet.tos_agree', { tos_link: $getRoute('terms_of_use') })"></p>
             </fieldset>
         </form>
@@ -65,10 +68,12 @@ const amountPlaceholder = computed(() => `0.00 ${props.walletStore.walletData?.c
 const min = computed(() => Number(providers.value.find(provider => provider.id === selected.value)?.min_amount ?? (props.campaignId
     ? embedder('config.wallet.deposit.campaign_min_amount', 1)
     : embedder('config.wallet.deposit.min_amount', 0))));
-const max = Number(embedder('config.wallet.deposit.max_amount', 1000000));
+const selectedProvider = computed(() => providers.value.find(p => p.id === selected.value));
+const max = computed(() => Number(selectedProvider.value?.max_amount ?? embedder('config.wallet.deposit.max_amount', 1000000)));
+const charge = computed(() => Number(selectedProvider.value?.fixed_charge || 0) + Number(amount.value || 0) * Number(selectedProvider.value?.percent_charge || 0) / 100);
 const valid = computed(() => {
     const value = Number(amount.value);
-    return !loading.value && amount.value.trim() && Number.isFinite(value) && value >= min.value && value <= max
+    return !loading.value && amount.value.trim() && Number.isFinite(value) && value >= min.value && value <= max.value
         && providers.value.some(provider => provider.id === selected.value);
 });
 

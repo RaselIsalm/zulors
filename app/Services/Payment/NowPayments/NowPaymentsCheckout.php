@@ -33,7 +33,7 @@ class NowPaymentsCheckout
         }
 
         validator(['amount' => $amount], [
-            'amount' => ['required', 'numeric', 'gt:0', 'min:'.$settings->minimumUsd(), 'max:'.config('wallet.deposit.max_amount')],
+            'amount' => ['required', 'numeric', 'gt:0', 'min:'.$settings->minimumUsd(), 'max:'.$settings->nowpayments_maximum_usd],
         ])->validate();
 
         if ($requestKey !== null && ! preg_match('/^[A-Za-z0-9._:-]{1,128}$/D', $requestKey)) {
@@ -41,7 +41,11 @@ class NowPaymentsCheckout
         }
 
         $usd = number_format($amount, 2, '.', '');
-        $payment = DB::transaction(function () use ($user, $requestKey, $usd) {
+        $charge = BigDecimal::of($usd)->multipliedBy((string) $settings->nowpayments_percent_charge)
+            ->dividedBy(100, 8)->plus((string) $settings->nowpayments_fixed_charge)
+            ->toScale(2, \Brick\Math\RoundingMode::HalfUp);
+        $total = (string) BigDecimal::of($usd)->plus($charge);
+        $payment = DB::transaction(function () use ($user, $requestKey, $usd, $total, $charge, $settings) {
             User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
             $existing = $requestKey === null ? null : $user->payments()->where('request_idempotency_key', $requestKey)->first();
 
@@ -61,7 +65,7 @@ class NowPaymentsCheckout
                 'status' => PaymentStatus::PENDING,
                 'amount' => $usd,
                 'currency' => 'USD',
-                'metadata' => ['nowpayments' => ['state' => 'creating']],
+                'metadata' => ['nowpayments' => ['state' => 'creating', 'total_usd'=>$total, 'charge_usd'=>(string) $charge, 'mode'=>$settings->nowpayments_mode]],
             ]);
         }, 3);
 
@@ -78,7 +82,7 @@ class NowPaymentsCheckout
         $intent = new PaymentIntent(
             __('payment.intents.deposit.title'),
             __('payment.intents.deposit.description', ['app_name' => config('app.name')]),
-            $usd,
+            $total,
             'USD',
             $returnUrl,
             $returnUrl.'?cancelled=1',
@@ -96,6 +100,7 @@ class NowPaymentsCheckout
             'reference_id' => $result->referenceId,
             'status' => $result->success || $review ? PaymentStatus::PENDING : PaymentStatus::FAILED,
             'metadata' => ['nowpayments' => [
+                'total_usd'=>$total, 'charge_usd'=>(string) $charge, 'mode'=>$settings->nowpayments_mode,
                 'state' => $result->success ? 'open' : ($review ? 'needs_review' : 'failed'),
                 'checkout_url' => $result->success ? $result->url : null,
             ]],
@@ -131,7 +136,7 @@ class NowPaymentsCheckout
             $metadata = $payment->metadata ?? [];
             $checkout = $metadata['nowpayments'] ?? [];
             $sameQuote = is_string($payload['price_currency'] ?? null) && strtolower($payload['price_currency']) === 'usd'
-                && $this->sameAmount($payload['price_amount'] ?? null, $payment->amount);
+                && $this->sameAmount($payload['price_amount'] ?? null, $checkout['total_usd'] ?? $payment->amount);
             $canRecoverInvoice = $payment->reference_id === null && ! $knownPayment && $sameQuote
                 && ($checkout['state'] ?? null) === 'needs_review';
             if (! $canRecoverInvoice && (string) $invoiceId !== $payment->reference_id) {
@@ -190,7 +195,7 @@ class NowPaymentsCheckout
         }
 
         try {
-            $payload = $driver->retrievePayment($providerId);
+            $payload = $driver->retrievePayment($providerId, data_get($payment->metadata, 'nowpayments.mode', 'sandbox'));
             if ((string) ($payload['payment_id'] ?? '') === $providerId) {
                 $this->applyStatus($payload, $payment);
             }

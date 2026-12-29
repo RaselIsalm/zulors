@@ -71,7 +71,7 @@ class WalletController extends Controller
                     'name' => $provider['name'],
                     'logo' => asset($provider['logo']),
                     'id' => $provider['driver'],
-                    ...($provider['driver'] === 'nowpayments' ? ['min_amount' => $provider['min_amount'] ?? (float) config('wallet.deposit.min_amount')] : []),
+                    ...($provider['driver'] === 'nowpayments' ? array_intersect_key($provider, array_flip(['min_amount','max_amount','fixed_charge','percent_charge'])) : []),
                     ...($provider['driver'] === 'binance' ? ['min_amount' => 5, 'max_amount' => (float) config('wallet.deposit.max_amount', 1000000)] : [])
                 ];
             })->values()->toArray()
@@ -89,8 +89,10 @@ class WalletController extends Controller
             $minimum = config('payment.providers.nowpayments.min_amount', $minimum);
         }
 
+        $maximum = $request->provider === 'nowpayments'
+            ? config('payment.providers.nowpayments.max_amount', 1000000) : config('wallet.deposit.max_amount');
         $validator = Validator::make(data: $request->only('amount', 'provider', 'campaign_id', 'request_id'), rules: [
-            'amount' => ['required', 'numeric', ...($campaignDeposit || in_array($request->provider, ['binance', 'nowpayments'], true) ? ['decimal:0,2'] : []), XRule::join('min', $minimum), XRule::join('max', config('wallet.deposit.max_amount'))],
+            'amount' => ['required', 'numeric', ...($campaignDeposit || in_array($request->provider, ['binance', 'nowpayments'], true) ? ['decimal:0,2'] : []), XRule::join('min', $minimum), XRule::join('max', $maximum)],
             'provider' => ['required', 'string', Rule::in($activeProviders->pluck('driver')->toArray())],
             'campaign_id' => ['nullable', 'integer', 'min:1'],
             'request_id' => ['exclude_unless:provider,nowpayments', 'nullable', 'uuid']

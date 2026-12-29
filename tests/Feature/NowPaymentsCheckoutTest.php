@@ -212,7 +212,7 @@ class NowPaymentsCheckoutTest extends TestCase
         $settings = app(NowPaymentsSettings::class);
         $this->assertSame(5.25, $settings->minimumUsd());
         $this->assertSame(self::IPN_SECRET, $settings->nowpayments_ipn_secret);
-        foreach (['0', '1.001', '1000.01'] as $invalid) {
+        foreach (['0', '1.001', '100000000.01'] as $invalid) {
             $this->post($update, ['nowpayments_minimum_usd' => $invalid])->assertSessionHasErrors('nowpayments_minimum_usd');
         }
         config(['payment.providers.nowpayments.min_amount' => $settings->minimumUsd()]);
@@ -223,6 +223,21 @@ class NowPaymentsCheckoutTest extends TestCase
         Http::assertNothingSent();
         Http::fake([NowPaymentsDriver::API.'/invoice' => Http::response(['id' => '456', 'invoice_url' => 'https://sandbox.nowpayments.io/payment/?iid=456'])]);
         $this->postJson('/api/wallet/deposit', ['amount' => '5.25', 'provider' => 'nowpayments'])->assertSuccessful();
+    }
+
+    public function test_charge_is_added_to_invoice_and_only_principal_credits_wallet(): void
+    {
+        $settings = app(NowPaymentsSettings::class);
+        $settings->nowpayments_fixed_charge = 1;
+        $settings->nowpayments_percent_charge = 2;
+        $settings->nowpayments_maximum_usd = 20;
+        $settings->save();
+        $this->actingAs($this->walletUser('np-charge'));
+        $payment = $this->createInvoice();
+        Http::assertSent(fn (Request $r) => $r['price_amount'] == 11.20);
+        $this->sendNotification(array_replace($this->payload($payment), ['price_amount'=>11.20]))->assertNoContent();
+        $this->assertEquals(10, $payment->user->wallet->fresh()->balance->getAmount());
+        $this->assertSame('1.20', data_get($payment->fresh()->metadata, 'nowpayments.charge_usd'));
     }
 
     private function walletUser(string $name, string $currency = 'USD')

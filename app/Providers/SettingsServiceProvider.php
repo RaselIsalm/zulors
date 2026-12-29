@@ -40,6 +40,9 @@ class SettingsServiceProvider extends ServiceProvider
                     'logo' => NowPaymentsSettings::LOGO,
                     'status' => $settings->nowpayments_status && $settings->configured(),
                     'min_amount' => $settings->minimumUsd(),
+                    'max_amount' => $settings->nowpayments_maximum_usd,
+                    'fixed_charge' => $settings->nowpayments_fixed_charge,
+                    'percent_charge' => $settings->nowpayments_percent_charge,
                     'currency' => 'USD',
                 ]]);
             }

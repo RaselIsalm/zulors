@@ -40,9 +40,9 @@ class NowPaymentsDriver implements PaymentGatewayInterface
         return new PaymentIntentResult((string) $id, true, $url);
     }
 
-    public function retrievePayment(string $id): array
+    public function retrievePayment(string $id, ?string $mode = null): array
     {
-        return $this->client()->get('payment/'.$id)->throw()->json();
+        return $this->client($mode)->get('payment/'.$id)->throw()->json();
     }
 
     public static function validId(mixed $id): bool
@@ -50,9 +50,9 @@ class NowPaymentsDriver implements PaymentGatewayInterface
         return (is_int($id) || is_string($id)) && preg_match('/^[0-9]{1,40}$/D', (string) $id) === 1;
     }
 
-    private function client(): PendingRequest
+    private function client(?string $mode = null): PendingRequest
     {
-        return Http::baseUrl(self::API)
+        return Http::baseUrl(($mode ?? app(NowPaymentsSettings::class)->nowpayments_mode) === 'live' ? 'https://api.nowpayments.io/v1' : self::API)
             ->withHeaders(['x-api-key' => app(NowPaymentsSettings::class)->nowpayments_api_key])
             ->acceptJson()
             ->connectTimeout(3)
