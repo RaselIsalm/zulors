@@ -14,6 +14,7 @@ class PaymentGatewayFactory
 	public static function make(string $driverName): PaymentGatewayInterface
 	{
 		return match ($driverName) {
+            'nowpayments' => new \App\Services\Payment\Drivers\NowPaymentsDriver(),
 			'stripe' => new StripeDriver(),
             'binance' => new \App\Services\Payment\Drivers\BinanceDriver(),
 			'paypal' => new PayPalDriver(),

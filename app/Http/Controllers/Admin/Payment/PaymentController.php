@@ -26,9 +26,18 @@ class PaymentController extends Controller
     {
         $paymentData = Payment::with(['user'])->findOrFail($paymentId);
 
+        $metadata = $paymentData->metadata;
+        if ($paymentData->payment_method === 'nowpayments') {
+            $metadata = array_filter([
+                __('nowpayments.checkout_status') => data_get($metadata, 'nowpayments.state'),
+                __('nowpayments.provider_payment_id') => data_get($metadata, 'nowpayments.payment_id'),
+                __('nowpayments.last_checked') => data_get($metadata, 'nowpayments.last_checked_at'),
+            ]);
+        }
+
         return view('admin::payments.show.index', [
             'paymentData' => $paymentData,
-            'metadata' => $paymentData->metadata,
+            'metadata' => $metadata,
         ]);
     }
 }

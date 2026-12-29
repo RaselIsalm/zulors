@@ -27,13 +27,6 @@ class WalletController extends Controller
 {
     use SupportsApiResponses;
 
-    private $activeProviders;
-
-    public function __construct()
-    {
-        $this->activeProviders = $this->getActiveProviders();
-    }
-
     public function getData(Request $request)
     {
         $wallet = me()->wallet;
@@ -73,7 +66,7 @@ class WalletController extends Controller
     public function getPaymentProviders()
     {
         return $this->responseSuccess([
-            'data' => $this->activeProviders->map(function($provider) {
+            'data' => $this->getActiveProviders()->map(function($provider) {
                 return [
                     'name' => $provider['name'],
                     'logo' => asset($provider['logo']),
@@ -86,15 +79,17 @@ class WalletController extends Controller
 
     public function createDepositPayment(Request $request, WalletService $walletService)
     {
+        $activeProviders = $this->getActiveProviders();
         $campaignDeposit = $request->filled('campaign_id');
         $minimum = $campaignDeposit ? config('wallet.deposit.campaign_min_amount', 1) : config('wallet.deposit.min_amount');
 
         if ($request->provider === 'binance') $minimum = 5;
 
-        $validator = Validator::make(data: $request->only('amount', 'provider', 'campaign_id'), rules: [
-            'amount' => ['required', 'numeric', ...($campaignDeposit || $request->provider === 'binance' ? ['decimal:0,2'] : []), XRule::join('min', $minimum), XRule::join('max', config('wallet.deposit.max_amount'))],
-            'provider' => ['required', 'string', Rule::in($this->activeProviders->pluck('driver')->toArray())],
-            'campaign_id' => ['nullable', 'integer', 'min:1']
+        $validator = Validator::make(data: $request->only('amount', 'provider', 'campaign_id', 'request_id'), rules: [
+            'amount' => ['required', 'numeric', ...($campaignDeposit || in_array($request->provider, ['binance', 'nowpayments'], true) ? ['decimal:0,2'] : []), XRule::join('min', $minimum), XRule::join('max', config('wallet.deposit.max_amount'))],
+            'provider' => ['required', 'string', Rule::in($activeProviders->pluck('driver')->toArray())],
+            'campaign_id' => ['nullable', 'integer', 'min:1'],
+            'request_id' => ['exclude_unless:provider,nowpayments', 'nullable', 'uuid']
         ], attributes: [
             'amount' => __('labels.amount'),
             'provider' => __('labels.provider')
@@ -105,7 +100,7 @@ class WalletController extends Controller
         }
 
         $campaignId = null;
-        $providerData = $this->activeProviders->get($request->provider);
+        $providerData = $activeProviders->get($request->provider);
         if ($campaignDeposit) {
             $campaign = me()->advertising()->campaigns()->findOrFail($validator->validated()['campaign_id']);
             abort_unless(config('ads.campaign_fixed_view_enabled') && config('wallet.enabled')
@@ -136,10 +131,11 @@ class WalletController extends Controller
                 ]);
             }
 
+            $requestKey = $request->header('Idempotency-Key') ?? $validator->validated()['request_id'] ?? null;
             $paymentIntentResult = $walletService->setUserData(me())
                 ->initiateDeposit($request->amount, [
                     ...$providerData,
-                    ...($request->hasHeader('Idempotency-Key') ? ['request_idempotency_key' => $request->header('Idempotency-Key')] : []),
+                    ...($requestKey !== null ? ['request_idempotency_key' => $requestKey] : []),
                 ], $campaignId);
 
             if(! $paymentIntentResult->success) {
@@ -215,6 +211,29 @@ class WalletController extends Controller
                     'created_at' => $claim->submitted_at->timestamp,
                 ]));
             }
+            $checkoutAttempts = \App\Models\Payment::query()
+                ->where('user_id', $wallet->user_id)
+                ->where('payment_method', 'nowpayments')
+                ->where('payment_type', \App\Enums\Payment\PaymentType::DEPOSIT)
+                ->whereIn('status', ['pending', 'failed', 'expired', 'cancelled'])
+                ->latest('id')->limit(50)->get();
+
+            foreach ($checkoutAttempts as $attempt) {
+                $entries->push(new \App\Models\WalletTransaction([
+                    'id' => -1000000000000 - $attempt->id, 'wallet_id' => $wallet->id, 'amount' => $attempt->amount,
+                    'currency' => $attempt->currency, 'commission' => 0, 'is_internal' => false,
+                    'transaction_type' => TransactionType::DEPOSIT,
+                    'direction' => \App\Enums\Wallet\TransactionDirection::INCOMING,
+                    'status' => $attempt->status->isPending() ? \App\Enums\Wallet\TransactionStatus::PENDING
+                        : \App\Enums\Wallet\TransactionStatus::FAILED,
+                    'metadata' => [
+                        'source' => ['name' => $attempt->provider_name],
+                        'checkout_order_id' => $attempt->payment_uuid,
+                    ],
+                    'created_at' => $attempt->created_at->getTimestamp(),
+                ]));
+            }
+
             $timestamp = static function ($entry): int {
                 $value = $entry->created_at->getTimestamp();
                 return is_numeric($value) ? (int) $value : \Illuminate\Support\Carbon::parse($value)->timestamp;
@@ -323,6 +342,9 @@ class WalletController extends Controller
         $paymentProviders = config('payment.providers', []);
 
         $providers = collect($paymentProviders)->filter(function($provider) {
+            if (($provider['driver'] ?? null) === 'nowpayments' && me()->wallet?->currency !== 'USD') return false;
+            if (($provider['driver'] ?? null) === 'binance' && app()->environment('staging')) return false;
+
             return ! empty($provider['status']) && ! empty($provider['driver'])
                 && ($provider['driver'] !== 'binance' || \App\Services\Payment\Binance\BinanceDepositService::configured($provider));
         })->mapWithKeys(function($provider) {

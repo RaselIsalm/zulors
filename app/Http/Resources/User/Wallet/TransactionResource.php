@@ -24,7 +24,7 @@ class TransactionResource extends JsonResource
                 'raw' => $this->amount,
                 'formatted' => $this->formatted_amount
             ],
-            'tnx_id' => $binanceReference ?? ($this->id < 0 ? $this->metadata['binance_hash'] : $this->tnxId),
+            'tnx_id' => $binanceReference ?? ($this->id < 0 ? ($this->metadata['checkout_order_id'] ?? $this->metadata['binance_hash'] ?? null) : $this->tnxId),
             'currency' => [
                 'name' => $this->currency_name,
                 'code' => $this->currency

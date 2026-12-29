@@ -25,3 +25,6 @@ Route::get('/payment/callback/robokassa/success', [App\Http\Controllers\Payment\
 
 Route::get('/payment/callback/robokassa/cancel', [App\Http\Controllers\Payment\Callback\RoboKassaCallbackController::class, 'handleCancel'])
 	->name('callback.robokassa.cancel');
+
+Route::get('/payment/callback/nowpayments/{uuid}', App\Http\Controllers\Payment\Callback\NowPaymentsCallbackController::class)
+    ->middleware(['web', 'auth'])->whereUuid('uuid')->name('callback.nowpayments');

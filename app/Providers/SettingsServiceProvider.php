@@ -3,7 +3,7 @@
 namespace App\Providers;
 
 use App\Settings\{AppSettings, FFMPegSettings, MailSettings, GoogleLoginSettings, BrandSettings, AuthSettings, CodeSettings, WalletSettings};
-use App\Settings\Acquiring\{PaypalSettings, StripeSettings, YooKassaSettings, RobokassaSettings, BinanceSettings};
+use App\Settings\Acquiring\{PaypalSettings, StripeSettings, YooKassaSettings, RobokassaSettings, BinanceSettings, NowPaymentsSettings};
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\ServiceProvider;
 
@@ -32,6 +32,16 @@ class SettingsServiceProvider extends ServiceProvider
             $this->mergeAuthSettings();
             $this->mergeCodeSettings();
             $this->mergeBrandSettings();
+            if (NowPaymentsSettings::available()) {
+                $settings = app(NowPaymentsSettings::class);
+                config(['payment.providers.nowpayments' => [
+                    'name' => NowPaymentsSettings::NAME,
+                    'driver' => NowPaymentsSettings::DRIVER,
+                    'logo' => NowPaymentsSettings::LOGO,
+                    'status' => $settings->nowpayments_status && $settings->configured(),
+                    'currency' => 'USD',
+                ]]);
+            }
         } catch (\Throwable $th) {
             //
         }

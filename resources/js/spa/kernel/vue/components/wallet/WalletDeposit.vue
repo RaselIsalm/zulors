@@ -56,6 +56,7 @@ const submitting = ref(false);
 const amount = ref(props.campaignId ? String(embedder('config.wallet.deposit.campaign_min_amount', 1)) : '');
 const selected = ref(null);
 const amountErrors = ref([]);
+let nowPaymentsRequest;
 const providerErrors = ref([]);
 const providers = computed(() => props.campaignId
     ? (props.walletStore.paymentProviders ?? []).filter(provider => provider.id === 'stripe')
@@ -90,7 +91,11 @@ async function submit() {
     amountErrors.value = [];
     providerErrors.value = [];
     try {
+        if (selected.value === 'nowpayments' && nowPaymentsRequest?.amount !== Number(amount.value)) {
+            nowPaymentsRequest = { amount: Number(amount.value), id: crypto.randomUUID() };
+        }
         const response = await props.walletStore.createDepositPayment({
+            ...(selected.value === 'nowpayments' ? { request_id: nowPaymentsRequest.id } : {}),
             amount: amount.value,
             provider: selected.value,
             ...(props.campaignId ? { campaign_id: props.campaignId } : {}),

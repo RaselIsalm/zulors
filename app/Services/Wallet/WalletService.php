@@ -28,6 +28,11 @@ class WalletService
 
 	public function initiateDeposit(float $amount, array $providerData, ?int $campaignId = null): PaymentIntentResult
 	{
+        if ($providerData['driver'] === 'nowpayments') {
+            return app(\App\Services\Payment\NowPayments\NowPaymentsCheckout::class)
+                ->initiate($this->userData, $amount, $providerData['request_idempotency_key'] ?? null);
+        }
+
 		$paymentIntentService = app(PaymentIntentService::class, ['driverName' => $providerData['driver']]);
 
 		$currency = $providerData['currency'] ?? (config('app.default_currency') ?: 'USD');

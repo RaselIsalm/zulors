@@ -10,6 +10,8 @@
 
         @if($provider == 'binance')
             @livewire('admin.config.binance')
+        @elseif($provider == 'nowpayments')
+            @include('admin::config.acquiring.nowpayments')
         @elseif($provider == 'paypal')
             @livewire('admin.config.paypal')
         @elseif($provider == 'stripe')

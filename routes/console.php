@@ -359,6 +359,25 @@ Schedule::call(function () {
         ->orderBy('id')->limit(100)->pluck('provider_event_id')
         ->each(fn ($eventId) => ProcessStripeWebhookEvent::dispatch($eventId));
 })->name('payment-webhook-recovery')->everyFiveMinutes()->withoutOverlapping();
+if (\App\Settings\Acquiring\NowPaymentsSettings::available()) {
+    Schedule::call(function () {
+        if (! app(\App\Settings\Acquiring\NowPaymentsSettings::class)->configured()) return;
+
+        $checkout = app(\App\Services\Payment\NowPayments\NowPaymentsCheckout::class);
+        $driver = app(\App\Services\Payment\Drivers\NowPaymentsDriver::class);
+        \App\Models\Payment::query()->where('payment_method', 'nowpayments')
+            ->where('status', \App\Enums\Payment\PaymentStatus::PENDING->value)
+            ->where('updated_at', '<=', now()->subMinutes(5))
+            ->where('created_at', '>=', now()->subDays(7))
+            ->whereNotNull('metadata->nowpayments->payment_id')
+            ->oldest('updated_at')->limit(10)->get()
+            ->each(function ($payment) use ($checkout, $driver) {
+                $checkout->reconcile($payment, $driver);
+                $payment->touch();
+            });
+    })->name('reconcile-nowpayments-pending')->everyFiveMinutes()->withoutOverlapping(5);
+}
+
 Schedule::command('payments:reconcile-stripe-pending')
     ->everyFiveMinutes()
     ->withoutOverlapping();
