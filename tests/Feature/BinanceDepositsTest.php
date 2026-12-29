@@ -381,4 +381,111 @@ class BinanceDepositsTest extends TestCase
         $this->assertCount(0, $history());
         $this->assertDatabaseCount('wallet_transactions', 0);
     }
+
+    public function test_mail_checkout_only_exposes_own_order_and_expires_in_ten_minutes(): void
+    {
+        config(['binance.mail_checkout' => true]);
+        $order = $this->deposit('5.00');
+        $this->assertTrue($order->mail_checkout);
+        $this->assertEqualsWithDelta(600, $order->created_at->diffInSeconds($order->quote_expires_at), 1);
+        $uuid = $order->payment->payment_uuid;
+        $status = route('binance.deposits.status', $uuid);
+        $this->actingAs($this->admin)->getJson($status)->assertNotFound();
+        $this->actingAs($this->owner)->getJson($status)->assertOk()->assertJsonPath('state', 'awaiting_payment');
+        $this->get(route('binance.deposits.show', $uuid))->assertSee($uuid)
+            ->assertSee('data-deposit-qr', false)->assertDontSee('name="transaction_hash"', false);
+        $this->post(route('binance.deposits.submit', $uuid), ['transaction_hash' => '0x'.str_repeat('a', 64)])->assertConflict();
+        $this->travel(11)->minutes();
+        $this->getJson($status)->assertJsonPath('state', 'quote_expired');
+        $this->get(route('binance.deposits.show', $uuid))->assertDontSee('data-deposit-qr', false);
+    }
+
+    public function test_ten_same_second_notices_never_claim_an_order_and_only_replays_are_deduplicated(): void
+    {
+        config(['binance.mail_checkout' => true]);
+        $firstOwner = $this->owner;
+        for ($i = 0; $i < 10; $i++) {
+            if ($i > 0) {
+                $this->owner = AdBuilderFixtures::createUser('binance-mail-owner-'.$i);
+                $this->owner->wallet()->firstOrCreate([], ['currency' => 'USD', 'balance' => 0, 'wallet_number' => 'BINANCE-MAIL-'.$i]);
+            }
+            $orders[] = $this->deposit('5.00');
+        }
+        $this->owner = $firstOwner;
+        $this->travel(30)->seconds();
+        $utc = now()->utc()->format('Y-m-d H:i:s');
+        $inbox = app(\App\Services\Payment\Binance\BinanceMailInbox::class);
+        for ($i = 9; $i >= 0; $i--) {
+            $content = $this->binanceNotice("test-$i", $utc);
+            $this->assertTrue($inbox->record($content));
+            $this->assertFalse($inbox->record($content));
+        }
+        $this->assertFalse($inbox->record($this->binanceNotice('before', '2026-01-32 17:26:40')));
+        $this->assertFalse($inbox->record(str_replace('do-not-reply@ses.binance.com', 'outside@example.test', $content)));
+        $this->assertDatabaseCount('binance_mail_notices', 10);
+        $notice = \App\Models\BinanceMailNotice::firstOrFail();
+        $this->assertCount(10, $notice->candidates()->get()->pluck('payment.user_id')->unique());
+        $this->assertSame($utc, $notice->reported_at->utc()->format('Y-m-d H:i:s'));
+        $this->assertSame(0, $notice->reported_at->getOffset());
+        $this->actingAs($this->owner)->get(route('admin.binance.notices'))->assertRedirect(route('admin.auth.login'));
+        $this->actingAs($this->admin)->get(route('admin.binance.notices'))->assertOk()->assertSee('Binance deposit notices');
+        $this->get(route('admin.binance.candidates', $notice->id))->assertOk()->assertSee($orders[0]->payment->payment_uuid);
+        $this->assertDatabaseCount('wallet_transactions', 0);
+        $this->assertDatabaseMissing('binance_deposits', ['state' => 'processing']);
+    }
+
+    public function test_internal_transfer_is_reserved_once_and_posts_after_processing_even_if_qr_expired(): void
+    {
+        config(['binance.mail_checkout' => true]);
+        $first = $this->deposit('5.00');
+        $second = $this->deposit('5.00');
+        $this->travel(11)->minutes();
+        $paidAt = now()->utc()->format('Y-m-d H:i:s');
+        $url = route('admin.binance.verify-internal', $first->id);
+        $form = [
+            'binance_reference' => 'Off-chain Transfer 448059128576',
+            'verified_amount' => '5.00',
+            'verified_paid_at' => $paidAt,
+            'review_note' => 'Verified recipient Binance record and independently confirmed order ownership.',
+            'verified_receipt_and_owner' => '1',
+        ];
+
+        $this->actingAs($this->admin)->post($url, array_replace($form, ['verified_amount' => '5.01']))
+            ->assertSessionHasErrors('verified_amount');
+        $this->post($url, $form)->assertRedirect(route('admin.payments.show', $first->payment_id));
+        $this->post($url, $form)->assertRedirect();
+        $this->post(route('admin.binance.verify-internal', $second->id),
+            array_replace($form, ['binance_reference' => '448059128576']))->assertSessionHasErrors('binance_reference');
+
+        $service = app(BinanceDepositService::class);
+        $service->finalizeInternal($first->id);
+        $this->assertDatabaseCount('wallet_transactions', 0);
+        $this->assertSame('processing', $first->fresh()->state);
+        $this->assertSame('awaiting_payment', $second->fresh()->state);
+        $this->actingAs($this->owner);
+        $history = fn () => app(\App\Http\Controllers\Api\User\Wallet\WalletController::class)
+            ->getTransactions(request())->getData(true)['data']['today'];
+        $this->assertTrue($history()[0]['binance_processing']);
+        $this->assertSame($paidAt.' UTC', $history()[0]['date']['formatted']);
+        $this->assertSame($first->payment->payment_uuid, $history()[0]['binance_order_id']);
+
+        $this->travel(5)->seconds();
+        $service->finalizeInternal($first->id);
+        $service->finalizeInternal($first->id);
+        $this->assertDatabaseCount('binance_deposit_receipts', 1);
+        $this->assertDatabaseCount('wallet_transactions', 1);
+        $this->assertCount(1, $history());
+        $this->assertSame('completed', $history()[0]['status']['key']);
+        $this->assertSame('448059128576', $history()[0]['tnx_id']);
+        $this->assertSame($paidAt.' UTC', $history()[0]['date']['formatted']);
+        $this->assertEquals(5, $this->owner->wallet->fresh()->balance->getAmount());
+    }
+
+    private function binanceNotice(string $id, string $utc): string
+    {
+        return "From: Binance <do-not-reply@ses.binance.com>\r\n"
+            ."Subject: [Binance] USDT Deposit Confirmed - $utc (UTC) -\r\n $utc (UTC)\r\n"
+            ."Message-ID: <$id@example.test>\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+            .base64_encode('<h1>USDT Deposit Successful</h1><p>Your deposit of 5 USDT is now available in your Binance account.</p>');
+    }
 }

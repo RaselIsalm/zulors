@@ -3,6 +3,10 @@
 @section('pageContent')
     <x-page-title titleText=" {{ __('admin/payments.index_title') }}"></x-page-title>
 
+    @if(config('binance.mail_checkout'))
+        <a class="mb-4 inline-block underline" href="{{ route('admin.binance.notices') }}">{{ __('binance.inbox_title') }}</a>
+    @endif
+
 	<x-table.table>
 		<x-table.thead>
 			<x-table.th>{{ __('table.labels.user') }}</x-table.th>

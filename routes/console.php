@@ -435,3 +435,28 @@ Artisan::command('binance:reconcile {--inspect}', function () {
 if (app()->environment('staging') && config('app.url') === 'https://testing.zulors.com') {
     Schedule::command('binance:reconcile')->everyMinute()->withoutOverlapping(10)->runInBackground();
 }
+
+if (app()->environment('staging') && config('app.url') === 'https://testing.zulors.com' && config('binance.mail_checkout')) {
+    Schedule::call(static function (): void {
+        static $inbox;
+        ($inbox ??= app(\App\Services\Payment\Binance\BinanceMailInbox::class))->scan();
+    })->name('binance-mail-inbox')->everySecond()->withoutOverlapping(1);
+}
+
+if (app()->environment('staging') && config('app.url') === 'https://testing.zulors.com') {
+    // Finish accepted receipts even if checkout intake is turned off during a rollout.
+    Schedule::call(function (): void {
+        $service = app(\App\Services\Payment\Binance\BinanceDepositService::class);
+        $ids = \App\Models\BinanceDeposit::where('state', 'processing')->where('credit_after', '<=', now())
+            ->orderBy('credit_after')->limit(10)->pluck('id');
+        foreach ($ids as $id) {
+            try {
+                $service->finalizeInternal($id);
+            } catch (Throwable $error) {
+                report($error);
+                \App\Models\BinanceDeposit::whereKey($id)->where('state', 'processing')
+                    ->update(['credit_after' => now()->addMinute()]);
+            }
+        }
+    })->name('binance-finalize-internal')->everySecond()->withoutOverlapping(1);
+}

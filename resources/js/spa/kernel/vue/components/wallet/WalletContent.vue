@@ -39,7 +39,7 @@
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
 import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
@@ -81,6 +81,32 @@ const groups = computed(() => [
     { key: 'other', label: 'wallet.other' },
 ].map(group => ({ ...group, items: props.walletStore.transactions?.[group.key] ?? [] })).filter(group => group.items.length));
 
+const processingBinance = computed(() => groups.value.some(group => group.items.some(item => item.binance_processing)));
+let processingTimer;
+let processingRequest = false;
+
+function syncSelectedTransaction() {
+    const current = selectedTransaction.value;
+    if (!current) return;
+    selectedTransaction.value = groups.value.flatMap(group => group.items).find(item =>
+        current.binance_order_id ? item.binance_order_id === current.binance_order_id : item.id === current.id
+    ) ?? null;
+}
+
+async function refreshBinanceProcessing() {
+    if (document.hidden || loading.value || processingRequest || !processingBinance.value) return;
+    processingRequest = true;
+    try {
+        await props.walletStore.fetchTransactions();
+        syncSelectedTransaction();
+        await props.walletStore.fetchWalletData({ silent: true });
+    } catch {
+        // The next refresh retries and preserves the last valid view.
+    } finally {
+        processingRequest = false;
+    }
+}
+
 async function refresh() {
     const results = await Promise.allSettled([props.walletStore.fetchWalletData(), props.walletStore.fetchTransactions()]);
     const failure = results.find(result => result.status === 'rejected');
@@ -108,19 +134,18 @@ async function claimReward() {
 
 onMounted(async () => {
     await load();
+    processingTimer = setInterval(refreshBinanceProcessing, 1000);
     if (route.hash === '#transactions') document.getElementById('transactions')?.scrollIntoView();
 });
+onUnmounted(() => clearInterval(processingTimer));
 useInstantRevalidation(async (reason) => {
-    if (loading.value) return;
+    if (loading.value || processingRequest || processingBinance.value) return;
     if (reason === 'interval') {
         if (document.hidden) return;
         const pending = groups.value.some(group => group.items.some(item => item.status?.key === 'pending'));
         if (pending) {
             await props.walletStore.fetchTransactions();
-            if (selectedTransaction.value) {
-                selectedTransaction.value = groups.value.flatMap(group => group.items)
-                    .find(item => item.id === selectedTransaction.value.id) ?? null;
-            }
+            syncSelectedTransaction();
         }
         await props.walletStore.fetchWalletData({ silent: true });
         return;

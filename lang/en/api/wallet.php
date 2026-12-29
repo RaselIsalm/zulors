@@ -35,6 +35,7 @@ return [
 	'send_to_another' => 'Send to another user',
 	'request_withdrawal' => 'Request withdrawal of funds',
 	'about_wallet_text' => '{wallet_name} wallet can only be used within the platform. Funds are intended to pay for services here and cannot be transferred outside. <a href="{about_link}" target="_blank" class="text-brand-900 hover:underline">Read more here.</a>',
+	'binance_order_reference' => 'Binance order ID',
 	'transactions_history' => 'Transactions history',
 	'deposit' => 'Deposit',
 	'transfer' => 'Transfer',

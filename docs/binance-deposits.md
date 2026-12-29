@@ -14,6 +14,16 @@ This release adds a shared-address **manual review** gateway. It does not connec
 
 Expired quotes stop showing the QR and payment controls. Already sent payments can still be submitted for review. A rejected claim is closed; corrections must go through support, not repeated automatic submissions. Status/history remain available even if the gateway is subsequently disabled.
 
+## Staging checkout with Binance deposit emails
+
+New deposits on testing.zulors.com default to a 10-minute checkout. The existing Binance address and QR remain shared across orders. This checkout does not ask the customer for a transaction hash. It polls only the signed-in customer's order. Set `BINANCE_MAIL_CHECKOUT=false` to pause the new flow. Existing checkout records retain the flow and expiry they were created with.
+
+The staging scheduler checks the dedicated Maildir for forwarded notices every second. It keeps the Binance timestamp in UTC at whole-second precision and separately records when it first observed the message. No wallet credit, receipt claim or customer status change is made from a mail match. Payments lists these notices alongside possible orders, including the user and order ID. Same-amount, overlapping and late transfers still require independent evidence.
+
+After verifying the completed incoming Binance record and its owner, find the exact order under Admin → Payments → Binance deposit notices. An administrator who does not own the order can record its internal transfer ID, received amount and UTC receipt time. The same canonical transfer ID cannot be used twice. Verified transfers appear as Processing and settle via the existing wallet ledger after the short processing interval. Unverified arrivals stay in the review list. A configured `BINANCE_SUPPORT_WHATSAPP` provides the help link for users; use an international number without the plus sign.
+
+Do not enable a second environment to settle funds from the same Binance receiving account. Keep production settlement separate from testing.
+
 ## Staging reconciliation
 
 On testing.zulors.com the scheduler polls the dedicated local Maildir for recent USDT notices. Run `php artisan binance:reconcile --inspect` to count signals without posting. Mail only affects retry frequency. Automatic settlement requires a direct personal BSC USDT transfer and independent proof of sender ownership before payment. A trusted server operator must verify the authenticated owner and signed order-specific wallet challenge independently, then run `php artisan binance:bind-sender PAYMENT_UUID OWNER_ID REVIEWER_ADMIN_ID SENDER_ADDRESS "Independent verification evidence reference"` before sending funds. Never bind a shared exchange address. The operator attests ownership, the command does not verify signatures. Bindings are immutable per order. Use manual review for exchange withdrawals or uncertain ownership.

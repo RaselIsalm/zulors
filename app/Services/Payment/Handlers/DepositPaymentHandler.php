@@ -34,17 +34,22 @@ class DepositPaymentHandler implements PaymentHandlerInterface
 				PaymentStatus::CANCELLED,
 			], true)) return;
 
+            $reviewed = null;
             if ($payment->payment_method === 'binance') {
                 $reviewed = \App\Models\BinanceDeposit::where('payment_id', $payment->id)
                     ->where('state', 'credited')->whereNotNull('reviewed_by')->first();
                 $receipt = $reviewed && DB::table('binance_deposit_receipts')
                     ->where('payment_id', $payment->id)->where('network', $reviewed->network)
-                    ->where('transaction_hash', $reviewed->transaction_hash)->exists();
+                    ->where('kind', $reviewed->binance_reference ? 'internal' : 'bsc_tx')
+                    ->where('transaction_hash', $reviewed->binance_reference ?: $reviewed->transaction_hash)->exists();
                 if (! $receipt) throw new \UnexpectedValueException('Binance deposits require a verified receipt and ownership review.');
             }
 
 			$user = $payment->user;
 			$wallet = $user->wallet()->lockForUpdate()->firstOrFail();
+            if ($reviewed && ($wallet->currency !== 'USD' || $payment->currency !== 'USD')) {
+                throw new \UnexpectedValueException('Binance deposits require a USD wallet.');
+            }
 			if (data_get($payment->metadata, 'campaign_id') && strcasecmp($wallet->currency, $payment->currency) !== 0) {
 				throw new \UnexpectedValueException('Campaign deposit currency does not match the wallet.');
 			}
@@ -56,6 +61,11 @@ class DepositPaymentHandler implements PaymentHandlerInterface
 				[
 					'reference_id' => $payment->reference_id,
 					'source' => ['name' => $payment->provider_name],
+                    ...($reviewed?->binance_reference ? [
+                        'binance_reference' => $reviewed->binance_reference,
+                        'binance_paid_at' => $reviewed->binance_paid_at->timestamp,
+                        'binance_order_id' => $payment->payment_uuid,
+                    ] : []),
 				],
 				'deposit:'.$payment->id,
 				$payment->currency,

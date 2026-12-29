@@ -15,8 +15,9 @@ const origin = `http://127.0.0.1:${port}`;
 const scratch = await mkdtemp(path.join(tmpdir(), 'zulors-binance-e2e-'));
 const database = path.join(scratch, 'testing.sqlite');
 await writeFile(database, '');
+const mailCheckout = process.env.BINANCE_MAIL_QA === '1';
 const env = { ...process.env, APP_ENV: 'testing', APP_URL: origin, APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
-    DB_CONNECTION: 'sqlite', DB_DATABASE: database, AD_BUILDER_TEST_DIR: scratch, BROADCAST_CONNECTION: 'null',
+    BINANCE_MAIL_CHECKOUT: mailCheckout ? 'true' : 'false', DB_CONNECTION: 'sqlite', DB_DATABASE: database, AD_BUILDER_TEST_DIR: scratch, BROADCAST_CONNECTION: 'null',
     CACHE_STORE: 'array', SESSION_DRIVER: 'file', QUEUE_CONNECTION: 'sync', MAIL_MAILER: 'array',
     BACKUP_EMAIL: 'tests@example.test', MAIL_FROM_ADDRESS: 'tests@example.test' };
 execFileSync('php', ['tests/browser/binance-setup.php'], { env, stdio: 'inherit' });
@@ -65,34 +66,69 @@ try {
         assert.equal((await download).suggestedFilename(), 'binance-deposit-address.png');
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await page.screenshot({ path: `.local/binance-checkout-${width}.png`, fullPage: true });
-        await page.getByLabel('Transaction hash (TxID)', { exact: true }).fill('0x' + String(width).padStart(64, 'a'));
-        await page.getByRole('button', { name: 'Paid', exact: true }).click();
-        await expect(page).toHaveURL(/\/wallet.*#transactions/);
-        await expect(page.locator('#transactions')).toContainText('Pending');
-        await expect(page.locator('#transactions')).toContainText('Binance');
-        await expect(page.locator('#transactions')).toContainText('$10');
         const admin = await browser.newPage({ viewport: { width: 1440, height: 900 } });
         await admin.goto(origin + '/__binance-test/login/reviewer');
-        await admin.goto(origin + '/admin/acquiring/edit/binance');
-        await expect(admin.getByRole('heading', { name: 'Binance deposits', exact: true })).toBeVisible();
-        await expect(admin.getByText('Manual review is active.', { exact: false })).toBeVisible();
-        await expect(admin.locator('[name="formData.usd_rate"], #binance-coin')).toHaveCount(0);
-        await expect(admin.getByText('1 USDT = $1 wallet credit.', { exact: false })).toBeVisible();
-        await admin.goto(origin + '/admin/payments');
-        await admin.locator('a[href*="/admin/payments/show/"]').first().click();
-        await expect(admin.getByRole('heading', { name: 'Binance receipt and ownership review' })).toBeVisible();
-        await admin.locator('#review-note').fill('Synthetic QA only: receipt and owner checked in isolated test database.');
-        await admin.getByRole('checkbox').last().check();
-        await admin.getByRole('button', { name: 'Approve and credit wallet', exact: true }).click();
-        await expect(admin.getByText('Deposit review saved.', { exact: true })).toBeVisible();
-        await expect(page.locator('#transactions')).toContainText('Completed', { timeout: 30000 });
-        await expect(page.locator('#transactions')).not.toContainText('Pending', { timeout: 35000 });
-        await expect(page.locator('#transactions').getByRole('button', { name: /Binance.*Completed/ })).toHaveCount([320, 390, 1440].indexOf(width) + 1);
-        await page.goto(checkout);
-        await expect(page.locator('.status')).toHaveText('Credited');
+        if (mailCheckout) {
+            const order = checkout.split('/').at(-1);
+            await expect(page.getByRole('button', { name: 'Paid', exact: true })).toHaveCount(0);
+            await expect(page.locator('[data-time-left]')).toContainText(/QR expires in (10:00|9:[0-5][0-9])/);
+            await expect(page.getByLabel('Transaction hash (TxID)')).toHaveCount(0);
+            if (width === 320) {
+                const statusUrl = await page.locator('[data-checkout-status]').getAttribute('data-url');
+                await page.route(statusUrl, route => route.fulfill({
+                    json: { state: 'quote_expired', time: Math.ceil(Date.now() / 1000) + 601 },
+                }));
+                await expect(page.locator('[data-payment-code]')).toBeHidden();
+                await expect(page.getByText('This QR has expired.', { exact: false })).toBeVisible();
+                await expect(page.locator('[data-deposit-support]')).toBeVisible();
+                await page.unroute(statusUrl);
+                await page.reload();
+                await expect(page.locator('[data-payment-code]')).toBeVisible();
+            }
+            await admin.goto(origin + '/admin/payments?binance_order=' + order);
+            await admin.locator('a[href*="/admin/payments/show/"]').first().click();
+            await admin.getByLabel('Binance off-chain transfer ID').fill('Off-chain Transfer 4480591' + width);
+            await admin.getByLabel('Received amount (USDT)').fill('10');
+            await admin.getByLabel('Deposit time (UTC').fill(new Date().toISOString().slice(0, 19).replace('T', ' '));
+            await admin.getByLabel('Verification evidence / decision reason', { exact: false }).first().fill('Synthetic QA only: recipient account and order owner independently verified.');
+            await admin.getByRole('checkbox').first().check();
+            await admin.getByRole('button', { name: 'Verify Binance transfer' }).click();
+            await expect(page).toHaveURL(/\/wallet.*#transactions/);
+            await expect(page.locator('#transactions').getByRole('button', { name: /Binance.*Processing/ })).toHaveCount(1);
+            await expect.poll(() => {
+                const status = execFileSync('php', ['-r', 'require "tests/browser/ad-builder-bootstrap.php"; $id = App\\Models\\Payment::where("payment_uuid", $argv[1])->value("id"); $order = App\\Models\\BinanceDeposit::where("payment_id", $id)->firstOrFail(); app(App\\Services\\Payment\\Binance\\BinanceDepositService::class)->finalizeInternal($order->id); echo $order->fresh()->state;', order], { env, encoding: 'utf8' });
+                return status.trim();
+            }, { timeout: 15000 }).toBe('credited');
+            await expect(page.locator('#transactions').getByRole('button', { name: /Binance.*Processing/ })).toHaveCount(0);
+            await expect(page.locator('#transactions').getByRole('button', { name: /Binance.*Completed/ })).toHaveCount([320, 390, 1440].indexOf(width) + 1);
+        } else {
+            await page.getByLabel('Transaction hash (TxID)', { exact: true }).fill('0x' + String(width).padStart(64, 'a'));
+            await page.getByRole('button', { name: 'Paid', exact: true }).click();
+            await expect(page).toHaveURL(/\/wallet.*#transactions/);
+            await expect(page.locator('#transactions')).toContainText('Pending');
+            await expect(page.locator('#transactions')).toContainText('Binance');
+            await expect(page.locator('#transactions')).toContainText('$10');
+            await admin.goto(origin + '/admin/acquiring/edit/binance');
+            await expect(admin.getByRole('heading', { name: 'Binance deposits', exact: true })).toBeVisible();
+            await expect(admin.getByText('Manual review is active.', { exact: false })).toBeVisible();
+            await expect(admin.locator('[name="formData.usd_rate"], #binance-coin')).toHaveCount(0);
+            await expect(admin.getByText('1 USDT = $1 wallet credit.', { exact: false })).toBeVisible();
+            await admin.goto(origin + '/admin/payments');
+            await admin.locator('a[href*="/admin/payments/show/"]').first().click();
+            await expect(admin.getByRole('heading', { name: 'Binance receipt and ownership review' })).toBeVisible();
+            await admin.locator('#review-note').fill('Synthetic QA only: receipt and owner checked in isolated test database.');
+            await admin.getByRole('checkbox').last().check();
+            await admin.getByRole('button', { name: 'Approve and credit wallet', exact: true }).click();
+            await expect(admin.getByText('Deposit review saved.', { exact: true })).toBeVisible();
+            await expect(page.locator('#transactions')).toContainText('Completed', { timeout: 30000 });
+            await expect(page.locator('#transactions')).not.toContainText('Pending', { timeout: 35000 });
+            await expect(page.locator('#transactions').getByRole('button', { name: /Binance.*Completed/ })).toHaveCount([320, 390, 1440].indexOf(width) + 1);
+            await page.goto(checkout);
+            await expect(page.locator('.status')).toHaveText('Credited');
+        }
         await admin.close();
         await context.close();
-        console.log(`${width}px: real wallet → Binance checkout, QR/copy/save, claim, history, admin approval and credited state passed`);
+        console.log(`${width}px: Binance ${mailCheckout ? 'receipt review' : 'legacy hash claim'}, QR/copy/save, wallet history and credit passed`);
     }
 } catch (error) {
     console.error('Failed page: ' + activePage?.url());

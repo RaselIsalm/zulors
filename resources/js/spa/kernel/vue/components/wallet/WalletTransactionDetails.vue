@@ -8,6 +8,10 @@
             </p>
         </div>
         <div class="mt-2 divide-y divide-bord-pr">
+            <WalletRow v-if="transaction.binance_order_id" icon="receipt"
+                :label="$t('wallet.binance_order_reference')" :description="transaction.binance_order_id">
+                <template #end><WalletCopy :value="transaction.binance_order_id" :label="$t('wallet.copy_transaction_reference')" /></template>
+            </WalletRow>
             <WalletRow v-for="row in rows" :key="row.label" :icon="row.icon" :label="$t(row.label)" :description="row.value || '—'">
                 <template v-if="row.copy && row.value" #end>
                     <WalletCopy :value="row.value" :label="$t('wallet.copy_transaction_reference')" />

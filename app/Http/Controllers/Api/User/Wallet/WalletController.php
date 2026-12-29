@@ -192,7 +192,7 @@ class WalletController extends Controller
                 ->whereHas('payment', fn ($query) => $query->where('user_id', $wallet->user_id)
                     ->where('payment_method', 'binance')->where('payment_type', \App\Enums\Payment\PaymentType::DEPOSIT))
                 ->whereNotNull('submitted_at')->latest('submitted_at');
-            $claims = (clone $claims)->where('state', 'under_review')->get()
+            $claims = (clone $claims)->whereIn('state', ['under_review', 'processing'])->get()
                 ->concat((clone $claims)->where('state', 'rejected')->where('submitted_at', '>=', $recent)->get())
                 ->concat((clone $claims)->where('state', 'rejected')->where('submitted_at', '<', $recent)->limit(30)->get());
             foreach ($claims as $claim) {
@@ -203,7 +203,15 @@ class WalletController extends Controller
                     'direction' => \App\Enums\Wallet\TransactionDirection::INCOMING,
                     'status' => $claim->state === 'rejected' ? \App\Enums\Wallet\TransactionStatus::FAILED
                         : \App\Enums\Wallet\TransactionStatus::PENDING,
-                    'metadata' => ['source' => ['name' => 'Binance'], 'binance_hash' => $claim->transaction_hash],
+                    'metadata' => [
+                        'source' => ['name' => 'Binance'], 'binance_hash' => $claim->transaction_hash,
+                        ...($claim->binance_reference ? [
+                            'binance_reference' => $claim->binance_reference,
+                            'binance_paid_at' => $claim->binance_paid_at->timestamp,
+                            'binance_order_id' => $claim->payment->payment_uuid,
+                            'binance_processing' => $claim->state === 'processing',
+                        ] : []),
+                    ],
                     'created_at' => $claim->submitted_at->timestamp,
                 ]));
             }

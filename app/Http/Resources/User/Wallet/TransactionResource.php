@@ -3,12 +3,17 @@
 namespace App\Http\Resources\User\Wallet;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 class TransactionResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
+        $binanceTime = $this->metadata['binance_paid_at'] ?? null;
+        $binanceReference = $this->metadata['binance_reference'] ?? null;
+        $processing = (bool) ($this->metadata['binance_processing'] ?? false);
+
         return [
             'id' => $this->id,
             'amount' => [
@@ -19,7 +24,7 @@ class TransactionResource extends JsonResource
                 'raw' => $this->amount,
                 'formatted' => $this->formatted_amount
             ],
-            'tnx_id' => $this->id < 0 ? $this->metadata['binance_hash'] : $this->tnxId,
+            'tnx_id' => $binanceReference ?? ($this->id < 0 ? $this->metadata['binance_hash'] : $this->tnxId),
             'currency' => [
                 'name' => $this->currency_name,
                 'code' => $this->currency
@@ -41,13 +46,18 @@ class TransactionResource extends JsonResource
             'is_internal' => $this->is_internal,
             'status' => [
                 'key' => $this->status,
-                'label' => $this->status->label()
+                'label' => $processing ? __('binance.processing') : $this->status->label()
             ],
             'date' => [
                 'timestamp' => $this->created_at->getTimestamp(),
                 'time_ago' => $this->created_at->getTimeAgo(),
-                'formatted' => $this->created_at->getFormatted()
+                'formatted' => $binanceTime === null ? $this->created_at->getFormatted()
+                    : Carbon::createFromTimestampUTC($binanceTime)->format('Y-m-d H:i:s').' UTC'
             ],
+            ...($binanceReference ? [
+                'binance_order_id' => $this->metadata['binance_order_id'],
+                'binance_processing' => $processing,
+            ] : []),
             'message' => (isset($this->metadata['message'])) ? $this->metadata['message'] : null
         ];
     }

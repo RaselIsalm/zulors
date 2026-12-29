@@ -16,8 +16,13 @@
     </form>
     <div class="mt-8 border-t border-edge-pr pt-6">
         <h3 class="font-semibold mb-2">{{ __('binance.connection_title') }}</h3>
-        <p class="text-par-m text-lab-sc mb-3">{{ __('binance.connections_pending') }}</p>
-        <p class="text-par-m mb-3">{{ __('binance.gmail_helper') }}</p>
-        <a class="underline" href="{{ route('admin.payments.index') }}">{{ __('binance.review_payments') }}</a>
+        @if(config('binance.mail_checkout'))
+            <p class="text-par-m text-lab-sc mb-3">{{ __('binance.inbox_help') }}</p>
+            <a class="underline" href="{{ route('admin.binance.notices') }}">{{ __('binance.inbox_title') }}</a>
+        @else
+            <p class="text-par-m text-lab-sc mb-3">{{ __('binance.connections_pending') }}</p>
+            <p class="text-par-m mb-3">{{ __('binance.gmail_helper') }}</p>
+            <a class="underline" href="{{ route('admin.payments.index') }}">{{ __('binance.review_payments') }}</a>
+        @endif
     </div>
 </div>

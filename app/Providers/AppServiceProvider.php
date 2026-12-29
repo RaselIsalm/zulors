@@ -39,6 +39,8 @@ class AppServiceProvider extends ServiceProvider
 
         \Illuminate\Support\Facades\RateLimiter::for('binance-claims', fn ($request) =>
             \Illuminate\Cache\RateLimiting\Limit::perMinute(10)->by('binance-claims:'.$request->user()->id));
+        \Illuminate\Support\Facades\RateLimiter::for('binance-status', fn ($request) =>
+            \Illuminate\Cache\RateLimiting\Limit::perMinute(120)->by('binance-status:'.$request->user()->id));
         \Illuminate\Support\Facades\RateLimiter::for('binance-reviews', fn ($request) =>
             \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by('binance-reviews:'.$request->user()->id));
 
