@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'owner_check' => 'Unverified sender or exchange withdrawal? Manual review required.',
+    'paid' => 'Paid',
     'fixed_policy' => '1 USDT = $1 wallet credit. Minimum $5; no additional Zulors gateway fee. Sender network fees may apply.',
     'confirm_address' => 'I verified this receiving address in Binance Deposit → USDT → BSC (BEP20). Confirm before enabling deposits.',
     'invalid_maximum' => 'Binance deposits are unavailable: the wallet maximum deposit must be at least $5.',

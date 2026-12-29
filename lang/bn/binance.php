@@ -1,6 +1,8 @@
 <?php
 
 return array_replace(require __DIR__.'/../en/binance.php', [
+    'owner_check' => 'এক্সচেঞ্জ বা অযাচাইকৃত ওয়ালেট থেকে পাঠালে ম্যানুয়াল রিভিউ লাগবে।',
+    'paid' => 'পেমেন্ট করেছি',
     'fixed_policy' => '১ USDT = $১ ওয়ালেট ক্রেডিট। সর্বনিম্ন $৫; Zulors-এর অতিরিক্ত gateway fee নেই। প্রেরকের network fee থাকতে পারে।',
     'confirm_address' => 'Binance Deposit → USDT → BSC (BEP20)-এ এই receiving address যাচাই করেছি। চালু করার আগে নিশ্চিত করুন।',
     'invalid_maximum' => 'Binance চালু করা যাবে না: wallet-এর maximum deposit অন্তত $৫ হতে হবে।',

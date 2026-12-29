@@ -177,37 +177,56 @@ class WalletController extends Controller
     {
         $wallet = me()->wallet;
 
-        $todayTransactions = $wallet->transactions()
-            ->latest('id')
-            ->whereDate('created_at', now()->today())
-            ->get();
+        // Read the ledger and unposted claims in one consistent snapshot.
+        $groups = \Illuminate\Support\Facades\DB::transaction(function () use ($wallet) {
+            $today = now()->startOfDay();
+            $week = $today->copy()->startOfWeek();
+            $month = $today->copy()->startOfMonth();
+            $groups = ['today' => collect(), 'this_week' => collect(), 'this_month' => collect(), 'other' => collect()];
+            $recent = $week->min($month);
+            $entries = $wallet->transactions()->where('created_at', '>=', $recent)->get()
+                ->concat($wallet->transactions()->where('created_at', '<', $recent)->latest('id')->limit(30)->get());
 
-        $thisWeekTransactions = $wallet->transactions()
-            ->latest('id')
-            ->whereBetween('created_at', [now()->startOfWeek(), now()->endOfWeek()])
-            ->whereDate('created_at', '!=', now()->today())
-            ->get();
+            // Pending claims are display-only. Only approval writes to the ledger.
+            $claims = \App\Models\BinanceDeposit::with('payment')
+                ->whereHas('payment', fn ($query) => $query->where('user_id', $wallet->user_id)
+                    ->where('payment_method', 'binance')->where('payment_type', \App\Enums\Payment\PaymentType::DEPOSIT))
+                ->whereNotNull('submitted_at')->latest('submitted_at');
+            $claims = (clone $claims)->where('state', 'under_review')->get()
+                ->concat((clone $claims)->where('state', 'rejected')->where('submitted_at', '>=', $recent)->get())
+                ->concat((clone $claims)->where('state', 'rejected')->where('submitted_at', '<', $recent)->limit(30)->get());
+            foreach ($claims as $claim) {
+                $entries->push(new \App\Models\WalletTransaction([
+                    'id' => -$claim->id, 'wallet_id' => $wallet->id, 'amount' => $claim->payment->amount,
+                    'currency' => $claim->payment->currency, 'commission' => 0, 'is_internal' => false,
+                    'transaction_type' => TransactionType::DEPOSIT,
+                    'direction' => \App\Enums\Wallet\TransactionDirection::INCOMING,
+                    'status' => $claim->state === 'rejected' ? \App\Enums\Wallet\TransactionStatus::FAILED
+                        : \App\Enums\Wallet\TransactionStatus::PENDING,
+                    'metadata' => ['source' => ['name' => 'Binance'], 'binance_hash' => $claim->transaction_hash],
+                    'created_at' => $claim->submitted_at->timestamp,
+                ]));
+            }
+            $timestamp = static function ($entry): int {
+                $value = $entry->created_at->getTimestamp();
+                return is_numeric($value) ? (int) $value : \Illuminate\Support\Carbon::parse($value)->timestamp;
+            };
+            foreach ($entries->sortByDesc(fn ($entry) => [$timestamp($entry), $entry->id < 0, abs($entry->id)]) as $entry) {
+                $date = $timestamp($entry);
+                $key = match (true) {
+                    $date >= $today->timestamp => 'today',
+                    $date >= $week->timestamp => 'this_week',
+                    $date >= $month->timestamp => 'this_month',
+                    default => 'other',
+                };
+                if ($key !== 'other' || $groups[$key]->count() < 30 || $entry->status === \App\Enums\Wallet\TransactionStatus::PENDING) {
+                    $groups[$key]->push($entry);
+                }
+            }
+            return array_map(fn ($items) => TransactionCollection::make($items), $groups);
+        });
 
-        $thisMonthTransactions = $wallet->transactions()
-            ->latest('id')
-            ->whereBetween('created_at', [now()->startOfMonth(), now()->endOfMonth()])
-            ->whereDate('created_at', '<', now()->startOfWeek())
-            ->get();
-
-        $otherTransactions = $wallet->transactions()
-            ->latest('id')
-            ->where('created_at', '<', now()->startOfMonth())
-            ->take(30)
-            ->get();
-
-        return $this->responseSuccess([
-            'data' => [
-                'today' => TransactionCollection::make($todayTransactions),
-                'this_week' => TransactionCollection::make($thisWeekTransactions),
-                'this_month' => TransactionCollection::make($thisMonthTransactions),
-                'other' => TransactionCollection::make($otherTransactions)
-            ]
-        ]);
+        return $this->responseSuccess(['data' => $groups]);
     }
 
     public function getReceivers(Request $request)

@@ -70,7 +70,7 @@ class BinanceDepositsTest extends TestCase
         $this->get($url)->assertRedirect();
         $this->actingAs($this->admin)->get($url)->assertNotFound();
         $this->post($url, ['transaction_hash' => '0x'.str_repeat('a', 64)])->assertNotFound();
-        $this->actingAs($this->owner)->get(route('binance.deposits.index'))->assertOk()->assertSee('View deposit');
+        $this->actingAs($this->owner)->get(route('binance.deposits.index'))->assertRedirect('/wallet#transactions');
     }
 
     public function test_only_independent_admin_review_can_credit_and_replay_is_idempotent(): void
@@ -259,7 +259,7 @@ class BinanceDepositsTest extends TestCase
         $deposit->update(['coin' => 'BNB', 'crypto_amount' => '0.02', 'usd_rate' => '500']);
         config(['payment.providers.binance.status' => false]);
         $this->actingAs($this->owner)->get(route('binance.deposits.show', $deposit->payment->payment_uuid))
-            ->assertOk()->assertSee('Deposit BNB')->assertSee('0.02')->assertSee('500 USD');
+            ->assertOk()->assertSee('BNB')->assertSee('0.02')->assertDontSee('Payment details');
         app(BinanceDepositService::class)->submit($deposit, '0x'.str_repeat('d', 64));
         app(BinanceDepositService::class)->review($deposit, $this->admin, true, 'Legacy BNB receipt and owner independently verified.');
         $this->assertSame('BNB', $deposit->fresh()->coin);
@@ -348,5 +348,37 @@ class BinanceDepositsTest extends TestCase
         $service->reconcile($order->fresh());
         $this->assertDatabaseCount('wallet_transactions', 1);
         $this->assertEquals(10, $this->owner->wallet->fresh()->balance->getAmount());
+    }
+
+    public function test_wallet_history_projects_only_own_submitted_claims_until_ledger_posting(): void
+    {
+        $order = $this->deposit();
+        $this->actingAs($this->owner);
+        $history = fn () => app(\App\Http\Controllers\Api\User\Wallet\WalletController::class)
+            ->getTransactions(request())->getData(true)['data']['today'];
+        $this->assertCount(0, $history());
+        $service = app(BinanceDepositService::class);
+        $service->submit($order, '0x'.str_repeat('a', 64));
+        $this->assertSame('pending', $history()[0]['status']['key']);
+        $this->assertDatabaseCount('wallet_transactions', 0);
+        $service->review($order, $this->admin, true, 'Independently verified order receipt and owner.');
+        $this->assertCount(1, $history());
+        $this->assertSame('completed', $history()[0]['status']['key']);
+    }
+
+    public function test_rejection_is_visible_only_to_owner_and_does_not_credit(): void
+    {
+        $order = $this->deposit();
+        $service = app(BinanceDepositService::class);
+        $service->submit($order, '0x'.str_repeat('b', 64));
+        $service->review($order, $this->admin, false, 'Receipt ownership could not be established.');
+        $history = fn () => app(\App\Http\Controllers\Api\User\Wallet\WalletController::class)
+            ->getTransactions(request())->getData(true)['data']['today'];
+        $this->actingAs($this->owner);
+        $this->assertSame('failed', $history()[0]['status']['key']);
+        Wallet::firstOrCreate(['user_id' => $this->admin->id], ['currency' => 'USD', 'balance' => 0, 'wallet_number' => 'BINANCE-ADMIN']);
+        $this->actingAs($this->admin);
+        $this->assertCount(0, $history());
+        $this->assertDatabaseCount('wallet_transactions', 0);
     }
 }

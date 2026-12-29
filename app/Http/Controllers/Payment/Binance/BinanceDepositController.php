@@ -13,10 +13,7 @@ class BinanceDepositController extends Controller
 {
     public function index()
     {
-        $payments = auth()->user()->payments()->where('payment_method', 'binance')
-            ->whereIn('id', BinanceDeposit::select('payment_id'))->latest()->paginate(15);
-        $deposits = BinanceDeposit::whereIn('payment_id', $payments->pluck('id'))->get()->keyBy('payment_id');
-        return response()->view('payment.binance.history', compact('payments', 'deposits'))->header('Cache-Control', 'no-store');
+        return redirect('/wallet#transactions');
     }
 
     public function show(string $uuid)
@@ -31,7 +28,7 @@ class BinanceDepositController extends Controller
         $payment = $this->ownedPayment($uuid);
         $validated = $request->validate(['transaction_hash' => ['required', 'regex:/^0x[0-9a-fA-F]{64}$/D']]);
         $service->submit(BinanceDeposit::where('payment_id', $payment->id)->firstOrFail(), $validated['transaction_hash']);
-        return redirect()->route('binance.deposits.show', $uuid)->with('binance_notice', __('binance.submitted'));
+        return redirect('/wallet?payment=pending#transactions');
     }
 
     public function review(Request $request, int $depositId, BinanceDepositService $service)

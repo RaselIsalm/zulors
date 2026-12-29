@@ -14,7 +14,7 @@
             <p class="mb-2 text-par-s text-lab-sc" role="status">{{ $t('wallet.load_failed') }}</p>
             <WalletButton :label="$t('wallet.try_again')" @click="load" />
         </div>
-        <section class="mt-5">
+        <section id="transactions" class="mt-5">
             <h2 class="mb-2 flex items-center gap-2 text-par-l font-medium text-lab-pr">
                 <SvgIcon name="receipt" type="line" classes="size-5 text-lab-sc" aria-hidden="true" />
                 {{ $t('wallet.transactions_history') }}
@@ -106,11 +106,23 @@ async function claimReward() {
     }
 }
 
-onMounted(load);
+onMounted(async () => {
+    await load();
+    if (route.hash === '#transactions') document.getElementById('transactions')?.scrollIntoView();
+});
 useInstantRevalidation(async (reason) => {
     if (loading.value) return;
     if (reason === 'interval') {
-        if (!document.hidden) await props.walletStore.fetchWalletData({ silent: true });
+        if (document.hidden) return;
+        const pending = groups.value.some(group => group.items.some(item => item.status?.key === 'pending'));
+        if (pending) {
+            await props.walletStore.fetchTransactions();
+            if (selectedTransaction.value) {
+                selectedTransaction.value = groups.value.flatMap(group => group.items)
+                    .find(item => item.id === selectedTransaction.value.id) ?? null;
+            }
+        }
+        await props.walletStore.fetchWalletData({ silent: true });
         return;
     }
     await refresh();

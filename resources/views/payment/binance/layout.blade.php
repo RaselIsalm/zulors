@@ -1,17 +1,31 @@
 <!doctype html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
+<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" data-theme="{{ request()->cookie('theme_runtime') === 'dark' ? 'dark' : 'light' }}">
 <head>
-    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
-    <title>{{ __('binance.history') }} · {{ config('app.name') }}</title>
-    @vite('resources/js/payment/binance.js')
-    <style>
-        :root{color-scheme:light dark;--bg:#f7f8fa;--surface:#fff;--ink:#16191f;--muted:#626b78;--edge:#e2e6ec;--accent:#f0b90b}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}a{color:inherit}main{max-width:640px;margin:auto;padding:24px 20px 48px}header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px}header a{font-size:14px;text-decoration:none}h1{font-size:26px;line-height:1.2;margin:8px 0 24px}h2{font-size:18px;margin:0 0 16px}.card{padding:24px;background:var(--surface);border:1px solid var(--edge);border-radius:20px;margin:16px 0}.qr{text-align:center}.qr canvas{max-width:100%;height:auto!important;border-radius:12px;background:white}.label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}.amount{font-size:clamp(16px,4.5vw,26px);font-weight:700;white-space:nowrap;overflow-x:auto;font-variant-numeric:tabular-nums;letter-spacing:-.02em}.address{display:block;font-size:17px;font-weight:600;overflow-wrap:anywhere;margin:8px 0 16px}button,.button{display:inline-flex;justify-content:center;align-items:center;gap:8px;min-height:46px;padding:12px 18px;border:0;border-radius:12px;background:var(--accent);color:#16191f;font:inherit;font-weight:600;cursor:pointer;text-decoration:none}.secondary{background:var(--bg);color:var(--ink);border:1px solid var(--edge)}.wide{width:100%}.actions{display:flex;gap:10px;flex-wrap:wrap}.notice{padding:16px;border-radius:12px;background:var(--surface);border:1px solid var(--edge);font-size:14px}.alert{border-color:#b58200}.muted{color:var(--muted);font-size:14px}.status{display:inline-block;padding:5px 10px;border-radius:20px;background:var(--bg);font-size:13px;font-weight:600}.row{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-bottom:1px solid var(--edge)}.row span:last-child{text-align:right;overflow-wrap:anywhere;min-width:0}input{font:inherit;width:100%;border:1px solid var(--edge);background:var(--bg);color:var(--ink);padding:14px;border-radius:10px;margin:8px 0}form button{margin-top:12px}.error{color:#b3261e}.history a{display:block;text-decoration:none}.history .row:last-child{border-bottom:0}.sr-status{min-height:20px}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #8073ff;outline-offset:3px}small{font-size:13px}nav{margin-top:24px}@media(prefers-color-scheme:dark){:root{--bg:#171a1f;--surface:#20242c;--ink:#f5f6f8;--muted:#adb6c4;--edge:#343b47}.error{color:#ffb4ab}}@media(max-width:360px){main{padding:20px 12px}.card{padding:18px}.amount{font-size:16px}}
-    </style>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="robots" content="noindex,nofollow">
+    <meta name="referrer" content="same-origin">
+    <title>Binance · {{ config('app.name') }}</title>
+    <script>
+        try {
+            const preference = localStorage.getItem('theme');
+            const theme = ['light','dark'].includes(preference) ? preference :
+                (preference === 'system' ? null : localStorage.getItem('theme_runtime'));
+            document.documentElement.dataset.theme = ['light','dark'].includes(theme) ? theme :
+                (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        } catch {}
+    </script>
+    @vite(['resources/fonts/stylesheet.css', 'resources/css/spa/apps/mobile/main.css', 'resources/js/payment/binance.js'])
 </head>
-<body><main>
-    <header><a href="{{ url('/wallet') }}">← {{ __('binance.back') }}</a><a href="{{ route('binance.deposits.index') }}">{{ __('binance.history') }}</a></header>
-    @if(session('binance_notice'))<p class="notice" role="status">{{ session('binance_notice') }}</p>@endif
-    @if($errors->any())<div class="notice error" role="alert">@foreach($errors->all() as $error)<p>{{ $error }}</p>@endforeach</div>@endif
+<body class="bg-bg-pr font-sans text-lab-pr">
+<main class="mx-auto w-full max-w-lg px-4 pt-2 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+    <header class="grid grid-cols-[44px_1fr_44px] items-center py-2">
+        <a href="{{ url('/wallet') }}" aria-label="{{ __('binance.back') }}" class="grid size-11 place-items-center">
+            <span class="size-5 rotate-180 rtl:rotate-0"><x-ui-icon type="line" name="chevron-right" /></span>
+        </a>
+        <h1 class="text-center text-lg font-medium">Binance</h1>
+    </header>
     @yield('content')
-</main></body></html>
+</main>
+</body>
+</html>

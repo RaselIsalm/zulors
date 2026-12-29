@@ -26,8 +26,15 @@ document.querySelector('[data-copy-address]')?.addEventListener('click', async e
         feedback.textContent = button.dataset.failure;
     }
 });
-// Refresh status without resubmitting the POST when a reviewer changes the order.
-if (document.querySelector('[data-under-review]')) {
-    const refresh = setTimeout(() => { if (document.visibilityState === 'visible') location.reload(); }, 30000);
-    window.addEventListener('pagehide', () => clearTimeout(refresh), { once: true });
+
+if (canvas) {
+    const checkExpiry = () => {
+        if (Date.now() >= Number(canvas.dataset.expiry) * 1000) {
+            canvas.parentElement.hidden = true;
+            location.reload();
+        }
+    };
+    const timer = setInterval(checkExpiry, 1000);
+    window.addEventListener('pageshow', checkExpiry);
+    window.addEventListener('pagehide', () => clearInterval(timer), { once: true });
 }

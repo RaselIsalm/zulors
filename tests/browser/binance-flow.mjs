@@ -33,6 +33,7 @@ try {
         const context = await browser.newContext({ viewport: { width, height: 900 }, ...(width < 768 ? { isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36' } : {}), permissions: ['clipboard-read', 'clipboard-write'], acceptDownloads: true });
         const page = await context.newPage();
         activePage = page;
+        await page.addInitScript(theme => localStorage.setItem('theme', theme), width === 390 ? 'dark' : 'light');
         await page.goto(origin + '/__binance-test/login/owner');
         await page.getByRole('button', { name: /^Deposit money/ }).click();
         const dialog = page.getByRole('dialog');
@@ -45,7 +46,7 @@ try {
         await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
         await expect(page).toHaveURL(/\/payment\/binance\/[\da-f-]+$/);
         const checkout = page.url();
-        await expect(page.getByRole('heading', { name: 'Deposit USDT', exact: true })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Binance', exact: true })).toBeVisible();
         await expect(page.locator('.amount')).toBeVisible();
         await expect(page.locator('[data-save-qr]')).toBeVisible();
         assert.equal(await page.locator('.amount').evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap');
@@ -53,22 +54,23 @@ try {
         const canvas = await page.locator('canvas').evaluate(el => ({ width: el.width, pixels: [...el.getContext('2d').getImageData(0, 0, el.width, el.height).data].some(value => value === 0) }));
         assert.equal(canvas.width, 280);
         assert(canvas.pixels);
+        await page.locator('canvas').screenshot({ path: `.local/binance-qr-${width}.png` });
+        await expect(page.locator('html')).toHaveAttribute('data-theme', width === 390 ? 'dark' : 'light');
         await page.getByRole('button', { name: 'Copy address', exact: true }).click();
         await expect(page.locator('[data-copy-feedback]')).toHaveText('Address copied');
         assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '0x' + '1'.repeat(40));
         const download = page.waitForEvent('download');
         await page.getByRole('button', { name: 'Save QR', exact: true }).click();
+        await (await download).saveAs(`.local/binance-saved-${width}.png`);
         assert.equal((await download).suggestedFilename(), 'binance-deposit-address.png');
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await page.screenshot({ path: `.local/binance-checkout-${width}.png`, fullPage: true });
         await page.getByLabel('Transaction hash (TxID)', { exact: true }).fill('0x' + String(width).padStart(64, 'a'));
-        await page.getByRole('button', { name: 'I have paid — submit transaction', exact: true }).click();
-        await expect(page.locator('[data-under-review]')).toHaveText('Under review');
-        await expect(page.locator('canvas')).toHaveCount(0);
-        await page.getByRole('link', { name: 'Deposit history', exact: true }).click();
-        await expect(page.getByRole('heading', { name: 'Deposit history' })).toBeVisible();
-        await expect(page.locator('.history a').first()).toContainText('Under review');
-
+        await page.getByRole('button', { name: 'Paid', exact: true }).click();
+        await expect(page).toHaveURL(/\/wallet.*#transactions/);
+        await expect(page.locator('#transactions')).toContainText('Pending');
+        await expect(page.locator('#transactions')).toContainText('Binance');
+        await expect(page.locator('#transactions')).toContainText('$10');
         const admin = await browser.newPage({ viewport: { width: 1440, height: 900 } });
         await admin.goto(origin + '/__binance-test/login/reviewer');
         await admin.goto(origin + '/admin/acquiring/edit/binance');
@@ -83,6 +85,9 @@ try {
         await admin.getByRole('checkbox').last().check();
         await admin.getByRole('button', { name: 'Approve and credit wallet', exact: true }).click();
         await expect(admin.getByText('Deposit review saved.', { exact: true })).toBeVisible();
+        await expect(page.locator('#transactions')).toContainText('Completed', { timeout: 30000 });
+        await expect(page.locator('#transactions')).not.toContainText('Pending', { timeout: 35000 });
+        await expect(page.locator('#transactions').getByRole('button', { name: /Binance.*Completed/ })).toHaveCount([320, 390, 1440].indexOf(width) + 1);
         await page.goto(checkout);
         await expect(page.locator('.status')).toHaveText('Credited');
         await admin.close();
