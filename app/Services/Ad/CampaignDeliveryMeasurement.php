@@ -13,6 +13,7 @@ final class CampaignDeliveryMeasurement {
   $at=Carbon::parse($payload['occurred_at']);$meta=$payload['metadata']??[];
   if($at->lt($delivery->served_at) || $at->gt(now()->addSeconds(5)) || $at->lt(now()->subDays(7)))return;
   if(($meta['creative_version']??null)!==$delivery->approved_creative_version)return;
+  $ad=$delivery->ad; if(!$ad || $ad->approvedCreativeVersion() !== $delivery->approved_creative_version)return;
   if($payload['event_name']==='ad_exposure') {
    $ratio=(float)($meta['viewport_ratio']??0);$duration=(int)($meta['visible_ms']??0);
    if($ratio<.5 || $ratio>1 || $duration<(!empty($meta['is_video'])?2000:1000) || $duration>60000)return;

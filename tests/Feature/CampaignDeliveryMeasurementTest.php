@@ -16,10 +16,10 @@ class CampaignDeliveryMeasurementTest extends TestCase {
   config(['campaign_delivery.enabled'=>true]);$owner=AdBuilderFixtures::createUser('measurement-owner');$viewer=AdBuilderFixtures::createUser('measurement-viewer');
   $post=Post::withoutEvents(fn()=>Post::create(['user_id'=>$owner->id,'type'=>'text','status'=>'active','content'=>'Fixture']));
   $ad=Ad::withoutEvents(fn()=>Ad::create(['user_id'=>$owner->id,'source_type'=>'post','source_post_id'=>$post->id,'status'=>'published','approval'=>'approved','objective'=>'engagement']));
-  $d=AdDelivery::create(['delivery_id'=>(string)Str::uuid(),'ad_id'=>$ad->id,'user_id'=>$viewer->id,'viewer_key'=>'user:'.$viewer->id,'placement'=>'feed','traffic_class'=>'real','served_at'=>now()->subSeconds(4),'approved_creative_version'=>'version']);return [$owner,$viewer,$ad,$d,$post];
+  $d=AdDelivery::create(['delivery_id'=>(string)Str::uuid(),'ad_id'=>$ad->id,'user_id'=>$viewer->id,'viewer_key'=>'user:'.$viewer->id,'placement'=>'feed','traffic_class'=>'real','served_at'=>now()->subSeconds(4),'approved_creative_version'=>$ad->approvedCreativeVersion()]);return [$owner,$viewer,$ad,$d,$post];
  }
  public function test_exposure_is_bound_to_actor_and_creative_deduplicated_and_never_charges():void {
-  [$owner,$viewer,$ad,$d]=$this->fixture();$p=['object_type'=>'ad_delivery','object_id'=>$d->delivery_id,'event_name'=>'ad_exposure','event_id'=>(string)Str::uuid(),'surface'=>'feed','occurred_at'=>now()->toIso8601String(),'metadata'=>['creative_version'=>'version','viewport_ratio'=>.8,'visible_ms'=>2100,'is_video'=>true]];
+  [$owner,$viewer,$ad,$d]=$this->fixture();$p=['object_type'=>'ad_delivery','object_id'=>$d->delivery_id,'event_name'=>'ad_exposure','event_id'=>(string)Str::uuid(),'surface'=>'feed','occurred_at'=>now()->toIso8601String(),'metadata'=>['creative_version'=>$d->approved_creative_version,'viewport_ratio'=>.8,'visible_ms'=>2100,'is_video'=>true]];
   $s=app(CampaignDeliveryMeasurement::class);$s->record($p,$owner);$this->assertDatabaseCount('ad_delivery_measurements',0);
   $s->record($p,$viewer);$p['event_id']=(string)Str::uuid();$s->record($p,$viewer);$this->assertDatabaseCount('ad_delivery_measurements',1);$this->assertNull($d->fresh()->viewable_at);$this->assertEquals(0,$ad->fresh()->spent_budget);
  }

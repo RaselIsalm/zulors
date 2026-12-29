@@ -11,6 +11,8 @@ class ReportCampaignDelivery extends Command {
    ->selectRaw('a.objective,d.relevance_arm,d.placement,d.traffic_class,COUNT(*) served,COUNT(d.viewable_at) qualified,COUNT(DISTINCT CASE WHEN d.viewable_at IS NOT NULL THEN d.viewer_key END) viewers')
    ->groupBy('a.objective','d.relevance_arm','d.placement','d.traffic_class')->get();
   $this->table(['Goal','Arm','Placement','Traffic','Served','Qualified','Viewers'],$rows->map(fn($r)=>array_values((array)$r)));
+  $funnel=DB::table('ad_delivery_measurements as m')->join('ad_deliveries as d','d.delivery_id','=','m.delivery_id')->where('m.observed_at','>=',$since)->selectRaw('d.placement,d.traffic_class,m.stage,COUNT(*) receipts')->groupBy('d.placement','d.traffic_class','m.stage')->get();
+  $this->table(['Placement','Traffic','Stage','Receipts'],$funnel->map(fn($r)=>array_values((array)$r)));
   $real=DB::table('ad_deliveries')->where('traffic_class','real')->where('served_at','>=',$since)->whereNotNull('viewable_at')->whereIn('relevance_arm',['pilot','control']);
   $arms=(clone $real)->selectRaw('relevance_arm,COUNT(*) exposures,COUNT(DISTINCT viewer_key) viewers')->groupBy('relevance_arm')->get();
   $enough=$days>=7 && $arms->count()===2 && $arms->every(fn($r)=>$r->exposures>=1000 && $r->viewers>=100);
