@@ -19,8 +19,6 @@ final class AirwallexEventsController
             hash_hmac('sha256', $timestamp.$request->getContent(), $secret),
             (string) $request->header('x-signature'),
         ), 403);
-        abort_unless($this->matchesAccount($request->input('account_id'), $config), 403);
-
         $name = (string) $request->input('name');
         $object = $request->input('data.object') ?? $request->input('data', []);
         $id = $request->input('id');
@@ -33,6 +31,11 @@ final class AirwallexEventsController
         } else {
             return response()->json(['received' => true]);
         }
+        $account = $request->input('account_id');
+        // A webhook may report the numeric account ID while login uses its open ID.
+        // The worker always retrieves the referenced resource with this mode's scoped credentials.
+        abort_unless($this->matchesAccount($account, $config)
+            || (is_string($account) && preg_match('/^\d{1,32}$/D', $account) === 1), 403);
         abort_unless(CardActivity::validId($id) && CardActivity::validId($resource), 422);
         $key = CardActivity::modeKey($mode, 'webhook:'.$id);
         if ($activity->record($key, $resource, $kind)) {

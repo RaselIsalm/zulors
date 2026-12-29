@@ -175,13 +175,17 @@ final class VirtualCardsTest extends TestCase
             ]),
         ]);
         $payload = json_encode([
-            'account_id' => 'acct_sandbox', 'name' => 'issuing.card_transaction.cleared',
+            'account_id' => '19621303213', 'name' => 'issuing.card_transaction.cleared',
             'id' => 'receipt-1', 'data' => ['object' => ['id' => 'tx-1']],
         ]);
         $timestamp = (string) now()->getTimestampMs();
         $headers = ['CONTENT_TYPE' => 'application/json', 'HTTP_X_TIMESTAMP' => $timestamp,
             'HTTP_X_SIGNATURE' => hash_hmac('sha256', $timestamp.$payload, 'test-webhook')];
         $this->call('POST', route('airwallex.live.webhook'), [], [], [], $headers, $payload.' ')->assertForbidden();
+        $wrongAccount = str_replace('19621303213', 'acct_other', $payload);
+        $this->call('POST', route('airwallex.live.webhook'), [], [], [], [
+            ...$headers, 'HTTP_X_SIGNATURE' => hash_hmac('sha256', $timestamp.$wrongAccount, 'test-webhook'),
+        ], $wrongAccount)->assertForbidden();
         $this->call('POST', route('airwallex.live.webhook'), [], [], [], $headers, $payload)->assertOk();
         $this->call('POST', route('airwallex.live.webhook'), [], [], [], $headers, $payload)->assertOk();
         $this->assertDatabaseCount('virtual_card_receipts', 1);

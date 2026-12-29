@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin\Acquiring;
 
 use App\Models\VirtualCard;
+use App\Models\VirtualCardProfile;
 use App\Services\Issuing\Airwallex;
 use App\Services\Issuing\AirwallexUnavailable;
 use App\Settings\VirtualCardSettings;
@@ -121,7 +122,8 @@ final class VirtualCardsController
         $airwallex = new Airwallex($proposed);
         $check = $data['action'] === 'check';
         if (! $check && ($candidate['login_as'] !== $previous['login_as'] || $candidate['client_id'] !== $previous['client_id'])
-            && VirtualCard::where('provider_mode', $mode)->whereNotIn('status', VirtualCard::TERMINAL)->exists()) {
+            && (VirtualCard::where('provider_mode', $mode)->exists()
+                || VirtualCardProfile::where('provider_mode', $mode)->exists())) {
             return $back->withErrors(['login_as' => __('virtual_cards.account_locked')]);
         }
 
