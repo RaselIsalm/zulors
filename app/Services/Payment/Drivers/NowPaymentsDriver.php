@@ -45,6 +45,21 @@ class NowPaymentsDriver implements PaymentGatewayInterface
         return $this->client($mode)->get('payment/'.$id)->throw()->json();
     }
 
+    public function retrieveInvoicePayments(string $invoiceId, ?string $mode = null): array
+    {
+        // Throw on 401/429; an inaccessible list is never proof of non-payment.
+        $client = $this->client($mode);
+        if (filled($token = config('services.nowpayments.reconciliation_token'))) $client->withToken($token);
+        $response = $client->get('payment/', [
+            'invoiceId' => $invoiceId, 'limit' => 100, 'page' => 0,
+        ])->throw()->json();
+        if (! is_array($response) || ! is_array($response['data'] ?? null)
+            || count($response['data']) >= 100) {
+            throw new \UnexpectedValueException('Incomplete NOWPayments invoice lookup');
+        }
+        return $response['data'];
+    }
+
     public static function validId(mixed $id): bool
     {
         return (is_int($id) || is_string($id)) && preg_match('/^[0-9]{1,40}$/D', (string) $id) === 1;

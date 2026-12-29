@@ -1,0 +1,13 @@
+# NOWPayments reconciliation (testing only)
+
+The webhook remains the primary source of status changes. Signed notifications and authenticated API responses use the same locked, idempotent deposit handler. Closing a browser or returning with cancelled=1 never marks a payment failed.
+
+`payments:reconcile-nowpayments --inspect` lists due unresolved payment IDs without changing them. Without `--inspect`, the command dispatches unique jobs. The scheduler runs it every five minutes; wallet reads and return callbacks also dispatch checks. No seven-day cutoff excludes unresolved records. Successful checks retry after five minutes, failed checks after an hour. A lookup failure never implies no payment.
+
+The payment status API works with the existing API key. The invoice payment-list API additionally requires account authentication on this merchant account: staging returned HTTP 401 with only the API key. An optional `NOWPAYMENTS_RECONCILIATION_TOKEN` environment value supplies its bearer token; provision and renew it through the merchant's authorized account authentication process. It is never returned to the browser or logged. An absent/expired token leaves invoice-only checks unresolved and shows `http_401` in admin payment details. Do not claim invoice-only automatic expiration is operational until an authenticated lookup succeeds. No account password is embedded in source.
+
+Only an authenticated complete empty invoice lookup after seven days permits local expiration (`expiry_reason=unpaid_invoice`). A failed/incomplete lookup cannot expire a record. A payment with any provider attempt uses provider terminal states instead of its age. Late verified completion can recover a locally expired deposit. If multiple funded attempts appear, hold for review; never credit twice. A second funded notification after credit flags review without changing the credited balance.
+
+`status.key` stays compatible with existing wallet enums. NOWPayments entries additionally expose `status.detail_key` and a translated label: awaiting_payment, processing, needs_review, expired, failed, cancelled, completed. Successful ledger entries retain the checkout order UUID so open details survive the transition from display-only pending row to real ledger row.
+
+Deployment checks: run NOWPayments and Binance feature tests and the frontend build, inspect unresolved IDs, confirm scheduler and default queue workers, verify HTTP 200 wallet/admin pages, and run the command after inspection. Use disposable QA accounts for mocked terminal states. A live checkout opening is not proof of settlement; actual fund transfer is required for a real end-to-end settlement check.

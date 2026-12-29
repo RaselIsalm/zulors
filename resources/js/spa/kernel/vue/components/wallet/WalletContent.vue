@@ -104,7 +104,8 @@ function syncSelectedTransaction() {
     const current = selectedTransaction.value;
     if (!current) return;
     selectedTransaction.value = groups.value.flatMap(group => group.items).find(item =>
-        current.binance_order_id ? item.binance_order_id === current.binance_order_id : item.id === current.id
+        current.binance_order_id ? item.binance_order_id === current.binance_order_id :
+            (item.id === current.id || (current.tnx_id && item.tnx_id === current.tnx_id))
     ) ?? null;
 }
 
@@ -166,6 +167,7 @@ useInstantRevalidation(async (reason) => {
         return;
     }
     await refresh();
+    syncSelectedTransaction();
 }, { routeKey: () => route.path, minDelay: 1500, interval: 15000 });
 
 watch([loading, () => route.query.action, () => route.query.campaign_id], ([isLoading, requested, campaign]) => {

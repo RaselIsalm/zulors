@@ -24,7 +24,7 @@ class TransactionResource extends JsonResource
                 'raw' => $this->amount,
                 'formatted' => $this->formatted_amount
             ],
-            'tnx_id' => $binanceReference ?? ($this->id < 0 ? ($this->metadata['checkout_order_id'] ?? $this->metadata['binance_hash'] ?? null) : $this->tnxId),
+            'tnx_id' => $binanceReference ?? $this->metadata['nowpayments_order_id'] ?? ($this->id < 0 ? ($this->metadata['checkout_order_id'] ?? $this->metadata['binance_hash'] ?? null) : $this->tnxId),
             'currency' => [
                 'name' => $this->currency_name,
                 'code' => $this->currency
@@ -51,7 +51,10 @@ class TransactionResource extends JsonResource
             'is_internal' => $this->is_internal,
             'status' => [
                 'key' => $this->status,
-                'label' => $processing ? __('binance.processing') : $this->status->label()
+                'label' => isset($this->metadata['nowpayments_detail'])
+                    ? __('nowpayments.states.'.$this->metadata['nowpayments_detail'])
+                    : ($processing ? __('binance.processing') : $this->status->label()),
+                ...(isset($this->metadata['nowpayments_detail']) ? ['detail_key' => $this->metadata['nowpayments_detail']] : [])
             ],
             'date' => [
                 'timestamp' => $this->created_at->getTimestamp(),

@@ -240,6 +240,124 @@ class NowPaymentsCheckoutTest extends TestCase
         $this->assertSame('1.20', data_get($payment->fresh()->metadata, 'nowpayments.charge_usd'));
     }
 
+    public function test_invoice_lookup_recovers_a_missed_webhook_and_does_not_double_credit(): void
+    {
+        $this->actingAs($owner = $this->walletUser('np-missed-ipn'));
+        $payment = $this->createInvoice();
+        Http::fake([NowPaymentsDriver::API.'/payment/*' => Http::response(['data' => [$this->payload($payment)]])]);
+        app(NowPaymentsCheckout::class)->reconcile($payment, app(NowPaymentsDriver::class));
+        $this->sendNotification($this->payload($payment))->assertNoContent();
+        $this->assertSame(PaymentStatus::COMPLETED, $payment->fresh()->status);
+        $this->assertDatabaseCount('wallet_transactions', 1);
+        $this->getJson('/api/wallet/transactions')->assertOk()->assertJsonFragment(['detail_key' => 'completed'])
+            ->assertJsonFragment(['tnx_id' => $payment->payment_uuid]);
+        $this->assertEquals(10, $owner->wallet->fresh()->balance->getAmount());
+    }
+
+    public function test_unpaid_old_invoice_expires_only_after_a_successful_empty_lookup_and_recovers_late_payment(): void
+    {
+        $this->actingAs($this->walletUser('np-old-invoice'));
+        $payment = $this->createInvoice();
+        $this->travel(8)->days();
+        Http::fake([NowPaymentsDriver::API.'/payment/*' => Http::response(['data' => []])]);
+        app(NowPaymentsCheckout::class)->reconcile($payment, app(NowPaymentsDriver::class));
+        $this->assertSame(PaymentStatus::EXPIRED, $payment->fresh()->status);
+        $this->getJson('/api/wallet/transactions')->assertOk()->assertJsonFragment(['detail_key' => 'expired']);
+        $this->assertDatabaseCount('wallet_transactions', 0);
+        $this->sendNotification($this->payload($payment))->assertNoContent();
+        $this->assertSame(PaymentStatus::COMPLETED, $payment->fresh()->status);
+        $this->assertDatabaseCount('wallet_transactions', 1);
+    }
+
+    public function test_lookup_failures_never_expire_or_credit_and_set_retry_backoff(): void
+    {
+        $this->actingAs($this->walletUser('np-lookup-failure'));
+        $payment = $this->createInvoice();
+        $this->travel(8)->days();
+        Http::fake([NowPaymentsDriver::API.'/payment/*' => Http::sequence()->push([], 401)->push([], 403)->push([], 429)->push([], 500)]);
+        foreach ([401, 403, 429, 500] as $status) {
+            app(NowPaymentsCheckout::class)->reconcile($payment->fresh(), app(NowPaymentsDriver::class));
+            $this->assertSame(PaymentStatus::PENDING, $payment->refresh()->status);
+            $this->assertSame('http_'.$status, data_get($payment->metadata, 'nowpayments.reconcile_error'));
+            $this->assertSame(now()->addHour()->toDateTimeString(), data_get($payment->metadata, 'nowpayments.next_check_at'));
+        }
+        $this->assertDatabaseCount('wallet_transactions', 0);
+    }
+
+    public function test_processing_and_review_labels_and_failed_old_attempt_do_not_close_an_active_payment(): void
+    {
+        $this->actingAs($this->walletUser('np-attempts'));
+        $payment = $this->createInvoice();
+        $old = array_replace($this->payload($payment), ['payment_id' => 888, 'payment_status' => 'waiting', 'actually_paid' => 0]);
+        $this->sendNotification($old)->assertNoContent();
+        $this->getJson('/api/wallet/transactions')->assertOk()->assertJsonFragment(['detail_key' => 'awaiting_payment']);
+        $this->sendNotification(array_replace($this->payload($payment), ['payment_status' => 'confirming']))->assertNoContent();
+        $this->sendNotification(array_replace($old, ['payment_status' => 'failed']))->assertNoContent();
+        $this->assertSame(PaymentStatus::PENDING, $payment->fresh()->status);
+        $this->getJson('/api/wallet/transactions')->assertOk()->assertJsonFragment(['detail_key' => 'processing']);
+        $this->sendNotification(array_replace($this->payload($payment), ['payment_status' => 'partially_paid', 'actually_paid' => 0.001]))->assertNoContent();
+        $this->getJson('/api/wallet/transactions')->assertOk()->assertJsonFragment(['detail_key' => 'needs_review']);
+        $this->assertDatabaseCount('wallet_transactions', 0);
+    }
+
+    public function test_multiple_funded_attempts_from_a_lookup_are_reviewed_before_any_credit(): void
+    {
+        $this->actingAs($this->walletUser('np-multiple-funds'));
+        $payment = $this->createInvoice();
+        Http::fake([NowPaymentsDriver::API.'/payment/*' => Http::response(['data' => [
+            $this->payload($payment), array_replace($this->payload($payment), ['payment_id' => 888]),
+        ]])]);
+        app(NowPaymentsCheckout::class)->reconcile($payment, app(NowPaymentsDriver::class));
+        $this->assertSame('needs_review', data_get($payment->fresh()->metadata, 'nowpayments.state'));
+        $this->assertDatabaseCount('wallet_transactions', 0);
+    }
+
+    public function test_scheduler_includes_old_invoice_only_records_and_honours_backoff(): void
+    {
+        $this->actingAs($this->walletUser('np-scheduler'));
+        $payment = $this->createInvoice();
+        $this->travel(8)->days();
+        $this->artisan('payments:reconcile-nowpayments --inspect')->assertSuccessful();
+        Queue::assertNotPushed(\App\Jobs\Payment\ReconcilePendingNowPaymentsDeposit::class);
+        $this->artisan('payments:reconcile-nowpayments')->assertSuccessful();
+        Queue::assertPushed(\App\Jobs\Payment\ReconcilePendingNowPaymentsDeposit::class,
+            fn ($job) => $job->paymentId === $payment->id);
+        $metadata = $payment->metadata;
+        $metadata['nowpayments']['next_check_at'] = now()->addHour()->toDateTimeString();
+        $payment->update(['metadata' => $metadata]);
+        Http::fake();
+        (new \App\Jobs\Payment\ReconcilePendingNowPaymentsDeposit($payment->id))
+            ->handle(app(NowPaymentsCheckout::class), app(NowPaymentsDriver::class));
+        Http::assertNothingSent();
+    }
+
+    public function test_invoice_lookup_uses_optional_bearer_token_and_rejects_malformed_results(): void
+    {
+        $this->actingAs($this->walletUser('np-auth-lookup'));
+        $payment = $this->createInvoice();
+        $this->travel(8)->days();
+        config(['services.nowpayments.reconciliation_token' => 'private-test-token']);
+        Http::fake([NowPaymentsDriver::API.'/payment/*' => Http::response(['unexpected' => []])]);
+        app(NowPaymentsCheckout::class)->reconcile($payment, app(NowPaymentsDriver::class));
+        $this->assertSame(PaymentStatus::PENDING, $payment->fresh()->status);
+        Http::assertSent(fn (Request $r) => str_contains($r->url(), '/payment/')
+            && $r->hasHeader('Authorization', 'Bearer private-test-token') && $r['invoiceId'] === '1234');
+        $this->getJson('/api/wallet/transactions')->assertOk()->assertDontSee('private-test-token');
+        $this->assertDatabaseCount('wallet_transactions', 0);
+    }
+
+    public function test_expiration_with_no_funds_does_not_require_a_pay_currency(): void
+    {
+        $this->actingAs($this->walletUser('np-empty-expiry'));
+        $payment = $this->createInvoice();
+        $payload = array_replace($this->payload($payment), ['payment_status' => 'expired', 'actually_paid' => 0]);
+        unset($payload['pay_currency']);
+        $this->sendNotification($payload)->assertNoContent();
+        $this->assertSame(PaymentStatus::EXPIRED, $payment->fresh()->status);
+        $this->getJson('/api/wallet/transactions')->assertOk()->assertJsonFragment(['detail_key' => 'expired']);
+        $this->assertDatabaseCount('wallet_transactions', 0);
+    }
+
     private function walletUser(string $name, string $currency = 'USD')
     {
         $user = AdBuilderFixtures::createUser($name);

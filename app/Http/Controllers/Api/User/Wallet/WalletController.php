@@ -226,6 +226,9 @@ class WalletController extends Controller
                 ->latest('id')->limit(50)->get();
 
             foreach ($checkoutAttempts as $attempt) {
+                if ($attempt->status->isPending()) {
+                    \App\Jobs\Payment\ReconcilePendingNowPaymentsDeposit::dispatch($attempt->id);
+                }
                 $entries->push(new \App\Models\WalletTransaction([
                     'id' => -1000000000000 - $attempt->id, 'wallet_id' => $wallet->id, 'amount' => $attempt->amount,
                     'currency' => $attempt->currency, 'commission' => 0, 'is_internal' => false,
@@ -236,6 +239,7 @@ class WalletController extends Controller
                     'metadata' => [
                         'source' => ['name' => $attempt->provider_name],
                         'checkout_order_id' => $attempt->payment_uuid,
+                        'nowpayments_detail' => \App\Services\Payment\NowPayments\NowPaymentsCheckout::detailState($attempt),
                     ],
                     'created_at' => $attempt->created_at->getTimestamp(),
                 ]));

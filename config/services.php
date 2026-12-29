@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'nowpayments' => [
+        'reconciliation_token' => env('NOWPAYMENTS_RECONCILIATION_TOKEN'),
+    ],
 
     /*
     |--------------------------------------------------------------------------

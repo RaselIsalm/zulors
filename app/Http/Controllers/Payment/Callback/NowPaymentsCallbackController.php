@@ -15,6 +15,10 @@ class NowPaymentsCallbackController
         $payment = $request->user()->payments()->where('payment_uuid', $uuid)
             ->where('payment_method', NowPaymentsSettings::DRIVER)->firstOrFail();
 
+        if ($payment->status->isPending()) {
+            \App\Jobs\Payment\ReconcilePendingNowPaymentsDeposit::dispatch($payment->id);
+        }
+
         $status = match ($payment->status) {
             PaymentStatus::COMPLETED => 'success',
             PaymentStatus::PENDING => $request->boolean('cancelled') ? 'cancelled' : 'pending',

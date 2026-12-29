@@ -61,6 +61,9 @@ class DepositPaymentHandler implements PaymentHandlerInterface
 				[
 					'reference_id' => $payment->reference_id,
 					'source' => ['name' => $payment->provider_name],
+                    ...($payment->payment_method === 'nowpayments' ? [
+                        'nowpayments_order_id' => $payment->payment_uuid, 'nowpayments_detail' => 'completed',
+                    ] : []),
                     ...($reviewed?->binance_reference ? [
                         'binance_reference' => $reviewed->binance_reference,
                         'binance_paid_at' => $reviewed->binance_paid_at->timestamp,

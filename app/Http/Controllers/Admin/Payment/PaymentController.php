@@ -31,7 +31,8 @@ class PaymentController extends Controller
             $metadata = array_filter([
                 __('nowpayments.checkout_status') => data_get($metadata, 'nowpayments.state'),
                 __('nowpayments.provider_payment_id') => data_get($metadata, 'nowpayments.payment_id'),
-                __('nowpayments.last_checked') => data_get($metadata, 'nowpayments.last_checked_at'),
+                __('nowpayments.last_checked') => data_get($metadata, 'nowpayments.last_reconciled_at', data_get($metadata, 'nowpayments.last_checked_at')),
+                __('nowpayments.reconcile_error') => data_get($metadata, 'nowpayments.reconcile_error'),
             ]);
         }
 
