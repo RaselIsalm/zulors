@@ -45,7 +45,7 @@ class TargetedAdService
         $winner = $this->selectCandidate($request, $mode === 'pilot', $excludedAdIds, $contextOnly);
         $selectionMs = (hrtime(true) - $started) / 1e6;
         $policyEnabled = config('campaign_delivery.enabled') || app(\App\Services\Timeline\FeedPolicy::class)->enabled($viewer);
-        if ($policyEnabled && $selectionMs >= config('feed.ad_selection_budget_ms', 100)) {
+        if (($mode === 'pilot' || app(\App\Services\Timeline\FeedPolicy::class)->enabled($viewer)) && $selectionMs >= config('feed.ad_selection_budget_ms', 100)) {
             AdDeliveryDiagnostics::record($request, $placement, 'deadline', null, ['selection_ms' => round($selectionMs, 2)]);
             return null;
         }
@@ -150,7 +150,7 @@ class TargetedAdService
             // Continue within each pool so an ineligible early page cannot hide
             // later campaigns. Keyset pagination avoids a growing SQL OFFSET.
             while ($scanned < self::CANDIDATE_SCAN_LIMIT && $ads->count() < $eligibleLimit) {
-                if ($policyEnabled && (hrtime(true) - $started) / 1e6 >= config('feed.ad_selection_budget_ms', 100)) {
+                if ((CampaignRelevanceRanker::mode($user,$placement) === 'pilot' || app(\App\Services\Timeline\FeedPolicy::class)->enabled($user)) && (hrtime(true) - $started) / 1e6 >= config('feed.ad_selection_budget_ms', 100)) {
                     AdDeliveryDiagnostics::record($request, $placement, 'deadline');
                     return null;
                 }
@@ -252,7 +252,7 @@ class TargetedAdService
             'challenger' => $relevance,
         ]);
         if($ads->isEmpty()) return null;
-        if ($policyEnabled && (hrtime(true) - $started) / 1e6 >= config('feed.ad_selection_budget_ms', 100)) return null;
+        if ((CampaignRelevanceRanker::mode($user,$placement) === 'pilot' || app(\App\Services\Timeline\FeedPolicy::class)->enabled($user)) && (hrtime(true) - $started) / 1e6 >= config('feed.ad_selection_budget_ms', 100)) return null;
 
         $spend = $fixedSpend + $dailySpend;
         if ($relevance) {

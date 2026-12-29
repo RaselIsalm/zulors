@@ -51,4 +51,14 @@ class CampaignDeliveryMeasurementTest extends TestCase {
   $this->assertEquals(0,$ad->fresh()->spent_budget);
  }
 
+ public function test_diagnostics_does_not_enable_organic_feed_deadline():void {
+  [$owner,$viewer,$ad]=$this->fixture();
+  \App\Models\AdDelivery::query()->delete();
+  config(['feed.ad_selection_budget_ms'=>0,'feed.enabled'=>false,'ads.campaign_relevance_mode'=>'off']);
+  $request=\Illuminate\Http\Request::create('/api/ads/ad?placement=feed');$request->setUserResolver(fn()=>$viewer);$this->actingAs($viewer);
+  $ad->updateQuietly(['campaign_status'=>'active','total_budget'=>10,'placement_flags'=>['feed'],'type'=>'text']);
+  $winner=app(\App\Services\Ad\TargetedAdService::class)->selectForRequest($request);
+  $this->assertSame($ad->id,$winner?->id);
+ }
+
 }
