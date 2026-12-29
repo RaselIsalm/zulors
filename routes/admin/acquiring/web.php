@@ -12,4 +12,4 @@ Route::post('/edit/nowpayments', [App\Http\Controllers\Admin\Acquiring\Acquiring
     ->name('admin.acquiring.nowpayments.update');
 
 Route::post('/edit/nowpayments/reveal', [App\Http\Controllers\Admin\Acquiring\AcquiringController::class, 'revealNowPayments'])
-    ->middleware('throttle:5,1')->name('admin.acquiring.nowpayments.reveal');
+    ->middleware('throttle:5,1,nowpayments-reveal:')->name('admin.acquiring.nowpayments.reveal');
