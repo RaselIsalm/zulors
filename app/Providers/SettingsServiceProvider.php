@@ -172,9 +172,9 @@ class SettingsServiceProvider extends ServiceProvider
         $binance = app(BinanceSettings::class);
         config(['payment.providers.binance' => [
             'name' => $binance->binance_name, 'driver' => 'binance',
-            'logo' => $binance->getLogo(), 'status' => $binance->binance_status,
+            'logo' => $binance->getLogo(), 'status' => $binance->binance_status && $binance->binance_coin === 'USDT',
             'coin' => $binance->binance_coin, 'address' => $binance->binance_address,
-            'usd_rate' => $binance->binance_usd_rate, 'currency' => 'USD',
+            'usd_rate' => '1', 'currency' => 'USD',
             'redirect_route' => $binance->getRedirectRoute(), 'cancel_route' => $binance->getCancelRoute(),
         ]]);
     }

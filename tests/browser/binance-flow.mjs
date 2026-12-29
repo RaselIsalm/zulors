@@ -37,12 +37,16 @@ try {
         await page.getByRole('button', { name: /^Deposit money/ }).click();
         const dialog = page.getByRole('dialog');
         await dialog.getByRole('radio', { name: 'Binance', exact: true }).check();
+        await dialog.getByRole('spinbutton').first().fill('4.99');
+        await expect(dialog.getByRole('button', { name: 'Continue', exact: true })).toBeDisabled();
+        await dialog.getByRole('spinbutton').first().fill('5');
+        await expect(dialog.getByRole('button', { name: 'Continue', exact: true })).toBeEnabled();
         await dialog.getByRole('spinbutton').first().fill('10');
         await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
         await expect(page).toHaveURL(/\/payment\/binance\/[\da-f-]+$/);
         const checkout = page.url();
-        await expect(page.getByRole('heading', { name: 'Deposit BNB', exact: true })).toBeVisible();
-        await expect(page.getByText('0.033333333333333334', { exact: false }).first()).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Deposit USDT', exact: true })).toBeVisible();
+        await expect(page.locator('.amount')).toBeVisible();
         await expect(page.locator('[data-save-qr]')).toBeVisible();
         assert.equal(await page.locator('.amount').evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap');
         assert(await page.locator('.amount').evaluate(el => el.scrollHeight <= 45));
@@ -70,6 +74,8 @@ try {
         await admin.goto(origin + '/admin/acquiring/edit/binance');
         await expect(admin.getByRole('heading', { name: 'Binance deposits', exact: true })).toBeVisible();
         await expect(admin.getByText('Manual review is active.', { exact: false })).toBeVisible();
+        await expect(admin.locator('[name="formData.usd_rate"], #binance-coin')).toHaveCount(0);
+        await expect(admin.getByText('1 USDT = $1 wallet credit.', { exact: false })).toBeVisible();
         await admin.goto(origin + '/admin/payments');
         await admin.locator('a[href*="/admin/payments/show/"]').first().click();
         await expect(admin.getByRole('heading', { name: 'Binance receipt and ownership review' })).toBeVisible();

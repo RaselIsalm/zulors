@@ -5,16 +5,13 @@
     <form wire:submit="submitForm">
         <x-form.group><x-form.text-input labelText="{{ __('binance.provider_name') }}" wire:model="formData.name" name="formData.name" /></x-form.group>
         <x-form.group><x-form.switcher labelText="{{ __('binance.enabled') }}" wire:model="formData.status" name="formData.status" /></x-form.group>
-        <x-form.group>
-            <label for="binance-coin" class="block mb-2">{{ __('binance.coin') }}</label>
-            <select id="binance-coin" wire:model="formData.coin" class="w-full rounded-lg border p-3 bg-bg-pr text-lab-pr">
-                <option value="BNB">BNB</option><option value="USDT">USDT</option>
-            </select>
-            @error('formData.coin')<p role="alert">{{ $message }}</p>@enderror
-        </x-form.group>
-        <p class="text-par-m mb-6">{{ __('binance.fixed_network') }}: <strong>BSC (BEP20)</strong></p>
+        <p class="text-par-m mb-6"><strong>USDT · BSC (BEP20)</strong><br>{{ __('binance.fixed_policy') }}</p>
         <x-form.group><x-form.text-input labelText="{{ __('binance.address') }}" wire:model="formData.address" name="formData.address"><x-slot:feedbackInfo>{{ __('binance.qr_helper') }}</x-slot:feedbackInfo></x-form.text-input></x-form.group>
-        <x-form.group><x-form.text-input labelText="{{ __('binance.usd_rate_label') }}" wire:model="formData.usd_rate" name="formData.usd_rate"><x-slot:feedbackInfo>{{ __('binance.rate_helper') }}</x-slot:feedbackInfo></x-form.text-input></x-form.group>
+        <x-form.group>
+            <label class="flex gap-2"><input type="checkbox" wire:model="formData.address_confirmed"><span>{{ __('binance.confirm_address') }}</span></label>
+            @error('formData.address_confirmed')<p role="alert">{{ $message }}</p>@enderror
+        </x-form.group>
+        @if((float) config('wallet.deposit.max_amount', 1000000) < 5)<p role="alert">{{ __('binance.invalid_maximum') }}</p>@endif
         <x-ui.buttons.pill type="submit" size="sm" btnText="{{ __('buttons.save_changes') }}" />
     </form>
     <div class="mt-8 border-t border-edge-pr pt-6">

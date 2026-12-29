@@ -5,7 +5,6 @@ namespace App\Livewire\Admin\Config;
 use App\Services\Payment\Binance\BinanceDepositService;
 use App\Settings\Acquiring\BinanceSettings;
 use Livewire\Component;
-use Brick\Math\BigDecimal;
 
 class Binance extends Component
 {
@@ -14,36 +13,37 @@ class Binance extends Component
     public function mount(): void
     {
         $settings = app(BinanceSettings::class);
-        foreach (['name', 'status', 'coin', 'address', 'usd_rate'] as $key) {
+        foreach (['name', 'status', 'address'] as $key) {
             $this->formData[$key] = $settings->{'binance_'.$key};
         }
+        $this->formData['address_confirmed'] = false;
+        if ($settings->binance_coin !== 'USDT') $this->formData['status'] = false;
     }
 
     public function submitForm()
     {
         abort_unless(auth()->user()?->isAdmin() || auth()->user()?->isRoot(), 403);
         $this->formData['address'] = trim($this->formData['address'] ?? '');
-        $this->formData['usd_rate'] = trim($this->formData['usd_rate'] ?? '');
         $this->validate([
             'formData.name' => ['required', 'string', 'max:100'],
             'formData.status' => ['required', 'boolean'],
-            'formData.coin' => ['required', 'in:BNB,USDT'],
+            'formData.address_confirmed' => ['accepted_if:formData.status,true'],
             'formData.address' => ['bail', 'required_if:formData.status,true', 'nullable', 'string',
                 function ($attribute, $value, $fail) {
                     if (! BinanceDepositService::validAddress($value)) $fail(__('binance.invalid_address'));
                 }],
-            'formData.usd_rate' => ['bail', 'required_if:formData.status,true', 'nullable', 'string',
-                'regex:/^(?:0|[1-9]\d{0,8})(?:\.\d{1,8})?$/D',
-                function ($attribute, $value, $fail) {
-                    if (! BigDecimal::of($value)->isPositive()) $fail(__('binance.invalid_rate'));
-                }],
         ], messages: [
             'formData.address.required_if' => __('binance.invalid_address'),
-            'formData.usd_rate.required_if' => __('binance.invalid_rate'),
-            'formData.usd_rate.regex' => __('binance.invalid_rate'),
+            'formData.address_confirmed.accepted_if' => __('binance.confirm_address'),
         ]);
+        if ($this->formData['status'] && (float) config('wallet.deposit.max_amount', 1000000) < 5) {
+            $this->addError('formData.status', __('binance.invalid_maximum'));
+            return;
+        }
         $settings = app(BinanceSettings::class);
-        foreach (['name', 'status', 'coin', 'address', 'usd_rate'] as $key) {
+        $settings->binance_coin = 'USDT';
+        $settings->binance_usd_rate = '1';
+        foreach (['name', 'status', 'address'] as $key) {
             $settings->{'binance_'.$key} = $this->formData[$key];
         }
         $settings->save();

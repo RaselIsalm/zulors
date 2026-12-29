@@ -22,10 +22,15 @@ class BinanceDepositService
 
     public static function configured(array $provider): bool
     {
-        return in_array($provider['coin'] ?? '', ['BNB', 'USDT'], true)
+        return ($provider['coin'] ?? '') === 'USDT'
             && self::validAddress($provider['address'] ?? '')
-            && (bool) preg_match('/^(?:0|[1-9]\d{0,8})(?:\.\d{1,8})?$/D', $provider['usd_rate'] ?? '')
-            && BigDecimal::of($provider['usd_rate'])->isPositive();
+            && (float) config('wallet.deposit.max_amount', 1000000) >= 5;
+    }
+
+    public static function validateAmount(string $amount): void
+    {
+        validator(['amount' => $amount], ['amount' => ['required', 'numeric', 'decimal:0,2',
+            'min:5', 'max:'.config('wallet.deposit.max_amount', 1000000)]])->validate();
     }
 
     public function create(PaymentIntent $intent): BinanceDeposit
@@ -39,11 +44,11 @@ class BinanceDepositService
             $existing = BinanceDeposit::where('payment_id', $payment->id)->first();
             if ($existing) return $existing;
             $amount = BigDecimal::of($payment->amount)->toScale(2, RoundingMode::Unnecessary);
-            abort_unless($amount->isPositive(), 422);
+            self::validateAmount((string) $amount);
             return BinanceDeposit::create([
-                'payment_id' => $payment->id, 'coin' => $provider['coin'], 'network' => 'BSC',
-                'address' => $provider['address'], 'usd_rate' => $provider['usd_rate'],
-                'crypto_amount' => (string) $amount->dividedBy($provider['usd_rate'], 18, RoundingMode::Ceiling)->strippedOfTrailingZeros(),
+                'payment_id' => $payment->id, 'coin' => 'USDT', 'network' => 'BSC',
+                'address' => $provider['address'], 'usd_rate' => '1',
+                'crypto_amount' => (string) $amount->strippedOfTrailingZeros(),
                 'quote_expires_at' => now()->addMinutes(30),
             ]);
         }, 3);

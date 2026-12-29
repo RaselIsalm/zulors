@@ -77,7 +77,8 @@ class WalletController extends Controller
                 return [
                     'name' => $provider['name'],
                     'logo' => asset($provider['logo']),
-                    'id' => $provider['driver']
+                    'id' => $provider['driver'],
+                    ...($provider['driver'] === 'binance' ? ['min_amount' => 5, 'max_amount' => (float) config('wallet.deposit.max_amount', 1000000)] : [])
                 ];
             })->values()->toArray()
         ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
@@ -87,6 +88,8 @@ class WalletController extends Controller
     {
         $campaignDeposit = $request->filled('campaign_id');
         $minimum = $campaignDeposit ? config('wallet.deposit.campaign_min_amount', 1) : config('wallet.deposit.min_amount');
+
+        if ($request->provider === 'binance') $minimum = 5;
 
         $validator = Validator::make(data: $request->only('amount', 'provider', 'campaign_id'), rules: [
             'amount' => ['required', 'numeric', ...($campaignDeposit || $request->provider === 'binance' ? ['decimal:0,2'] : []), XRule::join('min', $minimum), XRule::join('max', config('wallet.deposit.max_amount'))],
@@ -293,7 +296,8 @@ class WalletController extends Controller
         $paymentProviders = config('payment.providers', []);
 
         $providers = collect($paymentProviders)->filter(function($provider) {
-            return ! empty($provider['status']) && ! empty($provider['driver']);
+            return ! empty($provider['status']) && ! empty($provider['driver'])
+                && ($provider['driver'] !== 'binance' || \App\Services\Payment\Binance\BinanceDepositService::configured($provider));
         })->mapWithKeys(function($provider) {
             return [$provider['driver'] => $provider];
         });

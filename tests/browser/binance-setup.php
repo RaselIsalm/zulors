@@ -10,6 +10,7 @@ $owner->wallet()->firstOrCreate([], ['currency' => 'USD', 'balance' => 0, 'walle
 $settings = app(App\Settings\Acquiring\BinanceSettings::class);
 $settings->binance_status = true;
 $settings->binance_address = '0x'.str_repeat('1', 40);
-$settings->binance_usd_rate = '300';
+$settings->binance_coin = 'USDT';
+$settings->binance_usd_rate = '1';
 $settings->save();
 file_put_contents($root.'/binance.json', json_encode(['owner' => $owner->id, 'reviewer' => $reviewer->id]));

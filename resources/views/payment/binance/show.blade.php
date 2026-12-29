@@ -1,6 +1,7 @@
 @extends('payment.binance.layout')
 @section('content')
     <h1>{{ __('binance.title', ['coin' => $deposit->coin]) }}</h1>
+    @if($deposit->coin === 'USDT' && $deposit->usd_rate === '1')<p class="muted">{{ __('binance.fixed_policy') }}</p>@endif
     <p class="notice alert">{{ __('binance.network_notice', ['coin' => $deposit->coin]) }}</p>
     <section class="card">
         <span class="label">{{ __('binance.send_amount') }}</span>

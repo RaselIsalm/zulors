@@ -1,6 +1,10 @@
 <?php
 
 return array_replace(require __DIR__.'/../en/binance.php', [
+    'fixed_policy' => '১ USDT = $১ ওয়ালেট ক্রেডিট। সর্বনিম্ন $৫; Zulors-এর অতিরিক্ত gateway fee নেই। প্রেরকের network fee থাকতে পারে।',
+    'confirm_address' => 'Binance Deposit → USDT → BSC (BEP20)-এ এই receiving address যাচাই করেছি। চালু করার আগে নিশ্চিত করুন।',
+    'invalid_maximum' => 'Binance চালু করা যাবে না: wallet-এর maximum deposit অন্তত $৫ হতে হবে।',
+
     'invalid_address' => 'সঠিক BSC ঠিকানা দিন: 0x-এর পরে ৪০টি hexadecimal অক্ষর। শূন্য ঠিকানা গ্রহণযোগ্য নয়।',
     'invalid_rate' => 'নির্বাচিত কয়েনের ১টির USD মূল্য দিন—শূন্যের বেশি সংখ্যা, দশমিকের জন্য ডট এবং সর্বোচ্চ ৮ ঘর ব্যবহার করুন।',
     'title' => ':coin ডিপোজিট', 'back' => 'ওয়ালেটে ফিরুন', 'history' => 'ডিপোজিট হিস্ট্রি',

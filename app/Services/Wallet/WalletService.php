@@ -32,6 +32,7 @@ class WalletService
 
 		$currency = $providerData['currency'] ?? (config('app.default_currency') ?: 'USD');
         if (($providerData['driver'] ?? null) === 'binance') {
+            \App\Services\Payment\Binance\BinanceDepositService::validateAmount((string) $amount);
             if (empty($providerData['status']) || ! \App\Services\Payment\Binance\BinanceDepositService::configured($providerData)) {
                 throw \Illuminate\Validation\ValidationException::withMessages(['provider' => __('binance.not_configured')]);
             }

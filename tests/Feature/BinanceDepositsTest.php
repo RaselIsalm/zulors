@@ -36,7 +36,7 @@ class BinanceDepositsTest extends TestCase
         $this->admin->update(['role' => UserRole::ADMIN]);
         Wallet::firstOrCreate(['user_id' => $this->owner->id], ['currency' => 'USD', 'balance' => 0, 'wallet_number' => 'BINANCE-OWNER']);
         $this->provider = ['name' => 'Binance', 'logo' => 'assets/payments/binance.svg', 'driver' => 'binance', 'status' => true,
-            'coin' => 'BNB', 'address' => '0x'.str_repeat('1', 40), 'usd_rate' => '300.00', 'currency' => 'USD',
+            'coin' => 'USDT', 'address' => '0x'.str_repeat('1', 40), 'usd_rate' => '1', 'currency' => 'USD',
             'redirect_route' => 'binance.deposits.index', 'cancel_route' => 'binance.deposits.index'];
         config(['payment.providers.binance' => $this->provider, 'features.wallet.enabled' => true,
             'wallet.enabled' => true, 'wallet.deposit.min_amount' => 1, 'wallet.deposit.max_amount' => 1000]);
@@ -51,11 +51,11 @@ class BinanceDepositsTest extends TestCase
     public function test_checkout_snapshots_decimal_quote_and_never_credits_on_creation_or_submission(): void
     {
         $deposit = $this->deposit();
-        $this->assertSame('0.033333333333333334', $deposit->crypto_amount);
+        $this->assertSame('10', $deposit->crypto_amount);
         config(['payment.providers.binance.address' => '0x'.str_repeat('2', 40), 'payment.providers.binance.usd_rate' => '999']);
         $this->assertSame($this->provider['address'], $deposit->fresh()->address);
         $this->actingAs($this->owner)->get(route('binance.deposits.show', $deposit->payment->payment_uuid))
-            ->assertOk()->assertSee('0.033333333333333334')->assertSee('BSC (BEP20)');
+            ->assertOk()->assertSee('10')->assertSee('BSC (BEP20)');
         $this->post(route('binance.deposits.submit', $deposit->payment->payment_uuid), ['transaction_hash' => '0x'.str_repeat('a', 64)])->assertRedirect();
         $this->assertSame('under_review', $deposit->fresh()->state);
         $this->assertSame(PaymentStatus::PENDING, $deposit->payment->fresh()->status);
@@ -177,15 +177,23 @@ class BinanceDepositsTest extends TestCase
         $this->assertDatabaseCount('binance_deposits', 0);
     }
 
-    public function test_usdt_uses_an_explicit_rate_and_fractional_usd_cents_are_rejected(): void
+    public function test_usdt_ignores_provider_rate_and_fractional_usd_cents_are_rejected(): void
     {
         $this->provider = array_replace($this->provider, ['coin' => 'USDT', 'usd_rate' => '0.99']);
         config(['payment.providers.binance' => $this->provider]);
         $this->actingAs($this->owner)->postJson('/api/wallet/deposit', ['amount' => '10.001', 'provider' => 'binance'])->assertUnprocessable();
         $deposit = $this->deposit('9.90');
         $this->assertSame('USDT', $deposit->coin);
-        $this->assertSame('10', $deposit->crypto_amount);
-        $this->assertSame('0.99', $deposit->usd_rate);
+        $this->assertSame('9.9', $deposit->crypto_amount);
+        $this->assertSame('1', $deposit->usd_rate);
+    }
+
+    public function test_legacy_bnb_configuration_cannot_create_new_orders(): void
+    {
+        config(['payment.providers.binance.coin' => 'BNB']);
+        $this->actingAs($this->owner)->getJson('/api/wallet/payment/providers')->assertOk()->assertJsonMissing(['id' => 'binance']);
+        $this->postJson('/api/wallet/deposit', ['provider' => 'binance', 'amount' => 5])->assertUnprocessable();
+        $this->assertDatabaseCount('binance_deposits', 0);
     }
 
     public function test_other_provider_callbacks_cannot_process_binance_orders(): void
@@ -207,17 +215,74 @@ class BinanceDepositsTest extends TestCase
         $this->assertDatabaseCount('wallet_transactions', 0);
     }
 
-    public function test_missing_or_zero_rate_is_reported_on_rate_field_not_valid_address(): void
+    public function test_admin_has_no_rate_or_coin_fields_and_server_ignores_injected_values(): void
     {
         $form = Livewire::actingAs($this->admin)->test(\App\Livewire\Admin\Config\Binance::class)
-            ->set('formData.status', true)
-            ->set('formData.address', '0xac1533af0184de56e01ed854cea5116f0c6f4a2c');
-        foreach (['', '0', '0.00000000', '-1', 'abc'] as $rate) {
-            $form->set('formData.usd_rate', $rate)->call('submitForm')
-                ->assertHasErrors('formData.usd_rate')->assertHasNoErrors('formData.address');
+            ->assertDontSeeHtml('wire:model="formData.usd_rate"')->assertDontSeeHtml('wire:model="formData.coin"')
+            ->set('formData.status', true)->set('formData.address', $this->provider['address'])
+            ->call('submitForm')->assertHasErrors('formData.address_confirmed')
+            ->set('formData.address_confirmed', true)->set('formData.coin', 'BNB')->set('formData.usd_rate', '500')
+            ->call('submitForm')->assertHasNoErrors()->assertRedirect();
+        $this->assertSame('USDT', app(BinanceSettings::class)->binance_coin);
+        $this->assertSame('1', app(BinanceSettings::class)->binance_usd_rate);
+    }
+
+    public function test_minimum_and_maximum_and_client_coin_tampering(): void
+    {
+        $this->actingAs($this->owner);
+        $url = '/api/wallet/deposit';
+        $this->postJson($url, ['amount' => '4.99', 'provider' => 'binance'])->assertUnprocessable();
+        $this->postJson($url, ['amount' => '1000.01', 'provider' => 'binance'])->assertUnprocessable();
+        foreach (['5', '10'] as $amount) {
+            $this->postJson($url, ['amount' => $amount, 'provider' => 'binance', 'coin' => 'BNB', 'usd_rate' => '500'])
+                ->assertOk()->assertJsonPath('data.is_hosted_checkout', true);
+            $deposit = BinanceDeposit::latest('id')->firstOrFail();
+            $this->assertSame($amount, $deposit->crypto_amount);
+            $this->assertSame('USDT', $deposit->coin);
+            $this->assertSame('1', $deposit->usd_rate);
         }
-        $form->set('formData.usd_rate', '300.25')->call('submitForm')->assertHasNoErrors()->assertRedirect();
-        $this->assertSame('300.25', app(BinanceSettings::class)->binance_usd_rate);
+        $this->getJson('/api/wallet/payment/providers')->assertOk()->assertJsonFragment(['id' => 'binance', 'min_amount' => 5]);
+    }
+
+    public function test_low_maximum_disables_provider_and_admin_cannot_enable_it(): void
+    {
+        config(['wallet.deposit.max_amount' => 4]);
+        $this->actingAs($this->owner)->getJson('/api/wallet/payment/providers')->assertOk()->assertJsonMissing(['id' => 'binance']);
+        Livewire::actingAs($this->admin)->test(\App\Livewire\Admin\Config\Binance::class)
+            ->set('formData.status', true)->set('formData.address', $this->provider['address'])
+            ->set('formData.address_confirmed', true)->call('submitForm')->assertHasErrors('formData.status');
+    }
+
+    public function test_legacy_bnb_orders_remain_readable_and_reviewable_when_gateway_disabled(): void
+    {
+        $deposit = $this->deposit();
+        $deposit->update(['coin' => 'BNB', 'crypto_amount' => '0.02', 'usd_rate' => '500']);
+        config(['payment.providers.binance.status' => false]);
+        $this->actingAs($this->owner)->get(route('binance.deposits.show', $deposit->payment->payment_uuid))
+            ->assertOk()->assertSee('Deposit BNB')->assertSee('0.02')->assertSee('500 USD');
+        app(BinanceDepositService::class)->submit($deposit, '0x'.str_repeat('d', 64));
+        app(BinanceDepositService::class)->review($deposit, $this->admin, true, 'Legacy BNB receipt and owner independently verified.');
+        $this->assertSame('BNB', $deposit->fresh()->coin);
+        $this->assertEquals(10, $this->owner->wallet->fresh()->balance->getAmount());
+    }
+
+    public function test_migration_disables_legacy_gateway_without_changing_orders_or_address(): void
+    {
+        $deposit = $this->deposit();
+        $deposit->update(['coin' => 'BNB', 'crypto_amount' => '0.02', 'usd_rate' => '500']);
+        $settings = app(BinanceSettings::class);
+        $settings->binance_coin = 'BNB'; $settings->binance_status = true;
+        $settings->binance_usd_rate = '5'; $settings->binance_address = $this->provider['address']; $settings->save();
+        $migration = require database_path('settings/2026_12_29_180000_fix_binance_usdt_policy.php');
+        $migration->up();
+        $settings->refresh();
+        $this->assertFalse($settings->binance_status);
+        $this->assertSame('USDT', $settings->binance_coin);
+        $this->assertSame('1', $settings->binance_usd_rate);
+        $this->assertSame($this->provider['address'], $settings->binance_address);
+        $this->assertSame('0.02', $deposit->fresh()->crypto_amount);
+        $this->assertSame('BNB', $deposit->fresh()->coin);
+        $this->assertSame('500', $deposit->fresh()->usd_rate);
     }
 
     public function test_disabled_gateway_allows_blank_details_and_zero_address_is_rejected(): void
@@ -226,19 +291,19 @@ class BinanceDepositsTest extends TestCase
             ->set('formData.status', false)->call('submitForm')->assertHasNoErrors();
         Livewire::actingAs($this->admin)->test(\App\Livewire\Admin\Config\Binance::class)
             ->set('formData.status', true)->set('formData.address', '0x'.str_repeat('0', 40))
-            ->set('formData.usd_rate', '300')->call('submitForm')->assertHasErrors('formData.address')
-            ->assertHasNoErrors('formData.usd_rate');
+            ->set('formData.address_confirmed', true)->call('submitForm')->assertHasErrors('formData.address')
+            ->assertHasNoErrors('formData.address_confirmed');
     }
 
     public function test_admin_settings_require_valid_address_rate_and_reject_normal_users(): void
     {
         Livewire::actingAs($this->admin)->test(\App\Livewire\Admin\Config\Binance::class)
             ->set('formData.status', true)->call('submitForm')->assertHasErrors('formData.address')
-            ->set('formData.address', $this->provider['address'])->set('formData.usd_rate', '300.25')
+            ->set('formData.address', $this->provider['address'])->set('formData.address_confirmed', true)
             ->call('submitForm')->assertHasNoErrors()->assertRedirect();
         $settings = app(BinanceSettings::class);
         $this->assertTrue($settings->binance_status);
-        $this->assertSame('300.25', $settings->binance_usd_rate);
+        $this->assertSame('1', $settings->binance_usd_rate);
         Livewire::actingAs($this->owner)->test(\App\Livewire\Admin\Config\Binance::class)
             ->call('submitForm')->assertForbidden();
     }

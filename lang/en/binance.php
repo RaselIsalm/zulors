@@ -1,8 +1,12 @@
 <?php
 
 return [
+    'fixed_policy' => '1 USDT = $1 wallet credit. Minimum $5; no additional Zulors gateway fee. Sender network fees may apply.',
+    'confirm_address' => 'I verified this receiving address in Binance Deposit → USDT → BSC (BEP20). Confirm before enabling deposits.',
+    'invalid_maximum' => 'Binance deposits are unavailable: the wallet maximum deposit must be at least $5.',
+
     'admin_title' => 'Binance deposits', 'provider_name' => 'Provider name', 'enabled' => 'Enable Binance deposits',
-    'admin_intro' => 'Accept BNB or USDT on BSC (BEP20). Shared-address deposits require receipt and ownership review before wallet credit.',
+    'admin_intro' => 'Accept USDT only on BSC (BEP20). Shared-address deposits require receipt and ownership review before wallet credit.',
     'coin' => 'Coin', 'fixed_network' => 'Fixed network', 'address' => 'Receiving address',
     'qr_helper' => 'A QR is generated from this address. No separate image upload is needed, so the QR and address always match.',
     'usd_rate_label' => 'USD value of 1 coin',
@@ -13,7 +17,7 @@ return [
     'review_payments' => 'Review payments', 'settings_saved' => 'Binance settings saved.',
     'invalid_address' => 'Enter a BSC receiving address: 0x followed by 40 hexadecimal characters. The zero address is not accepted.',
     'invalid_rate' => 'Enter the USD value of 1 selected coin as a number greater than zero, using a decimal point and up to 8 decimal places.',
-    'not_configured' => 'Enter a valid BSC address and a positive USD conversion rate before enabling deposits.',
+    'not_configured' => 'Verify a valid USDT receiving address on BSC (BEP20) before enabling deposits.',
     'usd_wallet_required' => 'Binance deposits currently support USD wallets only.',
     'manual_review' => 'Receipt and ownership verification are required before credit.',
     'claim_locked' => 'This payment is already submitted or closed. Contact support if the transaction needs correction.',

@@ -3,8 +3,8 @@
 ## বর্তমান অবস্থা
 
 - Workspace: `zulors-testing`, branch `testing`; production পরিবর্তনের অনুমোদন নয়।
-- Binance Exchange-এর BNB/USDT, BSC receiving address ব্যবহার করা হবে।
-- Testing website-এ QR/address checkout, TxID submission, history এবং independent admin review আছে। Conversion rate manually maintained।
+- নতুন deposit-এ শুধু USDT, BSC (BEP20) receiving address ব্যবহার হবে।
+- Testing website-এ QR/address checkout, TxID submission, history এবং independent admin review আছে। নতুন order-এ ১ USDT = $১ wallet credit; minimum $৫, অতিরিক্ত Zulors fee শূন্য। পুরোনো BNB order সংরক্ষিত থাকবে।
 - Gmail capture, Binance API reconciliation এবং automatic ownership matching এখনও implement/connect করা হয়নি।
 - Read-only server inspection-এ Exim ও Dovecot active এবং zulors.com-এর MX mail.zulors.com পাওয়া গেছে। নির্দিষ্ট mailbox, তার credentials, IMAP TLS ও actual delivery এখনও যাচাই করা হয়নি।
 
@@ -20,7 +20,7 @@ Binance-এ deposit history এবং সংশ্লিষ্ট notification s
 
 ### ২. Website configuration — account owner
 
-BNB বা USDT বাছুন, সঠিক address দিন এবং ১টি নির্বাচিত coin-এর USD মূল্য দিন। শুধু address দিলে currency conversion সম্ভব নয়। Rate live market থেকে আসে না। USDT-এর ক্ষেত্রেও স্বয়ংক্রিয়ভাবে ১ USD ধরা হয় না। Payment পাঠানোর আগে user-এর order-এর asset, crypto amount এবং wallet credit দেখা আবশ্যক।
+USDT/BSC receiving address নিশ্চিত করে address confirmation checkbox ও enable সেভ করুন। Coin/rate input নেই: নতুন deposit-এ ১ USDT = $১ wallet credit, minimum $৫, wallet maximum পর্যন্ত বেশি গ্রহণযোগ্য। প্রেরকের network fee বাদ দিয়ে required USDT পৌঁছাতে হবে। পুরোনো configuration migration-এর পর gateway বন্ধ থাকবে; address পুনরায় যাচাই করে enable করতে হবে।
 
 ### ৩. Deposit mailbox তৈরি — hosting mail administrator
 
