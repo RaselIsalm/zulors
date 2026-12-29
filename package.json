@@ -18,7 +18,8 @@
         "test:campaign": "node tests/browser/campaign-flow.mjs",
         "test:campaign-integrity": "CAMPAIGN_HARDENING=1 node tests/browser/campaign-post-interactions.mjs && CAMPAIGN_HARDENING=1 CAMPAIGN_NO_CTA=1 node tests/browser/campaign-post-interactions.mjs",
         "test:campaign-posts": "node tests/browser/campaign-post-interactions.mjs && CAMPAIGN_NO_CTA=1 node tests/browser/campaign-post-interactions.mjs",
-        "test:campaign-delivery": "CAMPAIGN_DELIVERY=1 CAMPAIGN_HARDENING=1 node tests/browser/campaign-post-interactions.mjs && CAMPAIGN_DELIVERY=1 CAMPAIGN_HARDENING=1 CAMPAIGN_NO_CTA=1 node tests/browser/campaign-post-interactions.mjs"
+        "test:campaign-delivery": "CAMPAIGN_DELIVERY=1 CAMPAIGN_HARDENING=1 node tests/browser/campaign-post-interactions.mjs && CAMPAIGN_DELIVERY=1 CAMPAIGN_HARDENING=1 CAMPAIGN_NO_CTA=1 node tests/browser/campaign-post-interactions.mjs",
+        "test:binance": "node tests/browser/binance-flow.mjs"
     },
     "dependencies": {
         "@cesdk/cesdk-js": "^1.82.0",
@@ -51,6 +52,7 @@
         "postcss": "^8.4.47",
         "primevue": "^4.1.1",
         "pusher-js": "^8.4.0-rc2",
+        "qrcode": "^1.5.4",
         "quill": "^2.0.3",
         "recordrtc": "^5.6.2",
         "sass": "^1.80.3",

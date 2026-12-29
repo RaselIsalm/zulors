@@ -31,6 +31,14 @@ class WalletService
 		$paymentIntentService = app(PaymentIntentService::class, ['driverName' => $providerData['driver']]);
 
 		$currency = $providerData['currency'] ?? (config('app.default_currency') ?: 'USD');
+        if (($providerData['driver'] ?? null) === 'binance') {
+            if (empty($providerData['status']) || ! \App\Services\Payment\Binance\BinanceDepositService::configured($providerData)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['provider' => __('binance.not_configured')]);
+            }
+            if ($currency !== 'USD' || $this->userData->wallet?->currency !== 'USD') {
+                throw \Illuminate\Validation\ValidationException::withMessages(['provider' => __('binance.usd_wallet_required')]);
+            }
+        }
 		$requestKey = $providerData['request_idempotency_key'] ?? null;
 		if ($requestKey !== null && ($providerData['driver'] ?? null) !== 'stripe') {
 			throw \Illuminate\Validation\ValidationException::withMessages([

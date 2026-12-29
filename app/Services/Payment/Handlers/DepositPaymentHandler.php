@@ -34,6 +34,15 @@ class DepositPaymentHandler implements PaymentHandlerInterface
 				PaymentStatus::CANCELLED,
 			], true)) return;
 
+            if ($payment->payment_method === 'binance') {
+                $reviewed = \App\Models\BinanceDeposit::where('payment_id', $payment->id)
+                    ->where('state', 'credited')->whereNotNull('reviewed_by')->first();
+                $receipt = $reviewed && DB::table('binance_deposit_receipts')
+                    ->where('payment_id', $payment->id)->where('network', $reviewed->network)
+                    ->where('transaction_hash', $reviewed->transaction_hash)->exists();
+                if (! $receipt) throw new \UnexpectedValueException('Binance deposits require a verified receipt and ownership review.');
+            }
+
 			$user = $payment->user;
 			$wallet = $user->wallet()->lockForUpdate()->firstOrFail();
 			if (data_get($payment->metadata, 'campaign_id') && strcasecmp($wallet->currency, $payment->currency) !== 0) {

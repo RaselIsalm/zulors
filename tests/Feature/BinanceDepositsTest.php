@@ -1,0 +1,209 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Enums\Payment\PaymentStatus;
+use App\Enums\User\UserRole;
+use App\Models\BinanceDeposit;
+use App\Models\Wallet;
+use App\Services\Payment\Binance\BinanceDepositService;
+use App\Services\Payment\Drivers\BinanceDriver;
+use App\Services\Payment\Handlers\DepositPaymentHandler;
+use App\Services\Wallet\WalletService;
+use App\Settings\Acquiring\BinanceSettings;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
+use Livewire\Livewire;
+use Tests\Support\AdBuilderFixtures;
+use Tests\TestCase;
+
+class BinanceDepositsTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private array $provider;
+    private $owner;
+    private $admin;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Queue::fake();
+        Notification::fake();
+        $this->owner = AdBuilderFixtures::createUser('binance-owner');
+        $this->admin = AdBuilderFixtures::createUser('binance-reviewer');
+        $this->admin->update(['role' => UserRole::ADMIN]);
+        Wallet::firstOrCreate(['user_id' => $this->owner->id], ['currency' => 'USD', 'balance' => 0, 'wallet_number' => 'BINANCE-OWNER']);
+        $this->provider = ['name' => 'Binance', 'driver' => 'binance', 'status' => true,
+            'coin' => 'BNB', 'address' => '0x'.str_repeat('1', 40), 'usd_rate' => '300.00', 'currency' => 'USD',
+            'redirect_route' => 'binance.deposits.index', 'cancel_route' => 'binance.deposits.index'];
+        config(['payment.providers.binance' => $this->provider, 'features.wallet.enabled' => true,
+            'wallet.enabled' => true, 'wallet.deposit.min_amount' => 1, 'wallet.deposit.max_amount' => 1000]);
+    }
+
+    private function deposit(string $amount = '10.00'): BinanceDeposit
+    {
+        app(WalletService::class)->setUserData($this->owner)->initiateDeposit((float) $amount, $this->provider);
+        return BinanceDeposit::latest('id')->firstOrFail();
+    }
+
+    public function test_checkout_snapshots_decimal_quote_and_never_credits_on_creation_or_submission(): void
+    {
+        $deposit = $this->deposit();
+        $this->assertSame('0.033333333333333334', $deposit->crypto_amount);
+        config(['payment.providers.binance.address' => '0x'.str_repeat('2', 40), 'payment.providers.binance.usd_rate' => '999']);
+        $this->assertSame($this->provider['address'], $deposit->fresh()->address);
+        $this->actingAs($this->owner)->get(route('binance.deposits.show', $deposit->payment->payment_uuid))
+            ->assertOk()->assertSee('0.033333333333333334')->assertSee('BSC (BEP20)');
+        $this->post(route('binance.deposits.submit', $deposit->payment->payment_uuid), ['transaction_hash' => '0x'.str_repeat('a', 64)])->assertRedirect();
+        $this->assertSame('under_review', $deposit->fresh()->state);
+        $this->assertSame(PaymentStatus::PENDING, $deposit->payment->fresh()->status);
+        $this->assertDatabaseCount('wallet_transactions', 0);
+        $this->assertEquals(0, $this->owner->wallet->fresh()->balance->getAmount());
+    }
+
+    public function test_owned_checkout_history_and_claims_are_not_accessible_by_another_user(): void
+    {
+        $deposit = $this->deposit();
+        $url = route('binance.deposits.show', $deposit->payment->payment_uuid);
+        $this->get($url)->assertRedirect();
+        $this->actingAs($this->admin)->get($url)->assertNotFound();
+        $this->post($url, ['transaction_hash' => '0x'.str_repeat('a', 64)])->assertNotFound();
+        $this->actingAs($this->owner)->get(route('binance.deposits.index'))->assertOk()->assertSee('View deposit');
+    }
+
+    public function test_only_independent_admin_review_can_credit_and_replay_is_idempotent(): void
+    {
+        $deposit = $this->deposit();
+        app(BinanceDepositService::class)->submit($deposit, '0x'.str_repeat('a', 64));
+        $url = route('admin.binance.review', $deposit->id);
+        $form = ['decision' => 'approve', 'review_note' => 'Verified successful receipt and owner in independent records.', 'verified_receipt_and_owner' => '1'];
+        $this->actingAs($this->owner)->post($url, $form)->assertRedirect(route('admin.auth.login'));
+        $this->actingAs($this->admin)->post($url, array_diff_key($form, ['verified_receipt_and_owner' => true]))->assertSessionHasErrors('verified_receipt_and_owner');
+        $this->post($url, $form)->assertRedirect();
+        $this->post($url, $form)->assertRedirect();
+        $this->assertEquals(10, $this->owner->wallet->fresh()->balance->getAmount());
+        $this->assertDatabaseCount('wallet_transactions', 1);
+        $this->assertDatabaseCount('binance_deposit_receipts', 1);
+        $this->assertSame('credited', $deposit->fresh()->state);
+        Notification::assertSentTo($this->owner, \App\Notifications\System\Deposit\DepositSuccessNotification::class);
+    }
+
+    public function test_same_transaction_cannot_credit_two_orders_even_with_different_hash_case(): void
+    {
+        $service = app(BinanceDepositService::class);
+        $first = $this->deposit();
+        $second = $this->deposit();
+        $service->submit($first, '0x'.str_repeat('a', 64));
+        $service->submit($second, '0x'.str_repeat('A', 64));
+        $service->review($first, $this->admin, true, 'Receipt and sender ownership independently verified.');
+        $this->actingAs($this->admin)->post(route('admin.binance.review', $second->id), [
+            'decision' => 'approve', 'review_note' => 'Receipt and sender ownership independently verified.', 'verified_receipt_and_owner' => 1,
+        ])->assertSessionHasErrors('review_note');
+        $this->assertSame('under_review', $second->fresh()->state);
+        $this->assertDatabaseCount('wallet_transactions', 1);
+    }
+
+    public function test_deleting_a_payment_does_not_allow_its_transaction_to_be_reused(): void
+    {
+        $first = $this->deposit();
+        $service = app(BinanceDepositService::class);
+        $service->submit($first, '0x'.str_repeat('f', 64));
+        $service->review($first, $this->admin, true, 'Receipt and sender ownership independently verified.');
+        $first->payment->delete();
+        $this->assertDatabaseMissing('binance_deposits', ['id' => $first->id]);
+        $this->assertDatabaseCount('binance_deposit_receipts', 1);
+        $second = $this->deposit();
+        $service->submit($second, '0x'.str_repeat('f', 64));
+        $this->actingAs($this->admin)->post(route('admin.binance.review', $second->id), [
+            'decision' => 'approve', 'review_note' => 'Receipt and sender ownership independently verified.', 'verified_receipt_and_owner' => 1,
+        ])->assertSessionHasErrors('review_note');
+        $this->assertDatabaseCount('wallet_transactions', 1);
+    }
+
+    public function test_expired_quote_can_report_late_payment_without_automatic_credit(): void
+    {
+        $deposit = $this->deposit();
+        $deposit->update(['quote_expires_at' => now()->subMinute()]);
+        $this->assertSame('quote_expired', $deposit->fresh()->display_state);
+        app(BinanceDepositService::class)->submit($deposit, '0x'.str_repeat('b', 64));
+        $this->assertSame('under_review', $deposit->fresh()->state);
+        $this->assertDatabaseCount('wallet_transactions', 0);
+    }
+
+    public function test_invalid_hash_rejection_and_resubmission_cannot_change_a_reviewed_claim(): void
+    {
+        $deposit = $this->deposit();
+        $url = route('binance.deposits.submit', $deposit->payment->payment_uuid);
+        $this->actingAs($this->owner)->post($url, ['transaction_hash' => 'not-a-transaction'])->assertSessionHasErrors('transaction_hash');
+        $this->post($url, ['transaction_hash' => '0x'.str_repeat('c', 64)])->assertRedirect();
+        $this->post($url, ['transaction_hash' => '0x'.str_repeat('d', 64)])->assertConflict();
+        app(BinanceDepositService::class)->review($deposit, $this->admin, false, 'Unable to independently confirm the sender owns this deposit.');
+        $this->assertSame('rejected', $deposit->fresh()->state);
+        $this->assertDatabaseCount('wallet_transactions', 0);
+    }
+
+    public function test_legacy_success_handler_and_capture_cannot_bypass_binance_review(): void
+    {
+        $deposit = $this->deposit();
+        $this->assertFalse((new BinanceDriver())->capturePayment($deposit->payment->payment_uuid));
+        $this->expectException(\UnexpectedValueException::class);
+        (new DepositPaymentHandler($deposit->payment))->handleSuccess();
+    }
+
+    public function test_disabled_unconfigured_and_non_usd_wallets_cannot_start_deposits(): void
+    {
+        config(['payment.providers.binance.status' => false]);
+        $this->actingAs($this->owner)->postJson('/api/wallet/deposit', ['amount' => 10, 'provider' => 'binance'])->assertUnprocessable();
+        config(['payment.providers.binance' => array_replace($this->provider, ['address' => ''])]);
+        $this->postJson('/api/wallet/deposit', ['amount' => 10, 'provider' => 'binance'])->assertUnprocessable();
+        config(['payment.providers.binance' => $this->provider]);
+        $this->owner->wallet->update(['currency' => 'EUR']);
+        $this->postJson('/api/wallet/deposit', ['amount' => 10, 'provider' => 'binance'])->assertUnprocessable();
+        $this->assertDatabaseCount('binance_deposits', 0);
+    }
+
+    public function test_usdt_uses_an_explicit_rate_and_fractional_usd_cents_are_rejected(): void
+    {
+        $this->provider = array_replace($this->provider, ['coin' => 'USDT', 'usd_rate' => '0.99']);
+        config(['payment.providers.binance' => $this->provider]);
+        $this->actingAs($this->owner)->postJson('/api/wallet/deposit', ['amount' => '10.001', 'provider' => 'binance'])->assertUnprocessable();
+        $deposit = $this->deposit('9.90');
+        $this->assertSame('USDT', $deposit->coin);
+        $this->assertSame('10', $deposit->crypto_amount);
+        $this->assertSame('0.99', $deposit->usd_rate);
+    }
+
+    public function test_other_provider_callbacks_cannot_process_binance_orders(): void
+    {
+        $deposit = $this->deposit();
+        $this->expectException(\UnexpectedValueException::class);
+        app(\App\Services\Payment\PaymentProcessService::class)->getHandler($deposit->payment->reference_id);
+    }
+
+    public function test_self_approval_and_moderator_approval_are_forbidden(): void
+    {
+        $deposit = $this->deposit();
+        app(BinanceDepositService::class)->submit($deposit, '0x'.str_repeat('e', 64));
+        $this->owner->update(['role' => UserRole::ADMIN]);
+        $form = ['decision' => 'approve', 'review_note' => 'Receipt and sender independently verified.', 'verified_receipt_and_owner' => 1];
+        $this->actingAs($this->owner)->post(route('admin.binance.review', $deposit->id), $form)->assertForbidden();
+        $this->admin->update(['role' => UserRole::MODERATOR]);
+        $this->actingAs($this->admin)->post(route('admin.binance.review', $deposit->id), $form)->assertRedirect(route('admin.auth.login'));
+        $this->assertDatabaseCount('wallet_transactions', 0);
+    }
+
+    public function test_admin_settings_require_valid_address_rate_and_reject_normal_users(): void
+    {
+        Livewire::actingAs($this->admin)->test(\App\Livewire\Admin\Config\Binance::class)
+            ->set('formData.status', true)->call('submitForm')->assertHasErrors('formData.address')
+            ->set('formData.address', $this->provider['address'])->set('formData.usd_rate', '300.25')
+            ->call('submitForm')->assertHasNoErrors()->assertRedirect();
+        $settings = app(BinanceSettings::class);
+        $this->assertTrue($settings->binance_status);
+        $this->assertSame('300.25', $settings->binance_usd_rate);
+        Livewire::actingAs($this->owner)->test(\App\Livewire\Admin\Config\Binance::class)
+            ->call('submitForm')->assertForbidden();
+    }
+}

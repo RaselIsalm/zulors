@@ -11,6 +11,7 @@ return [
         App\Settings\MailSettings::class,
         App\Settings\FFMPegSettings::class,
         App\Settings\Acquiring\StripeSettings::class,
+        App\Settings\Acquiring\BinanceSettings::class,
         App\Settings\Acquiring\PaypalSettings::class,
         App\Settings\Acquiring\YooKassaSettings::class,
         App\Settings\Acquiring\RobokassaSettings::class,

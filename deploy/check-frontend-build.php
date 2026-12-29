@@ -40,6 +40,10 @@ try {
         }
     }
 
+    if (! isset($manifest['resources/js/payment/binance.js'])) {
+        throw new RuntimeException('Binance checkout script is missing from the build.');
+    }
+
     $layoutEntries = [
         'resources/css/spa/apps/desktop/main.css',
         'resources/css/spa/apps/desktop/dark/main.css',

@@ -128,6 +128,11 @@
 				</x-striped-table.table>
 			</div>
 
+            @if($paymentData->payment_method === 'binance')
+                @php($binanceDeposit = \App\Models\BinanceDeposit::where('payment_id', $paymentData->id)->first())
+                @if($binanceDeposit) @include('payment.binance.review') @endif
+            @endif
+
 			@if($metadata)
 				<div class="mb-4">
 					<x-entity.title title="{{ __('labels.metadata') }}"></x-entity.title>

@@ -61,6 +61,7 @@ return Application::configure(basePath: dirname(__DIR__))->withRouting(
             ])->prefix('api')->group(base_path('routes/api.php'));
             Route::withoutMiddleware()->group(base_path('routes/webhooks/payment_webhooks.php'));
             Route::withoutMiddleware()->group(base_path('routes/callbacks.php'));
+            Route::middleware(['web', 'auth', 'user.status', 'features.status:wallet'])->group(base_path('routes/binance.php'));
 
             Route::middleware(['web', 'restrict.ip', 'device.identifier', 'terminator'])->group(base_path('routes/web.php'));
 

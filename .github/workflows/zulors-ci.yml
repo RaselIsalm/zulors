@@ -187,6 +187,9 @@ jobs:
           extensions: bcmath, ctype, curl, dom, fileinfo, filter, gd, intl, json, mbstring, openssl, pdo, pdo_sqlite, tokenizer, xml, zip
           coverage: none
 
+      - name: Check Binance wallet deposit browser flow
+        run: npm run test:binance
+
       - name: Check direct Reels navigation
         env:
           REELS_TEST_NAVIGATION_ONLY: '1'

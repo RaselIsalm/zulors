@@ -3,7 +3,7 @@
 namespace App\Providers;
 
 use App\Settings\{AppSettings, FFMPegSettings, MailSettings, GoogleLoginSettings, BrandSettings, AuthSettings, CodeSettings, WalletSettings};
-use App\Settings\Acquiring\{PaypalSettings, StripeSettings, YooKassaSettings, RobokassaSettings};
+use App\Settings\Acquiring\{PaypalSettings, StripeSettings, YooKassaSettings, RobokassaSettings, BinanceSettings};
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\ServiceProvider;
 
@@ -169,6 +169,14 @@ class SettingsServiceProvider extends ServiceProvider
             'payment.providers.robokassa.redirect_route' => $rkSettings->getRedirectRoute(),
             'payment.providers.robokassa.cancel_route' => $rkSettings->getCancelRoute(),
         ]);
+        $binance = app(BinanceSettings::class);
+        config(['payment.providers.binance' => [
+            'name' => $binance->binance_name, 'driver' => 'binance',
+            'logo' => $binance->getLogo(), 'status' => $binance->binance_status,
+            'coin' => $binance->binance_coin, 'address' => $binance->binance_address,
+            'usd_rate' => $binance->binance_usd_rate, 'currency' => 'USD',
+            'redirect_route' => $binance->getRedirectRoute(), 'cancel_route' => $binance->getCancelRoute(),
+        ]]);
     }
 
     private function normalizeCsvList(string $value): array

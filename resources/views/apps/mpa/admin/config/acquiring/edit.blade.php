@@ -8,7 +8,9 @@
             <x-config.acquiring></x-config.acquiring>
         </x-slot:sideContent>
 
-        @if($provider == 'paypal')
+        @if($provider == 'binance')
+            @livewire('admin.config.binance')
+        @elseif($provider == 'paypal')
             @livewire('admin.config.paypal')
         @elseif($provider == 'stripe')
             @livewire('admin.config.stripe')

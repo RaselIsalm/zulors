@@ -28,6 +28,7 @@
                     </div>
                     <p v-if="providerErrors.length" :id="formId + '-provider-error'" class="mt-1 text-par-s text-red-900" role="alert">{{ providerErrors[0] }}</p>
                 </fieldset>
+                <a v-if="!campaignId" href="/payment/binance" class="block text-par-s text-lab-sc underline">Binance · {{ $t('wallet.transactions_history') }}</a>
                 <p class="text-par-s leading-relaxed text-lab-sc" v-html="$t('wallet.tos_agree', { tos_link: $getRoute('terms_of_use') })"></p>
             </fieldset>
         </form>

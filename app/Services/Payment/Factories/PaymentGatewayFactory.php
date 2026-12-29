@@ -15,6 +15,7 @@ class PaymentGatewayFactory
 	{
 		return match ($driverName) {
 			'stripe' => new StripeDriver(),
+            'binance' => new \App\Services\Payment\Drivers\BinanceDriver(),
 			'paypal' => new PayPalDriver(),
 			'yoo_kassa', 'yookassa' => new YooKassaDriver(),
 			'robokassa' => new RoboKassaDriver(),

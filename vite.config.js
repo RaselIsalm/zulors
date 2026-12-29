@@ -43,6 +43,7 @@ export default defineConfig({
 
                 'resources/css/admin/main.css',
                 'resources/js/admin/main.js',
+                'resources/js/payment/binance.js',
 
                 'resources/js/mpa/apexcharts.js',
                 'resources/js/mpa/rich.editor.js',

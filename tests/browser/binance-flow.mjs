@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { chromium, expect } from '@playwright/test';
+
+await mkdir('.local', { recursive: true });
+const socket = createServer();
+await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve));
+const port = socket.address().port;
+await new Promise(resolve => socket.close(resolve));
+const origin = `http://127.0.0.1:${port}`;
+const scratch = await mkdtemp(path.join(tmpdir(), 'zulors-binance-e2e-'));
+const database = path.join(scratch, 'testing.sqlite');
+await writeFile(database, '');
+const env = { ...process.env, APP_ENV: 'testing', APP_URL: origin, APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+    DB_CONNECTION: 'sqlite', DB_DATABASE: database, AD_BUILDER_TEST_DIR: scratch, BROADCAST_CONNECTION: 'null',
+    CACHE_STORE: 'array', SESSION_DRIVER: 'file', QUEUE_CONNECTION: 'sync', MAIL_MAILER: 'array',
+    BACKUP_EMAIL: 'tests@example.test', MAIL_FROM_ADDRESS: 'tests@example.test' };
+execFileSync('php', ['tests/browser/binance-setup.php'], { env, stdio: 'inherit' });
+const server = spawn('php', ['-d', 'memory_limit=512M', '-S', '127.0.0.1:' + port, '-t', 'public', 'tests/browser/binance-router.php'],
+    { env, stdio: ['ignore', 'ignore', 'pipe'] });
+let output = '';
+server.stderr.on('data', chunk => { output += chunk; });
+let browser;
+let activePage;
+try {
+    await expect.poll(async () => { try { return (await fetch(origin + '/up')).status; } catch { return 0; } }).toBe(200);
+    browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
+    for (const width of [320, 390, 1440]) {
+        const context = await browser.newContext({ viewport: { width, height: 900 }, ...(width < 768 ? { isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36' } : {}), permissions: ['clipboard-read', 'clipboard-write'], acceptDownloads: true });
+        const page = await context.newPage();
+        activePage = page;
+        await page.goto(origin + '/__binance-test/login/owner');
+        await page.getByRole('button', { name: /^Deposit money/ }).click();
+        const dialog = page.getByRole('dialog');
+        await dialog.getByRole('radio', { name: 'Binance', exact: true }).check();
+        await dialog.getByRole('spinbutton').first().fill('10');
+        await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+        await expect(page).toHaveURL(/\/payment\/binance\/[\da-f-]+$/);
+        const checkout = page.url();
+        await expect(page.getByRole('heading', { name: 'Deposit BNB', exact: true })).toBeVisible();
+        await expect(page.getByText('0.033333333333333334', { exact: false }).first()).toBeVisible();
+        await expect(page.locator('[data-save-qr]')).toBeVisible();
+        const canvas = await page.locator('canvas').evaluate(el => ({ width: el.width, pixels: [...el.getContext('2d').getImageData(0, 0, el.width, el.height).data].some(value => value === 0) }));
+        assert.equal(canvas.width, 280);
+        assert(canvas.pixels);
+        await page.getByRole('button', { name: 'Copy address', exact: true }).click();
+        await expect(page.locator('[data-copy-feedback]')).toHaveText('Address copied');
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '0x' + '1'.repeat(40));
+        const download = page.waitForEvent('download');
+        await page.getByRole('button', { name: 'Save QR', exact: true }).click();
+        assert.equal((await download).suggestedFilename(), 'binance-deposit-address.png');
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await page.screenshot({ path: `.local/binance-checkout-${width}.png`, fullPage: true });
+        await page.getByLabel('Transaction hash (TxID)', { exact: true }).fill('0x' + String(width).padStart(64, 'a'));
+        await page.getByRole('button', { name: 'I have paid — submit transaction', exact: true }).click();
+        await expect(page.locator('[data-under-review]')).toHaveText('Under review');
+        await expect(page.locator('canvas')).toHaveCount(0);
+        await page.getByRole('link', { name: 'Deposit history', exact: true }).click();
+        await expect(page.getByRole('heading', { name: 'Deposit history' })).toBeVisible();
+        await expect(page.locator('.history a').first()).toContainText('Under review');
+
+        const admin = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+        await admin.goto(origin + '/__binance-test/login/reviewer');
+        await admin.goto(origin + '/admin/acquiring/edit/binance');
+        await expect(admin.getByRole('heading', { name: 'Binance deposits', exact: true })).toBeVisible();
+        await expect(admin.getByText('Manual review is active.', { exact: false })).toBeVisible();
+        await admin.goto(origin + '/admin/payments');
+        await admin.locator('a[href*="/admin/payments/show/"]').first().click();
+        await expect(admin.getByRole('heading', { name: 'Binance receipt and ownership review' })).toBeVisible();
+        await admin.locator('#review-note').fill('Synthetic QA only: receipt and owner checked in isolated test database.');
+        await admin.getByRole('checkbox').last().check();
+        await admin.getByRole('button', { name: 'Approve and credit wallet', exact: true }).click();
+        await expect(admin.getByText('Deposit review saved.', { exact: true })).toBeVisible();
+        await page.goto(checkout);
+        await expect(page.locator('.status')).toHaveText('Credited');
+        await admin.close();
+        await context.close();
+        console.log(`${width}px: real wallet → Binance checkout, QR/copy/save, claim, history, admin approval and credited state passed`);
+    }
+} catch (error) {
+    console.error('Failed page: ' + activePage?.url());
+    if (activePage && !activePage.isClosed()) { await activePage.screenshot({ path: '.local/binance-browser-failure.png', fullPage: true }); console.error((await activePage.locator('body').innerText()).slice(0, 800)); }
+    console.error(output.slice(-2500));
+    throw error;
+} finally {
+    await browser?.close();
+    server.kill();
+    await rm(scratch, { recursive: true, force: true });
+}

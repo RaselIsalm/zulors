@@ -19,6 +19,10 @@ class PaymentProcessService
 			throw new Exception("Payment with reference ID {$referenceId} not found in the database.");
 		}
 
+        if ($paymentData->payment_method === 'binance') {
+            throw new \UnexpectedValueException('Binance deposits cannot be processed through another provider callback.');
+        }
+
 		$this->paymentData = $paymentData;
 	}
 

@@ -89,7 +89,7 @@ class WalletController extends Controller
         $minimum = $campaignDeposit ? config('wallet.deposit.campaign_min_amount', 1) : config('wallet.deposit.min_amount');
 
         $validator = Validator::make(data: $request->only('amount', 'provider', 'campaign_id'), rules: [
-            'amount' => ['required', 'numeric', ...($campaignDeposit ? ['decimal:0,2'] : []), XRule::join('min', $minimum), XRule::join('max', config('wallet.deposit.max_amount'))],
+            'amount' => ['required', 'numeric', ...($campaignDeposit || $request->provider === 'binance' ? ['decimal:0,2'] : []), XRule::join('min', $minimum), XRule::join('max', config('wallet.deposit.max_amount'))],
             'provider' => ['required', 'string', Rule::in($this->activeProviders->pluck('driver')->toArray())],
             'campaign_id' => ['nullable', 'integer', 'min:1']
         ], attributes: [

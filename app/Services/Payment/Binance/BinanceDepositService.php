@@ -1,0 +1,99 @@
+<?php
+
+namespace App\Services\Payment\Binance;
+
+use App\Enums\Payment\PaymentStatus;
+use App\Models\BinanceDeposit;
+use App\Models\Payment;
+use App\Models\User;
+use App\Services\Payment\DTO\PaymentIntent;
+use App\Services\Payment\Handlers\DepositPaymentHandler;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class BinanceDepositService
+{
+    public static function validAddress(string $address): bool
+    {
+        return (bool) preg_match('/^0x[0-9a-fA-F]{40}$/D', $address) && strtolower($address) !== '0x'.str_repeat('0', 40);
+    }
+
+    public static function configured(array $provider): bool
+    {
+        return in_array($provider['coin'] ?? '', ['BNB', 'USDT'], true)
+            && self::validAddress($provider['address'] ?? '')
+            && (bool) preg_match('/^(?:0|[1-9]\d{0,8})(?:\.\d{1,8})?$/D', $provider['usd_rate'] ?? '')
+            && BigDecimal::of($provider['usd_rate'])->isPositive();
+    }
+
+    public function create(PaymentIntent $intent): BinanceDeposit
+    {
+        $provider = config('payment.providers.binance', []);
+        abort_unless(! empty($provider['status']) && self::configured($provider), 422, __('binance.not_configured'));
+        return DB::transaction(function () use ($intent, $provider) {
+            $payment = Payment::where('payment_uuid', $intent->metadata['payment_uuid'])->lockForUpdate()->firstOrFail();
+            abort_unless($payment->payment_method === 'binance' && $payment->status === PaymentStatus::PENDING, 409);
+            abort_unless($payment->currency === 'USD' && $payment->user->wallet?->currency === 'USD', 422, __('binance.usd_wallet_required'));
+            $existing = BinanceDeposit::where('payment_id', $payment->id)->first();
+            if ($existing) return $existing;
+            $amount = BigDecimal::of($payment->amount)->toScale(2, RoundingMode::Unnecessary);
+            abort_unless($amount->isPositive(), 422);
+            return BinanceDeposit::create([
+                'payment_id' => $payment->id, 'coin' => $provider['coin'], 'network' => 'BSC',
+                'address' => $provider['address'], 'usd_rate' => $provider['usd_rate'],
+                'crypto_amount' => (string) $amount->dividedBy($provider['usd_rate'], 18, RoundingMode::Ceiling)->strippedOfTrailingZeros(),
+                'quote_expires_at' => now()->addMinutes(30),
+            ]);
+        }, 3);
+    }
+
+    public function submit(BinanceDeposit $deposit, string $transactionHash): void
+    {
+        validator(['transaction_hash' => $transactionHash], ['transaction_hash' => ['required', 'regex:/^0x[0-9a-fA-F]{64}$/D']])->validate();
+        DB::transaction(function () use ($deposit, $transactionHash) {
+            $locked = BinanceDeposit::whereKey($deposit->id)->lockForUpdate()->firstOrFail();
+            $hash = strtolower($transactionHash);
+            if ($locked->transaction_hash === $hash && $locked->state === 'under_review') return;
+            abort_unless($locked->state === 'awaiting_payment', 409, __('binance.claim_locked'));
+            // A late payment must still be reported and reviewed; never silently discard transferred funds.
+            $locked->update(['transaction_hash' => $hash, 'state' => 'under_review', 'submitted_at' => now()]);
+        }, 3);
+    }
+
+    public function review(BinanceDeposit $deposit, User $actor, bool $approve, string $note): void
+    {
+        validator(['review_note' => $note], ['review_note' => ['required', 'string', 'min:20', 'max:2000']])->validate();
+        abort_unless($actor->isAdmin() || $actor->isRoot(), 403);
+        abort_if($actor->id === $deposit->payment->user_id, 403, __('binance.no_self_approval'));
+        DB::transaction(function () use ($deposit, $actor, $approve, $note) {
+            $locked = BinanceDeposit::whereKey($deposit->id)->lockForUpdate()->firstOrFail();
+            $payment = Payment::whereKey($locked->payment_id)->lockForUpdate()->firstOrFail();
+            // A replay is a no-op and cannot change the audit trail or credit the wallet twice.
+            if ($locked->state === ($approve ? 'credited' : 'rejected')) return;
+            abort_unless($locked->state === 'under_review' && $payment->status === PaymentStatus::PENDING, 409);
+            if ($approve) {
+                DB::table('binance_deposit_receipts')->insertOrIgnore([
+                    'network' => $locked->network, 'transaction_hash' => $locked->transaction_hash,
+                    'created_at' => now(), 'updated_at' => now(),
+                ]);
+                $receipt = DB::table('binance_deposit_receipts')->where('network', $locked->network)
+                    ->where('transaction_hash', $locked->transaction_hash)->lockForUpdate()->first();
+                if ($receipt->payment_id !== null && (int) $receipt->payment_id !== $payment->id) {
+                    throw ValidationException::withMessages(['review_note' => __('binance.already_credited')]);
+                }
+                DB::table('binance_deposit_receipts')->where('id', $receipt->id)->update([
+                    'payment_id' => $payment->id, 'updated_at' => now(),
+                ]);
+                $locked->update(['state' => 'credited', 'reviewed_by' => $actor->id, 'review_note' => $note, 'reviewed_at' => now()]);
+                (new DepositPaymentHandler($payment))->handleSuccess();
+                abort_unless($payment->fresh()->status === PaymentStatus::COMPLETED, 409);
+            } else {
+                $payment->update(['status' => PaymentStatus::FAILED]);
+            }
+            $locked->update(['state' => $approve ? 'credited' : 'rejected', 'reviewed_by' => $actor->id,
+                'review_note' => $note, 'reviewed_at' => now()]);
+        }, 3);
+    }
+}
