@@ -35,7 +35,7 @@ class BinanceDepositsTest extends TestCase
         $this->admin = AdBuilderFixtures::createUser('binance-reviewer');
         $this->admin->update(['role' => UserRole::ADMIN]);
         Wallet::firstOrCreate(['user_id' => $this->owner->id], ['currency' => 'USD', 'balance' => 0, 'wallet_number' => 'BINANCE-OWNER']);
-        $this->provider = ['name' => 'Binance', 'driver' => 'binance', 'status' => true,
+        $this->provider = ['name' => 'Binance', 'logo' => 'assets/payments/binance.svg', 'driver' => 'binance', 'status' => true,
             'coin' => 'BNB', 'address' => '0x'.str_repeat('1', 40), 'usd_rate' => '300.00', 'currency' => 'USD',
             'redirect_route' => 'binance.deposits.index', 'cancel_route' => 'binance.deposits.index'];
         config(['payment.providers.binance' => $this->provider, 'features.wallet.enabled' => true,
