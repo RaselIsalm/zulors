@@ -3,7 +3,7 @@
 @section('pageContent')
     <x-page-title titleText=" {{ __('admin/payments.show_title') }}"></x-page-title>
 
-	<div x-data="alpineComponent">
+	<div>
 		<x-sided-content>
 			<x-slot:sideContent>
 				<x-entity.previews.payment :paymentData="$paymentData"></x-entity.previews.payment>
