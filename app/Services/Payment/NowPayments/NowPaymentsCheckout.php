@@ -32,6 +32,10 @@ class NowPaymentsCheckout
             throw ValidationException::withMessages(['provider' => __('nowpayments.usd_wallet_required')]);
         }
 
+        validator(['amount' => $amount], [
+            'amount' => ['required', 'numeric', 'gt:0', 'min:'.$settings->minimumUsd(), 'max:'.config('wallet.deposit.max_amount')],
+        ])->validate();
+
         if ($requestKey !== null && ! preg_match('/^[A-Za-z0-9._:-]{1,128}$/D', $requestKey)) {
             throw ValidationException::withMessages(['Idempotency-Key' => 'The deposit idempotency key is invalid.']);
         }

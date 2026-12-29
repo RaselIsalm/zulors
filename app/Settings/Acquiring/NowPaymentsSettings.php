@@ -9,6 +9,13 @@ class NowPaymentsSettings extends Acquiring
     public const LOGO = 'assets/payments/nowpayments.ico';
 
     public bool $nowpayments_status;
+    public ?float $nowpayments_minimum_usd = null;
+
+    public function minimumUsd(): float
+    {
+        return $this->nowpayments_minimum_usd ?? (float) config('wallet.deposit.min_amount');
+    }
+
     public string $nowpayments_api_key;
     public string $nowpayments_ipn_secret;
 

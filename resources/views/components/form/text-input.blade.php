@@ -8,6 +8,7 @@
     'isReadonly' => false,
     'inputType' => 'text',
     'isPassword' => false,
+    'revealSaved' => false,
     'placeholder' => '',
     'classes' => '',
     'name' => '',
@@ -81,7 +82,12 @@
 
             @if ($isPassword)
                 <span class="absolute right-0 top-0 h-full inline-flex-center px-4 bg-input-pr">
-                    <button x-on:click="inputType = (inputType == 'password' ? 'text' : 'password')" class="size-6 cursor-pointer text-bord-sc outline-hidden" type="button">
+                    <button @if ($revealSaved)
+                        x-on:click="$refs.input.value ? inputType = (inputType == 'password' ? 'text' : 'password') : $dispatch('show-saved-key')"
+                        aria-label="{{ __('nowpayments.reveal') }}"
+                    @else
+                        x-on:click="inputType = (inputType == 'password' ? 'text' : 'password')"
+                    @endif class="size-6 cursor-pointer text-bord-sc outline-hidden" type="button">
                         <template x-if="inputType == 'password'">
                             <x-ui-icon name="eye" type="solid" classes="size-full text-bord-sc" />
                         </template>

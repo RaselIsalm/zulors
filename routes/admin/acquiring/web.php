@@ -10,3 +10,6 @@ Route::get('/edit/{provider}', [App\Http\Controllers\Admin\Acquiring\AcquiringCo
 
 Route::post('/edit/nowpayments', [App\Http\Controllers\Admin\Acquiring\AcquiringController::class, 'updateNowPayments'])
     ->name('admin.acquiring.nowpayments.update');
+
+Route::post('/edit/nowpayments/reveal', [App\Http\Controllers\Admin\Acquiring\AcquiringController::class, 'revealNowPayments'])
+    ->middleware('throttle:5,1')->name('admin.acquiring.nowpayments.reveal');

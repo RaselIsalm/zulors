@@ -62,9 +62,9 @@ const providers = computed(() => props.campaignId
     ? (props.walletStore.paymentProviders ?? []).filter(provider => provider.id === 'stripe')
     : props.walletStore.paymentProviders);
 const amountPlaceholder = computed(() => `0.00 ${props.walletStore.walletData?.currency?.symbol || ''}`.trim());
-const min = computed(() => selected.value === 'binance' ? 5 : Number(props.campaignId
+const min = computed(() => Number(providers.value.find(provider => provider.id === selected.value)?.min_amount ?? (props.campaignId
     ? embedder('config.wallet.deposit.campaign_min_amount', 1)
-    : embedder('config.wallet.deposit.min_amount', 0)));
+    : embedder('config.wallet.deposit.min_amount', 0))));
 const max = Number(embedder('config.wallet.deposit.max_amount', 1000000));
 const valid = computed(() => {
     const value = Number(amount.value);

@@ -71,6 +71,7 @@ class WalletController extends Controller
                     'name' => $provider['name'],
                     'logo' => asset($provider['logo']),
                     'id' => $provider['driver'],
+                    ...($provider['driver'] === 'nowpayments' ? ['min_amount' => $provider['min_amount'] ?? (float) config('wallet.deposit.min_amount')] : []),
                     ...($provider['driver'] === 'binance' ? ['min_amount' => 5, 'max_amount' => (float) config('wallet.deposit.max_amount', 1000000)] : [])
                 ];
             })->values()->toArray()
@@ -84,6 +85,9 @@ class WalletController extends Controller
         $minimum = $campaignDeposit ? config('wallet.deposit.campaign_min_amount', 1) : config('wallet.deposit.min_amount');
 
         if ($request->provider === 'binance') $minimum = 5;
+        if ($request->provider === 'nowpayments') {
+            $minimum = config('payment.providers.nowpayments.min_amount', $minimum);
+        }
 
         $validator = Validator::make(data: $request->only('amount', 'provider', 'campaign_id', 'request_id'), rules: [
             'amount' => ['required', 'numeric', ...($campaignDeposit || in_array($request->provider, ['binance', 'nowpayments'], true) ? ['decimal:0,2'] : []), XRule::join('min', $minimum), XRule::join('max', config('wallet.deposit.max_amount'))],

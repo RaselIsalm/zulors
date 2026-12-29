@@ -6,17 +6,73 @@
             :name="\App\Settings\Acquiring\NowPaymentsSettings::NAME" />
     </div>
 
-    <x-form.group>
-        <x-form.text-input :labelText="__('nowpayments.api_key')" inputType="password" :isPassword="true"
-            name="nowpayments_api_key" autocomplete="new-password">
-            <x-slot:feedbackInfo>{{ filled($settings->nowpayments_api_key) ? __('nowpayments.key_saved') : __('nowpayments.sandbox_key') }}</x-slot:feedbackInfo>
-        </x-form.text-input>
-    </x-form.group>
+    @foreach (['nowpayments_api_key' => 'api_key', 'nowpayments_ipn_secret' => 'ipn_secret'] as $field => $label)
+        @php($saved = filled($settings->{$field}))
+        <x-form.group>
+            <div x-data="{
+                visible: false, asking: false, busy: false, failed: false, timer: null, version: 0,
+                hide() {
+                    this.version++;
+                    clearTimeout(this.timer);
+                    this.visible = this.asking = this.failed = false;
+                    if (this.$refs.confirmation) this.$refs.confirmation.querySelector('input').value = '';
+                    if (this.$refs.saved) this.$refs.saved.textContent = '';
+                },
+                async reveal() {
+                    const version = ++this.version;
+                    this.busy = true;
+                    this.failed = false;
+                    try {
+                        const response = await fetch('{{ route('admin.acquiring.nowpayments.reveal') }}', {
+                            method: 'POST', cache: 'no-store', redirect: 'error',
+                            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json',
+                                'X-CSRF-TOKEN': this.$el.closest('form').elements._token.value },
+                            body: JSON.stringify({ field: '{{ $field }}', current_password: this.$refs.confirmation.querySelector('input').value })
+                        });
+                        if (!response.ok) throw new Error();
+                        const data = await response.json();
+                        if (version !== this.version) return;
+                        this.asking = false;
+                        this.visible = true;
+                        this.$refs.saved.textContent = data.key;
+                        this.timer = setTimeout(() => this.hide(), 15000);
+                    } catch {
+                        if (version === this.version) this.failed = true;
+                    } finally {
+                        this.busy = false;
+                        if (this.$refs.confirmation) this.$refs.confirmation.querySelector('input').value = '';
+                    }
+                }
+            }" x-on:show-saved-key="if (visible || asking) hide(); else { asking = true; $nextTick(() => $refs.confirmation.querySelector('input').focus()) }"
+                x-on:pagehide.window="hide()" x-on:keydown.escape="hide()" x-on:submit.window="hide()">
+                <x-form.text-input :labelText="__('nowpayments.'.$label)" inputType="password" type="password" :isPassword="true" :revealSaved="$saved"
+                    :name="$field" autocomplete="new-password" :placeholder="$saved ? '••••••••••••' : ''">
+                    <x-slot:feedbackInfo>{{ $saved ? __('nowpayments.key_saved') : __('nowpayments.sandbox_key') }}</x-slot:feedbackInfo>
+                </x-form.text-input>
+                @if ($saved)
+                    <div class="mt-2">
+                        <div x-ref="confirmation" x-show="asking" style="display:none" x-on:keydown.enter.prevent="if (!busy) reveal()">
+                            <x-form.text-input :labelText="__('nowpayments.password')" inputType="password" type="password"
+                                id="confirm-{{ $field }}" autocomplete="current-password" />
+                            <div class="mt-2 flex gap-2">
+                                <x-ui.buttons.pill size="xs" :btnText="__('nowpayments.reveal')" x-on:click="reveal()" x-bind:disabled="busy" />
+                                <x-ui.buttons.pill size="xs" :btnText="__('buttons.cancel')" x-on:click="hide()" />
+                            </div>
+                            <div x-show="failed" role="alert"><x-form.valerr>{{ __('nowpayments.reveal_failed') }}</x-form.valerr></div>
+                        </div>
+                        <output class="block break-all text-par-m text-lab-pr" x-ref="saved"></output>
+                        <x-ui.buttons.pill size="xs" style="display:none" :btnText="__('nowpayments.hide')" x-show="visible" x-on:click="hide()" />
+                    </div>
+                @endif
+            </div>
+        </x-form.group>
+    @endforeach
 
     <x-form.group>
-        <x-form.text-input :labelText="__('nowpayments.ipn_secret')" inputType="password" :isPassword="true"
-            name="nowpayments_ipn_secret" autocomplete="new-password">
-            <x-slot:feedbackInfo>{{ filled($settings->nowpayments_ipn_secret) ? __('nowpayments.key_saved') : __('nowpayments.sandbox_key') }}</x-slot:feedbackInfo>
+        <x-form.text-input :labelText="__('nowpayments.minimum')" inputType="number" type="number"
+            name="nowpayments_minimum_usd" min="0.01" step="0.01" :max="config('wallet.deposit.max_amount')"
+            required :value="$settings->minimumUsd()">
+            <x-slot:feedbackInfo>{{ __('nowpayments.minimum_help') }}</x-slot:feedbackInfo>
         </x-form.text-input>
     </x-form.group>
 

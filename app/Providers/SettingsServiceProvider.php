@@ -39,6 +39,7 @@ class SettingsServiceProvider extends ServiceProvider
                     'driver' => NowPaymentsSettings::DRIVER,
                     'logo' => NowPaymentsSettings::LOGO,
                     'status' => $settings->nowpayments_status && $settings->configured(),
+                    'min_amount' => $settings->minimumUsd(),
                     'currency' => 'USD',
                 ]]);
             }

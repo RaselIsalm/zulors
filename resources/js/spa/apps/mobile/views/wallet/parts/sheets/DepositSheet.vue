@@ -179,13 +179,13 @@
 				};
 			});
 
-			const minDepositAmount = Number(embedder('config.wallet.deposit.min_amount', 0));
+			const minDepositAmount = computed(() => Number(paymentProviders.value.find(item => item.id === form.provider)?.min_amount ?? embedder('config.wallet.deposit.min_amount', 0)));
 			const maxDepositAmount = Number(embedder('config.wallet.deposit.max_amount', 1000000));
 			const amountValue = computed(() => {
 				return Number(form.amount || 0);
 			});
 			const isValidForm = computed(() => {
-				return ! state.isLoadingProviders && amountValue.value >= minDepositAmount && amountValue.value <= maxDepositAmount && Boolean(form.provider);
+				return ! state.isLoadingProviders && amountValue.value >= minDepositAmount.value && amountValue.value <= maxDepositAmount && Boolean(form.provider);
 			});
 
 			const resetFormErrors = function() {

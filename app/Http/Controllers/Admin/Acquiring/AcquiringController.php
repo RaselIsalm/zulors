@@ -31,14 +31,29 @@ class AcquiringController
         ]);
     }
 
+    public function revealNowPayments(Request $request, NowPaymentsSettings $settings)
+    {
+        abort_unless(NowPaymentsSettings::available(), 404);
+        abort_unless($request->user()?->isAdmin() || $request->user()?->isRoot(), 403);
+
+        $data = $request->validate([
+            'field' => ['required', 'in:nowpayments_api_key,nowpayments_ipn_secret'],
+            'current_password' => ['required', 'string', 'max:512', 'current_password'],
+        ]);
+
+        return response()->json(['key' => $settings->{$data['field']}])
+            ->header('Cache-Control', 'private, no-store');
+    }
+
     public function updateNowPayments(Request $request, NowPaymentsSettings $settings)
     {
         abort_unless(NowPaymentsSettings::available(), 404);
         abort_unless($request->user()?->isAdmin() || $request->user()?->isRoot(), 403);
 
         $editRoute = redirect()->route('admin.acquiring.edit', NowPaymentsSettings::DRIVER);
-        $validator = Validator::make($request->only(['status', 'nowpayments_api_key', 'nowpayments_ipn_secret']), [
+        $validator = Validator::make($request->only(['status', 'nowpayments_minimum_usd', 'nowpayments_api_key', 'nowpayments_ipn_secret']), [
             'status' => ['sometimes', 'boolean'],
+            'nowpayments_minimum_usd' => ['sometimes', 'required', 'numeric', 'decimal:0,2', 'min:0.01', 'max:'.config('wallet.deposit.max_amount')],
             'nowpayments_api_key' => ['nullable', 'string', 'max:512'],
             'nowpayments_ipn_secret' => ['nullable', 'string', 'max:512'],
         ]);
@@ -54,6 +69,9 @@ class AcquiringController
             return $editRoute->withErrors(['status' => __('nowpayments.keys_required')]);
         }
 
+        if (isset($data['nowpayments_minimum_usd'])) {
+            $settings->nowpayments_minimum_usd = (float) $data['nowpayments_minimum_usd'];
+        }
         $settings->nowpayments_status = $request->boolean('status');
         $settings->nowpayments_api_key = $apiKey;
         $settings->nowpayments_ipn_secret = $ipnSecret;

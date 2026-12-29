@@ -196,6 +196,35 @@ class NowPaymentsCheckoutTest extends TestCase
         app(\App\Services\Payment\PaymentProcessService::class)->getHandler($payment->reference_id);
     }
 
+    public function test_saved_credentials_require_admin_reauthentication_and_limits_are_provider_specific(): void
+    {
+        $admin = AdBuilderFixtures::createUser('np-limits-admin');
+        $admin->update(['role' => UserRole::ADMIN, 'password' => 'only-test-password']);
+        $reveal = route('admin.acquiring.nowpayments.reveal');
+        $update = route('admin.acquiring.nowpayments.update');
+        $this->actingAs($admin)->postJson($reveal, ['field' => 'nowpayments_api_key', 'current_password' => 'wrong'])
+            ->assertUnprocessable()->assertDontSee(self::API_KEY);
+        foreach (['nowpayments_api_key' => self::API_KEY, 'nowpayments_ipn_secret' => self::IPN_SECRET] as $field => $key) {
+            $this->postJson($reveal, ['field' => $field, 'current_password' => 'only-test-password'])
+                ->assertOk()->assertExactJson(['key' => $key])->assertHeader('Cache-Control', 'no-store, private');
+        }
+        $this->post($update, ['status' => 1, 'nowpayments_minimum_usd' => '5.25'])->assertSessionHasNoErrors();
+        $settings = app(NowPaymentsSettings::class);
+        $this->assertSame(5.25, $settings->minimumUsd());
+        $this->assertSame(self::IPN_SECRET, $settings->nowpayments_ipn_secret);
+        foreach (['0', '1.001', '1000.01'] as $invalid) {
+            $this->post($update, ['nowpayments_minimum_usd' => $invalid])->assertSessionHasErrors('nowpayments_minimum_usd');
+        }
+        config(['payment.providers.nowpayments.min_amount' => $settings->minimumUsd()]);
+        $this->actingAs($this->walletUser('np-limit-owner'))->postJson($reveal, ['field' => 'nowpayments_api_key',
+            'current_password' => 'only-test-password'])->assertRedirect()->assertDontSee(self::API_KEY);
+        $this->getJson('/api/wallet/payment/providers')->assertJsonFragment(['id' => 'nowpayments', 'min_amount' => 5.25]);
+        $this->postJson('/api/wallet/deposit', ['amount' => '5.24', 'provider' => 'nowpayments'])->assertUnprocessable();
+        Http::assertNothingSent();
+        Http::fake([NowPaymentsDriver::API.'/invoice' => Http::response(['id' => '456', 'invoice_url' => 'https://sandbox.nowpayments.io/payment/?iid=456'])]);
+        $this->postJson('/api/wallet/deposit', ['amount' => '5.25', 'provider' => 'nowpayments'])->assertSuccessful();
+    }
+
     private function walletUser(string $name, string $currency = 'USD')
     {
         $user = AdBuilderFixtures::createUser($name);
