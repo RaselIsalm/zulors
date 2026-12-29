@@ -129,6 +129,7 @@ try {
                 await page.bringToFront();
                 const write=await page.request.post(origin+'/api/timeline/post/share/add',{data:{id:fixture.post,mutation_id:crypto.randomUUID()},headers:await apiHeaders(page)});assert.ok(write.ok());
                 await second.bringToFront();
+                await second.evaluate(()=>window.dispatchEvent(new Event('focus')));
                 await expect(original).toHaveAttribute('data-post-share-count',String(before+1),{timeout:6000});
                 await second.close();await page.bringToFront();
                 console.log('desktop comment save and second-tab foreground refresh passed');
