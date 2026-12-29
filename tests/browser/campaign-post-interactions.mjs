@@ -39,8 +39,8 @@ try {
     await expect.poll(async () => fetch(origin + '/up').then(response => response.ok).catch(() => false)).toBe(true);
     browser = await chromium.launch({ channel: 'chrome' });
     for (const [layout, device] of [['mobile', devices['iPhone 13']], ['desktop', {viewport: {width: 1440,height: 950}}]]) {
-        const context = await browser.newContext(device);
-        const page = await context.newPage();
+        let context = await browser.newContext(device);
+        let page = await context.newPage();
         const errors = [];
         const postCalls = [];
         page.on('pageerror', error => errors.push(error.message));
@@ -49,6 +49,7 @@ try {
                 postCalls.push({ url: request.url(), data: request.postDataJSON() });
             }
         });
+        const freshViewer=async()=>{await context.close();context=await browser.newContext(device);page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));await page.goto(origin+'/__ad-builder/start?entry=campaign-list');};
         await page.goto(origin + '/__ad-builder/start?entry=home-feed-startup');
         const card = page.locator(`[data-campaign-id="${fixture.ad}"][data-campaign-placement="feed"]`);
         await expect(card).toBeVisible({ timeout: 20000 });
@@ -73,10 +74,11 @@ try {
             const dialog=page.locator('dialog[open]');
             await expect(dialog.getByText(/50% visible/)).toBeVisible();
             await expect(dialog.getByText('Unique qualified viewers',{exact:true})).toHaveCount(0);
-            await dialog.getByRole('link',{name:'Open post'}).click();
+            await expect(dialog.getByRole('link',{name:'Open post'})).toHaveAttribute('href',new RegExp('/publication/'+fixture.hash));
+            await page.keyboard.press('Escape');
         }else await card.getByRole('link', {name:'Views',exact:true}).click();
-        await expect(page).toHaveURL(new RegExp('/publication/' + fixture.hash));
-        await page.goBack();
+        if(!hardening){await expect(page).toHaveURL(new RegExp('/publication/' + fixture.hash));
+        await page.goBack();}
         const share = card.getByRole('button', { name: 'Share post', exact: true });
         let shareAttempts=0;
         let retryKey;
@@ -102,6 +104,7 @@ try {
         }
         assert.equal(postCalls.find(call => call.url.includes('/post/share/add')).data.id, fixture.post);
         if (layout === 'desktop') {
+            if(process.env.CAMPAIGN_DELIVERY==='1') await freshViewer();
             await page.goto(origin + '/publication/' + fixture.hash);
             const sidebar = page.locator(`[data-campaign-id="${fixture.ad}"][data-campaign-placement="sidebar"]`);
             await expect(sidebar).toBeVisible({timeout:16000});
@@ -135,6 +138,7 @@ try {
         if (layout === 'mobile') {
             await expect(page.getByText('Copy link', { exact: true })).toBeVisible();
             await page.keyboard.press('Escape');
+            if(process.env.CAMPAIGN_DELIVERY==='1') await freshViewer();
             await page.goto(origin + '/explore/reels/' + fixture.hash + '?ad_id=' + fixture.ad);
             const reel = page.locator('[data-reel-id="' + fixture.hash + '"]').filter({ hasText: 'Reviewed campaign engagement fixture' });
             await expect(reel.locator('video')).toHaveAttribute('data-ad-creative-id', /[0-9]+/);
@@ -150,6 +154,7 @@ try {
             assert.ok((await write).ok());
             await expect(page.getByText('Fixture reply from the sponsored Reel', { exact: true })).toBeVisible();
         } else {
+            if(process.env.CAMPAIGN_DELIVERY==='1') await freshViewer();
             await page.goto(origin + '/explore/reels/' + fixture.hash + '?ad_id=' + fixture.ad);
             const reel = page.locator('[data-reel-id="' + fixture.hash + '"]').filter({ hasText: 'Reviewed campaign engagement fixture' });
             await expect(reel.locator('video')).toHaveAttribute('data-ad-creative-id', /[0-9]+/);

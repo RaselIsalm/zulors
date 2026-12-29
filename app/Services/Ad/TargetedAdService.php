@@ -51,7 +51,7 @@ class TargetedAdService
         }
         AdDeliveryDiagnostics::record($request, $placement, $winner ? 'selected' : 'empty',
             $winner?->id, ['selection_ms' => round($selectionMs, 2)]);
-        if ($mode === 'shadow' && !$policyEnabled) {
+        if ($mode === 'shadow' && (!$policyEnabled || config('campaign_delivery.enabled'))) {
             $started = hrtime(true);
             try {
                 $request->attributes->set('campaign_shadow_comparison',true);
