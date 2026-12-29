@@ -309,6 +309,10 @@ Artisan::command('ads:prune-delivery-data', function () {
         ->where(function($query) {
             $query->whereNotNull('user_id')->orWhereNotNull('delivery_id')->orWhereNotNull('session_id');
         })->update(['user_id' => null, 'delivery_id' => null, 'session_id' => null]);
+    if (\Illuminate\Support\Facades\Schema::hasTable('ad_delivery_measurements')) {
+        DB::table('ad_delivery_measurements')->where('observed_at','<',$cutoff)->delete();
+        DB::table('ad_selection_receipts')->where('created_at','<',$cutoff)->delete();
+    }
     $deletedDeliveries = \App\Models\AdDelivery::query()->where('served_at', '<', $cutoff)->delete();
     DB::table('ad_relevance_signals')->where('occurred_at', '<', now()->subDays(90))
         ->orWhere(fn ($query) => $query->where('action', 'search')->where('occurred_at', '<', now()->subDays(7)))

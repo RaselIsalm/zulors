@@ -98,7 +98,8 @@ final class CampaignRelevanceRanker
             };
             $performance = $qualified >= 30 ? min(10, 100 * $outcome / ($qualified + 30)) : 0;
             $score = min(40, $search) + ($contextMatch ? 25 : 0) + max(-20, min(20, 2 * $interest))
-                + $performance + $pacing - min(20, 5 * $viewsForUser);
+                + $performance + $pacing - min(20, 5 * $viewsForUser)
+                - (config('campaign_delivery.enabled') ? min(30, 100 * (($counts['hide']??0)+($counts['report']??0))/($qualified+30)) : 0);
             $ad->setAttribute('selection_lane', $explore ? 'exploration' : ($search || $interest ? 'relevance' : 'contextual'));
             $ad->setAttribute('selection_reasons', array_values(array_filter([
                 ! $explore && ($search > 0 || $interest > 0) ? 'interest_match' : null,
