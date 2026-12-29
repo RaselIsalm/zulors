@@ -66,8 +66,13 @@ try {
         assert.equal((await download).suggestedFilename(), 'binance-deposit-address.png');
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await page.screenshot({ path: `.local/binance-checkout-${width}.png`, fullPage: true });
-        const admin = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+        const adminTheme = width === 390 ? 'dark' : 'light';
+        const admin = await browser.newPage({
+            viewport: { width: 1440, height: 900 },
+            colorScheme: adminTheme === 'dark' ? 'light' : 'dark',
+        });
         await admin.goto(origin + '/__binance-test/login/reviewer');
+        await admin.goto(origin + '/switch-theme/' + adminTheme);
         if (mailCheckout) {
             const order = checkout.split('/').at(-1);
             await expect(page.getByRole('button', { name: 'Paid', exact: true })).toHaveCount(0);
@@ -87,7 +92,21 @@ try {
             }
             await admin.goto(origin + '/admin/payments?binance_order=' + order);
             await admin.locator('a[href*="/admin/payments/show/"]').first().click();
-            await admin.getByLabel('Binance off-chain transfer ID').fill('Off-chain Transfer 4480591' + width);
+            await expect(admin.locator('html')).toHaveAttribute('data-theme', adminTheme);
+            const heading = admin.getByRole('heading', { name: 'Binance receipt and ownership review' });
+            const card = admin.locator('section').filter({ has: heading });
+            const foreground = adminTheme === 'dark' ? 'rgb(255, 255, 255)' : 'rgb(16, 18, 20)';
+            const surface = adminTheme === 'dark' ? 'rgb(17, 17, 17)' : 'rgb(255, 255, 255)';
+            const inputSurface = adminTheme === 'dark' ? 'rgb(32, 35, 39)' : 'rgb(243, 244, 247)';
+            const transferId = card.getByLabel('Binance off-chain transfer ID');
+            const verifyButton = card.getByRole('button', { name: 'Verify Binance transfer' });
+            await expect(heading).toHaveCSS('color', foreground);
+            await expect(card).toHaveCSS('background-color', surface);
+            await expect(card.locator('label').first()).toHaveCSS('color', foreground);
+            await expect(transferId).toHaveCSS('color', foreground);
+            await expect(transferId).toHaveCSS('background-color', inputSurface);
+            await expect(verifyButton).toHaveCSS('color', foreground);
+            await transferId.fill('Off-chain Transfer 4480591' + width);
             await admin.getByLabel('Received amount (USDT)').fill('10');
             await admin.getByLabel('Deposit time (UTC').fill(new Date().toISOString().slice(0, 19).replace('T', ' '));
             await admin.getByLabel('Verification evidence / decision reason', { exact: false }).first().fill('Synthetic QA only: recipient account and order owner independently verified.');
