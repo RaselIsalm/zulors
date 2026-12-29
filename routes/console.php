@@ -388,3 +388,50 @@ Schedule::call(function (): void {
     $count = DB::table('post_campaign_outbox')->whereNull('processed_at')->where('created_at', '<', now()->subMinutes(15))->count();
     if ($count) logger()->warning('campaign.attribution.backlog', ['count' => $count]);
 })->name('post-engagement-health')->everyFifteenMinutes()->withoutOverlapping();
+
+Artisan::command('binance:bind-sender {uuid} {owner} {reviewer} {sender} {evidence}', function () {
+    app(\App\Services\Payment\Binance\BinanceReconciler::class)->bind(
+        $this->argument('uuid'), (int) $this->argument('owner'),
+        \App\Models\User::findOrFail($this->argument('reviewer')),
+        $this->argument('sender'), $this->argument('evidence')
+    );
+    $this->info('Sender bound to pending order.');
+})->purpose('Bind an independently verified personal BSC sender before transfer');
+
+Artisan::command('binance:reconcile {--inspect}', function () {
+    $service = app(\App\Services\Payment\Binance\BinanceReconciler::class);
+    $directory = dirname(base_path(), 2).'/email/zulors.com/binance-deposits-testing/.maildir';
+    $signals = 0;
+    foreach (['new', 'cur'] as $folder) {
+        if (!is_readable("$directory/$folder")) {
+            $this->warn("Mailbox folder unavailable: $folder");
+            continue;
+        }
+        foreach (new DirectoryIterator("$directory/$folder") as $file) {
+            if (!$file->isFile() || $file->isLink() || $file->getSize() > 524288
+                || $file->getMTime() < time() - 86400) continue;
+            if ($service->mailHint((string) file_get_contents($file->getPathname()))) $signals++;
+        }
+    }
+    $this->info("Recent USDT mail signals: $signals");
+    if ($this->option('inspect')) return;
+    // Mail only accelerates retries. Reconcile independently if delivery is delayed.
+    $orders = DB::table('binance_sender_bindings as b')->join('binance_deposits as d', 'd.id', '=', 'b.deposit_id')
+        ->where('d.state', 'under_review')->where('d.submitted_at', '>=', now()->subDay())
+        ->where(fn ($q) => $q->whereNull('b.checked_at')->orWhere('b.checked_at', '<', now()->subMinutes($signals ? 1 : 5)))
+        ->orderByRaw('CASE WHEN b.checked_at IS NULL THEN 0 ELSE 1 END')->orderBy('b.checked_at')
+        ->limit(5)->pluck('b.deposit_id');
+    foreach ($orders as $id) {
+        DB::table('binance_sender_bindings')->where('deposit_id', $id)->update(['checked_at' => now()]);
+        try {
+            $service->reconcile(\App\Models\BinanceDeposit::findOrFail($id));
+        } catch (Throwable $e) {
+            report($e);
+            $this->error("Deposit $id remains subject to review.");
+        }
+    }
+})->purpose('Check finalized BSC transfers for pre-bound orders');
+
+if (app()->environment('staging') && config('app.url') === 'https://testing.zulors.com') {
+    Schedule::command('binance:reconcile')->everyMinute()->withoutOverlapping(10)->runInBackground();
+}

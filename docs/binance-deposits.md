@@ -14,7 +14,13 @@ This release adds a shared-address **manual review** gateway. It does not connec
 
 Expired quotes stop showing the QR and payment controls. Already sent payments can still be submitted for review. A rejected claim is closed; corrections must go through support, not repeated automatic submissions. Status/history remain available even if the gateway is subsequently disabled.
 
-## Gmail setup — next stage, not connected in this release
+## Staging reconciliation
+
+On testing.zulors.com the scheduler polls the dedicated local Maildir for recent USDT notices. Run `php artisan binance:reconcile --inspect` to count signals without posting. Mail only affects retry frequency. Automatic settlement requires a direct personal BSC USDT transfer and independent proof of sender ownership before payment. A trusted server operator must verify the authenticated owner and signed order-specific wallet challenge independently, then run `php artisan binance:bind-sender PAYMENT_UUID OWNER_ID REVIEWER_ADMIN_ID SENDER_ADDRESS "Independent verification evidence reference"` before sending funds. Never bind a shared exchange address. The operator attests ownership, the command does not verify signatures. Bindings are immutable per order. Use manual review for exchange withdrawals or uncertain ownership.
+
+Submit the TxID before expiry. Two RPC endpoints must agree on a finalized BSC block and successful direct token transfer. Pending bound claims retry for 24 hours. Other claims retain manual review. Check the receipt and ledger before retrying. No Binance account API credential is configured. An on-chain transfer does not establish exchange account availability.
+
+## Future Binance account integration
 
 Prepare a dedicated receiving address such as `binance-deposits@inbound.zulors.com` using an inbound mail provider. Use a separate inbound subdomain so existing mail delivery is not replaced.
 

@@ -307,4 +307,46 @@ class BinanceDepositsTest extends TestCase
         Livewire::actingAs($this->owner)->test(\App\Livewire\Admin\Config\Binance::class)
             ->call('submitForm')->assertForbidden();
     }
+
+    public function test_bound_sender_requires_finalized_exact_transfer_and_replays_once(): void
+    {
+        $order = $this->deposit();
+        $sender = '0x'.str_repeat('2', 40);
+        $hash = '0x'.str_repeat('a', 64);
+        $service = app(\App\Services\Payment\Binance\BinanceReconciler::class);
+        $service->bind($order->payment->payment_uuid, $this->owner->id, $this->admin, $sender, 'Verified personal wallet ownership via signed challenge.');
+        $this->travel(20)->seconds();
+        app(BinanceDepositService::class)->submit($order, $hash);
+        $token = '0x55d398326f99059ff775485246999027b3197955';
+        $block = '0x'.str_repeat('b', 64);
+        $receipt = ['transactionHash' => $hash, 'blockNumber' => '0x10', 'blockHash' => $block,
+            'status' => '0x1', 'from' => $sender, 'to' => $token, 'logs' => [[
+                'address' => $token, 'topics' => [
+                    '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef',
+                    '0x'.str_repeat('0', 24).str_repeat('2', 40), '0x'.str_repeat('0', 24).str_repeat('1', 40),
+                ], 'data' => '0x'.str_pad('8ac7230489e80000', 64, '0', STR_PAD_LEFT),
+            ]]];
+        $height = '0xf';
+        \Illuminate\Support\Facades\Http::fake(function ($request) use (&$receipt, &$height, $block) {
+            return \Illuminate\Support\Facades\Http::response(['result' => match ($request['method']) {
+                'eth_chainId' => '0x38',
+                'eth_getTransactionReceipt' => $receipt,
+                'eth_getBlockByNumber' => ['number' => $request['params'][0] === 'finalized' ? $height : '0x10',
+                    'hash' => $block, 'timestamp' => '0x'.dechex(now()->timestamp - 5)],
+            }]);
+        });
+        $service->reconcile($order->fresh());
+        $height = '0x11';
+        $receipt['from'] = '0x'.str_repeat('4', 40);
+        $service->reconcile($order->fresh());
+        $receipt['from'] = $sender;
+        $receipt['status'] = '0x0';
+        $service->reconcile($order->fresh());
+        $this->assertDatabaseCount('wallet_transactions', 0);
+        $receipt['status'] = '0x1';
+        $service->reconcile($order->fresh());
+        $service->reconcile($order->fresh());
+        $this->assertDatabaseCount('wallet_transactions', 1);
+        $this->assertEquals(10, $this->owner->wallet->fresh()->balance->getAmount());
+    }
 }
