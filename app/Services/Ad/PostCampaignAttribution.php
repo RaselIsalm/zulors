@@ -24,6 +24,7 @@ class PostCampaignAttribution
         $id = DB::table('post_campaign_outbox')->insertGetId([
             'event_id' => $eventId, 'actor_id' => $request->user()->id, 'post_id' => $postId,
             'ad_id' => $adId, 'delivery_id' => $delivery->delivery_id, 'placement' => $delivery->placement,
+            ...(config('campaign_delivery.enabled') ? ['entity_id'=>$request->attributes->get('campaign_entity_id')] : []),
             'event_type' => $eventType, 'next_attempt_at' => now(), 'created_at' => now(), 'updated_at' => now(),
         ]);
         DB::afterCommit(function () use ($id) {
@@ -41,6 +42,7 @@ class PostCampaignAttribution
                 DB::table('ad_events')->insertOrIgnore([
                     'ad_id' => $row->ad_id, 'campaign_id' => $row->ad_id, 'user_id' => DB::table('users')->where('id', $row->actor_id)->exists() ? $row->actor_id : null,
                     'event_id' => $row->event_id, 'delivery_id' => $row->delivery_id,
+                    ...(config('campaign_delivery.enabled') ? ['entity_id'=>$row->entity_id ?? null] : []),
                     'event_type' => $row->event_type, 'placement' => $row->placement,
                     'created_at' => $row->created_at, 'updated_at' => now(),
                 ]);

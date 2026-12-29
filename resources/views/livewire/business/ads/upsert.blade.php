@@ -1,7 +1,7 @@
 <div class="business-ad-builder" data-ad-builder x-data="adBuilder(@js(filled($adData->user?->phone)), @js([
     'steps' => \App\Services\Ad\AdBuilderPersistence::STEP_FIELDS,
     'ctas' => __('business/ads.builder.ctas'),
-    'objectives' => __('business/ads.form.objectives'),
+    'objectives' => collect(__('business/ads.form.objectives'))->reject(fn($label,$key)=>$key === 'engagement' && !config('campaign_delivery.enabled') && ($formData['objective'] ?? '') !== 'engagement')->all(),
     'sources' => [
         'creative' => __('business/ads.form.create_new_ad'),
         'post' => __('business/ads.form.boost_post'),

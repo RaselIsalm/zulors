@@ -367,7 +367,7 @@ window.addEventListener('alpine:init', () => {
 
         get suggestedCta() {
             return { traffic: 'VISIT_WEBSITE', message: 'SEND_MESSAGE', booking: 'BOOK_NOW',
-                offer: 'GET_OFFER', awareness: 'NO_BUTTON', lead: 'SIGN_UP' }[this.$wire.formData?.objective] ?? 'LEARN_MORE';
+                offer: 'GET_OFFER', awareness: 'NO_BUTTON', engagement: 'NO_BUTTON', lead: 'SIGN_UP' }[this.$wire.formData?.objective] ?? 'LEARN_MORE';
         },
 
         applyGoalTemplate() {

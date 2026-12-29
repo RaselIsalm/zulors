@@ -20,6 +20,7 @@ const env = {
     DB_DATABASE: path.join(scratch, 'testing.sqlite'), CACHE_STORE: 'array', QUEUE_CONNECTION: 'sync',
     SESSION_DRIVER: 'file', BROADCAST_CONNECTION: 'null', MAIL_MAILER: 'array',
     ...(hardening ? Object.fromEntries(['LIFECYCLE','MUTATIONS','QUALIFIED_VIEWS','INSIGHTS','SYNC','RETIRE_AD_API'].map(flag=>['POST_ENGAGEMENT_'+flag,'true'])) : {}),
+    ...(process.env.CAMPAIGN_DELIVERY==='1'?{CAMPAIGN_DELIVERY_ENABLED:'true',ADS_CAMPAIGN_DELIVERY_DIAGNOSTICS:'true'}:{}),
     BACKUP_EMAIL: 'tests@example.test', MAIL_FROM_ADDRESS: 'tests@example.test',
 };
 await writeFile(env.DB_DATABASE, '');

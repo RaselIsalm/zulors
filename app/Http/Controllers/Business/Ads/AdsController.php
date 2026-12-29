@@ -410,13 +410,14 @@ class AdsController extends Controller
         $reach = $fixedView || $window ? $viewable->distinct()->count('viewer_key') : $impressions->distinct()->count('fingerprint');
         $outcomes = \App\Services\Ad\CampaignOutcome::count($adData, [
             'reach' => $reach, 'clicks' => $clicks, 'landing_visits' => $placements->sum('landing_visits'),
+            'engaged_viewers' => config('campaign_delivery.enabled') ? (app(\App\Services\Ad\CampaignGoalMetrics::class)->engaged([$adData->id],$window[0]??now()->subDays(14),$window[1]??null)[$adData->id]??0) : 0,
             'first_messages' => $replies, 'leads' => $adData->events()->where('event_type', AdEventType::LEAD->value)->count(),
         ]);
 
         if (($range['format'] ?? null) === 'csv') {
-            return response()->streamDownload(function () use ($daily, $zone) {
+            return response()->streamDownload(function () use ($daily, $zone, $adData) {
                 $stream = fopen('php://output', 'w');
-                fputcsv($stream, ["Date ($zone)", 'Viewable impressions', 'CTA clicks', 'Recorded spend'], escape: '');
+                fputcsv($stream, ["Date ($zone)", 'Viewable impressions', 'CTA clicks', 'Recorded spend', ...(config('campaign_delivery.enabled') ? ['Verified unique reach','Verified engaged viewers'] : [])], escape: '');
                 foreach ($daily as $row) fputcsv($stream, $row, escape: '');
                 fclose($stream);
             }, 'campaign-'.$adData->id.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
@@ -427,6 +428,7 @@ class AdsController extends Controller
             'resumeBlockedByFunds' => $resumeBlockedByFunds,
             'partialFunding' => $partialFunding,
             'campaignDeposit' => $deposit,
+            'deliveryQuality' => config('campaign_delivery.enabled') ? app(\App\Services\Ad\CampaignGoalMetrics::class)->summary($adData,$window) : null,
             'analyticsRange' => $range,
             'analyticsDays' => $daily,
             'analyticsTimezone' => $zone,

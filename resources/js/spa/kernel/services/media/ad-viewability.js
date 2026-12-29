@@ -1,3 +1,4 @@
+import { ingestTimelineTelemetryEvents } from '@/kernel/services/events/index.js';
 import { watch } from 'vue';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 
@@ -6,6 +7,14 @@ export function useAdViewability(root, ad, placement, active = () => true) {
     watch(() => [root.value, ad()?.delivery_id, active()], ([element, delivery, enabled], _, cleanup) => {
         if (!element || !delivery || !enabled || reportedDelivery === delivery || !window.IntersectionObserver) return;
 
+        const telemetry = (event_type, metadata={}) => {
+            if(ad()?.delivery_measurement_enabled) ingestTimelineTelemetryEvents([{event_type,object_type:'ad_delivery',object_id:delivery,surface:placement,metadata:{creative_version:ad().delivery_creative_version,...metadata}}]);
+        };
+        telemetry('ad_render');
+        const mediaError=()=>telemetry('ad_playback_error',{reason:'media_error'});
+        const firstFrame=()=>telemetry('ad_first_frame');
+        element.addEventListener('error',mediaError,true);
+        element.addEventListener('playing',firstFrame,true);
         const legacyVideo = (ad().placement_creative?.media_type || ad().media_type) === 'video';
         let observed;
         let ratio = 0;
@@ -15,10 +24,11 @@ export function useAdViewability(root, ad, placement, active = () => true) {
         let disposed = false;
         const sendViewability = (payload, attempt = 0) => {
             colibriAPI().ads().params({ placement }).with(payload).sendTo('deliveries/' + delivery + '/viewable')
+                .then(()=>{reportedDelivery=delivery;})
                 .catch(error => {
                     const status = error?.response?.status;
-                    if (! disposed && ! status && error?.code !== 'ERR_CANCELED' && attempt < 2) {
-                        retryTimer = window.setTimeout(() => sendViewability(payload, attempt + 1), 750 * (attempt + 1));
+                    if (! disposed && (!status || status === 429 || status >= 500) && error?.code !== 'ERR_CANCELED' && attempt < 3) {
+                        retryTimer = window.setTimeout(() => sendViewability(payload, attempt + 1), 750 * (2 ** attempt));
                     }
                 });
         };
@@ -61,7 +71,7 @@ export function useAdViewability(root, ad, placement, active = () => true) {
             visibleSince ??= time;
             if (time - visibleSince < threshold) return;
 
-            reportedDelivery = delivery;
+            telemetry('ad_exposure',{viewport_ratio:ratio,visible_ms:Math.floor(time-visibleSince),is_video:isVideo});
             window.clearInterval(timer);
             observer.disconnect();
             sendViewability({ visible_ratio: ratio, visible_seconds: (time - visibleSince) / 1000, is_video: isVideo,
@@ -76,6 +86,8 @@ export function useAdViewability(root, ad, placement, active = () => true) {
 
         cleanup(() => {
             disposed = true;
+            element.removeEventListener('error',mediaError,true);
+            element.removeEventListener('playing',firstFrame,true);
             window.clearTimeout(retryTimer);
             window.clearInterval(timer);
             observer?.disconnect();

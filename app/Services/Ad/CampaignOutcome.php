@@ -10,6 +10,7 @@ final class CampaignOutcome
     {
         return match ($ad->objective) {
             'awareness' => 'reach',
+            'engagement' => 'engaged_viewers',
             'traffic' => $ad->promoted_product_id ? 'landing_visits' : 'clicks',
             'message' => 'first_messages',
             'lead' => 'leads',

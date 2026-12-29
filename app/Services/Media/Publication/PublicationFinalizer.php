@@ -189,6 +189,7 @@ class PublicationFinalizer
                     if (($payload['comment_mode'] ?? 'create') === 'create') {
                         $tracking = \Illuminate\Http\Request::create('/media-comment', 'POST', $payload);
                         $tracking->setUserResolver(fn () => $actor);
+                        $tracking->attributes->set('campaign_entity_id', $entity->id);
                         app(\App\Services\Ad\PostCampaignAttribution::class)->enqueue($tracking, $entity->post_id, 'comment', $publication->client_uid);
                     }
                     DB::afterCommit(fn () => \App\Events\User\Timeline\PostUpdatedEvent::dispatchSafely($entity->post));

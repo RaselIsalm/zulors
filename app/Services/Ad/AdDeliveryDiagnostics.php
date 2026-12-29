@@ -31,10 +31,22 @@ final class AdDeliveryDiagnostics
 
     public static function record(Request $request, string $placement, string $stage, ?int $adId = null, array $data = []): void
     {
-        if (! self::enabled()) return;
+        if (! self::enabled() && !config('campaign_delivery.enabled')) return;
         try {
+            if(config('campaign_delivery.enabled') && !$request->attributes->get('campaign_shadow_comparison') && $request->attributes->get('campaign_slot_id')) {
+                $id=$request->attributes->get('campaign_slot_id');
+                if($stage==='candidates') \Illuminate\Support\Facades\DB::table('ad_selection_receipts')->insertOrIgnore([
+                    'id'=>$id,'viewer_key'=>$request->user()?'user:'.$request->user()->id:'guest',
+                    'traffic_class'=>!$request->user()?'unknown':($request->user()->is_feed_test_account?'qa':'real'),
+                    'arm'=>$request->attributes->get('ad_relevance_arm','off'),'goals'=>json_encode($data['goals']??[]),
+                    'eligible'=>$data['eligible']??0,'created_at'=>now(),
+                ]);
+                if(in_array($stage,['selected','empty','deadline'],true)) \Illuminate\Support\Facades\DB::table('ad_selection_receipts')->where('id',$id)->update(['result'=>$stage,'latency_ms'=>$data['selection_ms']??null]);
+            }
+
             Log::channel('ad_delivery')->info('ads.delivery.'.$stage, array_replace([
                 'placement' => $placement, 'ad_id' => $adId,
+                'request_id' => $request->attributes->get('campaign_slot_id'),
                 ...self::dimensions($request),
             ], $data));
         } catch (\Throwable $error) {

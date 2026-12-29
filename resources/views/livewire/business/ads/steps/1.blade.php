@@ -20,7 +20,7 @@
 
 <div class="ad-campaign-fields">
     <x-ads.picker field="objective" :value="$formData['objective']" :label="__('business/ads.form.objective')" icon="cursor-02"
-        :options="__('business/ads.form.objectives')"
+        :options="collect(__('business/ads.form.objectives'))->reject(fn($label,$key)=>$key === 'engagement' && !config('campaign_delivery.enabled') && ($formData['objective'] ?? '') !== 'engagement')->all()"
         :icons="['traffic' => 'cursor-02', 'message' => 'message-chat-circle', 'booking' => 'calendar-01', 'offer' => 'tag-03', 'awareness' => 'announcement-03', 'lead' => 'user-02']"
         :descriptions="[
             'traffic' => __('Measure visits and CTA clicks.'),

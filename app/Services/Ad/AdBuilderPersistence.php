@@ -69,7 +69,7 @@ class AdBuilderPersistence
         $validated = Validator::make(['form' => $form], [
             'form' => ['array:'.$allowed],
             'form.source_type' => [Rule::in(['creative', 'post'])],
-            'form.objective' => [Rule::in(['traffic', 'message', 'booking', 'offer', 'awareness', 'lead'])],
+            'form.objective' => [Rule::in(['traffic', 'message', 'booking', 'offer', 'awareness', 'lead', ...((config('campaign_delivery.enabled') || $ad->objective === 'engagement') ? ['engagement'] : [])])],
             'form.media_type' => ['nullable', Rule::in(['image', 'video', 'text', 'gif'])],
             'form.source_post_id' => ['nullable', 'integer', 'min:1'],
             'form.product_mode' => ['boolean'],

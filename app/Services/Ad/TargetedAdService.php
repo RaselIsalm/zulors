@@ -39,11 +39,12 @@ class TargetedAdService
         $placement = $this->placement($request);
         $mode = CampaignRelevanceRanker::mode($viewer, $placement);
         $request->attributes->set('ad_relevance_arm', $mode);
+        $request->attributes->set('campaign_slot_id',(string) \Illuminate\Support\Str::uuid());
         AdDeliveryDiagnostics::record($request, $placement, 'slot_requested');
         $started = hrtime(true);
         $winner = $this->selectCandidate($request, $mode === 'pilot', $excludedAdIds, $contextOnly);
         $selectionMs = (hrtime(true) - $started) / 1e6;
-        $policyEnabled = app(\App\Services\Timeline\FeedPolicy::class)->enabled($viewer);
+        $policyEnabled = config('campaign_delivery.enabled') || app(\App\Services\Timeline\FeedPolicy::class)->enabled($viewer);
         if ($policyEnabled && $selectionMs >= config('feed.ad_selection_budget_ms', 100)) {
             AdDeliveryDiagnostics::record($request, $placement, 'deadline', null, ['selection_ms' => round($selectionMs, 2)]);
             return null;
@@ -53,6 +54,7 @@ class TargetedAdService
         if ($mode === 'shadow' && !$policyEnabled) {
             $started = hrtime(true);
             try {
+                $request->attributes->set('campaign_shadow_comparison',true);
                 $challenger = $this->selectCandidate($request, true, $excludedAdIds, $contextOnly);
                 AdDeliveryDiagnostics::record($request, $placement, 'shadow', $challenger?->id, [
                     'winner_changed' => $winner?->id !== $challenger?->id,
@@ -60,7 +62,7 @@ class TargetedAdService
                 ]);
             } catch (\Throwable $error) {
                 report($error);
-            }
+            } finally { $request->attributes->remove('campaign_shadow_comparison'); }
         }
 
         return $winner;
@@ -72,7 +74,7 @@ class TargetedAdService
         $user = $request->user() ?: auth()->user();
         $viewerKey = $this->fingerprint($request, $user);
         $placement = $this->placement($request);
-        $policyEnabled = app(\App\Services\Timeline\FeedPolicy::class)->enabled($user);
+        $policyEnabled = config('campaign_delivery.enabled') || app(\App\Services\Timeline\FeedPolicy::class)->enabled($user);
         $sponsoredAdId = $request->integer('sponsored_ad_id');
         $prevAdId = $request->integer('prev_ad_id');
         $inBangladesh = config('ads.bangladesh.delivery_enabled') && $this->bangladesh->isBangladesh($request);
@@ -108,7 +110,7 @@ class TargetedAdService
                 ->when($placement === 'sidebar', fn ($default) => $default->orWhereNull('placement_flags')
                     ->orWhereJsonLength('placement_flags', 0)))
             ->orderBy('last_show_at')->orderBy('id');
-        if ($relevance && $user) {
+        if (($relevance || config('campaign_delivery.enabled')) && $user) {
             $candidateQuery->where('user_id', '!=', $user->id)->where('approval', AdApproval::APPROVED)
                 ->whereNotIn('user_id', Block::query()->select('blocked_id')->where('blocker_id', $user->id))
                 ->whereNotIn('user_id', Block::query()->select('blocker_id')->where('blocked_id', $user->id))
@@ -244,7 +246,7 @@ class TargetedAdService
         }
 
         AdDeliveryDiagnostics::record($request, $placement, 'candidates', data: [
-            'eligible' => $ads->count(), 'budget_blocked' => $budgetBlocked, 'frequency_blocked' => $frequencyBlocked,
+            'goals' => $ads->pluck('objective')->unique()->values()->all(), 'eligible' => $ads->count(), 'budget_blocked' => $budgetBlocked, 'frequency_blocked' => $frequencyBlocked,
             'schedule_blocked' => $scheduleBlocked, 'creative_unavailable' => $creativeBlocked,
             'audience_blocked' => $audienceBlocked,
             'challenger' => $relevance,
@@ -256,7 +258,7 @@ class TargetedAdService
         if ($relevance) {
             $winner = $ranker->rank($ads, $profile, $context, $this->recentResults($ads->pluck('id')->all(), $placement, true),
                 $spend, $viewerKey, $placement, $sponsoredAdId > 0);
-            $winner->setAttribute('selection_model_version', CampaignRelevanceRanker::VERSION);
+            $winner->setAttribute('selection_model_version', CampaignRelevanceRanker::version());
             return $this->loadWinner($winner);
         }
         $bucket = $rankV2 ? 'campaign-ranking-v2' : now()->format('Y-m-d-H');
@@ -311,7 +313,8 @@ class TargetedAdService
 
     private function recentResults(array $ids, string $placement, bool $qualifiedOnly = false): array
     {
-        $counts = AdEvent::query()->whereIntegerInRaw('ad_id', $ids)->where('placement', $placement)
+        $counts = AdEvent::query()->whereIntegerInRaw('ad_id', $ids)->when(!config('campaign_delivery.enabled'), fn($q)=>$q->where('placement', $placement))
+            ->when(config('campaign_delivery.enabled'), fn($q)=>$q->whereIn('delivery_id', AdDelivery::where('traffic_class','real')->whereNotNull('viewable_at')->select('delivery_id')))
             ->where('created_at', '>=', now()->subDays(14))
             ->when($qualifiedOnly, fn ($query) => $query->whereIn('delivery_id', AdDelivery::query()
                 ->select('delivery_id')->whereNotNull('viewable_at')->whereIn('ad_id', $ids))
@@ -327,17 +330,21 @@ class TargetedAdService
         $messages = DB::table('ad_messenger_attributions')->whereIntegerInRaw('ad_messenger_attributions.ad_id', $ids)
             ->join('messages', 'messages.id', '=', 'ad_messenger_attributions.first_message_id')
             ->join('ad_deliveries', 'ad_deliveries.delivery_id', '=', 'ad_messenger_attributions.delivery_id')
-            ->where('ad_deliveries.placement', $placement)
+            ->when(!config('campaign_delivery.enabled'),fn($q)=>$q->where('ad_deliveries.placement',$placement))->when(config('campaign_delivery.enabled'),fn($q)=>$q->where('ad_deliveries.traffic_class','real'))
             ->when($qualifiedOnly, fn ($query) => $query->whereNotNull('ad_deliveries.viewable_at'))
             ->where('messages.created_at', '>=', now()->subDays(14))
             ->selectRaw('ad_messenger_attributions.ad_id, COUNT(*) as total')
             ->groupBy('ad_messenger_attributions.ad_id')->pluck('total', 'ad_id');
         foreach ($messages as $id => $total) $counts[$id]['first_message'] = (int) $total;
-        $reach = AdDelivery::query()->whereIntegerInRaw('ad_id', $ids)->where('placement', $placement)
+        $reach = AdDelivery::query()->whereIntegerInRaw('ad_id', $ids)->when(!config('campaign_delivery.enabled'),fn($q)=>$q->where('placement',$placement))->when(config('campaign_delivery.enabled'),fn($q)=>$q->where('traffic_class','real'))
             ->where('viewable_at', '>=', now()->subDays(14))
             ->selectRaw('ad_id, COUNT(DISTINCT viewer_key) as reach')->groupBy('ad_id')->pluck('reach', 'ad_id');
         foreach ($reach as $id => $total) $counts[$id]['reach'] = (int) $total;
 
+        if (config('campaign_delivery.enabled')) {
+            $engaged = app(CampaignGoalMetrics::class)->engaged($ids, now()->subDays(14));
+            foreach ($engaged as $id => $count) $counts[$id]['engaged_viewers'] = $count;
+        }
         return $counts;
     }
 

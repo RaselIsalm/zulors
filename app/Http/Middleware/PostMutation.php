@@ -47,6 +47,7 @@ class PostMutation
                 str_ends_with($path, 'comment/create') => 'comment',
                 default => null,
             };
+            if ($event === 'comment' && config('campaign_delivery.enabled')) $request->attributes->set('campaign_entity_id', $body['data']['comment']['id'] ?? null);
             if ($event) app(\App\Services\Ad\PostCampaignAttribution::class)->enqueue($request, (int) $postId, $event, $key);
             $body['meta']['engagement_version'] = (int) $post->engagement_version + 1;
             $body['meta']['mutation_id'] = $key;

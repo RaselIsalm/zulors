@@ -332,6 +332,7 @@ return [
 			'booking' => 'Bookings',
 			'offer' => 'Offers',
 			'awareness' => 'Awareness',
+            'engagement' => 'Engagement',
 			'lead' => 'Leads',
 		],
 		'destinations' => [

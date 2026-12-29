@@ -60,6 +60,8 @@ class AdResource extends JsonResource
 
         return [
             'id' => $this->id,
+            'delivery_measurement_enabled' => (bool) config('campaign_delivery.enabled'),
+            'delivery_creative_version' => $this->approvedCreativeVersion(),
             'campaign_id' => $this->id,
             'creative_id' => $this->id,
             'creative_asset_id' => $placementMedia?->id,

@@ -15,13 +15,13 @@ final class AdRelevanceSignals
 
     public static function collecting(): bool
     {
-        return (app()->environment('staging', 'testing') || app(\App\Services\Timeline\FeedPolicy::class)->enabled(auth()->user()))
+        return (app()->environment('staging', 'testing') || config('campaign_delivery.enabled') || app(\App\Services\Timeline\FeedPolicy::class)->enabled(auth()->user()))
             && config('ads.campaign_relevance_signals');
     }
 
     public function enabled(?User $user): bool
     {
-        return $user && self::collecting()
+        return $user && !$user->is_feed_test_account && self::collecting()
             && config('ads.personalization.enabled')
             && $user->adPreference?->personalized_ads
             && $user->adPreference->consented_at !== null
@@ -60,7 +60,7 @@ final class AdRelevanceSignals
     {
         if (! self::collecting() || ! isset(self::WEIGHTS[$action])) return;
         $user = $actor instanceof User ? $actor : User::find($actor);
-        if (! $user || ! $this->enabled($user)) return;
+        if (! $user || $user->is_feed_test_account || ! $this->enabled($user)) return;
 
         $at ??= now();
         if ($undo) {

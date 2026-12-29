@@ -13,6 +13,8 @@ final class CampaignRelevanceRanker
 {
     public const VERSION = 'relevance-v3';
 
+    public static function version(): string { return config('campaign_delivery.enabled') ? 'goal-relevance-v4' : self::VERSION; }
+
     public static function bucket(string $key): int
     {
         return hexdec(substr(hash('sha256', $key), 0, 7)) % 100;
@@ -20,7 +22,7 @@ final class CampaignRelevanceRanker
 
     public static function mode(?User $viewer, string $placement): string
     {
-        if (! $viewer || ! (app()->environment('staging', 'testing') || app(\App\Services\Timeline\FeedPolicy::class)->enabled($viewer))
+        if (! $viewer || ! (app()->environment('staging', 'testing') || config('campaign_delivery.enabled') || app(\App\Services\Timeline\FeedPolicy::class)->enabled($viewer))
             || ! in_array($placement, ['feed', 'reels', 'sidebar'], true)
             || ! in_array((string) $viewer->id, array_map('strval', config('ads.campaign_ranking_pilot_users', [])), true)) {
             return 'off';
@@ -29,14 +31,14 @@ final class CampaignRelevanceRanker
         $mode = config('ads.campaign_relevance_mode');
         return match ($mode) {
             'shadow' => 'shadow',
-            'pilot' => self::bucket('ad-relevance:'.$viewer->id) < 10 ? 'pilot' : 'control',
+            'pilot' => self::bucket('ad-relevance:'.$viewer->id) < (config('campaign_delivery.enabled') ? max(0,min(100,config('campaign_delivery.pilot_percent'))) : 10) ? 'pilot' : 'control',
             default => 'off',
         };
     }
 
     public static function enabled(): bool
     {
-        return (app()->environment('staging', 'testing') || app(\App\Services\Timeline\FeedPolicy::class)->enabled(auth()->user()))
+        return (app()->environment('staging', 'testing') || config('campaign_delivery.enabled') || app(\App\Services\Timeline\FeedPolicy::class)->enabled(auth()->user()))
             && in_array(config('ads.campaign_relevance_mode'), ['shadow', 'pilot'], true);
     }
 
@@ -68,10 +70,10 @@ final class CampaignRelevanceRanker
     {
         $ids = $ads->pluck('id')->all();
         $views = AdDelivery::query()->whereIn('ad_id', $ids)->where('viewer_key', $viewerKey)
-            ->where('viewable_at', '>=', now()->subDays(7))
+            ->when(!config('campaign_delivery.enabled'),fn($q)=>$q->where('viewable_at','>=',now()->subDays(7)))->whereNotNull('viewable_at')->when(config('campaign_delivery.enabled'),fn($q)=>$q->where('traffic_class','real'))
             ->selectRaw('ad_id, COUNT(*) AS views')->groupBy('ad_id')->pluck('views', 'ad_id');
         $served = AdDelivery::query()->whereIn('ad_id', $ids)->where('placement', $placement)
-            ->where('served_at', '>=', now()->subDays(14))
+            ->where('served_at', '>=', now()->subDays(14))->when(config('campaign_delivery.enabled'),fn($q)=>$q->where('traffic_class','real'))
             ->selectRaw('ad_id, COUNT(*) AS served')->groupBy('ad_id')->pluck('served', 'ad_id');
         $explore = ! $forceAd && self::bucket($viewerKey.'|'.$placement.'|'.now()->format('Y-m-d-H-i')) < 10;
         $budget = app(FixedViewCampaignBudget::class);
@@ -84,13 +86,14 @@ final class CampaignRelevanceRanker
             $pacing = FixedViewCampaignBudget::applies($ad)
                 ? ($budget->pacingScore($ad, (int) ($spend[$ad->id] ?? 0), now()) + 100) / 40 : 0;
             $counts = $results[$ad->id] ?? [];
+            $counts['engaged_viewers'] ??= 0;
             $qualified = (int) ($counts['impression'] ?? 0);
             $outcome = match ($ad->objective) {
                 'video', 'video_views' => (int) ($counts['completed_view'] ?? 0),
                 default => CampaignOutcome::count($ad, [
                     'reach' => $counts['reach'] ?? 0, 'clicks' => $counts['cta_click'] ?? 0,
                     'landing_visits' => $counts['landing_visit'] ?? 0, 'first_messages' => $counts['first_message'] ?? 0,
-                    'leads' => $counts['lead'] ?? 0,
+                    'leads' => $counts['lead'] ?? 0, 'engaged_viewers' => $counts['engaged_viewers'],
                 ]) ?? 0,
             };
             $performance = $qualified >= 30 ? min(10, 100 * $outcome / ($qualified + 30)) : 0;
@@ -104,7 +107,7 @@ final class CampaignRelevanceRanker
 
             return [
                 'ad' => $ad,
-                'order' => [$explore ? (int) ($served[$ad->id] ?? 0) : -$score,
+                'order' => [config('campaign_delivery.enabled') && !$explore && $ad->objective === 'awareness' ? ($viewsForUser === 0 ? 0 : 1) : 0, $explore ? (int) ($served[$ad->id] ?? 0) : -$score,
                     $ad->objective === 'awareness' && $viewsForUser === 0 ? 0 : 1,
                     (int) ($served[$ad->id] ?? 0), $ad->id],
             ];

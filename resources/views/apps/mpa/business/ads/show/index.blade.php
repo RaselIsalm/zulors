@@ -108,6 +108,14 @@
                     </div>
                 @endif
             </x-slot:sideContent>
+            @if(!empty($deliveryQuality))
+                <section class="mb-6 rounded-xl border p-4">
+                    <h3>{{ __('Verified campaign audience') }}</h3>
+                    <p>{{ __('Qualified impressions') }}: {{ $deliveryQuality['qualified'] }} · {{ __('Unique reach') }}: {{ $deliveryQuality['reach'] }} · {{ __('Frequency') }}: {{ $deliveryQuality['frequency'] }}</p>
+                    <p>{{ __('Unique engaged viewers') }}: {{ $deliveryQuality['engaged_viewers'] }} · {{ __('Observed exposures (not charges)') }}: {{ $deliveryQuality['observed_exposures'] }}</p>
+                    <small>{{ __('Self, QA and historical unknown traffic are excluded. Observed exposures are separate from billing and post views.') }}</small>
+                </section>
+            @endif
             @if(config('post_engagement.lifecycle') && $adData->pause_reason === 'post_unavailable')
                 <div class="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900">
                     <p>{{ __('business/ads.pause_reasons.post_unavailable') }}</p>

@@ -790,7 +790,7 @@ class Upsert extends Component
             'formData.source_type' => ['required', Rule::in(['creative', 'post'])],
             'formData.product_mode' => ['sometimes', 'boolean'],
             'formData.product_id' => ['nullable', 'integer', 'min:1'],
-            'formData.objective' => ['required', Rule::in(['traffic', 'message', 'booking', 'offer', 'awareness', 'lead'])],
+            'formData.objective' => ['required', Rule::in(['traffic', 'message', 'booking', 'offer', 'awareness', 'lead', ...((config('campaign_delivery.enabled') || $this->adData->objective === 'engagement') ? ['engagement'] : [])])],
             'formData.placement_flags' => ['required', 'array', 'min:1'],
             'formData.placement_flags.*' => [Rule::in(\App\Services\Ad\AdDeliveryService::placements())],
             'formData.cta_type' => ['required', Rule::in(['NO_BUTTON', 'ORDER_NOW', 'BOOK_NOW', 'GET_OFFER', 'SIGN_UP', 'SEND_MESSAGE', 'LEARN_MORE', 'VISIT_WEBSITE', 'CALL_NOW', 'WHATSAPP_MESSAGE'])],

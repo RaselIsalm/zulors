@@ -58,6 +58,7 @@ class AdDeliveryService
             'approved_creative_version' => $ad->approvedCreativeVersion(),
             ...(AdDeliveryDiagnostics::enabled() ? AdDeliveryDiagnostics::dimensions($request) : []),
             ...$assignment,
+            ...(config('campaign_delivery.enabled') ? ['selection_request_id'=>$request->attributes->get('campaign_slot_id'),'traffic_class' => !$request->user() ? 'unknown' : ($request->user()->is_feed_test_account ? 'qa' : ((int)$ad->user_id === (int)$request->user()->id ? 'advertiser_preview' : 'real'))] : []),
         ]);
     }
 
@@ -89,6 +90,7 @@ class AdDeliveryService
             abort_unless($delivery->user_id === $request->user()?->id, 404);
             $request->query->set('placement', $delivery->placement);
 
+            if (config('campaign_delivery.enabled') && $delivery->traffic_class !== 'real') return $delivery;
             if($delivery->viewable_at) {
                 return $delivery;
             }
@@ -214,7 +216,7 @@ class AdDeliveryService
     public function attach(Ad $ad, Request $request): ?AdDelivery
     {
         $fixed = FixedViewCampaignBudget::applies($ad);
-        $relevance = $ad->selection_model_version === CampaignRelevanceRanker::VERSION;
+        $relevance = in_array($ad->selection_model_version,[CampaignRelevanceRanker::VERSION,'goal-relevance-v4'],true);
         $policyEnabled = app(\App\Services\Timeline\FeedPolicy::class)->enabled($request->user());
         if (! $fixed && ! $relevance && !$policyEnabled) return $this->attachEligible($ad, $request);
 
@@ -266,6 +268,7 @@ class AdDeliveryService
 
     public function chargeCta(Ad $ad, ?AdDelivery $delivery, Request $request): int
     {
+        if (config('campaign_delivery.enabled') && $delivery?->traffic_class !== 'real') return 0;
         if (! $delivery?->viewable_at || $delivery->served_at->lt(now()->subMinutes(30))
             || (int) $ad->user_id === (int) $request->user()?->id
             || ! hash_equals($ad->approvedCreativeVersion(), (string) $delivery->approved_creative_version)
@@ -279,14 +282,14 @@ class AdDeliveryService
 
     private function usesRelevance(AdDelivery $delivery): bool
     {
-        return $delivery->model_version === CampaignRelevanceRanker::VERSION;
+        return in_array($delivery->model_version,[CampaignRelevanceRanker::VERSION,'goal-relevance-v4'],true);
     }
 
     private function viewerEligible(Ad $ad, Request $request, string $placement, bool $relevance): bool
     {
         $user = $request->user();
         if (! app(CampaignAudience::class)->matches($ad, $user, $placement, $request, $relevance)) return false;
-        if (! $relevance || ! $user) return true;
+        if ((! $relevance && !config('campaign_delivery.enabled')) || ! $user) return true;
         if ((int) $ad->user_id === (int) $user->id || DB::table('ad_viewer_suppressions')
             ->where('ad_id', $ad->id)->where('user_id', $user->id)->exists()) return false;
 

@@ -20,6 +20,7 @@ use RuntimeException;
 class EventIngestionService
 {
     public const EVENT_NAMES = [
+        'ad_render', 'ad_first_frame', 'ad_exposure', 'ad_playback_error',
         'qualified_view',
         'impression',
         'view_start',
@@ -278,7 +279,7 @@ class EventIngestionService
         }
 
         $allowed = [
-            'media_id', 'duration_seconds', 'watch_time_seconds', 'completion_rate',
+            'creative_version', 'reason', 'is_video', 'media_id', 'duration_seconds', 'watch_time_seconds', 'completion_rate',
             'dwell_time_seconds', 'current_time_seconds', 'loop_count', 'position',
             'watch_time_seconds', 'is_playing',
             'viewport_ratio', 'visible_ms', 'first_frame_ms', 'stall_count',
@@ -306,6 +307,10 @@ class EventIngestionService
 
     private function projectToTimeline(EventIngest $ingest, array $payload, bool $hasPriorPlaybackEvent = false): void
     {
+        if (($payload['object_type'] ?? null) === 'ad_delivery') {
+            app(\App\Services\Ad\CampaignDeliveryMeasurement::class)->record($payload, $ingest->actor_id ? User::find($ingest->actor_id) : null);
+            return;
+        }
         if (($payload['object_type'] ?? null) !== 'post' || ! is_numeric($payload['object_id'] ?? null)) {
             return;
         }
