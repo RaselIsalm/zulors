@@ -154,3 +154,10 @@ Route::prefix('tips')->middleware(['auth:sanctum', $interactiveApiThrottle])->gr
 Route::prefix('pins')->middleware(['auth:sanctum', $interactiveApiThrottle])->group(base_path('routes/api/user/pins.php'));
 
 Route::prefix('ai')->middleware(['auth:sanctum', $interactiveApiThrottle])->group(base_path('routes/api/ai/user.php'));
+
+Route::prefix('issuing/airwallex')->group(function () {
+    Route::post('webhook', [App\Http\Controllers\Payment\AirwallexEventsController::class, 'webhook'])
+        ->name('airwallex.webhook');
+    Route::post('authorize', [App\Http\Controllers\Payment\AirwallexEventsController::class, 'authorizeCard'])
+        ->name('airwallex.remote-authorization');
+});

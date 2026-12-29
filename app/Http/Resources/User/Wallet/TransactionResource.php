@@ -29,7 +29,7 @@ class TransactionResource extends JsonResource
                 'name' => $this->currency_name,
                 'code' => $this->currency
             ],
-            'source' => $this->metadata['source'],
+            'source' => $this->metadata['source'] ?? null,
             'commission' => [
                 'rate' => $this->commission,
                 'amount' => [
@@ -39,7 +39,12 @@ class TransactionResource extends JsonResource
             ],
             'type' => [
                 'key' => $this->transaction_type,
-                'label' => $this->transaction_type->label()
+                'label' => match ($this->metadata['reason'] ?? null) {
+                    'virtual_card_order' => __('virtual_cards.ledger_order'),
+                    'virtual_card_activity' => $this->direction->isIncoming()
+                        ? __('virtual_cards.ledger_refund') : __('virtual_cards.ledger_purchase'),
+                    default => $this->transaction_type->label(),
+                }
             ],
             'direction' => $this->direction->value,
             'is_incoming' => $this->direction->isIncoming(),

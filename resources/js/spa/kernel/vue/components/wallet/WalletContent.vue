@@ -4,10 +4,12 @@
         <div class="skeleton h-36 rounded-xl"></div>
         <div class="skeleton h-56 rounded-xl"></div>
     </div>
+    <WalletVirtualCards v-else-if="wallet?.virtual_cards && route.query.action === 'virtual-cards'"
+        :wallet-store="walletStore" @close="setPanel('')" />
     <template v-else>
         <div v-if="wallet" class="space-y-3">
             <WalletBalance :formatted-balance="wallet.balance.formatted" :address="wallet.wallet_number" />
-            <WalletActions :active="panel" @open="panel = $event" />
+            <WalletActions :active="panel" :virtual-cards="wallet.virtual_cards" @open="setPanel" />
             <WalletReward v-if="wallet.reward_progress" :progress="wallet.reward_progress" :claim-reward="claimReward" />
         </div>
         <div v-else class="rounded-xl border border-bord-pr p-3">
@@ -51,6 +53,7 @@ import WalletTransactionRow from './WalletTransactionRow.vue';
 
 const WalletDeposit = defineAsyncComponent(() => import('./WalletDeposit.vue'));
 const WalletTransfer = defineAsyncComponent(() => import('./WalletTransfer.vue'));
+const WalletVirtualCards = defineAsyncComponent(() => import('./WalletVirtualCards.vue'));
 const WalletInfo = defineAsyncComponent(() => import('./WalletInfo.vue'));
 const WalletTransactionDetails = defineAsyncComponent(() => import('./WalletTransactionDetails.vue'));
 
@@ -61,6 +64,18 @@ const loading = ref(true);
 const panel = ref('');
 const selectedTransaction = ref(null);
 const campaignDepositId = ref(null);
+
+function setPanel(action) {
+    if (action === 'virtual-cards' || route.query.action === 'virtual-cards') {
+        const query = { ...route.query };
+        delete query.card_dialog;
+        if (action) query.action = action;
+        else delete query.action;
+        const navigate = action ? router.push : router.replace;
+        navigate({ path: route.path, query });
+    }
+    panel.value = action === 'virtual-cards' ? '' : action;
+}
 
 function closeDeposit() {
     panel.value = '';

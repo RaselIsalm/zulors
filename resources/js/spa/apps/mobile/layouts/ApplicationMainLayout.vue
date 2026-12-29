@@ -5,7 +5,7 @@
 		<div class="mobile-app-stage">
 			<RouterView v-slot="{ Component, route }">
 				<Transition v-bind:name="routeTransition.name">
-					<div v-bind:key="route.fullPath" class="mobile-route-view">
+					<div v-bind:key="route.name === 'wallet_index' && route.query.action === 'virtual-cards' ? route.path + ':virtual-cards' : route.fullPath" class="mobile-route-view">
 						<component v-bind:is="Component"></component>
 					</div>
 				</Transition>

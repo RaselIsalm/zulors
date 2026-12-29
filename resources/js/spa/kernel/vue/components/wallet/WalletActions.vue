@@ -6,6 +6,8 @@
             :label="$t('wallet.transfer_money')" :description="$t('wallet.send_to_another')" @click="$emit('open', 'transfer')" />
         <WalletRow :href="$getRoute('business_wallet_create_cashout')" icon="credit-card-up"
             :label="$t('labels.withdrawal')" :description="$t('wallet.request_withdrawal')" />
+        <WalletRow v-if="virtualCards" actionable icon="credit-card-up" :label="$t('virtual_cards.title')"
+            :description="$t('virtual_cards.description')" @click="$emit('open', 'virtual-cards')" />
         <WalletRow actionable aria-haspopup="dialog" :aria-expanded="active === 'info'" icon="info-circle"
             :label="$t('wallet.wallet_info')" @click="$emit('open', 'info')" />
     </div>
@@ -14,6 +16,6 @@
 <script setup>
 import WalletRow from './WalletRow.vue';
 
-defineProps({ active: String });
+defineProps({ active: String, virtualCards: Boolean });
 defineEmits(['open']);
 </script>

@@ -11,6 +11,7 @@ final class RuntimeEmbeds
     {
         $path = base_path('lang/'.app()->getLocale().'/api/index.php');
         $messages = require (is_file($path) ? $path : base_path('lang/en/api/index.php'));
+        $messages['virtual_cards'] = trans('virtual_cards');
         $features = config('features');
         foreach (['reels_smooth_playback', 'reels_home_handoff', 'reels_compact_feed', 'home_feed_startup_v1'] as $name) {
             $features[$name]['enabled'] = app(FeatureRolloutService::class)->enabled($name);
@@ -38,7 +39,7 @@ final class RuntimeEmbeds
         }
         $wallet['deposit']['campaign_min_amount'] = config('wallet.deposit.campaign_min_amount', 1);
         return [
-            'startup_translations'=>array_intersect_key($messages, array_flip(['auth','chat','create_labels','dd','editor','empty_state','labels','notifications','prompt','settings','story','toast','wallet'])),
+            'startup_translations'=>array_intersect_key($messages, array_flip(['auth','chat','create_labels','dd','editor','empty_state','labels','notifications','prompt','settings','story','toast','virtual_cards','wallet'])),
             'translations'=>$messages,
             'assets'=>[
                 'images'=>['upload_avatar'=>asset('assets/avatars/upload-avatar.png'), 'bio_avatar'=>asset('assets/avatars/bio-avatar.png')],

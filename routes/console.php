@@ -479,3 +479,7 @@ if (app()->environment('staging') && config('app.url') === 'https://testing.zulo
         }
     })->name('binance-finalize-internal')->everySecond()->withoutOverlapping(1);
 }
+
+if (\App\Settings\VirtualCardSettings::available()) {
+    Schedule::command('virtual-cards:reconcile')->everyTenMinutes()->withoutOverlapping();
+}

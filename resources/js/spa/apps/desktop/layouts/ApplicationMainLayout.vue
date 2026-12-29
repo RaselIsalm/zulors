@@ -4,7 +4,7 @@
     <div class="flex ml-page-offset">
         <div class="flex-1 max-w-full">
             <RouterView v-slot="{ Component, route }">
-                <component v-bind:is="Component" v-bind:key="route.fullPath"></component>
+                <component v-bind:is="Component" v-bind:key="route.name === 'wallet_index' && route.query.action === 'virtual-cards' ? route.path + ':virtual-cards' : route.fullPath"></component>
             </RouterView>
         </div>
     </div>

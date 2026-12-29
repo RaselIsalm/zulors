@@ -90,7 +90,7 @@ final class WalletPostingService
         $holdRecoveredCents = $direction->isIncoming() ? min($amountCents, $heldCents) : 0;
         $walletDelta = $direction->isIncoming() ? $amountCents - $holdRecoveredCents : -$amountCents;
         $nextCents = $currentCents + $walletDelta;
-        if ($nextCents < 0 || ($direction->isOutgoing() && $nextCents < $heldCents)) {
+        if ($nextCents < 0 || ($direction->isOutgoing() && $nextCents < $heldCents + (int) $wallet->virtual_card_reserved_cents)) {
             throw ValidationException::withMessages([
                 'formData.amount' => __('business/wallet.validation.amount.insufficient_balance'),
             ]);
@@ -140,7 +140,7 @@ final class WalletPostingService
         if ($amountCents < 1) return ['debited_cents' => 0, 'held_cents' => 0];
 
         $balanceCents = (int) round((float) $wallet->balance->getAmount() * 100);
-        $availableCents = max(0, $balanceCents - (int) $wallet->payment_hold_cents);
+        $availableCents = max(0, $balanceCents - (int) $wallet->payment_hold_cents - (int) $wallet->virtual_card_reserved_cents);
         $debitedCents = min($amountCents, $availableCents);
         $heldCents = $amountCents - $debitedCents;
 
@@ -191,7 +191,7 @@ final class WalletPostingService
     {
         if ($wallet->payment_review_required) return 0;
 
-        return max(0, (int) round((float) $wallet->balance->getAmount() * 100) - (int) $wallet->payment_hold_cents);
+        return max(0, (int) round((float) $wallet->balance->getAmount() * 100) - (int) $wallet->payment_hold_cents - (int) $wallet->virtual_card_reserved_cents);
     }
 
     public function transfer(

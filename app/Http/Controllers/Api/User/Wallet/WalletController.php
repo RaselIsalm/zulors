@@ -37,6 +37,7 @@ class WalletController extends Controller
         return $this->responseSuccess([
             'data' => array_merge($rewardService->getWalletSummary(me()), [
                 'reward_progress' => $rewardService->getRewardProgress(me()),
+                'virtual_cards' => \App\Settings\VirtualCardSettings::available(),
                 'wallet_number' => $wallet->wallet_number,
                 'currency' => $fiatCurrencyService->getCurrencyData($wallet->currency)->toArray()
             ])

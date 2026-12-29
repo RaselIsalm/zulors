@@ -10,7 +10,9 @@ class LogRequestMiddleware
 {
     public function handle(Request $request, Closure $next): Response
     {
-        if(config('logging.log_requests') && ! $request->routeIs('admin.acquiring.nowpayments.*') && ! $request->is('api/explore/search-intent')) {
+        if(config('logging.log_requests') && ! $request->routeIs('admin.acquiring.nowpayments.*')
+            && ! $request->routeIs('admin.acquiring.virtual-cards.*')
+            && ! $request->is('api/explore/search-intent', 'api/wallet/virtual-cards', 'api/wallet/virtual-cards/*', 'api/issuing/airwallex/*')) {
             requests_log('Incoming request', [
                 'url' => $request->fullUrl(),
                 'method' => $request->method(),

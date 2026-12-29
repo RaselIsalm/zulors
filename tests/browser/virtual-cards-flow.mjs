@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { chromium, expect } from '@playwright/test';
+
+const socket = createServer();
+await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve));
+const port = socket.address().port;
+await new Promise(resolve => socket.close(resolve));
+const origin = 'http://127.0.0.1:' + port;
+const scratch = await mkdtemp(path.join(tmpdir(), 'zulors-card-browser-'));
+const database = path.join(scratch, 'testing.sqlite');
+await writeFile(database, '');
+const env = { ...process.env, APP_ENV: 'testing', APP_URL: origin, APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+    DB_CONNECTION: 'sqlite', DB_DATABASE: database, AD_BUILDER_TEST_DIR: scratch, BROADCAST_CONNECTION: 'null',
+    CACHE_STORE: 'array', SESSION_DRIVER: 'file', QUEUE_CONNECTION: 'sync', MAIL_MAILER: 'array',
+    BACKUP_EMAIL: 'tests@example.test', MAIL_FROM_ADDRESS: 'tests@example.test' };
+execFileSync('php', ['tests/browser/binance-setup.php'], { env, stdio: 'inherit' });
+const server = spawn('php', ['-d', 'memory_limit=512M', '-S', '127.0.0.1:' + port, '-t', 'public', 'tests/browser/binance-router.php'],
+    { env, stdio: ['ignore', 'ignore', 'pipe'] });
+let output = '';
+server.stderr.on('data', chunk => { output += chunk; });
+let browser;
+const mockCard = { id: 'a85a8915-049a-447e-8c4f-e9f2fad483b9', nickname: 'Subscriptions', status: 'active',
+    last_four: '1234', name_on_card: 'A longer cardholder name for narrow screens', brand: 'VISA',
+    purpose: 'subscriptions', limit_cents: 1000, interval: 'MONTHLY', fee_cents: 500, replace_available: false };
+try {
+    await expect.poll(async () => { try { return (await fetch(origin + '/up')).status; } catch { return 0; } }).toBe(200);
+    browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
+    for (const width of (process.env.VIRTUAL_CARD_TEST_WIDTH ? [Number(process.env.VIRTUAL_CARD_TEST_WIDTH)] : [320, 390, 768, 1024, 1440])) {
+        const mobile = width < 1024;
+        const page = await browser.newPage({ viewport: { width, height: 900 },
+            ...(mobile ? { isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36' } : {}) });
+        const theme = width === 390 || width === 1024 ? 'dark' : 'light';
+        let cards = width === 320 ? [] : [{ ...mockCard }];
+        let createRequests = 0;
+        let readsUntilActive = 0;
+        await page.route('**/api/wallet/virtual-cards**', async route => {
+            const url = new URL(route.request().url());
+            const pathname = url.pathname.replace('/api/wallet/virtual-cards', '');
+            const method = route.request().method();
+            let data;
+            if (method === 'GET' && (!pathname || pathname === '/')) {
+                if (readsUntilActive > 0 && --readsUntilActive === 0) cards[0].status = 'active';
+                data = { cards, ordering: true, eligible_wallet: true, fee_cents: 500, max_limit_cents: 5000,
+                    max_cards: 3, used_slots: cards.length, available_cents: 2000, needs_holder: false };
+            } else if (method === 'POST' && (!pathname || pathname === '/')) {
+                createRequests++;
+                assert.equal(route.request().postDataJSON().fee_cents, 500);
+                cards = [{ ...mockCard, nickname: route.request().postDataJSON().nickname, status: 'processing' }];
+                readsUntilActive = 2;
+                data = cards[0];
+            } else if (pathname.endsWith('/activity')) {
+                data = { items: [], has_more: false };
+            } else if (pathname.endsWith('/status')) {
+                const action = route.request().postDataJSON().action;
+                cards[0].status = { freeze: 'inactive', unfreeze: 'active', cancel: 'closed' }[action];
+                data = cards[0];
+            } else if (pathname.endsWith('/reveal')) {
+                data = { url: 'https://airwallex.com/issuing/pci/v2/card/details#fake-token', expires_at: new Date(Date.now() + 60000).toISOString() };
+            } else {
+                data = { ...cards[0], remaining_cents: 800 };
+            }
+            await route.fulfill({ json: { data } });
+        });
+        await page.route('https://airwallex.com/issuing/pci/**', route => route.fulfill({ body: 'Isolated secure view fixture' }));
+        await page.goto(origin + '/__binance-test/login/owner');
+        await page.goto(origin + '/switch-theme/' + theme, { referer: origin + '/wallet' });
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        const entry = page.getByRole('button', { name: /^Virtual cards/ });
+        await expect(entry).toBeVisible();
+        const walletWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+        await entry.click();
+        await expect(page.getByRole('heading', { name: 'Virtual cards', exact: true })).toBeVisible();
+        if (width === 320) {
+            await page.getByRole('button', { name: 'Create card', exact: true }).click();
+            await page.getByLabel('Card nickname').fill('My first card');
+            const form = page.getByRole('dialog');
+            await form.getByRole('button', { name: 'Create card', exact: true }).click();
+            await expect(page.getByText('My first card', { exact: true })).toBeVisible();
+            await expect(page.getByRole('button', { name: 'View details' })).toBeEnabled();
+            assert.equal(createRequests, 1);
+        }
+        await expect(page.getByText('•••• 1234').first()).toBeVisible();
+        await page.getByRole('button', { name: 'More', exact: true }).click();
+        await page.getByRole('button', { name: 'Freeze card', exact: true }).click();
+        await expect(page.getByText(/Frozen/)).toBeVisible();
+        await page.getByRole('button', { name: 'More', exact: true }).click();
+        await page.getByRole('button', { name: 'Unfreeze card', exact: true }).click();
+        await expect(page.getByRole('button', { name: 'View details' })).toBeEnabled();
+        await page.getByRole('button', { name: 'View details' }).click();
+        await page.getByLabel('Your current password').fill('test-password');
+        await page.getByRole('dialog').getByRole('button', { name: 'View details' }).click();
+        await expect(page.locator('iframe[title="Airwallex secure card details"]')).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(page.locator('iframe[title="Airwallex secure card details"]')).toHaveCount(0);
+        const layout = await page.evaluate(() => {
+            const panel = document.getElementById('virtual-cards-title').closest('section');
+            const panelBounds = panel.getBoundingClientRect();
+            const overflow = [...panel.querySelectorAll('*')].filter(element => {
+                const bounds = element.getBoundingClientRect();
+                return bounds.width > 0 && bounds.right > panelBounds.right + 1;
+            }).map(element => element.tagName + '.' + element.className);
+            return { width: innerWidth, pageWidth: document.documentElement.scrollWidth,
+                cardRight: panelBounds.right, overflow: overflow.slice(0, 8) };
+        });
+        assert(layout.cardRight <= layout.width + 1 && !layout.overflow.length, JSON.stringify(layout));
+        assert(layout.pageWidth <= Math.max(layout.width, walletWidth) + 1, JSON.stringify({ ...layout, walletWidth }));
+        await page.getByRole('button', { name: 'More', exact: true }).click();
+        await page.getByRole('button', { name: 'Cancel card', exact: true }).click();
+        await expect(page.getByText(/Permanently cancel/)).toBeVisible();
+        await page.getByRole('dialog').getByRole('button', { name: 'Cancel card', exact: true }).click();
+        await expect(page.getByText(/Cancelled/)).toBeVisible();
+        await page.getByRole('button', { name: 'Go back', exact: true }).click();
+        await expect(page.getByRole('button', { name: /^Deposit money/ })).toBeVisible();
+        console.log('Virtual Cards flow passed at ' + width + 'px');
+        await page.close();
+    }
+    const admin = await browser.newPage();
+    await admin.goto(origin + '/__binance-test/login/reviewer');
+    await admin.goto(origin + '/admin/acquiring/virtual-cards');
+    await expect(admin.getByRole('heading', { name: 'Airwallex Virtual Cards' })).toBeVisible();
+    await expect(admin.getByRole('checkbox', { name: 'Enable sandbox ordering' })).not.toBeChecked();
+} catch (error) {
+    console.error(output.split('\n').slice(-15).join('\n'));
+    throw error;
+} finally {
+    await browser?.close();
+    server.kill();
+    await rm(scratch, { recursive: true, force: true });
+}
