@@ -187,6 +187,15 @@ class NowPaymentsCheckoutTest extends TestCase
         $this->assertDatabaseCount('wallet_transactions', 1);
     }
 
+    public function test_invoice_reference_cannot_be_processed_by_another_gateway(): void
+    {
+        $this->actingAs($this->walletUser('nowpayments-isolated'));
+        $payment = $this->createInvoice();
+
+        $this->expectException(\UnexpectedValueException::class);
+        app(\App\Services\Payment\PaymentProcessService::class)->getHandler($payment->reference_id);
+    }
+
     private function walletUser(string $name, string $currency = 'USD')
     {
         $user = AdBuilderFixtures::createUser($name);
