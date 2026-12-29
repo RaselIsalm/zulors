@@ -19,4 +19,4 @@ Route::get('/', [App\Http\Controllers\Admin\Payment\PaymentController::class, 'i
 
 Route::get('/show/{paymentId}', [App\Http\Controllers\Admin\Payment\PaymentController::class, 'show'])->name('admin.payments.show');
 
-Route::post('/binance/{depositId}/review', [App\Http\Controllers\Payment\Binance\BinanceDepositController::class, 'review'])->middleware('throttle:20,1')->name('admin.binance.review');
+Route::post('/binance/{depositId}/review', [App\Http\Controllers\Payment\Binance\BinanceDepositController::class, 'review'])->middleware('throttle:binance-reviews')->name('admin.binance.review');

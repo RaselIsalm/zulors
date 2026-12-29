@@ -122,6 +122,19 @@ class BinanceDepositsTest extends TestCase
         $this->assertDatabaseCount('wallet_transactions', 1);
     }
 
+    public function test_claim_rate_limit_is_separate_from_other_request_limits(): void
+    {
+        $deposit = $this->deposit();
+        $this->actingAs($this->owner);
+        $url = route('binance.deposits.submit', $deposit->payment->payment_uuid);
+        $claim = ['transaction_hash' => '0x'.str_repeat('a', 64)];
+        $this->get('/api/wallet/payment/providers')->assertOk();
+        for ($index = 0; $index < 10; $index++) $this->post($url, $claim)->assertRedirect();
+        $this->post($url, $claim)->assertStatus(429);
+        $this->assertSame('under_review', $deposit->fresh()->state);
+        $this->assertDatabaseCount('wallet_transactions', 0);
+    }
+
     public function test_expired_quote_can_report_late_payment_without_automatic_credit(): void
     {
         $deposit = $this->deposit();

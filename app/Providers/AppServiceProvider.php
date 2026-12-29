@@ -37,6 +37,11 @@ class AppServiceProvider extends ServiceProvider
     {
         bcscale(2);
 
+        \Illuminate\Support\Facades\RateLimiter::for('binance-claims', fn ($request) =>
+            \Illuminate\Cache\RateLimiting\Limit::perMinute(10)->by('binance-claims:'.$request->user()->id));
+        \Illuminate\Support\Facades\RateLimiter::for('binance-reviews', fn ($request) =>
+            \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by('binance-reviews:'.$request->user()->id));
+
         Post::observe(PostAutoTestReactionObserver::class);
         \App\Models\Reaction::observe(\App\Observers\PostReactionMembershipObserver::class);
 
