@@ -207,6 +207,29 @@ class BinanceDepositsTest extends TestCase
         $this->assertDatabaseCount('wallet_transactions', 0);
     }
 
+    public function test_missing_or_zero_rate_is_reported_on_rate_field_not_valid_address(): void
+    {
+        $form = Livewire::actingAs($this->admin)->test(\App\Livewire\Admin\Config\Binance::class)
+            ->set('formData.status', true)
+            ->set('formData.address', '0xac1533af0184de56e01ed854cea5116f0c6f4a2c');
+        foreach (['', '0', '0.00000000', '-1', 'abc'] as $rate) {
+            $form->set('formData.usd_rate', $rate)->call('submitForm')
+                ->assertHasErrors('formData.usd_rate')->assertHasNoErrors('formData.address');
+        }
+        $form->set('formData.usd_rate', '300.25')->call('submitForm')->assertHasNoErrors()->assertRedirect();
+        $this->assertSame('300.25', app(BinanceSettings::class)->binance_usd_rate);
+    }
+
+    public function test_disabled_gateway_allows_blank_details_and_zero_address_is_rejected(): void
+    {
+        Livewire::actingAs($this->admin)->test(\App\Livewire\Admin\Config\Binance::class)
+            ->set('formData.status', false)->call('submitForm')->assertHasNoErrors();
+        Livewire::actingAs($this->admin)->test(\App\Livewire\Admin\Config\Binance::class)
+            ->set('formData.status', true)->set('formData.address', '0x'.str_repeat('0', 40))
+            ->set('formData.usd_rate', '300')->call('submitForm')->assertHasErrors('formData.address')
+            ->assertHasNoErrors('formData.usd_rate');
+    }
+
     public function test_admin_settings_require_valid_address_rate_and_reject_normal_users(): void
     {
         Livewire::actingAs($this->admin)->test(\App\Livewire\Admin\Config\Binance::class)

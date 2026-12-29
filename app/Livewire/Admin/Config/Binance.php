@@ -5,6 +5,7 @@ namespace App\Livewire\Admin\Config;
 use App\Services\Payment\Binance\BinanceDepositService;
 use App\Settings\Acquiring\BinanceSettings;
 use Livewire\Component;
+use Brick\Math\BigDecimal;
 
 class Binance extends Component
 {
@@ -27,13 +28,20 @@ class Binance extends Component
             'formData.name' => ['required', 'string', 'max:100'],
             'formData.status' => ['required', 'boolean'],
             'formData.coin' => ['required', 'in:BNB,USDT'],
-            'formData.address' => ['nullable', 'regex:/^0x[0-9a-fA-F]{40}$/D'],
-            'formData.usd_rate' => ['nullable', 'regex:/^(?:0|[1-9]\d{0,8})(?:\.\d{1,8})?$/D'],
+            'formData.address' => ['bail', 'required_if:formData.status,true', 'nullable', 'string',
+                function ($attribute, $value, $fail) {
+                    if (! BinanceDepositService::validAddress($value)) $fail(__('binance.invalid_address'));
+                }],
+            'formData.usd_rate' => ['bail', 'required_if:formData.status,true', 'nullable', 'string',
+                'regex:/^(?:0|[1-9]\d{0,8})(?:\.\d{1,8})?$/D',
+                function ($attribute, $value, $fail) {
+                    if (! BigDecimal::of($value)->isPositive()) $fail(__('binance.invalid_rate'));
+                }],
+        ], messages: [
+            'formData.address.required_if' => __('binance.invalid_address'),
+            'formData.usd_rate.required_if' => __('binance.invalid_rate'),
+            'formData.usd_rate.regex' => __('binance.invalid_rate'),
         ]);
-        if ($this->formData['status'] && ! BinanceDepositService::configured($this->formData)) {
-            $this->addError('formData.address', __('binance.not_configured'));
-            return;
-        }
         $settings = app(BinanceSettings::class);
         foreach (['name', 'status', 'coin', 'address', 'usd_rate'] as $key) {
             $settings->{'binance_'.$key} = $this->formData[$key];

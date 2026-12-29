@@ -11,6 +11,8 @@ return [
     'connections_pending' => 'Manual review is active. Binance API and Gmail forwarding are not connected. Email alone will never approve a deposit.',
     'gmail_helper' => 'Next step: verify a dedicated inbound email address, then forward only Binance deposit notifications from Gmail. Keep API secrets on the server.',
     'review_payments' => 'Review payments', 'settings_saved' => 'Binance settings saved.',
+    'invalid_address' => 'Enter a BSC receiving address: 0x followed by 40 hexadecimal characters. The zero address is not accepted.',
+    'invalid_rate' => 'Enter the USD value of 1 selected coin as a number greater than zero, using a decimal point and up to 8 decimal places.',
     'not_configured' => 'Enter a valid BSC address and a positive USD conversion rate before enabling deposits.',
     'usd_wallet_required' => 'Binance deposits currently support USD wallets only.',
     'manual_review' => 'Receipt and ownership verification are required before credit.',

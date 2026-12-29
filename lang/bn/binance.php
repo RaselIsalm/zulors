@@ -1,6 +1,8 @@
 <?php
 
 return array_replace(require __DIR__.'/../en/binance.php', [
+    'invalid_address' => 'সঠিক BSC ঠিকানা দিন: 0x-এর পরে ৪০টি hexadecimal অক্ষর। শূন্য ঠিকানা গ্রহণযোগ্য নয়।',
+    'invalid_rate' => 'নির্বাচিত কয়েনের ১টির USD মূল্য দিন—শূন্যের বেশি সংখ্যা, দশমিকের জন্য ডট এবং সর্বোচ্চ ৮ ঘর ব্যবহার করুন।',
     'title' => ':coin ডিপোজিট', 'back' => 'ওয়ালেটে ফিরুন', 'history' => 'ডিপোজিট হিস্ট্রি',
     'network_notice' => 'এই ঠিকানায় শুধু BSC (BEP20) নেটওয়ার্কে :coin পাঠান।',
     'send_amount' => 'যে পরিমাণ পাঠাবেন', 'wallet_credit' => 'অনুমোদনের পর ওয়ালেটে জমা',
