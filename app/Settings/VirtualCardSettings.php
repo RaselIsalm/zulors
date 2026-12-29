@@ -6,7 +6,11 @@ use Spatie\LaravelSettings\Settings;
 
 final class VirtualCardSettings extends Settings
 {
+    public const MODES = ['test', 'live'];
+
     public array $airwallex;
+    public array $airwallex_live;
+    public string $airwallex_mode;
 
     public static function group(): string
     {
@@ -15,7 +19,7 @@ final class VirtualCardSettings extends Settings
 
     public static function encrypted(): array
     {
-        return ['airwallex'];
+        return ['airwallex', 'airwallex_live'];
     }
 
     public static function available(): bool
@@ -23,19 +27,55 @@ final class VirtualCardSettings extends Settings
         return app()->environment('staging', 'testing');
     }
 
-    public function configured(): bool
+    public function profile(?string $mode = null): array
     {
-        return self::available()
-            && filled($this->airwallex['client_id'])
-            && filled($this->airwallex['api_key'])
-            && filled($this->airwallex['account_id']);
+        return array_replace([
+            'enabled' => false,
+            'fee_cents' => 0,
+            'replacement_fee_cents' => 0,
+            'max_cards' => 1,
+            'limit_cents' => 10000,
+            'program' => '',
+            'client_id' => '',
+            'api_key' => '',
+            'login_as' => '',
+            'account_id' => '',
+            'on_behalf_of' => false,
+            'webhook_secret' => '',
+            'remote_secret' => '',
+            'created_by' => '',
+            'limit_currency' => 'USD',
+        ], ($mode ?? $this->airwallex_mode) === 'live' ? $this->airwallex_live : $this->airwallex);
     }
 
-    public function ordering(): bool
+    public function setProfile(string $mode, array $profile): void
     {
-        return $this->configured() && $this->airwallex['enabled']
-            && filled($this->airwallex['webhook_secret'])
-            && filled($this->airwallex['remote_secret'])
-            && filled($this->airwallex['program']);
+        if ($mode === 'live') {
+            $this->airwallex_live = $profile;
+        } else {
+            $this->airwallex = $profile;
+        }
+    }
+
+    public function configured(?string $mode = null): bool
+    {
+        $profile = $this->profile($mode);
+
+        return self::available() && filled($profile['client_id']) && filled($profile['api_key']);
+    }
+
+    public function ordering(?string $mode = null): bool
+    {
+        $profile = $this->profile($mode);
+
+        return $this->configured($mode) && $profile['enabled']
+            && filled($profile['webhook_secret'])
+            && filled($profile['remote_secret'])
+            && filled($profile['program']);
+    }
+
+    public static function callbackRoute(string $name, string $mode): string
+    {
+        return 'airwallex.'.($mode === 'live' ? 'live.' : '').$name;
     }
 }

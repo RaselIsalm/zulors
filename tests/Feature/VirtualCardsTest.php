@@ -25,7 +25,8 @@ final class VirtualCardsTest extends TestCase
     use RefreshDatabase;
 
     private const ENDPOINT = '/api/wallet/virtual-cards';
-    private const ISSUER = 'https://api.sandbox.airwallex.com/api/v1/';
+    private const ISSUER = 'https://api.airwallex.com/api/v1/';
+    private const SANDBOX = 'https://api.sandbox.airwallex.com/api/v1/';
 
     protected function setUp(): void
     {
@@ -33,11 +34,12 @@ final class VirtualCardsTest extends TestCase
         config(['wallet.enabled' => true, 'features.wallet.enabled' => true]);
         Http::preventStrayRequests();
         $settings = app(VirtualCardSettings::class);
-        $settings->airwallex = array_replace($settings->airwallex, [
+        $settings->airwallex_live = array_replace($settings->profile('live'), [
             'enabled' => true, 'fee_cents' => 500, 'program' => 'COMMERCIAL',
             'client_id' => 'test-client', 'api_key' => 'test-key',
             'account_id' => 'acct_sandbox', 'remote_secret' => 'test-remote', 'webhook_secret' => 'test-webhook',
         ]);
+        $settings->airwallex_mode = 'live';
         $settings->save();
     }
 
@@ -47,6 +49,7 @@ final class VirtualCardsTest extends TestCase
         $input = $this->order();
         Http::fake([
             self::ISSUER.'authentication/login' => Http::response(['token' => 'test-access-token']),
+            self::ISSUER.'issuing/config' => Http::response($this->remoteConfig('live')),
             self::ISSUER.'issuing/cardholders/create' => Http::response(['cardholder_id' => 'holder-01', 'status' => 'READY'], 202),
             self::ISSUER.'issuing/cards/create' => Http::response($this->issuerCard('PENDING'), 202),
             self::ISSUER.'issuing/cards/provider-card' => Http::response($this->issuerCard('ACTIVE')),
@@ -76,6 +79,7 @@ final class VirtualCardsTest extends TestCase
         $user = $this->user('card-timeout', 8);
         Http::fake([
             self::ISSUER.'authentication/login' => Http::response(['token' => 'test-access-token']),
+            self::ISSUER.'issuing/config' => Http::response($this->remoteConfig('live')),
             self::ISSUER.'issuing/cardholders/create' => Http::response(['cardholder_id' => 'holder-01', 'status' => 'READY'], 202),
             self::ISSUER.'issuing/cards/create' => Http::sequence()->pushStatus(504)->push($this->issuerCard('FAILED'), 202),
         ]);
@@ -98,10 +102,11 @@ final class VirtualCardsTest extends TestCase
         $this->actingAs($user)->postJson(self::ENDPOINT, $this->order())->assertUnprocessable()->assertJsonValidationErrors('fee_cents');
         Http::assertNothingSent();
         $settings = app(VirtualCardSettings::class);
-        $settings->airwallex = array_replace($settings->airwallex, ['fee_cents' => 0]);
+        $settings->airwallex_live = array_replace($settings->profile('live'), ['fee_cents' => 0]);
         $settings->save();
         Http::fake([
             self::ISSUER.'authentication/login' => Http::response(['token' => 'test-access-token']),
+            self::ISSUER.'issuing/config' => Http::response($this->remoteConfig('live')),
             self::ISSUER.'issuing/cardholders/create' => Http::response(['cardholder_id' => 'holder-01', 'status' => 'READY'], 202),
             self::ISSUER.'issuing/cards/create' => Http::response($this->issuerCard('ACTIVE'), 202),
         ]);
@@ -119,7 +124,7 @@ final class VirtualCardsTest extends TestCase
             'transaction_type' => 'AUTHORIZATION', 'transaction_category' => 'PURCHASE',
             'transaction_currency' => 'USD', 'transaction_amount' => 8,
         ];
-        $url = route('airwallex.remote-authorization');
+        $url = route('airwallex.live.remote-authorization');
         $this->postJson($url, $event)->assertForbidden();
         $nonce = now()->getTimestampMs().'.test';
         $headers = ['x-nonce' => $nonce, 'x-signature' => base64_encode(hash_hmac('sha256', $nonce, 'test-remote', true))];
@@ -141,20 +146,20 @@ final class VirtualCardsTest extends TestCase
             'id' => 'purchase-1', 'card_id' => $card->provider_id, 'status' => 'AUTHORIZED',
             'billing_amounts' => ['currency' => 'USD', 'total_authorized' => 8, 'total_debited' => 3, 'total_pending' => 5],
         ];
-        $activity->apply($purchase);
-        $activity->apply($purchase);
+        $activity->apply($purchase, 'live');
+        $activity->apply($purchase, 'live');
         $this->assertSame(500, (int) $user->wallet()->first()->virtual_card_reserved_cents);
         $this->assertSame(7.0, (float) $user->wallet()->first()->balance->getAmount());
         $activity->apply([...$purchase, 'status' => 'REVERSED',
-            'billing_amounts' => [...$purchase['billing_amounts'], 'total_pending' => 0]]);
-        $activity->apply($purchase);
+            'billing_amounts' => [...$purchase['billing_amounts'], 'total_pending' => 0]], 'live');
+        $activity->apply($purchase, 'live');
         $this->assertSame(0, (int) $user->wallet()->first()->virtual_card_reserved_cents);
         $refund = [
             'id' => 'refund-1', 'card_id' => $card->provider_id, 'status' => 'CLEARED',
             'billing_amounts' => ['currency' => 'USD', 'total_credited' => 3],
         ];
-        $activity->apply($refund);
-        $activity->apply($refund);
+        $activity->apply($refund, 'live');
+        $activity->apply($refund, 'live');
         $this->assertSame(10.0, (float) $user->wallet()->first()->balance->getAmount());
         $this->assertSame(2, WalletTransaction::count());
     }
@@ -176,11 +181,11 @@ final class VirtualCardsTest extends TestCase
         $timestamp = (string) now()->getTimestampMs();
         $headers = ['CONTENT_TYPE' => 'application/json', 'HTTP_X_TIMESTAMP' => $timestamp,
             'HTTP_X_SIGNATURE' => hash_hmac('sha256', $timestamp.$payload, 'test-webhook')];
-        $this->call('POST', route('airwallex.webhook'), [], [], [], $headers, $payload.' ')->assertForbidden();
-        $this->call('POST', route('airwallex.webhook'), [], [], [], $headers, $payload)->assertOk();
-        $this->call('POST', route('airwallex.webhook'), [], [], [], $headers, $payload)->assertOk();
+        $this->call('POST', route('airwallex.live.webhook'), [], [], [], $headers, $payload.' ')->assertForbidden();
+        $this->call('POST', route('airwallex.live.webhook'), [], [], [], $headers, $payload)->assertOk();
+        $this->call('POST', route('airwallex.live.webhook'), [], [], [], $headers, $payload)->assertOk();
         $this->assertDatabaseCount('virtual_card_receipts', 1);
-        $this->assertDatabaseHas('virtual_card_transactions', ['id' => 'tx-1', 'issue' => 'unreserved_settlement']);
+        $this->assertDatabaseHas('virtual_card_transactions', ['id' => 'live:tx-1', 'issue' => 'unreserved_settlement']);
         $this->assertSame(0, WalletTransaction::count());
         $admin = $this->user('card-admin', 0);
         $admin->update(['role' => UserRole::ADMIN]);
@@ -209,6 +214,92 @@ final class VirtualCardsTest extends TestCase
         $this->postJson($url.'/status', ['action' => 'cancel'])->assertUnprocessable();
     }
 
+    public function test_admin_saves_each_mode_and_checks_issuing_with_login_as(): void
+    {
+        $admin = $this->user('settings-admin', 0);
+        $admin->update(['role' => UserRole::ADMIN]);
+        $this->actingAs($admin)->withoutVite();
+        $url = route('admin.acquiring.virtual-cards.update');
+        $configuration = [
+            'mode' => 'test', 'client_id' => 'sandbox-client', 'login_as' => 'acct_demo',
+            'api_key' => 'sandbox-scoped-key', 'webhook_secret' => 'sandbox-signing-secret',
+            'created_by' => 'Demo Requester', 'limit_currency' => 'USD',
+        ];
+
+        $this->post($url, [...$configuration, 'api_key' => 'acct_demo', 'action' => 'save'])->assertSessionHasErrors('api_key');
+        $this->post($url, [...$configuration, 'action' => 'save'])->assertSessionHasNoErrors();
+        Http::assertNothingSent();
+        $this->assertSame('live', app(VirtualCardSettings::class)->refresh()->airwallex_mode);
+        $this->get(route('admin.acquiring.virtual-cards.show', ['mode' => 'test']))
+            ->assertOk()->assertSee('Demo Requester')->assertDontSee('sandbox-scoped-key')->assertDontSee('sandbox-signing-secret');
+
+        Http::fake([
+            self::SANDBOX.'authentication/login' => Http::response(['token' => 'sandbox-token']),
+            self::SANDBOX.'issuing/config' => Http::response($this->remoteConfig('test')),
+            self::SANDBOX.'issuing/cards?*' => Http::response(['items' => []]),
+            self::SANDBOX.'issuing/cardholders?*' => Http::response(['items' => []]),
+            self::SANDBOX.'issuing/card_transactions?*' => Http::response(['items' => []]),
+        ]);
+        $this->post($url, ['mode' => 'test', 'action' => 'check'])->assertSessionHasNoErrors()->assertSessionHas('virtual_cards_saved');
+        $this->post($url, ['mode' => 'test', 'action' => 'activate'])->assertSessionHasNoErrors();
+        $settings = app(VirtualCardSettings::class)->refresh();
+        $this->assertSame('test', $settings->airwallex_mode);
+        $this->assertSame('test-key', $settings->profile('live')['api_key']);
+        $this->assertSame('sandbox-scoped-key', $settings->profile('test')['api_key']);
+
+        Http::assertSent(fn (Request $request) => $request->url() === self::SANDBOX.'authentication/login'
+            && $request->hasHeader('x-login-as', 'acct_demo'));
+        Http::assertSent(fn (Request $request) => $request->url() === self::SANDBOX.'issuing/config'
+            && $request->hasHeader('Authorization', 'Bearer sandbox-token') && ! $request->hasHeader('x-on-behalf-of'));
+    }
+
+    public function test_test_card_uses_its_original_mode_after_switch_and_cannot_credit_the_wallet(): void
+    {
+        $settings = app(VirtualCardSettings::class);
+        $settings->airwallex = array_replace($settings->profile('test'), [
+            'enabled' => true, 'fee_cents' => 500, 'program' => 'COMMERCIAL', 'client_id' => 'sandbox-client',
+            'api_key' => 'sandbox-key', 'webhook_secret' => 'sandbox-hook', 'remote_secret' => 'sandbox-remote',
+            'created_by' => 'Sandbox Requester',
+        ]);
+        $settings->airwallex_mode = 'test';
+        $settings->save();
+        $user = $this->user('mode-test-user', 0);
+        Http::fake([
+            self::SANDBOX.'authentication/login' => Http::response(['token' => 'sandbox-token']),
+            self::SANDBOX.'issuing/cardholders/create' => Http::response(['cardholder_id' => 'holder-01', 'status' => 'READY']),
+            self::SANDBOX.'issuing/cards/create' => Http::response($this->issuerCard('ACTIVE')),
+            self::SANDBOX.'issuing/cards/provider-card/limits' => Http::response(['currency' => 'USD', 'limits' => []]),
+        ]);
+        $input = [...$this->order(), 'provider_mode' => 'test'];
+        $id = $this->actingAs($user)->postJson(self::ENDPOINT, $input)->assertAccepted()
+            ->assertJsonPath('data.provider_mode', 'test')->assertJsonPath('data.status', 'active')->json('data.id');
+        $settings->airwallex_mode = 'live';
+        $settings->save();
+        $this->postJson(self::ENDPOINT, $input)->assertAccepted()->assertJsonPath('data.id', $id);
+        $this->postJson(self::ENDPOINT, [...$input, 'request_id' => (string) Str::uuid()])->assertUnprocessable()->assertJsonValidationErrors('provider_mode');
+        $this->getJson(self::ENDPOINT.'/'.$id)->assertOk();
+        Http::assertSent(fn (Request $request) => $request->url() === self::SANDBOX.'issuing/cards/create'
+            && $request['created_by'] === 'Sandbox Requester');
+        Http::assertSent(fn (Request $request) => $request->url() === self::SANDBOX.'issuing/cards/provider-card/limits');
+
+        $this->activeCard($user);
+        $activity = app(CardActivity::class);
+        $refund = ['id' => 'same-tx', 'card_id' => 'provider-card', 'status' => 'CLEARED',
+            'billing_amounts' => ['currency' => 'USD', 'total_credited' => 3]];
+        $activity->apply($refund, 'test');
+        $this->assertSame(0, WalletTransaction::count());
+        $activity->apply($refund, 'live');
+        $this->assertSame(1, WalletTransaction::count());
+        $this->assertDatabaseHas('virtual_card_transactions', ['id' => 'same-tx', 'card_id' => $id]);
+        $this->assertDatabaseHas('virtual_card_transactions', ['id' => 'live:same-tx']);
+    }
+
+    private function remoteConfig(string $mode): array
+    {
+        return ['remote_auth_settings' => ['enabled' => true, 'version' => 2, 'default_action' => 'DECLINED',
+            'url' => route(VirtualCardSettings::callbackRoute('remote-authorization', $mode))]];
+    }
+
     private function issuerCard(string $status): array
     {
         return ['card_id' => 'provider-card', 'card_status' => $status, 'form_factor' => 'VIRTUAL',
@@ -218,7 +309,7 @@ final class VirtualCardsTest extends TestCase
     private function order(): array
     {
         return [
-            'request_id' => (string) Str::uuid(), 'nickname' => 'Online card', 'purpose' => 'shopping',
+            'request_id' => (string) Str::uuid(), 'provider_mode' => 'live', 'nickname' => 'Online card', 'purpose' => 'shopping',
             'fee_cents' => 500, 'interval' => 'MONTHLY', 'limit_cents' => 5000,
             'holder' => ['first_name' => 'Test', 'last_name' => 'User', 'date_of_birth' => '2000-02-05',
                 'country' => 'US', 'city' => 'New York', 'line1' => '1 Sandbox Lane', 'postcode' => '10001', 'consent' => true],
@@ -231,7 +322,7 @@ final class VirtualCardsTest extends TestCase
             'id' => (string) Str::uuid(), 'client_request_id' => (string) Str::uuid(),
             'user_id' => $user->id, 'wallet_id' => $user->wallet()->firstOrFail()->id,
             'nickname' => 'Online card', 'purpose' => 'shopping', 'interval' => 'MONTHLY',
-            'provider_id' => 'provider-card', 'status' => 'active', 'fee_cents' => 0,
+            'provider_id' => 'provider-card', 'provider_mode' => 'live', 'status' => 'active', 'fee_cents' => 0,
             'limit_cents' => 10000, 'program' => ['purpose' => 'COMMERCIAL'],
         ]);
     }

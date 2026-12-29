@@ -22,7 +22,10 @@ final class CardReservations
             throw new LogicException('Virtual card reservation belongs to another wallet.');
         }
         $previous = (int) ($record->held_cents ?? 0);
-        $total = (int) $wallet->virtual_card_reserved_cents + $cents - $previous;
+        $total = (int) $wallet->virtual_card_reserved_cents;
+        if ($card->wallet_posting) {
+            $total += $cents - $previous;
+        }
         if ($total < 0 || $cents < 0) {
             throw new LogicException('Invalid virtual card reservation balance.');
         }

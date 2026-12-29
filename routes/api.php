@@ -156,8 +156,10 @@ Route::prefix('pins')->middleware(['auth:sanctum', $interactiveApiThrottle])->gr
 Route::prefix('ai')->middleware(['auth:sanctum', $interactiveApiThrottle])->group(base_path('routes/api/ai/user.php'));
 
 Route::prefix('issuing/airwallex')->group(function () {
-    Route::post('webhook', [App\Http\Controllers\Payment\AirwallexEventsController::class, 'webhook'])
-        ->name('airwallex.webhook');
-    Route::post('authorize', [App\Http\Controllers\Payment\AirwallexEventsController::class, 'authorizeCard'])
-        ->name('airwallex.remote-authorization');
+    foreach (['test' => '', 'live' => 'live/'] as $mode => $prefix) {
+        Route::post($prefix.'webhook', [App\Http\Controllers\Payment\AirwallexEventsController::class, 'webhook'])
+            ->defaults('mode', $mode)->name(\App\Settings\VirtualCardSettings::callbackRoute('webhook', $mode));
+        Route::post($prefix.'authorize', [App\Http\Controllers\Payment\AirwallexEventsController::class, 'authorizeCard'])
+            ->defaults('mode', $mode)->name(\App\Settings\VirtualCardSettings::callbackRoute('remote-authorization', $mode));
+    }
 });

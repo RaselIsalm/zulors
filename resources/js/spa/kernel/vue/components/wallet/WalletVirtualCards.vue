@@ -50,7 +50,7 @@
                     </div>
                     <div class="space-y-1">
                         <p class="wrap-anywhere text-par-m font-medium text-lab-pr">{{ selected.nickname }}</p>
-                        <p class="text-par-s text-lab-sc" role="status">{{ $t('virtual_cards.status_' + selected.status) }} · {{ $t('virtual_cards.purpose_' + selected.purpose) }}</p>
+                        <p class="text-par-s text-lab-sc" role="status">{{ $t('virtual_cards.status_' + selected.status) }} · {{ $t('virtual_cards.purpose_' + selected.purpose) }}<template v-if="selected.provider_mode === 'test'"> · {{ $t('virtual_cards.mode_test') }}</template></p>
                         <p v-if="selected.message" class="text-par-s text-lab-sc">{{ selected.message }}</p>
                     </div>
                     <dl class="grid grid-cols-2 gap-3 border-t border-bord-pr pt-3 text-par-s">
@@ -129,7 +129,8 @@
                 </label>
                 <div v-if="dialog === 'create'" class="space-y-1 text-par-s text-lab-sc">
                     <p>{{ $t('virtual_cards.order_fee', { amount: usd(quotedFee) }) }}</p>
-                    <p>{{ $t('virtual_cards.after_fee', { amount: usd(Math.max(0, settings.available_cents - quotedFee)) }) }}</p>
+                    <p v-if="quotedMode !== 'test'">{{ $t('virtual_cards.after_fee', { amount: usd(Math.max(0, settings.available_cents - quotedFee)) }) }}</p>
+                    <p v-else>{{ $t('virtual_cards.test_fee_note') }}</p>
                     <p v-if="fields.fee_cents" class="field-error">{{ fields.fee_cents[0] }}</p>
                 </div>
             </fieldset>
@@ -217,12 +218,13 @@ const intervals = ['DAILY', 'WEEKLY', 'MONTHLY', 'ALL_TIME'];
 const cards = computed(() => settings.value?.cards ?? []);
 const selected = computed(() => cards.value.find(card => card.id === selectedId.value));
 const quotedFee = ref(0);
+const quotedMode = ref(null);
 const orderingMessage = computed(() => {
     if (!settings.value?.ordering) return __t('virtual_cards.ordering_off');
     if (!settings.value.eligible_wallet) return __t('virtual_cards.wallet_ineligible');
-    if (cards.value.some(card => card.status === 'processing')) return __t('virtual_cards.order_processing');
+    if (cards.value.some(card => card.status === 'processing' && card.provider_mode === settings.value.provider_mode)) return __t('virtual_cards.order_processing');
     if (settings.value.used_slots >= settings.value.max_cards) return __t('virtual_cards.quota');
-    if (settings.value.available_cents < settings.value.fee_cents) return __t('virtual_cards.balance_low');
+    if (settings.value.provider_mode !== 'test' && settings.value.available_cents < settings.value.fee_cents) return __t('virtual_cards.balance_low');
     return '';
 });
 const canStart = computed(() => settings.value && !orderingMessage.value);
@@ -239,7 +241,8 @@ let disposed = false;
 const api = () => colibriAPI().wallet();
 const usd = cents => new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', currencyDisplay: 'code' }).format(cents / 100);
 const dateLabel = date => new Date(date.replace(' ', 'T') + (date.includes('T') ? '' : 'Z')).toLocaleString();
-const cardLabel = card => card.nickname + (card.last_four ? ' · •••• ' + card.last_four : '');
+const cardLabel = card => card.nickname + (card.last_four ? ' · •••• ' + card.last_four : '')
+    + (card.provider_mode === 'test' ? ' · ' + __t('virtual_cards.mode_test') : '');
 const message = err => err.response?.data?.message || __t('virtual_cards.provider_unavailable');
 
 async function load(silent = false) {
@@ -318,6 +321,7 @@ function openDialog(name) {
 
 function openCreate() {
     quotedFee.value = settings.value.fee_cents;
+    quotedMode.value = settings.value.provider_mode;
     requestId = crypto.randomUUID();
     form.value = { nickname: '', purpose: 'shopping', limit: Math.min(1000, settings.value.max_limit_cents) / 100,
         interval: 'MONTHLY', holder: Object.fromEntries(holderFields.map(key => [key, ''])) };
@@ -399,7 +403,7 @@ async function submitForm() {
     const generation = version;
     const limit = { limit_cents: Math.round(Number(form.value.limit) * 100), interval: form.value.interval };
     const payload = mode === 'create'
-        ? { ...limit, request_id: requestId, nickname: form.value.nickname, purpose: form.value.purpose, fee_cents: quotedFee.value }
+        ? { ...limit, request_id: requestId, provider_mode: quotedMode.value, nickname: form.value.nickname, purpose: form.value.purpose, fee_cents: quotedFee.value }
         : limit;
     if (mode === 'create' && settings.value.needs_holder) {
         payload.holder = { ...form.value.holder, country: form.value.holder.country.toUpperCase() };

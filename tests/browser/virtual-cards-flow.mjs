@@ -123,7 +123,16 @@ try {
     await admin.goto(origin + '/__binance-test/login/reviewer');
     await admin.goto(origin + '/admin/acquiring/virtual-cards');
     await expect(admin.getByRole('heading', { name: 'Airwallex Virtual Cards' })).toBeVisible();
-    await expect(admin.getByRole('checkbox', { name: 'Enable sandbox ordering' })).not.toBeChecked();
+    await expect(admin.getByText('Active for new orders · Test')).toBeVisible();
+    for (const label of ['Client ID', 'API Key', 'Login As (optional)', 'Webhook Secret', 'Created By', 'Default Limit Currency']) {
+        await expect(admin.getByLabel(label, { exact: false }).first()).toBeVisible();
+    }
+    await expect(admin.getByRole('checkbox', { name: 'Enable card ordering' })).toBeHidden();
+    await admin.getByRole('link', { name: 'Live', exact: true }).click();
+    await expect(admin.getByRole('button', { name: 'Save and activate Live' })).toBeVisible();
+    await admin.getByText('Ordering, limits and callbacks', { exact: true }).click();
+    await expect(admin.getByText(/issuing\/airwallex\/live\/webhook/)).toBeVisible();
+    await expect(admin.getByRole('checkbox', { name: 'Enable card ordering' })).not.toBeChecked();
 } catch (error) {
     console.error(output.split('\n').slice(-15).join('\n'));
     throw error;

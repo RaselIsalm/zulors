@@ -18,25 +18,28 @@ final class ReconcileVirtualCards extends Command
 
     public function handle(VirtualCardSettings $settings, CardActivity $activity): int
     {
-        if (! $settings->configured()) {
+        $modes = array_filter(VirtualCardSettings::MODES, fn ($mode) => $settings->configured($mode));
+        if (! $modes) {
             return self::SUCCESS;
         }
-        VirtualCard::where('status', 'processing')->orderBy('last_synced_at')->limit(200)->pluck('id')
+        VirtualCard::whereIn('provider_mode', $modes)->where('status', 'processing')->orderBy('last_synced_at')->limit(200)->pluck('id')
             ->each(fn ($id) => SyncVirtualCard::dispatch($id));
-        VirtualCard::whereNotIn('status', [...VirtualCard::TERMINAL, 'processing'])
+        VirtualCard::whereIn('provider_mode', $modes)->whereNotIn('status', [...VirtualCard::TERMINAL, 'processing'])
             ->where('last_synced_at', '<', now()->subHour())->orderBy('last_synced_at')->limit(100)->pluck('id')
             ->each(fn ($id) => SyncVirtualCard::dispatch($id));
         DB::table('virtual_card_receipts')->whereIn('kind', ['card', 'transaction'])->whereNull('processed_at')
             ->orderBy('updated_at')->limit(200)->pluck('id')->each(fn ($id) => ProcessAirwallexReceipt::dispatch($id));
         DB::table('virtual_card_receipts')->where('kind', 'nonce')->where('created_at', '<', now()->subDay())->delete();
-        try {
-            $activity->reconcileRecent();
-        } catch (AirwallexUnavailable $error) {
-            $this->warn($error->getMessage());
-
-            return self::FAILURE;
+        $result = self::SUCCESS;
+        foreach ($modes as $mode) {
+            try {
+                $activity->reconcileRecent($mode);
+            } catch (AirwallexUnavailable $error) {
+                $this->warn($mode.' · '.$error->getMessage());
+                $result = self::FAILURE;
+            }
         }
 
-        return self::SUCCESS;
+        return $result;
     }
 }

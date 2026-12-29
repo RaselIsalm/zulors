@@ -21,14 +21,14 @@ final class CardActivity
         private CardReservations $reservations,
     ) {}
 
-    public function authorize(array $data, string $nonce): bool
+    public function authorize(array $data, string $nonce, string $mode): bool
     {
-        $card = VirtualCard::where('provider_id', $data['card_id'])->first();
+        $card = VirtualCard::where('provider_mode', $mode)->where('provider_id', $data['card_id'])->first();
         if (! $card) {
             return false;
         }
 
-        return DB::transaction(function () use ($card, $data, $nonce) {
+        return DB::transaction(function () use ($card, $data, $nonce, $mode) {
             $wallet = Wallet::lockForUpdate()->find($card->wallet_id);
             if (! $wallet) {
                 return false;
@@ -36,7 +36,8 @@ final class CardActivity
             $card->refresh();
             $event = $data['card_transaction_event_id'];
             $transaction = $data['card_transaction_id'];
-            $nonceKey = 'nonce:'.hash('sha256', $nonce);
+            $transactionKey = self::modeKey($mode, $transaction);
+            $nonceKey = self::modeKey($mode, 'nonce:'.hash('sha256', $nonce));
             if ($record = DB::table('virtual_card_receipts')->where('id', $nonceKey)->first()) {
                 if ($record->resource_id !== $event) {
                     return false;
@@ -45,7 +46,7 @@ final class CardActivity
                 return false;
             }
 
-            $key = 'auth:'.$event;
+            $key = self::modeKey($mode, 'auth:'.$event);
             if ($record = DB::table('virtual_card_receipts')->where('id', $key)->first()) {
                 return $record->resource_id === $transaction && $record->result === 'authorized';
             }
@@ -54,15 +55,16 @@ final class CardActivity
                 return false;
             }
             $amount = self::cents($data['transaction_amount']);
-            $stored = DB::table('virtual_card_transactions')->where('id', $transaction)->first();
+            $stored = DB::table('virtual_card_transactions')->where('id', $transactionKey)->first();
             $approve = $card->status === 'active' && $wallet->currency === 'USD' && ! $wallet->payment_review_required
                 && $data['transaction_currency'] === 'USD'
                 && data_get($data, 'billing_order.0.currency', 'USD') === 'USD' && in_array($data['transaction_type'], ['AUTHORIZATION', 'CLEARING'], true)
                 && ($data['transaction_category'] ?? '') === 'PURCHASE'
-                && $amount !== null && $amount > 0 && $this->ledger->availableCents($wallet) >= $amount
+                && $amount !== null && $amount > 0
+                && (! $card->wallet_posting || $this->ledger->availableCents($wallet) >= $amount)
                 && (! $stored || ($stored->card_id === $card->id && $stored->status === 'AUTHORIZED'));
             if ($approve) {
-                $reference = 'spend:'.$transaction;
+                $reference = 'spend:'.$transactionKey;
                 $this->reservations->set($wallet, $card, $reference, $this->reservations->held($reference) + $amount);
             }
             $this->complete($key, $approve ? 'authorized' : 'declined');
@@ -72,19 +74,21 @@ final class CardActivity
         }, 2);
     }
 
-    public function reconcile(string $transactionId): void
+    public function reconcile(string $transactionId, string $mode): void
     {
-        $this->apply($this->airwallex->request('GET', 'card_transactions/'.rawurlencode($transactionId)));
+        $this->apply($this->airwallex->request('GET', 'card_transactions/'.rawurlencode($transactionId), mode: $mode), $mode);
     }
 
-    public function reconcileRecent(): void
+    public function reconcileRecent(string $mode): void
     {
         // Open authorizations can outlive the provider's default list date window.
-        DB::table('virtual_card_reservations')->where('reference', 'like', 'spend:%')
-            ->chunkById(100, function ($rows) {
+        $prefix = 'spend:'.self::modeKey($mode, '');
+        DB::table('virtual_card_reservations')->where('reference', 'like', $prefix.'%')
+            ->whereIn('card_id', VirtualCard::where('provider_mode', $mode)->select('id'))
+            ->chunkById(100, function ($rows) use ($mode, $prefix) {
                 foreach ($rows as $row) {
                     try {
-                        $this->reconcile(substr($row->reference, strlen('spend:')));
+                        $this->reconcile(substr($row->reference, strlen($prefix)), $mode);
                     } catch (AirwallexUnavailable $error) {
                         if ($error->status !== 404) {
                             throw $error;
@@ -94,9 +98,9 @@ final class CardActivity
             }, 'reference');
         $query = ['from_created_at' => now()->subDays(2)->utc()->toIso8601String(), 'page_size' => 100];
         do {
-            $page = $this->airwallex->request('GET', 'card_transactions', $query);
+            $page = $this->airwallex->request('GET', 'card_transactions', $query, $mode);
             foreach ($page['items'] ?? [] as $transaction) {
-                $this->apply($transaction);
+                $this->apply($transaction, $mode);
             }
             $next = $page['page_after'] ?? null;
             if ($next === ($query['page'] ?? null)) {
@@ -106,18 +110,19 @@ final class CardActivity
         } while (filled($next));
     }
 
-    public function apply(array $data): void
+    public function apply(array $data, string $mode): void
     {
         $id = $data['id'] ?? null;
         $status = $data['status'] ?? null;
         if (! self::validId($id) || ! filled($data['card_id'] ?? null) || ! in_array($status, self::STATES, true)) {
             return;
         }
-        $card = VirtualCard::where('provider_id', $data['card_id'])->first();
+        $card = VirtualCard::where('provider_mode', $mode)->where('provider_id', $data['card_id'])->first();
         if (! $card) {
             return;
         }
 
+        $id = self::modeKey($mode, $id);
         DB::transaction(function () use ($card, $data, $id, $status) {
             $wallet = Wallet::lockForUpdate()->findOrFail($card->wallet_id);
             $entry = DB::table('virtual_card_transactions')->where('id', $id)->first();
@@ -146,17 +151,23 @@ final class CardActivity
                 $issue = 'unreserved_settlement';
             } elseif ($debit > $postedDebit && $wallet->payment_review_required) {
                 $issue = 'settlement_wallet_review';
+            } elseif ($card->provider_mode === 'test' && $card->wallet_posting && $credit > $debit) {
+                $issue = 'sandbox_credit_review';
             } else {
                 $this->reservations->set($wallet, $card, $ref, $pending);
-                $meta = ['source' => ['name' => 'Airwallex'], 'reason' => 'virtual_card_activity', 'issuer_transaction_id' => $id];
+                $meta = ['source' => ['name' => 'Airwallex'], 'reason' => 'virtual_card_activity', 'issuer_transaction_id' => $data['id']];
                 if ($debit > $postedDebit) {
-                    $this->ledger->postLocked($wallet, $debit - $postedDebit, TransactionDirection::OUTGOING,
-                        TransactionType::PAYMENT, $meta, 'virtual-card:'.$id.':debit:'.$debit, 'USD');
+                    if ($card->wallet_posting) {
+                        $this->ledger->postLocked($wallet, $debit - $postedDebit, TransactionDirection::OUTGOING,
+                            TransactionType::PAYMENT, $meta, 'virtual-card:'.$id.':debit:'.$debit, 'USD');
+                    }
                     $postedDebit = $debit;
                 }
                 if ($credit > $postedCredit) {
-                    $this->ledger->postLocked($wallet, $credit - $postedCredit, TransactionDirection::INCOMING,
-                        TransactionType::REFUND, $meta, 'virtual-card:'.$id.':credit:'.$credit, 'USD');
+                    if ($card->wallet_posting) {
+                        $this->ledger->postLocked($wallet, $credit - $postedCredit, TransactionDirection::INCOMING,
+                            TransactionType::REFUND, $meta, 'virtual-card:'.$id.':credit:'.$credit, 'USD');
+                    }
                     $postedCredit = $credit;
                 }
             }
@@ -191,6 +202,11 @@ final class CardActivity
         DB::table('virtual_card_receipts')->where('id', $key)->update([
             'result' => $result, 'processed_at' => now(), 'updated_at' => now(),
         ]);
+    }
+
+    public static function modeKey(string $mode, string $id): string
+    {
+        return $mode === 'live' ? 'live:'.$id : $id;
     }
 
     public static function validId(mixed $value): bool

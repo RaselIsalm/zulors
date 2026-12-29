@@ -34,17 +34,20 @@ final class CardOrders
                 return $existing;
             }
 
-            $config = $this->settings->airwallex;
+            $mode = $this->settings->airwallex_mode;
+            $config = $this->settings->profile($mode);
+            $this->check(($input['provider_mode'] ?? 'test') === $mode, 'provider_mode', 'mode_changed');
             abort_unless($this->settings->ordering(), 409, __('virtual_cards.ordering_off'));
-            $active = $cards->whereNotIn('status', VirtualCard::TERMINAL);
+            $active = $cards->where('provider_mode', $mode)->whereNotIn('status', VirtualCard::TERMINAL);
             $this->check(! (clone $active)->where('status', 'processing')->exists(), 'request_id', 'order_processing');
             $this->check($active->count() < $config['max_cards'], 'request_id', 'quota');
             $this->check((int) $input['fee_cents'] === $config['fee_cents'], 'fee_cents', 'fee_changed');
             $this->check($input['limit_cents'] <= $config['limit_cents'], 'limit_cents', 'limit_invalid');
             $this->check($wallet->currency === 'USD' && ! $wallet->payment_review_required
-                && $this->ledger->availableCents($wallet) >= $config['fee_cents'], 'fee_cents', 'balance_low');
+                && ($mode === 'test' || $this->ledger->availableCents($wallet) >= $config['fee_cents']), 'fee_cents', 'balance_low');
 
-            $profile = VirtualCardProfile::where('user_id', $user->id)->first();
+            $owner = ['user_id' => $user->id, 'provider_mode' => $mode];
+            $profile = VirtualCardProfile::where($owner)->first();
             if (! $profile || $profile->status === 'rejected') {
                 $this->check(isset($input['holder']), 'holder', 'holder_required');
                 $holder = $input['holder'];
@@ -58,7 +61,7 @@ final class CardOrders
                         'express_consent_obtained' => 'yes',
                     ],
                 ];
-                VirtualCardProfile::updateOrCreate(['user_id' => $user->id], [
+                VirtualCardProfile::updateOrCreate($owner, [
                     'submission' => $submission, 'status' => 'queued', 'consented_at' => now(),
                 ]);
             } elseif (in_array($profile->status, ['incomplete', 'disabled', 'deleted'], true)) {
@@ -69,6 +72,8 @@ final class CardOrders
                 'id' => (string) Str::uuid(),
                 'user_id' => $user->id,
                 'wallet_id' => $wallet->id,
+                'provider_mode' => $mode,
+                'wallet_posting' => $mode === 'live',
                 'client_request_id' => $input['request_id'],
                 'status' => 'processing',
                 'nickname' => $input['nickname'],
@@ -86,14 +91,14 @@ final class CardOrders
 
     public function sync(VirtualCard $card): void
     {
-        if (! $this->settings->configured()) {
+        if (! $this->settings->configured($card->provider_mode)) {
             return;
         }
         Cache::lock('virtual-card:'.$card->id, 45)->get(function () use ($card) {
             $card->refresh();
             try {
                 if ($card->provider_id) {
-                    $this->apply($card, $this->airwallex->request('GET', 'cards/'.rawurlencode($card->provider_id)));
+                    $this->apply($card, $this->airwallex->request('GET', 'cards/'.rawurlencode($card->provider_id), mode: $card->provider_mode));
                 } elseif ($card->status === 'processing') {
                     $this->issue($card);
                 }
@@ -105,11 +110,11 @@ final class CardOrders
 
     private function issue(VirtualCard $card): void
     {
-        if ($card->issue !== 'issuance_submitted' && ! $this->settings->ordering()) {
+        if ($card->issue !== 'issuance_submitted' && ! $this->settings->ordering($card->provider_mode)) {
             $this->fail($card, 'ordering_off');
             return;
         }
-        $profile = VirtualCardProfile::where('user_id', $card->user_id)->firstOrFail();
+        $profile = VirtualCardProfile::where('user_id', $card->user_id)->where('provider_mode', $card->provider_mode)->firstOrFail();
         $profile = $this->syncHolder($profile);
         if (in_array($profile->status, ['incomplete', 'disabled', 'deleted', 'rejected'], true)) {
             $this->fail($card, 'holder_review');
@@ -121,23 +126,29 @@ final class CardOrders
         }
 
         // An ambiguous initial request remains recoverable, including after ordering is paused.
-        if ($card->issue !== 'issuance_submitted' && ! $this->settings->ordering()) {
+        if ($card->issue !== 'issuance_submitted' && ! $this->settings->ordering($card->provider_mode)) {
             $this->fail($card, 'ordering_off');
             return;
         }
         $wasSubmitted = $card->issue === 'issuance_submitted';
+        if (! $wasSubmitted && $card->provider_mode === 'live' && ! $this->airwallex->remoteAuthorizationReady('live')) {
+            $this->fail($card, 'configure_remote');
+
+            return;
+        }
+        $config = $this->settings->profile($card->provider_mode);
         $card->update(['issue' => 'issuance_submitted', 'last_synced_at' => now()]);
         try {
             $response = $this->airwallex->request('POST', 'cards/create', [
                 'request_id' => $card->id,
                 'cardholder_id' => $profile->provider_id,
-                'created_by' => implode(' ', $profile->submission['individual']['name']),
+                'created_by' => $config['created_by'] ?: implode(' ', $profile->submission['individual']['name']),
                 'form_factor' => 'VIRTUAL',
                 'is_personalized' => true,
                 'program' => $card->program,
                 'nick_name' => $card->nickname,
-                'authorization_controls' => self::controls($card->limit_cents, $card->interval),
-            ]);
+                'authorization_controls' => self::controls($card->limit_cents, $card->interval, $config['limit_currency']),
+            ], $card->provider_mode);
         } catch (AirwallexUnavailable $error) {
             if ($error->rejected && ! $wasSubmitted) {
                 $this->fail($card, 'issuer_rejected');
@@ -161,12 +172,12 @@ final class CardOrders
             'from_created_at' => $card->created_at->copy()->subMinutes(5)->utc()->toIso8601String(),
             'to_created_at' => now()->utc()->toIso8601String(),
             'page_size' => 10,
-        ]);
+        ], $card->provider_mode);
         foreach ($result['items'] ?? [] as $item) {
             if (! CardActivity::validId($item['card_id'] ?? null)) {
                 continue;
             }
-            $details = $this->airwallex->request('GET', 'cards/'.rawurlencode($item['card_id']));
+            $details = $this->airwallex->request('GET', 'cards/'.rawurlencode($item['card_id']), mode: $card->provider_mode);
             if (($details['request_id'] ?? null) === $card->id && ($details['cardholder_id'] ?? null) === $profile->provider_id) {
                 $this->apply($card, $details);
 
@@ -183,11 +194,11 @@ final class CardOrders
             return $profile;
         }
         if ($profile->provider_id) {
-            $response = $this->airwallex->request('GET', 'cardholders/'.rawurlencode($profile->provider_id));
+            $response = $this->airwallex->request('GET', 'cardholders/'.rawurlencode($profile->provider_id), mode: $profile->provider_mode);
         } elseif ($profile->status === 'queued') {
             $profile->update(['status' => 'submitted']);
             try {
-                $response = $this->airwallex->request('POST', 'cardholders/create', $profile->submission);
+                $response = $this->airwallex->request('POST', 'cardholders/create', $profile->submission, $profile->provider_mode);
             } catch (AirwallexUnavailable $error) {
                 if ($error->rejected) {
                     $profile->update(['status' => 'rejected', 'submission' => null]);
@@ -195,7 +206,7 @@ final class CardOrders
                 throw $error;
             }
         } else {
-            $search = $this->airwallex->request('GET', 'cardholders', ['email' => $profile->submission['email']]);
+            $search = $this->airwallex->request('GET', 'cardholders', ['email' => $profile->submission['email']], $profile->provider_mode);
             $matches = collect($search['items'] ?? [])->filter(function (array $item) use ($profile) {
                 return strcasecmp($item['email'] ?? '', $profile->submission['email']) === 0
                     && ($item['individual']['date_of_birth'] ?? null) === $profile->submission['individual']['date_of_birth']
@@ -217,12 +228,12 @@ final class CardOrders
         return $profile;
     }
 
-    public static function controls(int $cents, string $interval): array
+    public static function controls(int $cents, string $interval, string $currency = 'USD'): array
     {
         return [
             'allowed_transaction_count' => 'MULTIPLE',
             'allowed_currencies' => ['USD'],
-            'transaction_limits' => ['currency' => 'USD', 'limits' => [['amount' => $cents / 100, 'interval' => $interval]]],
+            'transaction_limits' => ['currency' => $currency, 'limits' => [['amount' => $cents / 100, 'interval' => $interval]]],
             'blocked_transaction_usages' => [
                 ['transaction_scope' => 'CASH_WITHDRAWAL', 'usage_scope' => 'ALL'],
                 ['transaction_scope' => 'ACCOUNT_FUNDING', 'usage_scope' => 'ALL'],
@@ -234,7 +245,7 @@ final class CardOrders
     {
         $result = Cache::lock('virtual-card:'.$card->id, 45)->get(function () use ($card, $payload) {
             $card->refresh();
-            $provider = $this->airwallex->request('GET', 'cards/'.rawurlencode($card->provider_id));
+            $provider = $this->airwallex->request('GET', 'cards/'.rawurlencode($card->provider_id), mode: $card->provider_mode);
             $this->apply($card, $provider);
             $card->refresh();
             $target = strtolower($payload['card_status'] ?? '');
@@ -247,7 +258,7 @@ final class CardOrders
                 default => ['active', 'inactive'],
             };
             abort_unless(in_array($card->status, $allowed, true), 409, __('virtual_cards.action_unavailable'));
-            $response = $this->airwallex->request('POST', 'cards/'.rawurlencode($card->provider_id).'/update', $payload);
+            $response = $this->airwallex->request('POST', 'cards/'.rawurlencode($card->provider_id).'/update', $payload, $card->provider_mode);
             $this->apply($card, $response);
 
             return $card->refresh();
@@ -279,11 +290,11 @@ final class CardOrders
                     $this->reservations->set($wallet, $card, $feeRef, 0);
                 } elseif (in_array($status, ['active', 'inactive'], true)) {
                     $this->reservations->set($wallet, $card, $feeRef, 0);
-                    if ($this->ledger->availableCents($wallet) < $card->fee_cents) {
+                    if ($card->wallet_posting && $this->ledger->availableCents($wallet) < $card->fee_cents) {
                         $this->reservations->set($wallet, $card, $feeRef, $card->fee_cents);
                         $status = 'processing';
                         $issue = 'fee_review';
-                    } else {
+                    } elseif ($card->wallet_posting) {
                         $this->ledger->postLocked($wallet, $card->fee_cents, TransactionDirection::OUTGOING,
                             TransactionType::PAYMENT, ['source' => ['name' => 'Airwallex'], 'reason' => 'virtual_card_order'], 'virtual-card:'.$feeRef, 'USD');
                     }

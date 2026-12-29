@@ -9,16 +9,17 @@ use Illuminate\Http\Request;
 
 final class AirwallexEventsController
 {
-    public function webhook(Request $request, VirtualCardSettings $settings, CardActivity $activity)
+    public function webhook(Request $request, VirtualCardSettings $settings, CardActivity $activity, string $mode)
     {
-        abort_unless($settings->configured(), 404);
+        abort_unless($settings->configured($mode), 404);
+        $config = $settings->profile($mode);
         $timestamp = (string) $request->header('x-timestamp');
-        $secret = $settings->airwallex['webhook_secret'];
+        $secret = $config['webhook_secret'];
         abort_unless(filled($secret) && $this->fresh($timestamp) && hash_equals(
             hash_hmac('sha256', $timestamp.$request->getContent(), $secret),
             (string) $request->header('x-signature'),
         ), 403);
-        abort_unless($request->input('account_id') === $settings->airwallex['account_id'], 403);
+        abort_unless($this->matchesAccount($request->input('account_id'), $config), 403);
 
         $name = (string) $request->input('name');
         $object = $request->input('data.object') ?? $request->input('data', []);
@@ -33,7 +34,7 @@ final class AirwallexEventsController
             return response()->json(['received' => true]);
         }
         abort_unless(CardActivity::validId($id) && CardActivity::validId($resource), 422);
-        $key = 'webhook:'.$id;
+        $key = CardActivity::modeKey($mode, 'webhook:'.$id);
         if ($activity->record($key, $resource, $kind)) {
             ProcessAirwallexReceipt::dispatch($key);
         }
@@ -41,11 +42,12 @@ final class AirwallexEventsController
         return response()->json(['received' => true]);
     }
 
-    public function authorizeCard(Request $request, VirtualCardSettings $settings, CardActivity $activity)
+    public function authorizeCard(Request $request, VirtualCardSettings $settings, CardActivity $activity, string $mode)
     {
-        abort_unless($settings->configured(), 404);
+        abort_unless($settings->configured($mode), 404);
+        $config = $settings->profile($mode);
         $nonce = (string) $request->header('x-nonce');
-        $secret = $settings->airwallex['remote_secret'];
+        $secret = $config['remote_secret'];
         abort_unless(filled($secret) && strlen($nonce) <= 160 && str_contains($nonce, '.')
             && $this->fresh(explode('.', $nonce, 2)[0])
             && hash_equals(base64_encode(hash_hmac('sha256', $nonce, $secret, true)), (string) $request->header('x-signature')), 403);
@@ -63,17 +65,25 @@ final class AirwallexEventsController
             'billing_order' => ['sometimes', 'array'],
             'billing_order.*.currency' => ['required', 'string', 'size:3'],
         ]);
-        abort_unless($data['account_id'] === $settings->airwallex['account_id']
+        abort_unless($this->matchesAccount($data['account_id'], $config)
             && CardActivity::validId($data['card_transaction_event_id'])
             && CardActivity::validId($data['card_transaction_id'])
             && CardActivity::validId($data['card_id']), 403);
-        $approve = $activity->authorize($data, $nonce);
+        $approve = $activity->authorize($data, $nonce, $mode);
 
         return response()->json([
             'card_transaction_event_id' => $data['card_transaction_event_id'],
             'response_status' => $approve ? 'AUTHORIZED' : 'DECLINED',
             'status_reason' => $approve ? 'Wallet funds reserved' : 'Wallet authorization declined',
         ]);
+    }
+
+    private function matchesAccount(mixed $account, array $config): bool
+    {
+        $expected = $config['account_id'] ?: $config['login_as'];
+
+        return is_string($account) && preg_match('/^acct_[a-zA-Z0-9]{1,80}$/D', $account) === 1
+            && (blank($expected) || $account === $expected);
     }
 
     private function fresh(string $timestamp): bool

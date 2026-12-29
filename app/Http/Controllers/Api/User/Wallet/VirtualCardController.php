@@ -29,13 +29,15 @@ final class VirtualCardController
         $user = $request->user();
         $wallet = $user->wallet()->firstOrFail();
         $cards = VirtualCard::where('user_id', $user->id)->latest()->orderByDesc('id')->get();
-        $used = $cards->whereNotIn('status', VirtualCard::TERMINAL)->count();
-        $config = $this->settings->airwallex;
-        $holder = VirtualCardProfile::where('user_id', $user->id)->value('status');
+        $mode = $this->settings->airwallex_mode;
+        $used = $cards->where('provider_mode', $mode)->whereNotIn('status', VirtualCard::TERMINAL)->count();
+        $config = $this->settings->profile($mode);
+        $holder = VirtualCardProfile::where('user_id', $user->id)->where('provider_mode', $mode)->value('status');
 
         return $this->response([
             'cards' => $cards->map(fn (VirtualCard $card) => $this->cardData($card)),
             'ordering' => $this->settings->ordering(),
+            'provider_mode' => $mode,
             'eligible_wallet' => $wallet->currency === 'USD' && ! $wallet->payment_review_required,
             'fee_cents' => $config['fee_cents'],
             'replacement_fee_cents' => $config['replacement_fee_cents'],
@@ -52,6 +54,7 @@ final class VirtualCardController
         $this->available();
         $data = $request->validate([
             'request_id' => ['required', 'uuid'],
+            'provider_mode' => ['sometimes', Rule::in(VirtualCardSettings::MODES)],
             'nickname' => ['required', 'string', 'max:50'],
             'purpose' => ['required', Rule::in(['shopping', 'subscriptions', 'business', 'other'])],
             'fee_cents' => ['required', 'integer', 'min:0'],
@@ -87,9 +90,9 @@ final class VirtualCardController
             'MONTHLY' => $utc->startOfMonth()->addMonth()->toIso8601String(),
             default => null,
         };
-        if ($card->provider_id && $card->status === 'active' && $this->settings->configured()) {
+        if ($card->provider_id && $card->status === 'active' && $this->settings->configured($card->provider_mode)) {
             try {
-                $limits = $this->airwallex->request('GET', 'cards/'.rawurlencode($card->provider_id).'/limits');
+                $limits = $this->airwallex->request('GET', 'cards/'.rawurlencode($card->provider_id).'/limits', mode: $card->provider_mode);
                 $limit = collect($limits['limits'] ?? [])->firstWhere('interval', $card->interval);
                 if (($limits['currency'] ?? null) === 'USD' && isset($limit['remaining'])) {
                     $data['remaining_cents'] = (int) round($limit['remaining'] * 100);
@@ -120,7 +123,7 @@ final class VirtualCardController
         abort_unless($card->provider_id && $card->status === 'active', 409, __('virtual_cards.action_unavailable'));
         $result = $this->provider(fn () => $this->airwallex->request('POST', 'pantokens/create', [
             'card_id' => $card->provider_id,
-        ]));
+        ], $card->provider_mode));
         abort_unless(is_string($result['token'] ?? null) && filled($result['token']), 502, __('virtual_cards.provider_unavailable'));
 
         return $this->response([
@@ -148,18 +151,18 @@ final class VirtualCardController
     {
         $card = $this->owned($request, $id);
         abort_unless($card->provider_id && in_array($card->status, ['active', 'inactive'], true), 409, __('virtual_cards.action_unavailable'));
-        $data = $request->validate($this->limitRules());
+        $data = $request->validate($this->limitRules($card->provider_mode));
         $card = $this->provider(fn () => $this->orders->change($card, [
-            'authorization_controls' => CardOrders::controls((int) $data['limit_cents'], $data['interval']),
+            'authorization_controls' => CardOrders::controls((int) $data['limit_cents'], $data['interval'], $this->settings->profile($card->provider_mode)['limit_currency']),
         ]));
 
         return $this->response($this->cardData($card));
     }
 
-    private function limitRules(): array
+    private function limitRules(?string $mode = null): array
     {
         return [
-            'limit_cents' => ['required', 'integer', 'min:1', 'max:'.$this->settings->airwallex['limit_cents']],
+            'limit_cents' => ['required', 'integer', 'min:1', 'max:'.($mode === null ? 10000000 : $this->settings->profile($mode)['limit_cents'])],
             'interval' => ['required', Rule::in(VirtualCard::INTERVALS)],
         ];
     }
@@ -178,7 +181,7 @@ final class VirtualCardController
 
     private function cardData(VirtualCard $card): array
     {
-        return $card->only(['id', 'nickname', 'purpose', 'status', 'fee_cents', 'last_four', 'brand',
+        return $card->only(['id', 'provider_mode', 'nickname', 'purpose', 'status', 'fee_cents', 'last_four', 'brand',
             'name_on_card', 'limit_cents', 'interval', 'created_at'])
             + ['message' => $card->issue ? __("virtual_cards.{$card->issue}") : null, 'replace_available' => false];
     }

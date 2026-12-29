@@ -24,9 +24,10 @@ final class ProcessAirwallexReceipt implements ShouldQueue
         if (! $receipt || $receipt->processed_at) {
             return;
         }
+        $mode = str_starts_with($this->receiptId, 'live:') ? 'live' : 'test';
         if ($receipt->kind === 'transaction') {
-            $activity->reconcile($receipt->resource_id);
-        } elseif ($card = VirtualCard::where('provider_id', $receipt->resource_id)->orWhere('id', $receipt->resource_id)->first()) {
+            $activity->reconcile($receipt->resource_id, $mode);
+        } elseif ($card = VirtualCard::where('provider_mode', $mode)->where('provider_id', $receipt->resource_id)->first()) {
             $orders->sync($card);
         }
 
