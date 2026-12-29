@@ -5,6 +5,8 @@
     <dl class="text-par-m space-y-2 mb-4">
         <div><dt>{{ __('binance.status') }}</dt><dd>{{ __('binance.'.$binanceDeposit->display_state) }}</dd></div>
         <div><dt>{{ __('binance.send_amount') }}</dt><dd>{{ $binanceDeposit->crypto_amount }} {{ $binanceDeposit->coin }} · BSC (BEP20)</dd></div>
+        <div><dt>{{ __('binance.rate') }}</dt><dd>1 {{ $binanceDeposit->coin }} = {{ $binanceDeposit->usd_rate }} USD</dd></div>
+        <div><dt>{{ __('binance.expires') }}</dt><dd>{{ $binanceDeposit->quote_expires_at->format('d M Y, H:i T') }}</dd></div>
         <div><dt>{{ __('binance.address') }}</dt><dd class="break-all">{{ $binanceDeposit->address }}</dd></div>
         <div><dt>{{ __('binance.transaction') }}</dt><dd class="break-all">{{ $binanceDeposit->transaction_hash ?: '—' }}</dd></div>
         @if($binanceDeposit->reviewed_at)<div><dt>{{ __('binance.reviewed_at') }}</dt><dd>{{ $binanceDeposit->reviewed_at->toIso8601String() }} · #{{ $binanceDeposit->reviewed_by }}</dd></div>@endif

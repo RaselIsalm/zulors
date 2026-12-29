@@ -28,7 +28,7 @@
         <div class="row"><span class="muted">{{ __('binance.status') }}</span><span class="status" @if($deposit->state === 'under_review') data-under-review @endif>{{ __('binance.'.$deposit->display_state) }}</span></div>
         <div class="row"><span class="muted">{{ __('binance.fixed_network') }}</span><span>BSC (BEP20)</span></div>
         <div class="row"><span class="muted">{{ __('binance.rate') }}</span><span>1 {{ $deposit->coin }} = {{ $deposit->usd_rate }} USD</span></div>
-        <div class="row"><span class="muted">{{ __('binance.expires') }}</span><span>{{ $deposit->quote_expires_at->toIso8601String() }}</span></div>
+        <div class="row"><span class="muted">{{ __('binance.expires') }}</span><span>{{ $deposit->quote_expires_at->format('d M Y, H:i T') }}</span></div>
         @if($deposit->transaction_hash)<p class="label">{{ __('binance.transaction') }}</p><span class="address">{{ $deposit->transaction_hash }}</span>@endif
     </section>
     @if($deposit->display_state === 'quote_expired')<p class="notice alert">{{ __('binance.expired_notice') }}</p>@endif

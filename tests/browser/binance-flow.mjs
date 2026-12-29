@@ -44,6 +44,8 @@ try {
         await expect(page.getByRole('heading', { name: 'Deposit BNB', exact: true })).toBeVisible();
         await expect(page.getByText('0.033333333333333334', { exact: false }).first()).toBeVisible();
         await expect(page.locator('[data-save-qr]')).toBeVisible();
+        assert.equal(await page.locator('.amount').evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap');
+        assert(await page.locator('.amount').evaluate(el => el.scrollHeight <= 45));
         const canvas = await page.locator('canvas').evaluate(el => ({ width: el.width, pixels: [...el.getContext('2d').getImageData(0, 0, el.width, el.height).data].some(value => value === 0) }));
         assert.equal(canvas.width, 280);
         assert(canvas.pixels);
