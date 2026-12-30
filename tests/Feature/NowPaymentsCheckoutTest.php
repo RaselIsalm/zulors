@@ -141,6 +141,9 @@ class NowPaymentsCheckoutTest extends TestCase
         $this->assertDatabaseCount('payments', 0);
         $this->postJson('/api/wallet/deposit', $data)->assertSuccessful()
             ->assertJsonPath('data.checkout_url', 'https://nowpayments.io/payment?iid=1234&paymentId=123')
+            ->assertJsonPath('data.quote.deposit_usd', '5.00')
+            ->assertJsonPath('data.quote.charge_usd', '0.00')
+            ->assertJsonPath('data.quote.total_usd', '5.00')
             ->assertJsonPath('data.quote.amount', '0.010000000000000001')
             ->assertJsonPath('data.quote.address', '0x'.str_repeat('a', 40))
             ->assertJsonPath('data.quote.code', 'bnbbsc')
@@ -149,6 +152,9 @@ class NowPaymentsCheckoutTest extends TestCase
         $this->assertSame('123', data_get($payment->metadata, 'nowpayments.payment_id'));
         $this->assertStringNotContainsString('0x'.str_repeat('a', 40), json_encode($payment->metadata));
         $this->postJson('/api/wallet/deposit', $data)->assertSuccessful()->assertJsonPath('data.order_id', $payment->payment_uuid)
+            ->assertJsonPath('data.quote.deposit_usd', '5.00')
+            ->assertJsonPath('data.quote.charge_usd', '0.00')
+            ->assertJsonPath('data.quote.total_usd', '5.00')
             ->assertJsonPath('data.quote.amount', '0.010000000000000001');
         Http::assertSentCount(4);
 

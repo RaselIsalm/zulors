@@ -46,6 +46,12 @@ try {
         const canvas = dialog.locator('canvas');
         await expect(canvas).toBeVisible();
         await expect(canvas).toHaveAttribute('width', '416');
+        const summary = dialog.locator('dl').first();
+        await expect(summary.locator('dd')).toHaveText(ticker === 'BNB'
+            ? ['USD 5.00', 'USD 0.20', 'USD 5.20']
+            : ['USD 20.00', 'USD 0.00', 'USD 20.00']);
+        const box = await summary.boundingBox();
+        expect(box.y + box.height).toBeLessThanOrEqual((await dialog.getByRole('timer').boundingBox()).y);
         await expect(dialog).not.toContainText(/NOWPayments|Open full page|Close/);
         await expect(dialog.getByText(amount+' '+ticker, { exact: true })).toBeVisible();
         await expect(dialog.getByText(address)).toBeVisible();
@@ -68,7 +74,8 @@ try {
         assert.equal(route.request().postDataJSON().pay_currency, 'bnbbsc');
         return route.fulfill({ json: { status: 'success', data: {
             is_hosted_checkout: true, order_id: 'mock-order', checkout_url: 'https://sandbox.nowpayments.io/payment?iid=1234',
-            server_time: 1000, quote: { code: 'bnbbsc', ticker: 'BNB', network: 'BSC / BEP20', amount: '0.01127339',
+            server_time: 1000, quote: { deposit_usd: '5.00', charge_usd: '0.20', total_usd: '5.20',
+                code: 'bnbbsc', ticker: 'BNB', network: 'BSC / BEP20', amount: '0.01127339',
                 address, expires_at: 2200, payment_id: '1234' },
         } } });
     });

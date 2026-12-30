@@ -22,34 +22,57 @@
                     sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
                     allow="clipboard-write" referrerpolicy="no-referrer" @load="checkoutLoaded" />
                 <div v-else class="min-h-0 overflow-y-auto overscroll-contain p-4 text-par-s text-lab-sc sm:p-5">
+                    <dl v-if="quote.deposit_usd != null" class="mb-3 rounded-xl border border-bord-pr bg-fill-fv px-3 tabular-nums">
+                        <div class="flex flex-wrap items-center justify-between gap-x-2 border-b border-bord-pr py-2 text-lab-pr">
+                            <dt class="flex items-center gap-2 font-medium">
+                                <SvgIcon name="wallet-02" type="line" classes="size-5 shrink-0" aria-hidden="true" />
+                                {{ $t('wallet.wallet_credit') }}
+                            </dt>
+                            <dd class="wrap-anywhere text-xl font-semibold" dir="ltr">USD {{ quote.deposit_usd }}</dd>
+                        </div>
+                        <div class="flex flex-wrap justify-between gap-x-2 pt-2">
+                            <dt>{{ $t('wallet.gateway_charge') }}</dt>
+                            <dd dir="ltr">USD {{ quote.charge_usd }}</dd>
+                        </div>
+                        <div class="flex flex-wrap justify-between gap-x-2 pb-2 pt-1 font-medium text-lab-pr">
+                            <dt>{{ $t('wallet.crypto_total') }}</dt>
+                            <dd dir="ltr">USD {{ quote.total_usd }}</dd>
+                        </div>
+                    </dl>
                     <div class="flex items-center justify-between gap-2">
-                        <span>{{ $t('wallet.crypto_waiting') }}</span>
+                        <span class="flex items-center gap-2">
+                            <span class="size-2 shrink-0 rounded-full bg-amber-500" aria-hidden="true"></span>
+                            {{ $t('wallet.crypto_waiting') }}
+                        </span>
                         <span class="rounded-full bg-fill-qt px-2.5 py-1 font-medium tabular-nums text-lab-pr" dir="ltr" role="timer">{{ timer }}</span>
                     </div>
-                    <figure class="my-4 text-center">
-                        <canvas ref="qr" class="mx-auto h-auto w-[208px] max-w-full rounded-xl bg-white" role="img" :aria-label="$t('wallet.crypto_qr')"></canvas>
+                    <figure class="my-3 text-center">
+                        <canvas ref="qr" class="mx-auto h-auto w-[208px] max-w-full rounded-xl bg-white ring-1 ring-bord-pr" role="img" :aria-label="$t('wallet.crypto_qr')"></canvas>
                         <figcaption class="mt-2">{{ $t('wallet.crypto_qr') }}</figcaption>
                     </figure>
                     <dl class="divide-y divide-bord-pr rounded-xl border border-bord-pr bg-fill-fv px-3">
-                        <div class="flex items-center gap-1 py-2">
-                            <div class="min-w-0 flex-1">
-                                <dt>{{ $t('wallet.crypto_expected') }}</dt>
-                                <dd class="select-all wrap-anywhere text-xl font-semibold tabular-nums text-lab-pr" dir="ltr">{{ quote.amount }} {{ quote.ticker }}</dd>
-                            </div>
-                            <WalletCopy :value="quote.amount" :label="$t('wallet.crypto_copy_amount')" />
+                        <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 py-2">
+                            <dt>{{ $t('wallet.crypto_expected') }}</dt>
+                            <dd class="col-start-1 select-all wrap-anywhere text-xl font-semibold tabular-nums text-lab-pr" dir="ltr">{{ quote.amount }} {{ quote.ticker }}</dd>
+                            <dd class="col-start-2 row-span-2 row-start-1">
+                                <WalletCopy :value="quote.amount" :label="$t('wallet.crypto_copy_amount')" />
+                            </dd>
                         </div>
-                        <div class="flex items-center gap-1 py-2">
-                            <div class="min-w-0 flex-1">
-                                <dt>{{ $t('wallet.crypto_address') }}</dt>
-                                <dd class="select-all break-all font-mono text-par-m text-lab-pr" dir="ltr">{{ quote.address }}</dd>
-                            </div>
-                            <WalletCopy :value="quote.address" :label="$t('wallet.copy_wallet_address')" />
+                        <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 py-2">
+                            <dt>{{ $t('wallet.crypto_address') }}</dt>
+                            <dd class="col-start-1 select-all break-all font-mono text-sm leading-5 text-lab-pr" dir="ltr">{{ quote.address }}</dd>
+                            <dd class="col-start-2 row-span-2 row-start-1">
+                                <WalletCopy :value="quote.address" :label="$t('wallet.copy_wallet_address')" />
+                            </dd>
                         </div>
                     </dl>
-                    <p class="mt-3 leading-relaxed">{{ $t('wallet.crypto_send', { coin: quote.ticker, network: quote.network }) }}</p>
+                    <p class="mt-3 flex gap-2 leading-relaxed">
+                        <SvgIcon name="info-circle" type="line" classes="size-5 shrink-0" aria-hidden="true" />
+                        {{ $t('wallet.crypto_send', { coin: quote.ticker, network: quote.network }) }}
+                    </p>
                     <div class="mt-3 flex flex-wrap justify-between gap-1 border-t border-bord-pr pt-3">
                         <span>{{ $t('wallet.provider_id') }}</span>
-                        <span class="wrap-anywhere tabular-nums text-lab-pr">{{ quote.payment_id }}</span>
+                        <span class="wrap-anywhere tabular-nums text-lab-pr" dir="ltr">{{ quote.payment_id }}</span>
                     </div>
                 </div>
             </DialogPanel>

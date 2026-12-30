@@ -132,6 +132,12 @@ class NowPaymentsCheckout
 
         // Keep the address out of the permanent ledger. A retry can reuse the
         // same invoice even after the short-lived QR quote leaves the cache.
+        if (!empty($result->data['quote'])) {
+            $result->data['quote']['deposit_usd'] = $usd;
+            $result->data['quote']['charge_usd'] = (string) $charge;
+            $result->data['quote']['total_usd'] = $total;
+        }
+
         $quote = $result->data['quote'] ?? null;
         if ($quote && $quote['expires_at'] > time()) {
             Cache::put('nowpayments:quote:'.$payment->payment_uuid, $quote, $quote['expires_at'] - time());

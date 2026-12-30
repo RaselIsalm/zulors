@@ -13,7 +13,7 @@ return [
     'crypto_copy_amount' => 'Copy exact amount',
     'crypto_waiting' => 'Waiting for payment',
     'crypto_verifying' => 'Payment detected. Please wait for verification. Do not send again.',
-    'crypto_send' => 'Send only {coin} on {network}. The full amount must arrive after fees. Check the amount again if the timer runs out.',
+    'crypto_send' => 'Send only {coin} on {network}. The full amount must arrive after fees. Use this address only for this deposit. Recheck the amount when the timer expires.',
     'crypto_txid' => 'Blockchain TXID',
     'provider_id' => 'Provider payment ID',
     'crypto_network' => 'Coin and network',
