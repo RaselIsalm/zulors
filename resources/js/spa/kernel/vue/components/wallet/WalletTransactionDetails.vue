@@ -40,6 +40,9 @@ defineEmits(['close']);
 const rows = computed(() => {
     const transaction = props.transaction;
     const receipt = transaction.nowpayments;
+    const difference = receipt?.difference;
+    const comparable = receipt?.currency && (!receipt.actually_paid_currency || receipt.actually_paid_currency === receipt.currency);
+    const showDifference = comparable && typeof difference === 'string' && /[1-9]/.test(difference);
     const crypto = receipt ? [
         ['wallet.gateway_charge', 'USD ' + receipt.charge_usd],
         ['wallet.crypto_total', 'USD ' + receipt.total_usd],
@@ -48,6 +51,8 @@ const rows = computed(() => {
         ['wallet.crypto_network', receipt.network],
         ['wallet.crypto_expected', receipt.pay_amount && [receipt.pay_amount, receipt.currency].join(' ')],
         ['wallet.crypto_paid', receipt.actually_paid && [receipt.actually_paid, receipt.actually_paid_currency || receipt.currency].join(' ')],
+        [difference?.startsWith('-') ? 'wallet.crypto_shortfall' : 'wallet.crypto_excess',
+            showDifference && [difference.replace(/^-/, ''), receipt.currency].join(' ')],
         ['wallet.crypto_txid', receipt.txid, true],
     ].filter(([, value]) => value).map(([label, value, copy]) => ({ icon: 'receipt', label, value, copy })) : [];
     return [

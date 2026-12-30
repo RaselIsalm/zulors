@@ -37,7 +37,7 @@
     <WalletDeposit v-if="wallet && panel === 'deposit'" :wallet-store="walletStore" :campaign-id="campaignDepositId" @close="closeDeposit" />
     <WalletTransfer v-if="wallet && panel === 'transfer'" :wallet-store="walletStore" @close="panel = ''" />
     <WalletInfo v-if="wallet && panel === 'info'" :address="wallet.wallet_number" :currency="wallet.currency" @close="panel = ''" />
-    <WalletTransactionDetails v-if="selectedTransaction" :transaction="selectedTransaction" @close="selectedTransaction = null" />
+    <WalletTransactionDetails v-if="selectedTransaction" :transaction="selectedTransaction" @close="closeTransaction" />
 </template>
 
 <script setup>
@@ -211,6 +211,18 @@ watch([loading, () => route.query.action, () => route.query.campaign_id], ([isLo
     if (action === 'deposit' || action === 'transfer') panel.value = action;
 });
 
+function clearPaymentQuery() {
+    const query = { ...route.query };
+    delete query.payment;
+    delete query.np_order;
+    return router.replace({ path: route.path, query, hash: route.hash });
+}
+
+function closeTransaction() {
+    selectedTransaction.value = null;
+    if (route.name === 'wallet_index' && route.query.np_order) clearPaymentQuery();
+}
+
 watch([loading, () => route.query.payment], async ([isLoading, requested]) => {
     if (isLoading) return;
     const status = String(requested || '').toLowerCase();
@@ -225,16 +237,17 @@ watch([loading, () => route.query.payment], async ([isLoading, requested]) => {
     if (orderId) {
         const entry = groups.value.flatMap(group => group.items).find(item => item.nowpayments && item.tnx_id === orderId);
         if (entry?.status?.detail_key === 'completed') toastSuccess(__t('toast.wallet.deposit.success'));
-        else if (entry) selectedTransaction.value = entry;
+        else if (entry) {
+            // The layout keys the wallet by fullPath. Clean the URL after dismissal to keep this dialog mounted.
+            selectedTransaction.value = entry;
+            return;
+        }
     } else {
         if (['success', 'pending'].includes(status)) toastSuccess(__t('toast.wallet.deposit.' + status));
         if (['cancelled', 'failed'].includes(status)) toastError(__t('toast.wallet.deposit.' + status));
     }
     if (route.name === 'wallet_index' && route.query.payment === requested) {
-        const query = { ...route.query };
-        delete query.payment;
-        delete query.np_order;
-        await router.replace({ path: route.path, query, hash: route.hash });
+        await clearPaymentQuery();
     }
 });
 </script>

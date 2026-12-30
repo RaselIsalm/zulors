@@ -19,6 +19,7 @@
         "test:campaign-integrity": "CAMPAIGN_HARDENING=1 node tests/browser/campaign-post-interactions.mjs && CAMPAIGN_HARDENING=1 CAMPAIGN_NO_CTA=1 node tests/browser/campaign-post-interactions.mjs",
         "test:campaign-posts": "node tests/browser/campaign-post-interactions.mjs && CAMPAIGN_NO_CTA=1 node tests/browser/campaign-post-interactions.mjs",
         "test:campaign-delivery": "CAMPAIGN_DELIVERY=1 CAMPAIGN_HARDENING=1 node tests/browser/campaign-post-interactions.mjs && CAMPAIGN_DELIVERY=1 CAMPAIGN_HARDENING=1 CAMPAIGN_NO_CTA=1 node tests/browser/campaign-post-interactions.mjs",
+        "test:nowpayments": "node tests/browser/nowpayments-flow.mjs",
         "test:binance": "node tests/browser/binance-flow.mjs"
     },
     "dependencies": {

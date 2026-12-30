@@ -3,6 +3,8 @@
 return [
     'wallet_credit' => 'Wallet credit',
     'gateway_charge' => 'Service charge',
+    'crypto_shortfall' => 'Amount short',
+    'crypto_excess' => 'Amount above quote',
     'crypto_expected' => 'Requested amount',
     'crypto_paid' => 'Amount received',
     'crypto_network' => 'Network',
