@@ -23,7 +23,7 @@ use Illuminate\Validation\ValidationException;
 
 class NowPaymentsCheckout
 {
-    public function initiate(User $user, float $amount, ?string $requestKey): PaymentIntentResult
+    public function initiate(User $user, float $amount, ?string $requestKey, ?string $payCurrency = null): PaymentIntentResult
     {
         $settings = app(NowPaymentsSettings::class);
         abort_unless(NowPaymentsSettings::available() && $settings->nowpayments_status && $settings->configured(), 404);
@@ -40,18 +40,30 @@ class NowPaymentsCheckout
             throw ValidationException::withMessages(['Idempotency-Key' => 'The deposit idempotency key is invalid.']);
         }
 
+        if ($payCurrency !== null) {
+            try {
+                $coins = app(NowPaymentsDriver::class)->currencies();
+            } catch (\Illuminate\Http\Client\HttpClientException|\UnexpectedValueException) {
+                return new PaymentIntentResult(null, false, message: __('nowpayments.checkout_unavailable'));
+            }
+            if (!in_array($payCurrency, array_column($coins, 'code'), true)) {
+                throw ValidationException::withMessages(['provider' => __('nowpayments.network_unavailable')]);
+            }
+        }
+
         $usd = number_format($amount, 2, '.', '');
         $charge = BigDecimal::of($usd)->multipliedBy((string) $settings->nowpayments_percent_charge)
             ->dividedBy(100, 8)->plus((string) $settings->nowpayments_fixed_charge)
             ->toScale(2, \Brick\Math\RoundingMode::HalfUp);
         $total = (string) BigDecimal::of($usd)->plus($charge);
-        $payment = DB::transaction(function () use ($user, $requestKey, $usd, $total, $charge, $settings) {
+        $payment = DB::transaction(function () use ($user, $requestKey, $usd, $total, $charge, $settings, $payCurrency) {
             User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
             $existing = $requestKey === null ? null : $user->payments()->where('request_idempotency_key', $requestKey)->first();
 
             if ($existing) {
                 if ($existing->payment_method !== NowPaymentsSettings::DRIVER
                     || data_get($existing->metadata, 'nowpayments.mode','sandbox') !== $settings->nowpayments_mode
+                    || data_get($existing->metadata, 'nowpayments.requested_currency') !== $payCurrency
                     || !$this->sameAmount($existing->amount, $usd)) {
                     throw ValidationException::withMessages(['Idempotency-Key' => 'This deposit key was already used with different deposit details.']);
                 }
@@ -67,7 +79,7 @@ class NowPaymentsCheckout
                 'status' => PaymentStatus::PENDING,
                 'amount' => $usd,
                 'currency' => 'USD',
-                'metadata' => ['nowpayments' => ['state' => 'creating', 'total_usd'=>$total, 'charge_usd'=>(string) $charge, 'mode'=>$settings->nowpayments_mode]],
+                'metadata' => ['nowpayments' => ['state' => 'creating', 'requested_currency' => $payCurrency, 'total_usd'=>$total, 'charge_usd'=>(string) $charge, 'mode'=>$settings->nowpayments_mode]],
             ]);
         }, 3);
 
@@ -77,7 +89,7 @@ class NowPaymentsCheckout
                 ? data_get($payment->metadata, 'nowpayments.checkout_url') : null;
 
             return $url
-                ? new PaymentIntentResult($payment->reference_id, true, $url)
+                ? new PaymentIntentResult($payment->reference_id, true, $url, data: ['order_id' => $payment->payment_uuid])
                 : new PaymentIntentResult(null, false, message: __($payment->status->isPending()
                     ? 'nowpayments.checkout_review' : 'nowpayments.checkout_unavailable'));
         }
@@ -90,7 +102,7 @@ class NowPaymentsCheckout
             'USD',
             $returnUrl,
             $returnUrl.'?cancelled=1',
-            ['payment_uuid' => $payment->payment_uuid],
+            ['payment_uuid' => $payment->payment_uuid, 'pay_currency' => $payCurrency],
         );
 
         try {
@@ -99,12 +111,16 @@ class NowPaymentsCheckout
             $result = new PaymentIntentResult(null, false, message: __('nowpayments.checkout_review'), data: ['review' => true]);
         }
 
+        $result->data['order_id'] = $payment->payment_uuid;
         $review = $result->data['review'] ?? false;
         $payment->update([
             'reference_id' => $result->referenceId,
             'status' => $result->success || $review ? PaymentStatus::PENDING : PaymentStatus::FAILED,
             'metadata' => ['nowpayments' => [
                 'total_usd'=>$total, 'charge_usd'=>(string) $charge, 'mode'=>$settings->nowpayments_mode,
+                'requested_currency' => $payCurrency,
+                'pay_currency' => $payCurrency,
+                'payment_id' => $result->data['payment_id'] ?? null,
                 'state' => $result->success ? 'open' : ($review ? 'needs_review' : 'failed'),
                 'checkout_url' => $result->success ? $result->url : null,
             ]],
@@ -277,9 +293,22 @@ class NowPaymentsCheckout
                     }
                     $ids = [];
                 }
-                foreach ($ids as $id) {
+                $ids = array_values(array_map('strval', $ids));
+                for ($i = 0; $i < count($ids); $i++) {
+                    $id = $ids[$i];
                     $payload = $driver->retrievePayment((string) $id, $mode);
                     if ((string) ($payload['payment_id'] ?? '') !== (string) $id) throw new \UnexpectedValueException('Unmatched payment');
+                    // A different asset can settle under a child ID while the original stays waiting.
+                    $extra = $payload['payment_extra_ids'] ?? [];
+                    if (!is_array($extra) || count($extra) > 10 || ($payload['order_id'] ?? null) !== $payment->payment_uuid
+                        || (string) ($payload['invoice_id'] ?? $payment->reference_id) !== $payment->reference_id) {
+                        throw new \UnexpectedValueException('Unmatched payment links');
+                    }
+                    foreach ($extra as $linked) {
+                        if (!NowPaymentsDriver::validId($linked)) throw new \UnexpectedValueException('Invalid payment link');
+                        if (!in_array((string) $linked, $ids, true)) $ids[] = (string) $linked;
+                    }
+                    if (count($ids) > 10) throw new \UnexpectedValueException('Too many payment links');
                     $batch[] = $payload;
                 }
             } else {
@@ -317,7 +346,10 @@ class NowPaymentsCheckout
             $metadata = $fresh->metadata ?? [];
             $metadata['nowpayments']['last_reconciled_at'] = now()->toDateTimeString();
             $metadata['nowpayments']['reconcile_error'] = $error;
-            $metadata['nowpayments']['next_check_at'] = now()->addMinutes($error ? 60 : 5)->toDateTimeString();
+            $recent = $fresh->status->isPending() && $fresh->created_at->isGt(now()->subMinutes(30))
+                && isset($metadata['nowpayments']['payment_id']) && empty($metadata['nowpayments']['review_reason']);
+            $delay = $recent ? ($error ? 60 : 15) : ($error ? 3600 : 300);
+            $metadata['nowpayments']['next_check_at'] = now()->addSeconds($delay)->toDateTimeString();
             $fresh->update(['metadata' => $metadata]);
         });
 

@@ -34,6 +34,7 @@ return [
     'sandbox_key' => 'Use a key for the selected mode. Leave blank to keep its saved value.',
     'usd_wallet_required' => 'NOWPayments requires a USD wallet.',
     'keys_required' => 'Enter both keys for the selected mode before enabling NOWPayments.',
+    'network_unavailable' => 'Could not open this network for that amount. Check the minimum or choose another network.',
     'checkout_unavailable' => 'NOWPayments could not create a checkout. Check the amount or try again later.',
     'checkout_review' => 'This checkout is awaiting review. Check your wallet history before making another payment.',
 ];

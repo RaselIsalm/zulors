@@ -19,10 +19,24 @@ $routes->refreshNameLookups();
 $app['router']->setRoutes($routes);
 
 Illuminate\Support\Facades\Http::preventStrayRequests();
-Illuminate\Support\Facades\Http::fake([App\Services\Payment\Drivers\NowPaymentsDriver::API.'/invoice' => function ($request) {
-    file_put_contents(getenv('AD_BUILDER_TEST_DIR').'/issued.json', json_encode($request->data()));
-    return Illuminate\Support\Facades\Http::response(['id'=>1234,'invoice_url'=>'https://sandbox.nowpayments.io/payment/?iid=1234'],201);
-}]);
+$api = App\Services\Payment\Drivers\NowPaymentsDriver::API;
+Illuminate\Support\Facades\Http::fake([
+    $api.'/merchant/coins' => ['selectedCurrencies' => ['USDTBSC']],
+    $api.'/full-currencies' => ['currencies' => [
+        ['code' => 'USDTBSC', 'ticker' => 'usdt', 'network' => 'bsc', 'enable' => true, 'available_for_payment' => true],
+    ]],
+    $api.'/invoice-payment' => function ($request) {
+        $order = json_decode(file_get_contents(getenv('AD_BUILDER_TEST_DIR').'/issued.json'), true);
+        return Illuminate\Support\Facades\Http::response([
+            'payment_id' => 789, 'order_id' => $order['order_id'], 'price_amount' => $order['price_amount'],
+            'price_currency' => 'usd', 'payment_status' => 'waiting', 'pay_currency' => $request['pay_currency'],
+        ], 201);
+    },
+    $api.'/invoice' => function ($request) {
+        file_put_contents(getenv('AD_BUILDER_TEST_DIR').'/issued.json', json_encode($request->data()));
+        return Illuminate\Support\Facades\Http::response(['id'=>1234,'invoice_url'=>'https://sandbox.nowpayments.io/payment/?iid=1234'],201);
+    },
+]);
 $request = Illuminate\Http\Request::capture();
 $kernel = $app->make(Illuminate\Contracts\Http\Kernel::class);
 $response = $kernel->handle($request);

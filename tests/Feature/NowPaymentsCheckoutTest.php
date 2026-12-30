@@ -107,6 +107,62 @@ class NowPaymentsCheckoutTest extends TestCase
         $this->postJson('/api/wallet/deposit', $data)->assertUnprocessable();
     }
 
+    public function test_wallet_tracks_the_selected_network_and_recovers_a_finished_child_without_ipn(): void
+    {
+        $this->actingAs($owner = $this->walletUser('np-child'));
+        $driver = app(NowPaymentsDriver::class);
+        $checkout = app(NowPaymentsCheckout::class);
+        $api = NowPaymentsDriver::API;
+        Http::fake([
+            $api.'/merchant/coins' => ['selectedCurrencies' => ['BNBBSC', 'BTC']],
+            $api.'/full-currencies' => ['currencies' => [
+                ['code' => 'BNBBSC', 'ticker' => 'bnb', 'enable' => true, 'available_for_payment' => true],
+                ['code' => 'BTC', 'enable' => true, 'available_for_payment' => false],
+                ['code' => 'ETH', 'enable' => true, 'available_for_payment' => true],
+            ]],
+            $api.'/invoice' => ['id' => 1234, 'invoice_url' => 'https://nowpayments.io/payment/?iid=1234'],
+            $api.'/invoice-payment' => function (Request $request) {
+                $this->assertSame(['iid' => '1234', 'pay_currency' => 'bnbbsc'], $request->data());
+                return Http::response([
+                    'order_id' => Payment::sole()->payment_uuid, 'payment_id' => 123,
+                    'payment_status' => 'waiting', 'pay_currency' => 'bnbbsc',
+                    'price_currency' => 'usd', 'price_amount' => 5,
+                ], 201);
+            },
+        ]);
+        $this->getJson('/api/wallet/nowpayments/currencies')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.code', 'bnbbsc');
+        $data = ['provider' => 'nowpayments', 'request_id' => (string) Str::uuid(), 'amount' => '5.00', 'pay_currency' => 'bnbbsc'];
+        $this->postJson('/api/wallet/deposit', array_replace($data, ['pay_currency' => 'btc']))->assertJsonStructure(['errors' => ['provider']]);
+        $this->assertDatabaseCount('payments', 0);
+        $this->postJson('/api/wallet/deposit', $data)->assertSuccessful()
+            ->assertJsonPath('data.checkout_url', 'https://nowpayments.io/payment?iid=1234&paymentId=123');
+        $payment = Payment::sole();
+        $this->assertSame('123', data_get($payment->metadata, 'nowpayments.payment_id'));
+        $this->postJson('/api/wallet/deposit', $data)->assertSuccessful()->assertJsonPath('data.order_id', $payment->payment_uuid);
+        Http::assertSentCount(4);
+
+        $parent = array_replace($this->payload($payment), [
+            'payment_id' => 123, 'payment_status' => 'waiting', 'price_amount' => 5, 'actually_paid' => 0,
+            'pay_currency' => 'bnbbsc', 'payment_extra_ids' => ['789', 789],
+        ]);
+        $child = array_replace($this->payload($payment), [
+            'parent_payment_id' => 123, 'price_amount' => 5, 'pay_currency' => 'usdtbsc',
+            'pay_amount' => '4.99', 'actually_paid' => '4.99',
+        ]);
+        Http::fake([
+            $api.'/payment/123' => Http::response($parent),
+            $api.'/payment/789' => Http::sequence()->push(array_replace($child, ['invoice_id' => 999]))->push($child),
+        ]);
+        $this->assertFalse($checkout->reconcile($payment, $driver));
+        $this->assertDatabaseCount('wallet_transactions', 0);
+        $this->assertTrue($checkout->reconcile($payment->fresh(), $driver));
+        $this->sendNotification($child)->assertNoContent();
+        $this->assertSame('789', data_get($payment->fresh()->metadata, 'nowpayments.credited_id'));
+        $this->assertDatabaseCount('wallet_transactions', 1);
+        $this->assertEquals(5, $owner->wallet->fresh()->balance->getAmount());
+    }
+
     public function test_only_a_matching_finished_notification_credits_the_wallet_once(): void
     {
         $owner = $this->walletUser('nowpayments-finish');

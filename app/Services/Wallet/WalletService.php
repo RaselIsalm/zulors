@@ -30,7 +30,7 @@ class WalletService
 	{
         if ($providerData['driver'] === 'nowpayments') {
             return app(\App\Services\Payment\NowPayments\NowPaymentsCheckout::class)
-                ->initiate($this->userData, $amount, $providerData['request_idempotency_key'] ?? null);
+                ->initiate($this->userData, $amount, $providerData['request_idempotency_key'] ?? null, $providerData['pay_currency'] ?? null);
         }
 
 		$paymentIntentService = app(PaymentIntentService::class, ['driverName' => $providerData['driver']]);

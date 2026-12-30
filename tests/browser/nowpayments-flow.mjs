@@ -31,7 +31,8 @@ try {
     await expect.poll(async () => { try { return (await fetch(origin + '/up')).status; } catch { return 0; } }).toBe(200);
     browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
 
-    const page = await browser.newPage();
+    const context = await browser.newContext();
+    const page = await context.newPage();
     page.on('pageerror',e=>console.log(e.message.slice(0,120)));
     await page.context().route('https://sandbox.nowpayments.io/**',route=>route.fulfill({body:'simulated hosted checkout'}));
     await page.goto(origin+'/__nowpayments-test/login');
@@ -40,15 +41,23 @@ try {
     await page.locator('input[inputmode="decimal"]').first().fill('20');
     await expect(page.locator('dl[aria-live="polite"] dd')).toHaveText(['USD 20.00','USD 0.00','USD 20.00']);
     console.log('USD preview passed');
+    await page.getByRole('dialog').locator('select').selectOption('usdtbsc');
     const deposit=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/wallet/deposit');
     await page.getByRole('dialog').getByRole('button',{name:'Continue',exact:true}).click();
     assert.equal((await deposit).ok(),true);
     const invoice=JSON.parse(await readFile(scratch+'/issued.json','utf8'));
     assert.equal(invoice.price_amount,20);
     assert.equal(new URL(invoice.success_url).origin,origin);
-    await page.goto(invoice.success_url, { waitUntil: 'domcontentloaded' });
+    const checkout = page.locator('iframe[title="NOWPayments"]');
+    await expect(checkout).toHaveAttribute('src', 'https://sandbox.nowpayments.io/payment/?iid=1234&paymentId=789');
+    await expect(checkout.contentFrame().locator('body')).toContainText('simulated hosted checkout');
+    await expect(page).toHaveURL(url => url.pathname === '/wallet');
     const dialog = page.getByRole('dialog');
-    await expect(dialog.getByText(/Waiting for payment verification/)).toBeVisible({ timeout: 15000 });
+    // Simulate a second tab returning from full-page checkout before verification.
+    const returned = await page.context().newPage();
+    await returned.goto(invoice.success_url, { waitUntil: 'domcontentloaded' });
+    const receipt = returned.getByRole('dialog');
+    await expect(receipt.getByText(/Waiting for payment verification/)).toBeVisible({ timeout: 15000 });
     async function notify(status, paid) {
         const body = JSON.stringify({
             actually_paid: paid, invoice_id: 1234, order_id: invoice.order_id, pay_amount: '19.97837595',
@@ -62,18 +71,27 @@ try {
     }
 
     await notify('confirmed', '19.97837594');
-    await expect(dialog.getByText(/0\.00000001 usdtbsc/i)).toBeVisible({ timeout: 18000 });
+    await expect(receipt.getByText(/0\.00000001 usdtbsc/i)).toBeVisible({ timeout: 18000 });
+    await expect(checkout).toBeVisible();
     await notify('finished', '19.97837595');
     await notify('finished', '19.97837595');
+    await expect(checkout).toHaveCount(0, { timeout: 18000 });
+    await expect(dialog).toHaveCount(0);
+    await expect(receipt).toHaveCount(0, { timeout: 18000 });
+    await expect(returned).toHaveURL(url => !url.searchParams.has('np_order'));
+    await returned.close();
+    await page.locator('#transactions').getByText('NOWPayments', {exact:false}).first().click({timeout:10000});
     await expect(dialog.getByText(/19\.97837595 usdtbsc/i)).toHaveCount(2, { timeout: 18000 });
     await expect(dialog.getByText('Completed', { exact: true })).toBeVisible();
     await dialog.getByRole('button', { name: 'Close', exact: true }).first().click();
-    await expect(page).toHaveURL(url => !url.searchParams.has('np_order'));
+    await page.goto(invoice.success_url, { waitUntil: 'domcontentloaded' });
+    await expect(page).toHaveURL(url => url.pathname === '/wallet' && !url.searchParams.has('np_order'));
+    await expect(dialog).toHaveCount(0);
     const ledger = await page.evaluate(async () => Object.values((await (await fetch('/api/wallet/transactions')).json()).data).flat());
     assert.equal(ledger.length, 1);
     assert.equal(ledger[0].status.key, 'completed');
     assert.equal(Number(ledger[0].amount.raw), 20);
-    console.log('Open receipt, precise shortfall, duplicate signed events and one USD 20 ledger row passed.');
+    console.log('Embedded checkout and pending receipt auto-close, precise shortfall, duplicate signed events and one USD 20 ledger row passed.');
 } catch (error) {
     console.error(output.slice(-350));
     throw error;

@@ -34,7 +34,22 @@
         </section>
     </template>
 
-    <WalletDeposit v-if="wallet && panel === 'deposit'" :wallet-store="walletStore" :campaign-id="campaignDepositId" @close="closeDeposit" />
+    <WalletDeposit v-if="wallet && panel === 'deposit'" :wallet-store="walletStore" :campaign-id="campaignDepositId" @close="closeDeposit" @checkout="trackCheckout" />
+    <Dialog v-if="checkout" :open="true" class="relative z-[120] font-sans" @close="closeCheckout">
+        <div class="fixed inset-0 bg-black/50" aria-hidden="true"></div>
+        <div class="fixed inset-0 flex items-center justify-center sm:p-4">
+            <DialogPanel class="flex h-full max-h-[900px] w-full max-w-3xl flex-col overflow-hidden bg-bg-pr text-lab-pr sm:rounded-2xl">
+                <div class="flex shrink-0 items-center justify-between gap-2 border-b border-bord-pr px-4 py-2">
+                    <DialogTitle class="font-medium">NOWPayments</DialogTitle>
+                    <a :href="checkout.url" class="ml-auto text-par-s underline">{{ $t('wallet.crypto_external') }}</a>
+                    <WalletButton secondary :label="$t('labels.close')" @click="closeCheckout" />
+                </div>
+                <iframe class="min-h-0 w-full flex-1 bg-white" :src="checkout.url" title="NOWPayments"
+                    sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
+                    allow="clipboard-write" referrerpolicy="no-referrer" @load="checkoutLoaded" />
+            </DialogPanel>
+        </div>
+    </Dialog>
     <WalletTransfer v-if="wallet && panel === 'transfer'" :wallet-store="walletStore" @close="panel = ''" />
     <WalletInfo v-if="wallet && panel === 'info'" :address="wallet.wallet_number" :currency="wallet.currency" @close="panel = ''" />
     <WalletTransactionDetails v-if="selectedTransaction" :transaction="selectedTransaction" @close="closeTransaction" />
@@ -42,6 +57,7 @@
 
 <script setup>
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
+import { Dialog, DialogPanel, DialogTitle } from '@headlessui/vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useInstantRevalidation } from '@/kernel/vue/composables/instant-revalidation/index.js';
 import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
@@ -106,6 +122,29 @@ let listener;
 let activeViewer;
 let dirty = false;
 let lastCheck = 0;
+const checkout = ref(null);
+
+function trackCheckout(orderId, url) {
+    closeDeposit();
+    checkout.value = { orderId, url };
+    depositChanged();
+}
+
+function closeCheckout() {
+    const orderId = checkout.value?.orderId;
+    checkout.value = null;
+    selectedTransaction.value = groups.value.flatMap(group => group.items)
+        .find(item => item.nowpayments && item.tnx_id === orderId) ?? null;
+    depositChanged();
+}
+
+function checkoutLoaded(event) {
+    // A return URL can trigger a refresh but can never prove payment.
+    const location = event.target.contentDocument?.location;
+    if (location?.pathname === '/wallet' && new URLSearchParams(location.search).get('np_order') === checkout.value?.orderId) {
+        closeCheckout();
+    }
+}
 
 const nowPaymentsPending = computed(() => groups.value.some(group => group.items.some(item =>
     item.nowpayments && item.status?.key === 'pending' && !item.nowpayments.review)));
@@ -128,21 +167,45 @@ watch(() => wallet.value?.viewer_id, bindDeposits);
 
 function syncSelectedTransaction() {
     const current = selectedTransaction.value;
-    if (!current) return;
-    selectedTransaction.value = groups.value.flatMap(group => group.items).find(item =>
-        current.binance_order_id ? item.binance_order_id === current.binance_order_id :
-            (item.id === current.id || (current.tnx_id && item.tnx_id === current.tnx_id))
-    ) ?? null;
+    const items = groups.value.flatMap(group => group.items);
+    const orders = new Map(items.filter(item => item.nowpayments).map(item => [item.tnx_id, item]));
+    const active = orders.get(checkout.value?.orderId);
+    const receipt = current?.nowpayments && orders.get(current.tnx_id);
+    const posted = active?.status?.detail_key === 'completed';
+    const receiptPosted = current?.status?.key === 'pending' && receipt?.status?.detail_key === 'completed';
+    if (posted) {
+        checkout.value = null;
+    } else if (active && (active.status?.key !== 'pending' || active.nowpayments.review)) {
+        checkout.value = null;
+        selectedTransaction.value = active;
+    }
+    if (receiptPosted) {
+        closeTransaction();
+    } else if (receipt) {
+        selectedTransaction.value = receipt;
+    } else if (current && !current.nowpayments) {
+        selectedTransaction.value = items.find(item => current.binance_order_id
+            ? item.binance_order_id === current.binance_order_id : item.id === current.id) ?? null;
+    }
+    if (posted || receiptPosted) {
+        toastSuccess(__t('toast.wallet.deposit.success'));
+        if (route.query.action === 'deposit' && !panel.value) {
+            const query = { ...route.query };
+            delete query.action;
+            router.replace({ path: route.path, query, hash: route.hash });
+        }
+    }
 }
 
 async function refreshProcessing() {
-    if (document.hidden || loading.value || processingRequest) return;
-    if (!dirty && !processingBinance.value && (!nowPaymentsPending.value || Date.now() - lastCheck < 3800)) return;
+    if ((document.hidden && !checkout.value) || loading.value || processingRequest || disposed) return;
+    if (!dirty && !processingBinance.value && ((!checkout.value && !nowPaymentsPending.value) || Date.now() - lastCheck < 3800)) return;
     dirty = false;
     lastCheck = Date.now();
     processingRequest = true;
     try {
         await props.walletStore.fetchTransactions();
+        if (disposed) return;
         syncSelectedTransaction();
         await props.walletStore.fetchWalletData({ silent: true });
     } catch {

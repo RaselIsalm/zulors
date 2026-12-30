@@ -29,6 +29,17 @@
                     <p v-if="providerErrors.length" :id="formId + '-provider-error'" class="mt-1 text-par-s text-red-900" role="alert">{{ providerErrors[0] }}</p>
                 </fieldset>
                 <section v-if="selected === 'nowpayments'" class="rounded-xl border border-bord-pr p-3 text-par-s text-lab-sc">
+                    <label class="mb-3 block text-lab-pr">
+                        {{ $t('wallet.crypto_network') }}
+                        <select v-model="currency" required class="mt-1 block min-h-11 w-full rounded-lg border border-edge-pr bg-bg-pr px-2"
+                            :disabled="!coins.length" @change="providerErrors = []">
+                            <option value="" disabled>{{ $t(loadingCoins ? 'labels.loading' : 'wallet.crypto_choose') }}</option>
+                            <option v-for="coin in coins" :key="coin.code" :value="coin.code">{{ coin.label }}</option>
+                        </select>
+                    </label>
+                    <button v-if="!loadingCoins && !coins.length" type="button" class="mb-3 underline" @click="loadCoins">
+                        {{ $t('wallet.crypto_retry') }}
+                    </button>
                     <dl class="space-y-1.5 tabular-nums" aria-live="polite">
                         <div class="flex justify-between gap-3"><dt>{{ $t('wallet.wallet_credit') }}</dt><dd class="text-lab-pr">USD {{ usd(principal) }}</dd></div>
                         <div class="flex justify-between gap-3"><dt>{{ $t('wallet.gateway_charge') }}</dt><dd>USD {{ usd(charge) }}</dd></div>
@@ -50,6 +61,7 @@
 
 <script setup>
 import { computed, onMounted, ref, useId, watch } from 'vue';
+import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
 import WalletButton from './WalletButton.vue';
 import WalletDialog from './WalletDialog.vue';
@@ -59,7 +71,7 @@ const props = defineProps({
     walletStore: { type: Object, required: true },
     campaignId: { type: String, default: null },
 });
-const emit = defineEmits(['close']);
+const emit = defineEmits(['close', 'checkout']);
 const formId = useId();
 const loading = ref(true);
 const submitting = ref(false);
@@ -67,6 +79,26 @@ const amount = ref(props.campaignId ? String(embedder('config.wallet.deposit.cam
 const selected = ref(null);
 const amountErrors = ref([]);
 let nowPaymentsRequest;
+const currency = ref('');
+const coins = ref([]);
+const loadingCoins = ref(false);
+
+async function loadCoins() {
+    if (loadingCoins.value || coins.value.length) return;
+    loadingCoins.value = true;
+    try {
+        const response = await colibriAPI().wallet().getFrom('nowpayments/currencies');
+        coins.value = response.data.data;
+    } catch {
+        coins.value = [];
+    } finally {
+        loadingCoins.value = false;
+    }
+}
+
+watch(selected, provider => {
+    if (provider === 'nowpayments') loadCoins();
+});
 const providerErrors = ref([]);
 const providers = computed(() => props.campaignId
     ? (props.walletStore.paymentProviders ?? []).filter(provider => provider.id === 'stripe')
@@ -84,6 +116,7 @@ const charge = computed(() => cents(selectedProvider.value?.fixed_charge)
     + Math.round(principal.value * cents(selectedProvider.value?.percent_charge) / 10000));
 const valid = computed(() => {
     const value = Number(amount.value);
+    if (selected.value === 'nowpayments' && !currency.value) return false;
     return !loading.value && (selected.value !== 'nowpayments' || /^\d+(?:\.\d{1,2})?$/.test(amount.value)) && amount.value.trim() && Number.isFinite(value) && value >= min.value && value <= max.value
         && providers.value.some(provider => provider.id === selected.value);
 });
@@ -107,18 +140,24 @@ async function submit() {
     amountErrors.value = [];
     providerErrors.value = [];
     try {
-        if (selected.value === 'nowpayments' && nowPaymentsRequest?.amount !== Number(amount.value)) {
-            nowPaymentsRequest = { amount: Number(amount.value), id: crypto.randomUUID() };
+        if (selected.value === 'nowpayments') {
+            if (nowPaymentsRequest?.amount !== Number(amount.value) || nowPaymentsRequest.currency !== currency.value) {
+                nowPaymentsRequest = { amount: Number(amount.value), currency: currency.value, id: crypto.randomUUID() };
+            }
         }
         const response = await props.walletStore.createDepositPayment({
-            ...(selected.value === 'nowpayments' ? { request_id: nowPaymentsRequest.id } : {}),
+            ...(selected.value === 'nowpayments' ? { request_id: nowPaymentsRequest.id, pay_currency: currency.value } : {}),
             amount: amount.value,
             provider: selected.value,
             ...(props.campaignId ? { campaign_id: props.campaignId } : {}),
         });
         const payment = response.data.data;
         if (payment?.is_hosted_checkout && payment.checkout_url) {
-            window.location.href = payment.checkout_url;
+            if (selected.value === 'nowpayments' && payment.order_id) {
+                emit('checkout', payment.order_id, payment.checkout_url);
+            } else {
+                window.location.href = payment.checkout_url;
+            }
             return;
         }
         await Promise.allSettled([props.walletStore.fetchWalletData(), props.walletStore.fetchTransactions()]);

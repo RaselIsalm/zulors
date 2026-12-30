@@ -8,11 +8,43 @@ use App\Services\Payment\DTO\PaymentIntentResult;
 use App\Services\Payment\Interfaces\PaymentGatewayInterface;
 use App\Settings\Acquiring\NowPaymentsSettings;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
 class NowPaymentsDriver implements PaymentGatewayInterface
 {
     public const API = 'https://api-sandbox.nowpayments.io/v1';
+
+    public function currencies(): array
+    {
+        $settings = app(NowPaymentsSettings::class);
+        $mode = $settings->nowpayments_mode;
+        [$key] = $settings->credentials($mode);
+
+        return Cache::remember('nowpayments:coins:'.$mode.':'.hash('sha256', $key), 300, function () {
+            $selected = $this->client()->get('merchant/coins')->throw()->json('selectedCurrencies');
+            $currencies = $this->client()->get('full-currencies')->throw()->json('currencies');
+            if (!is_array($selected) || !is_array($currencies)) throw new \UnexpectedValueException('Invalid currency list');
+
+            $coins = [];
+            foreach ($currencies as $coin) {
+                $code = strtolower($coin['code'] ?? '');
+                if (!preg_match('/^[a-z0-9]{2,40}$/D', $code) || !($coin['enable'] ?? false)
+                    || !($coin['available_for_payment'] ?? false) || !in_array(strtoupper($code), $selected, true)) continue;
+
+                $label = strtoupper($coin['ticker'] ?? $code);
+                $network = NowPaymentsAmounts::details(['pay_currency' => $code])['network'] ?? strtoupper($coin['network'] ?? '');
+                $coins[$code] = ['code' => $code, 'label' => $label.' · '.($network ?: strtoupper($code))];
+            }
+            if (!$coins) throw new \UnexpectedValueException('No payment networks available');
+
+            // Keep common networks together and sort the rest by the label shown in the selector.
+            uasort($coins, fn ($a, $b) => strnatcasecmp($a['label'], $b['label']));
+            $preferred = array_flip(['usdtbsc', 'usdttrc20', 'usdterc20', 'bnbbsc', 'btc']);
+
+            return array_values(array_replace(array_intersect_key($preferred, $coins), $coins));
+        });
+    }
 
     public function createPaymentIntent(PaymentIntent $intent): PaymentIntentResult
     {
@@ -41,7 +73,34 @@ class NowPaymentsDriver implements PaymentGatewayInterface
             return new PaymentIntentResult(null, false, message: __('nowpayments.checkout_review'), data: ['review' => true]);
         }
 
-        return new PaymentIntentResult((string) $id, true, $url);
+        $currency = $intent->metadata['pay_currency'] ?? null;
+        if (!$currency) return new PaymentIntentResult((string) $id, true, $url);
+
+        // Bind the hosted session before redirecting, even when invoice listing requires a JWT.
+        try {
+            $response = $this->client()->post('invoice-payment', ['iid' => (string) $id, 'pay_currency' => $currency]);
+        } catch (\Illuminate\Http\Client\ConnectionException) {
+            return new PaymentIntentResult((string) $id, false, message: __('nowpayments.checkout_review'), data: ['review' => true]);
+        }
+        if ($response->clientError()) {
+            return new PaymentIntentResult((string) $id, false, message: __('nowpayments.network_unavailable'));
+        }
+        $payment = $response->json();
+        $paymentId = $payment['payment_id'] ?? null;
+        if (!$response->successful() || !self::validId($paymentId)
+            || ($payment['payment_status'] ?? null) !== 'waiting'
+            || ($payment['order_id'] ?? null) !== $intent->metadata['payment_uuid']
+            || (string) ($payment['invoice_id'] ?? $id) !== (string) $id
+            || ($payment['pay_currency'] ?? null) !== $currency
+            || strtolower($payment['price_currency'] ?? '') !== 'usd'
+            || !NowPaymentsAmounts::amount($payment['price_amount'] ?? null)?->isEqualTo($intent->amount)) {
+            return new PaymentIntentResult((string) $id, false, message: __('nowpayments.checkout_review'), data: ['review' => true]);
+        }
+        // The trailing slash redirects through HTTP and is blocked in secure embedded checkouts.
+        $url = preg_replace('~^https://nowpayments\.io/payment/\?~', 'https://nowpayments.io/payment?', $url);
+        $url .= (str_contains($url, '?') ? '&' : '?').'paymentId='.$paymentId;
+
+        return new PaymentIntentResult((string) $id, true, $url, data: ['payment_id' => (string) $paymentId]);
     }
 
     public function retrievePayment(string $id, ?string $mode = null): array

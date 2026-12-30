@@ -80,6 +80,16 @@ class WalletController extends Controller
         ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     }
 
+    public function nowPaymentsCurrencies(\App\Services\Payment\Drivers\NowPaymentsDriver $driver)
+    {
+        abort_unless($this->getActiveProviders()->contains('driver', 'nowpayments'), 404);
+        try {
+            return $this->responseSuccess(['data' => $driver->currencies()]);
+        } catch (\Illuminate\Http\Client\HttpClientException|\UnexpectedValueException) {
+            abort(503, __('nowpayments.checkout_unavailable'));
+        }
+    }
+
     public function createDepositPayment(Request $request, WalletService $walletService)
     {
         $activeProviders = $this->getActiveProviders();
@@ -93,10 +103,11 @@ class WalletController extends Controller
 
         $maximum = $request->provider === 'nowpayments'
             ? config('payment.providers.nowpayments.max_amount', 1000000) : config('wallet.deposit.max_amount');
-        $validator = Validator::make(data: $request->only('amount', 'provider', 'campaign_id', 'request_id'), rules: [
+        $validator = Validator::make(data: $request->only('amount', 'provider', 'campaign_id', 'request_id', 'pay_currency'), rules: [
             'amount' => ['required', 'numeric', ...($campaignDeposit || in_array($request->provider, ['binance', 'nowpayments'], true) ? ['decimal:0,2'] : []), XRule::join('min', $minimum), XRule::join('max', $maximum)],
             'provider' => ['required', 'string', Rule::in($activeProviders->pluck('driver')->toArray())],
             'campaign_id' => ['nullable', 'integer', 'min:1'],
+            'pay_currency' => ['exclude_unless:provider,nowpayments', 'nullable', 'string', 'regex:/^[a-z0-9]{2,40}$/D'],
             'request_id' => ['exclude_unless:provider,nowpayments', 'nullable', 'uuid']
         ], attributes: [
             'amount' => __('labels.amount'),
@@ -143,6 +154,7 @@ class WalletController extends Controller
             $paymentIntentResult = $walletService->setUserData(me())
                 ->initiateDeposit($request->amount, [
                     ...$providerData,
+                    'pay_currency' => $validator->validated()['pay_currency'] ?? null,
                     ...($requestKey !== null ? ['request_idempotency_key' => $requestKey] : []),
                 ], $campaignId);
 
@@ -160,7 +172,8 @@ class WalletController extends Controller
 			if ($paymentIntentResult->isHostedCheckout()) {
 				$responseData = [
 					'is_hosted_checkout' => true,
-					'checkout_url' => $paymentIntentResult->url
+					'checkout_url' => $paymentIntentResult->url,
+                    ...($request->provider === 'nowpayments' ? ['order_id' => $paymentIntentResult->data['order_id']] : []),
 				];
 			}
 
