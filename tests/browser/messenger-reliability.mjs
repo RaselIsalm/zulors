@@ -17,7 +17,7 @@ const a = '7ec727ba-ed57-4b9f-a2ce-7822a86597cd', b = '13e61709-7358-4f69-b19d-b
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=', 'base64');
 try {
     for (const platform of ['desktop', 'mobile']) {
-        const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+        const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: platform === 'mobile', isMobile: platform === 'mobile' });
         const page = await context.newPage();
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
@@ -39,8 +39,18 @@ try {
         await page.waitForFunction(() => window.publicationTest?.vm);
         const input = page.locator('textarea.chat-composer-field');
         await input.fill('Captured A');
-        await page.getByRole('button', { name: 'Send message', exact: true }).click();
+        const sendButton = page.getByRole('button', { name: 'Send message', exact: true });
+        if (platform === 'mobile') await sendButton.tap();
+        else await sendButton.click();
+        if (platform === 'mobile') {
+            assert.equal(await input.evaluate(element => document.activeElement === element), true,
+                'tapping Send keeps the composer focused for the next message');
+        }
         await page.waitForFunction(() => window.publicationTest.store.chatMessages.some(message => message.meta?.local_outgoing?.stage === 'sending'));
+        if (platform === 'mobile') {
+            assert.equal(await input.evaluate(element => document.activeElement === element), true,
+                'composer stays focused while the send request is pending');
+        }
         await page.waitForFunction(() => document.querySelector('textarea')?.value === '');
         for (let n = 0; n < 100 && !release; n++) await new Promise(done => setTimeout(done, 10));
         assert.equal(requests[0].chat_id, a);
@@ -59,7 +69,13 @@ try {
 
         fail = true;
         await input.fill('Permanent failure');
-        await page.getByRole('button', { name: 'Send message', exact: true }).click();
+        if (platform === 'mobile') await input.evaluate(element => element.blur());
+        if (platform === 'mobile') await sendButton.tap();
+        else await sendButton.click();
+        if (platform === 'mobile') {
+            assert.equal(await input.evaluate(element => document.activeElement === element), false,
+                'sending after the user dismisses the keyboard does not refocus the composer');
+        }
         await page.waitForFunction(() => window.publicationTest.store.chatMessages.some(message => message.meta?.local_outgoing?.stage === 'failed'));
         const uid = await page.evaluate(() => window.publicationTest.store.chatMessages.find(message => message.meta?.local_outgoing?.stage === 'failed').meta.client_uid);
         fail = false;
@@ -69,8 +85,14 @@ try {
 
         await context.setOffline(true);
         await input.fill('Retained offline');
-        await page.getByRole('button', { name: 'Send message', exact: true }).click();
+        if (platform === 'mobile') await sendButton.tap();
+        else await sendButton.click();
         await page.waitForFunction(() => window.publicationTest.store.chatMessages.some(message => message.content === 'Retained offline' && message.meta?.local_outgoing?.stage === 'queued'));
+        await page.waitForFunction(() => document.querySelector('textarea.chat-composer-field')?.value === '');
+        if (platform === 'mobile') {
+            assert.equal(await input.evaluate(element => document.activeElement === element), true,
+                'composer remains focused after the sent draft clears');
+        }
         await context.setOffline(false);
         // Explicit flush also covers app resume when no window online event is delivered.
         await page.evaluate(() => window.publicationTest.store.flushPendingTextMessages());

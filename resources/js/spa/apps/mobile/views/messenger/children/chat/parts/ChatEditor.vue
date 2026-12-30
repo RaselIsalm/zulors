@@ -32,7 +32,8 @@
                     </div>
                 </div>
                 <PrimaryIconButton v-if="hasTyped" class="chat-composer-icon chat-composer-send" aria-label="Send message"
-                    :disabled="state.isSubmitting || selectingAttachments" iconName="send-03" iconType="solid" @click="submitForm" />
+                    :disabled="state.isSubmitting || selectingAttachments" iconName="send-03" iconType="solid"
+                    @pointerdown="preserveSendFocus" @click="submitForm" />
             </div>
             <div v-if="messageLength > 2000" class="px-3 text-xs text-lab-sc" role="status">{{ messageLength }}/2200</div>
         </template>
@@ -295,6 +296,10 @@ import { useConversationDraft } from '@/kernel/vue/composables/chat/use-conversa
                 finally { state.isSubmitting = false; }
             };
 
+            const preserveSendFocus = event => {
+                if (document.activeElement === messageContentField.value) event.preventDefault();
+            };
+
             const getFileExtension = (file) => {
                 return file.name.split('.').pop().toLowerCase();
             }
@@ -436,6 +441,7 @@ import { useConversationDraft } from '@/kernel/vue/composables/chat/use-conversa
 				state: state,
 				messageContent: messageContent,
 				submitForm: submitForm,
+                preserveSendFocus,
 				repliedMessage: repliedMessage,
                 messageContentField: messageContentField,
                 messageImageFileInput: messageImageFileInput,
