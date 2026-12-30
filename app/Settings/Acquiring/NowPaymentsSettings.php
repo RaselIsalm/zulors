@@ -56,7 +56,7 @@ class NowPaymentsSettings extends Acquiring
 
     public static function available(): bool
     {
-        return app()->environment('staging', 'testing');
+        return app()->environment('production', 'staging', 'testing');
     }
 
     public function configured(): bool

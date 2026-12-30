@@ -24,7 +24,7 @@ final class VirtualCardSettings extends Settings
 
     public static function available(): bool
     {
-        return app()->environment('staging', 'testing');
+        return app()->environment('production', 'staging', 'testing');
     }
 
     public function profile(?string $mode = null): array
