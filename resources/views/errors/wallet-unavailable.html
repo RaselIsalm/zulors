@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Wallet temporarily unavailable</title>
+    <style>
+        :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif }
+        main { max-width: 28rem; margin: 18vh auto; padding: 1.5rem }
+        h1 { font-size: 1.5rem }
+        a { color: inherit; font-weight: 600 }
+    </style>
+</head>
+<body>
+<main>
+    <h1>Wallet temporarily unavailable</h1>
+    <p id="status" role="status">Please try again shortly.</p>
+    <p>If you already sent a payment, check its status before sending again.</p>
+    <a href="/wallet">Retry wallet</a>
+</main>
+<script>
+    // Only reload this GET once per outage, even if the health check recovers first.
+    const statusText = document.getElementById('status');
+    async function recover() {
+        const key = 'wallet-recovery-at';
+        if (Date.now() - Number(sessionStorage.getItem(key)) < 60000) return;
+        statusText.textContent = 'Checking the connection. Your wallet will reopen when available.';
+        for (const delay of [5000, 10000, 20000, 30000]) {
+            await new Promise(resolve => setTimeout(resolve, delay));
+            try {
+                const response = await fetch('/up', { cache: 'no-store', redirect: 'error' });
+                if (response.ok && (await response.json()).status === 'ok') {
+                    sessionStorage.setItem(key, String(Date.now()));
+                    location.reload();
+                    return;
+                }
+            } catch {}
+        }
+        statusText.textContent = 'Please try again shortly.';
+    }
+    recover().catch(() => {});
+</script>
+</body>
+</html>

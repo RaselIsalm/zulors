@@ -14,6 +14,7 @@ const useWSConnectionStatus = function() {
 
     onMounted(() => {
         window.addEventListener('colibri:ws-status', updateStatus);
+        updateStatus({ detail: window.ColibriBRState });
     });
 
     onUnmounted(() => {

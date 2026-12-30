@@ -18,13 +18,9 @@ const useWalletStore = defineStore('wallet_store', {
     getters: {
     },
     actions: {
-		fetchWalletData: async function({ silent = false } = {}) {
-			await colibriAPI().wallet().getFrom('data').then((response) => {
+		fetchWalletData: async function() {
+			return colibriAPI().wallet().getFrom('data').then((response) => {
 				this.walletData = response.data.data;
-			}).catch((error) => {
-				if(! silent && error.response) {
-					alert(error.response.data.message);
-				}
 			});
 		},
 		claimReward: async function() {
@@ -47,15 +43,11 @@ const useWalletStore = defineStore('wallet_store', {
 			return await colibriAPI().wallet().with(data).sendTo('deposit');
 		},
 		fetchTransactions: async function() {
-			await colibriAPI().wallet().getFrom('transactions').then((response) => {
+			return colibriAPI().wallet().getFrom('transactions').then((response) => {
 				this.transactions.today = response.data.data.today;
 				this.transactions.thisWeek = response.data.data.this_week;
 				this.transactions.thisMonth = response.data.data.this_month;
 				this.transactions.other = response.data.data.other;
-			}).catch((error) => {
-				if(error.response) {
-					alert(error.response.data.message);
-				}
 			});
 		},
 		fetchReceivers: async function(walletNumber) {

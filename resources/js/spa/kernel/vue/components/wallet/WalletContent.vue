@@ -98,6 +98,9 @@ const groups = computed(() => [
 
 const processingBinance = computed(() => groups.value.some(group => group.items.some(item => item.binance_processing)));
 let processingTimer;
+let retryTimer;
+let retryCount = 0;
+let disposed = false;
 let processingRequest = false;
 let listener;
 let activeViewer;
@@ -152,7 +155,24 @@ async function refreshProcessing() {
 async function refresh() {
     const results = await Promise.allSettled([props.walletStore.fetchWalletData(), props.walletStore.fetchTransactions()]);
     const failure = results.find(result => result.status === 'rejected');
-    if (failure) toastError(failure.reason?.response?.data?.message || failure.reason?.message || __t('wallet.load_failed'));
+    if (disposed) return;
+    clearTimeout(retryTimer);
+    if (!failure) {
+        retryCount = 0;
+        return;
+    }
+
+    // Only replay the two read requests. Never resubmit a deposit or transfer.
+    const transient = results.some(result => result.status === 'rejected'
+        && (!result.reason?.response || [502, 503, 504].includes(result.reason.response.status)));
+    if (transient && retryCount < 3) {
+        retryTimer = setTimeout(async () => {
+            await refresh();
+            if (!disposed) syncSelectedTransaction();
+        }, 5000 * 2 ** retryCount++);
+        return;
+    }
+    toastError(failure.reason?.response?.data?.message || __t('wallet.load_failed'));
 }
 
 async function load() {
@@ -182,6 +202,8 @@ onMounted(async () => {
     if (route.hash === '#transactions') document.getElementById('transactions')?.scrollIntoView();
 });
 onUnmounted(() => {
+    disposed = true;
+    clearTimeout(retryTimer);
     clearInterval(processingTimer);
     window.removeEventListener('colibri:ws-status', bindDeposits);
     listener?.stopListening('.wallet.deposit.changed', depositChanged);

@@ -18,8 +18,6 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
-use Illuminate\Database\QueryException;
-use Illuminate\Database\ConnectionException;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -122,8 +120,17 @@ return Application::configure(basePath: dirname(__DIR__))->withRouting(
                 ], 429)->withHeaders($headers);
             });
 
-            $exceptions->render(function (QueryException|ConnectionException|\PDOException $exception, Request $request) {
+            $exceptions->render(function (\PDOException $exception, Request $request) {
                 if (! $request->is('api/*') && ! $request->expectsJson()) {
+                    // Render without Blade, sessions or settings while MySQL is unavailable.
+                    $driverCode = (int) ($exception->errorInfo[1] ?? $exception->getCode());
+                    if ($request->isMethod('GET') && $request->is('wallet')
+                        && in_array($driverCode, [2002, 2003, 2006, 2013], true)) {
+                        return response(file_get_contents(resource_path('views/errors/wallet-unavailable.html')), 503, [
+                            'Cache-Control' => 'private, no-store',
+                            'Retry-After' => '5',
+                        ]);
+                    }
                     return null;
                 }
 

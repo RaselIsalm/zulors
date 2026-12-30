@@ -5,7 +5,8 @@ import {
     CONNECTION_STATUS_EVENT,
     CONNECTION_STATES,
     createConnectionSnapshot,
-    normalizeConnectionState
+    normalizeConnectionState,
+    retryRealtime
 } from './brd/connection.js';
 
 window.ColibriBRConnected = null;
@@ -96,16 +97,15 @@ const ensureRealtimeConnection = () => {
                 previous: CONNECTION_STATES.INITIALIZING
             });
 
-            window.ColibriBRD.connector.pusher.connection.bind('connected', function() {
-                console.log('📶 Websockets connection is established.');
+            const pusher = window.ColibriBRD.connector.pusher;
+            const resume = () => {
+                if (!document.hidden) retryRealtime(pusher);
+            };
+            window.addEventListener('online', resume);
+            window.addEventListener('pageshow', resume);
+            document.addEventListener('visibilitychange', resume);
 
-                setWSConnectionStatus({
-                    connected: true,
-                    current: CONNECTION_STATES.CONNECTED
-                });
-            });
-
-            window.ColibriBRD.connector.pusher.connection.bind('state_change', function(state) {
+            pusher.connection.bind('state_change', function(state) {
                 const currentState = normalizeConnectionState(state.current);
                 const isConnected = currentState === CONNECTION_STATES.CONNECTED;
                 const reconnects = (

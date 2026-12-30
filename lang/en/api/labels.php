@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'retry_realtime' => 'Live updates disconnected. Click to reconnect.',
+    'realtime_unavailable' => 'Live updates are unavailable. Check your internet connection and try again.',
     'reaction_people' => [
         'open' => 'See who reacted',
         'title' => 'Reactions',

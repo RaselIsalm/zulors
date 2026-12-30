@@ -53,12 +53,23 @@ const isConnectionIssueState = (state) => {
     return [
         CONNECTION_STATES.DISCONNECTED,
         CONNECTION_STATES.UNAVAILABLE,
-        CONNECTION_STATES.FAILED,
-        CONNECTION_STATES.DISABLED
+        CONNECTION_STATES.FAILED
     ].includes(normalizedState);
 };
 
+// Reuse Echo so existing private channel handlers survive a transport retry.
+const retryRealtime = (pusher, online = navigator.onLine) => {
+    const state = pusher?.connection?.state;
+    if (online === false || !isConnectionIssueState(state)) return false;
+
+    // An unavailable Pusher transport can still have a pending connection runner.
+    if (state === CONNECTION_STATES.UNAVAILABLE) pusher.disconnect();
+    pusher.connect();
+    return true;
+};
+
 export {
+    retryRealtime,
     CONNECTION_STATUS_EVENT,
     CONNECTION_STATES,
     createConnectionSnapshot,

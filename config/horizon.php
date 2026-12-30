@@ -369,16 +369,14 @@ $horizon = [
             'supervisor-chat-media' => [],
             'supervisor-campaign-creative' => [],
             'supervisor-campaign-library' => [],
-            'supervisor-default' => [
-                'maxProcesses' => 1,
-            ],
+            // Keep a worker for each interactive queue under one supervisor.
             'supervisor-high' => [
-                'maxProcesses' => 1,
+                'queue' => ['high', 'default', 'low'],
+                'maxProcesses' => 3,
             ],
-            'supervisor-low' => [
-                'maxProcesses' => 1,
-            ],
+            // Simple balance otherwise starts a process for every video alias.
             'supervisor-media-video' => [
+                'balance' => 'off',
                 'maxProcesses' => 1,
             ],
             'supervisor-media-video-high' => [
@@ -388,10 +386,11 @@ $horizon = [
                 'maxProcesses' => 1,
             ],
             'supervisor-media-image' => [
+                'queue' => array_unique([env('MEDIA_IMAGE_QUEUE', 'media-image'), env('MEDIA_CLEANUP_QUEUE', 'media-cleanup')]),
+                'balance' => 'off',
                 'maxProcesses' => 1,
-            ],
-            'supervisor-media-cleanup' => [
-                'maxProcesses' => 1,
+                'timeout' => max((int) env('MEDIA_IMAGE_TIMEOUT', 900), (int) env('MEDIA_CLEANUP_TIMEOUT', 900)),
+                'memory' => max((int) env('MEDIA_IMAGE_MEMORY', 256), (int) env('MEDIA_CLEANUP_MEMORY', 128)),
             ],
         ],
 
