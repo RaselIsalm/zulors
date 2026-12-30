@@ -1,0 +1,47 @@
+@extends('adminLayout::index')
+
+@section('pageContent')
+    <x-page-title :titleText="__('virtual_cards.card_details')" />
+    <div class="max-w-5xl space-y-6 text-lab-pr">
+        @include('admin::config.acquiring.virtual-card-nav')
+        <a class="inline-block text-lab-sc underline" href="{{ route('admin.acquiring.virtual-cards.cards', ['mode' => $mode]) }}">{{ __('virtual_cards.back_to_cards') }}</a>
+        <section class="rounded-xl border border-bord-pr bg-bg-pr p-4">
+            <h2 class="text-lg font-medium">{{ $card->nickname }} · •••• {{ $card->last_four ?? '—' }}</h2>
+            <dl class="mt-4 grid gap-4 sm:grid-cols-2">
+                <div><dt class="text-lab-sc">{{ __('virtual_cards.card_id') }}</dt><dd class="break-all">{{ $card->id }}</dd></div>
+                <div><dt class="text-lab-sc">{{ __('virtual_cards.user_id') }}</dt><dd>{{ $card->user_id }}</dd></div>
+                <div><dt class="text-lab-sc">{{ __('virtual_cards.provider_mode') }}</dt><dd>{{ __('virtual_cards.mode_'.$mode) }}</dd></div>
+                <div><dt class="text-lab-sc">{{ __('virtual_cards.card_status') }}</dt><dd>{{ __('virtual_cards.status_'.$card->status) }}</dd></div>
+                <div><dt class="text-lab-sc">{{ __('virtual_cards.holder_status') }}</dt><dd>{{ $holderStatus ?? '—' }}</dd></div>
+                <div><dt class="text-lab-sc">{{ __('virtual_cards.ordered_at') }}</dt><dd>{{ $card->created_at?->format('Y-m-d H:i:s') }}</dd></div>
+                <div><dt class="text-lab-sc">{{ __('virtual_cards.updated_at') }}</dt><dd>{{ $card->updated_at?->format('Y-m-d H:i:s') }}</dd></div>
+                <div><dt class="text-lab-sc">{{ __('virtual_cards.last_synced_at') }}</dt><dd>{{ $card->last_synced_at?->format('Y-m-d H:i:s') ?? '—' }}</dd></div>
+                <div><dt class="text-lab-sc">{{ __('virtual_cards.admin_fee') }}</dt><dd>{{ number_format($card->fee_cents / 100, 2) }} USD</dd></div>
+                <div><dt class="text-lab-sc">{{ __('virtual_cards.admin_limit') }}</dt><dd>{{ number_format($card->limit_cents / 100, 2) }} USD · {{ $card->interval }}</dd></div>
+                @if ($card->issue) <div><dt class="text-lab-sc">{{ __('virtual_cards.exceptions') }}</dt><dd>{{ __('virtual_cards.'.$card->issue) }}</dd></div> @endif
+            </dl>
+        </section>
+        <section class="space-y-3 rounded-xl border border-bord-pr bg-bg-pr p-4">
+            <h2 class="font-medium">{{ __('virtual_cards.activity') }} ({{ $transactions->total() }})</h2>
+            @forelse ($transactions as $entry)
+                <div class="border-t border-bord-pr pt-3">
+                    <p class="font-medium">{{ $entry->merchant ?: '—' }} · {{ __('virtual_cards.tx_'.$entry->status) }} · {{ number_format($entry->amount_cents / 100, 2) }} {{ $entry->currency ?? 'USD' }}</p>
+                    <p class="break-all text-par-s text-lab-sc">{{ $entry->id }} · {{ $entry->occurred_at ?? $entry->created_at }}</p>
+                    @if ($entry->issue) <p class="text-par-s">{{ __('virtual_cards.'.$entry->issue) }}</p> @endif
+                </div>
+            @empty
+                <p class="text-lab-sc">{{ __('virtual_cards.no_activity') }}</p>
+            @endforelse
+            {{ $transactions->links() }}
+        </section>
+        <section class="space-y-3 rounded-xl border border-bord-pr bg-bg-pr p-4">
+                <h2 class="font-medium">{{ __('virtual_cards.card_sync_history') }} ({{ $receipts->total() }})</h2>
+                @forelse ($receipts as $receipt)
+                    <p class="break-all border-t border-bord-pr pt-3 text-par-s">{{ $receipt->kind }} · {{ $receipt->created_at }} · {{ $receipt->result ?? __('virtual_cards.status_processing') }} · {{ $receipt->processed_at ?? '—' }}</p>
+                @empty
+                    <p class="text-lab-sc">{{ __('virtual_cards.none') }}</p>
+                @endforelse
+                {{ $receipts->links() }}
+        </section>
+    </div>
+@endsection

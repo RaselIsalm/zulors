@@ -105,8 +105,17 @@
                 href="{{ route('admin.acquiring.index') }}"
                 iconName="wallet-01"
                 iconType="solar"
-                :current="route_is('admin.acquiring.*')"
+                :current="route_is('admin.acquiring.index') || route_is('admin.acquiring.edit') || route_is('admin.acquiring.virtual-cards.show') || route_is('admin.acquiring.virtual-cards.ordering')"
             text="{{ __('admin/sidebar.acquiring_settings') }}"/>
+
+            @if (\App\Settings\VirtualCardSettings::available())
+                <x-sidebar.navlist-item
+                    href="{{ route('admin.acquiring.virtual-cards.cards') }}"
+                    iconName="wallet-01"
+                    iconType="solar"
+                    :current="route_is('admin.acquiring.virtual-cards.cards') || route_is('admin.acquiring.virtual-cards.card') || route_is('admin.acquiring.virtual-cards.exceptions') || route_is('admin.acquiring.virtual-cards.webhooks')"
+                text="{{ __('virtual_cards.all_cards') }}"/>
+            @endif
 
             <x-sidebar.navlist-div/>
 

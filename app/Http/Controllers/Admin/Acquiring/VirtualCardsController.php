@@ -21,11 +21,23 @@ final class VirtualCardsController
         $mode = $request->query('mode', $settings->airwallex_mode);
         abort_unless(in_array($mode, VirtualCardSettings::MODES, true), 404);
         $profile = $settings->profile($mode);
-        $cards = VirtualCard::query()->latest()->paginate(25, ['*'], 'cards_page');
-        $exceptions = DB::table('virtual_card_transactions')->whereNotNull('issue')->latest('updated_at')->limit(20)->get();
-        $receipts = DB::table('virtual_card_receipts')->whereIn('kind', ['transaction', 'card'])->latest()->limit(20)->get();
-
         return response()->view('admin::config.acquiring.virtual-cards', [
+            'config' => collect($profile)->except(['api_key', 'client_id', 'webhook_secret', 'remote_secret'])->all(),
+            'saved' => collect($profile)->map(fn ($value) => filled($value))->all(),
+            'mode' => $mode,
+            'activeMode' => $settings->airwallex_mode,
+            'modes' => VirtualCardSettings::MODES,
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function ordering(Request $request, VirtualCardSettings $settings)
+    {
+        $this->guard($request);
+        $mode = $request->query('mode', $settings->airwallex_mode);
+        abort_unless(in_array($mode, VirtualCardSettings::MODES, true), 404);
+        $profile = $settings->profile($mode);
+
+        return response()->view('admin::config.acquiring.virtual-card-ordering', [
             'config' => collect($profile)->except(['api_key', 'client_id', 'webhook_secret', 'remote_secret'])->all(),
             'saved' => collect($profile)->map(fn ($value) => filled($value))->all(),
             'mode' => $mode,
@@ -33,10 +45,86 @@ final class VirtualCardsController
             'modes' => VirtualCardSettings::MODES,
             'webhookUrl' => route(VirtualCardSettings::callbackRoute('webhook', $mode)),
             'remoteUrl' => route(VirtualCardSettings::callbackRoute('remote-authorization', $mode)),
-            'cards' => $cards,
-            'exceptions' => $exceptions,
-            'receipts' => $receipts,
         ])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function cards(Request $request)
+    {
+        $this->guard($request);
+        $mode = $this->listMode($request);
+        $query = VirtualCard::query()->when($mode !== 'all', fn ($query) => $query->where('provider_mode', $mode));
+        $totals = (clone $query)->selectRaw('status, count(*) as total')->groupBy('status')->pluck('total', 'status');
+        $cards = $query->latest()->paginate(25)->withQueryString();
+        $transactionCounts = DB::table('virtual_card_transactions')
+            ->whereIn('card_id', $cards->getCollection()->pluck('id'))
+            ->selectRaw('card_id, count(*) as total')->groupBy('card_id')->pluck('total', 'card_id');
+        $userCardCounts = DB::table('virtual_cards')
+            ->whereIn('user_id', $cards->getCollection()->pluck('user_id'))
+            ->when($mode !== 'all', fn ($query) => $query->where('provider_mode', $mode))
+            ->selectRaw('user_id, count(*) as total')->groupBy('user_id')->pluck('total', 'user_id');
+
+        return response()->view('admin::config.acquiring.virtual-card-list', compact('mode', 'cards', 'totals', 'transactionCounts', 'userCardCounts'))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function card(Request $request, VirtualCard $card)
+    {
+        $this->guard($request);
+        $mode = $card->provider_mode;
+        $holderStatus = VirtualCardProfile::where('user_id', $card->user_id)
+            ->where('provider_mode', $mode)->value('status');
+        $transactions = DB::table('virtual_card_transactions')->where('card_id', $card->id)
+            ->latest('created_at')->paginate(25)->withQueryString();
+        $transactionIds = DB::table('virtual_card_transactions')->where('card_id', $card->id)
+            ->selectRaw($mode === 'live' ? 'SUBSTR(id, 6)' : 'id');
+        $receipts = DB::table('virtual_card_receipts')
+            ->where(function ($query) use ($card, $transactionIds) {
+                $query->where(function ($query) use ($card) {
+                    $query->where('kind', 'card')->where('resource_id', $card->provider_id ?? '');
+                })->orWhere(function ($query) use ($transactionIds) {
+                    $query->where('kind', 'transaction')->whereIn('resource_id', $transactionIds);
+                });
+            })
+            ->when($mode === 'live', fn ($query) => $query->where('id', 'like', 'live:%'))
+            ->when($mode === 'test', fn ($query) => $query->where('id', 'not like', 'live:%'))
+            ->latest()->paginate(25, ['*'], 'receipts_page')->withQueryString();
+
+        return response()->view('admin::config.acquiring.virtual-card-detail', compact('mode', 'card', 'holderStatus', 'transactions', 'receipts'))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function exceptions(Request $request)
+    {
+        $this->guard($request);
+        $mode = $this->listMode($request);
+        $entries = DB::table('virtual_card_transactions')->whereNotNull('issue')
+            ->when($mode !== 'all', fn ($query) => $query->whereIn('card_id',
+                VirtualCard::query()->select('id')->where('provider_mode', $mode)))
+            ->latest('updated_at')->paginate(25)->withQueryString();
+
+        return response()->view('admin::config.acquiring.virtual-card-exceptions', compact('mode', 'entries'))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function webhooks(Request $request)
+    {
+        $this->guard($request);
+        $mode = $this->listMode($request);
+        $receipts = DB::table('virtual_card_receipts')->whereIn('kind', ['transaction', 'card'])
+            ->when($mode === 'live', fn ($query) => $query->where('id', 'like', 'live:%'))
+            ->when($mode === 'test', fn ($query) => $query->where('id', 'not like', 'live:%'))
+            ->latest()->paginate(25)->withQueryString();
+
+        return response()->view('admin::config.acquiring.virtual-card-webhooks', compact('mode', 'receipts'))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    private function listMode(Request $request): string
+    {
+        $mode = $request->query('mode', 'all');
+        abort_unless(in_array($mode, ['all', ...VirtualCardSettings::MODES], true), 404);
+
+        return $mode;
     }
 
     public function update(Request $request, VirtualCardSettings $settings)
@@ -44,9 +132,11 @@ final class VirtualCardsController
         $this->guard($request);
         $mode = $request->input('mode');
         abort_unless(in_array($mode, VirtualCardSettings::MODES, true), 422);
-        $back = redirect()->route('admin.acquiring.virtual-cards.show', ['mode' => $mode]);
+        $back = redirect()->route($request->input('return_to') === 'ordering'
+            ? 'admin.acquiring.virtual-cards.ordering' : 'admin.acquiring.virtual-cards.show', ['mode' => $mode]);
         $validator = Validator::make($request->all(), [
             'action' => ['required', 'in:save,check,activate'],
+            'return_to' => ['sometimes', 'in:settings,ordering'],
             'enabled' => ['sometimes', 'boolean'],
             'fee' => ['sometimes', 'required', 'numeric', 'decimal:0,2', 'min:0', 'max:10000'],
             'replacement_fee' => ['sometimes', 'required', 'numeric', 'decimal:0,2', 'min:0', 'max:10000'],

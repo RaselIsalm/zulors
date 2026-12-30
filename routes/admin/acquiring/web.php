@@ -18,3 +18,13 @@ Route::get('/virtual-cards', [App\Http\Controllers\Admin\Acquiring\VirtualCardsC
     ->name('admin.acquiring.virtual-cards.show');
 Route::post('/virtual-cards', [App\Http\Controllers\Admin\Acquiring\VirtualCardsController::class, 'update'])
     ->middleware('throttle:8,1,airwallex-config:')->name('admin.acquiring.virtual-cards.update');
+Route::get('/virtual-cards/ordering', [App\Http\Controllers\Admin\Acquiring\VirtualCardsController::class, 'ordering'])
+    ->name('admin.acquiring.virtual-cards.ordering');
+Route::get('/virtual-cards/cards', [App\Http\Controllers\Admin\Acquiring\VirtualCardsController::class, 'cards'])
+    ->name('admin.acquiring.virtual-cards.cards');
+Route::get('/virtual-cards/cards/{card}', [App\Http\Controllers\Admin\Acquiring\VirtualCardsController::class, 'card'])
+    ->name('admin.acquiring.virtual-cards.card');
+Route::get('/virtual-cards/exceptions', [App\Http\Controllers\Admin\Acquiring\VirtualCardsController::class, 'exceptions'])
+    ->name('admin.acquiring.virtual-cards.exceptions');
+Route::get('/virtual-cards/webhooks', [App\Http\Controllers\Admin\Acquiring\VirtualCardsController::class, 'webhooks'])
+    ->name('admin.acquiring.virtual-cards.webhooks');

@@ -1,0 +1,63 @@
+@extends('adminLayout::index')
+
+@section('pageContent')
+    <x-page-title :titleText="__('virtual_cards.advanced')" />
+    <div class="max-w-4xl space-y-6 text-lab-pr">
+        @include('admin::config.acquiring.virtual-card-nav')
+        <form class="space-y-4 rounded-xl border border-bord-pr bg-bg-pr p-4" method="post" action="{{ route('admin.acquiring.virtual-cards.update') }}">
+            @csrf
+            <input type="hidden" name="mode" value="{{ $mode }}">
+            <input type="hidden" name="return_to" value="ordering">
+            @if (session('virtual_cards_saved')) <p role="status">{{ session('virtual_cards_saved') }}</p> @endif
+            @if ($errors->any())
+                <div role="alert" class="rounded-lg border border-bord-pr p-3">
+                    @foreach ($errors->all() as $message) <p>{{ $message }}</p> @endforeach
+                </div>
+            @endif
+            <nav class="flex flex-wrap items-center gap-2" aria-label="{{ __('virtual_cards.provider_mode') }}">
+                @foreach ($modes as $option)
+                    <a class="rounded-lg border border-bord-pr px-4 py-2 {{ $option === $mode ? 'bg-fill-qt font-medium' : 'text-lab-sc' }}"
+                        href="{{ route('admin.acquiring.virtual-cards.ordering', ['mode' => $option]) }}" @if ($option === $mode) aria-current="page" @endif>
+                        {{ __('virtual_cards.mode_'.$option) }}
+                    </a>
+                @endforeach
+                <span class="text-par-s text-lab-sc">{{ __('virtual_cards.active_mode', ['mode' => __('virtual_cards.mode_'.$activeMode)]) }}</span>
+            </nav>
+            <label class="flex gap-2">
+                <input type="hidden" name="enabled" value="0">
+                <input name="enabled" type="checkbox" value="1" @checked($config['enabled'])>
+                {{ __('virtual_cards.enable_orders') }}
+            </label>
+            <div class="grid gap-4 sm:grid-cols-2">
+                @foreach (['fee' => 'fee_cents', 'replacement_fee' => 'replacement_fee_cents', 'limit' => 'limit_cents', 'max_cards' => 'max_cards'] as $input => $field)
+                    <label class="block">
+                        <span class="mb-1 block">{{ __('virtual_cards.admin_'.$input) }}</span>
+                        <input class="w-full rounded-lg border border-bord-pr bg-fill-fv p-2 text-lab-pr"
+                            name="{{ $input }}" type="number" step="{{ $input === 'max_cards' ? '1' : '0.01' }}"
+                            min="{{ $input === 'max_cards' ? '1' : ($input === 'limit' ? '0.01' : '0') }}"
+                            value="{{ $input === 'max_cards' ? $config[$field] : number_format($config[$field] / 100, 2, '.', '') }}" required>
+                    </label>
+                @endforeach
+                <label class="block">
+                    <span class="mb-1 block">{{ __('virtual_cards.program') }}</span>
+                    <select class="w-full rounded-lg border border-bord-pr bg-fill-fv p-2 text-lab-pr" name="program">
+                        <option value="">—</option>
+                        @foreach (['COMMERCIAL', 'CONSUMER'] as $program)
+                            <option value="{{ $program }}" @selected($config['program'] === $program)>{{ $program }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label class="block">
+                    <span class="mb-1 block">{{ __('virtual_cards.remote_secret') }}</span>
+                    <input class="w-full rounded-lg border border-bord-pr bg-fill-fv p-2 text-lab-pr"
+                        name="remote_secret" type="password" autocomplete="new-password" placeholder="{{ $saved['remote_secret'] ? __('virtual_cards.secret_saved') : '' }}">
+                </label>
+            </div>
+            <dl class="space-y-2 text-par-s text-lab-sc">
+                <div><dt class="font-medium">{{ __('virtual_cards.webhook_url') }}</dt><dd class="break-all">{{ $webhookUrl }}</dd></div>
+                <div><dt class="font-medium">{{ __('virtual_cards.remote_url') }}</dt><dd class="break-all">{{ $remoteUrl }}</dd></div>
+            </dl>
+            <button class="rounded-lg border border-bord-pr bg-fill-qt px-4 py-2 text-lab-pr" type="submit" name="action" value="save">{{ __('virtual_cards.save') }}</button>
+        </form>
+    </div>
+@endsection

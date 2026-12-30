@@ -1,8 +1,9 @@
 @extends('adminLayout::index')
 
 @section('pageContent')
-    <x-page-title :titleText="__('virtual_cards.admin_title')" />
+    <x-page-title :titleText="__('virtual_cards.settings_title')" />
     <div class="max-w-4xl space-y-6 text-lab-pr">
+        @include('admin::config.acquiring.virtual-card-nav')
         <form class="space-y-4 rounded-xl border border-bord-pr bg-bg-pr p-4" method="post" action="{{ route('admin.acquiring.virtual-cards.update') }}">
             @csrf
             @if (session('virtual_cards_saved'))
@@ -54,72 +55,6 @@
                     <button class="rounded-lg border border-bord-pr px-4 py-2 text-lab-pr" type="submit" name="action" value="activate">{{ __('virtual_cards.save_activate', ['mode' => __('virtual_cards.mode_'.$mode)]) }}</button>
                 @endif
             </div>
-            <details class="border-t border-bord-pr pt-3" @if ($errors->has('enabled') || $errors->has('remote_secret')) open @endif>
-                <summary class="cursor-pointer font-medium">{{ __('virtual_cards.advanced') }}</summary>
-                <div class="mt-3 space-y-4">
-                    <label class="flex gap-2">
-                        <input type="hidden" name="enabled" value="0">
-                        <input name="enabled" type="checkbox" value="1" @checked($config['enabled'])>
-                        {{ __('virtual_cards.enable_orders') }}
-                    </label>
-                    <div class="grid gap-4 sm:grid-cols-2">
-                        @foreach (['fee' => 'fee_cents', 'replacement_fee' => 'replacement_fee_cents', 'limit' => 'limit_cents', 'max_cards' => 'max_cards'] as $input => $field)
-                            <label class="block">
-                                <span class="mb-1 block">{{ __('virtual_cards.admin_'.$input) }}</span>
-                                <input class="w-full rounded-lg border border-bord-pr bg-fill-fv p-2 text-lab-pr"
-                                    name="{{ $input }}" type="number" step="{{ $input === 'max_cards' ? '1' : '0.01' }}"
-                                    min="{{ $input === 'max_cards' ? '1' : ($input === 'limit' ? '0.01' : '0') }}"
-                                    value="{{ $input === 'max_cards' ? $config[$field] : number_format($config[$field] / 100, 2, '.', '') }}" required>
-                            </label>
-                        @endforeach
-                        <label class="block">
-                            <span class="mb-1 block">{{ __('virtual_cards.program') }}</span>
-                            <select class="w-full rounded-lg border border-bord-pr bg-fill-fv p-2 text-lab-pr" name="program">
-                                <option value="">—</option>
-                                @foreach (['COMMERCIAL', 'CONSUMER'] as $program)
-                                    <option value="{{ $program }}" @selected($config['program'] === $program)>{{ $program }}</option>
-                                @endforeach
-                            </select>
-                        </label>
-                        <label class="block">
-                            <span class="mb-1 block">{{ __('virtual_cards.remote_secret') }}</span>
-                            <input class="w-full rounded-lg border border-bord-pr bg-fill-fv p-2 text-lab-pr"
-                                name="remote_secret" type="password" autocomplete="new-password" placeholder="{{ $saved['remote_secret'] ? __('virtual_cards.secret_saved') : '' }}">
-                        </label>
-                    </div>
-                    <dl class="space-y-2 text-par-s text-lab-sc">
-                        <div><dt>{{ __('virtual_cards.webhook_url') }}</dt><dd class="break-all">{{ $webhookUrl }}</dd></div>
-                        <div><dt>{{ __('virtual_cards.remote_url') }}</dt><dd class="break-all">{{ $remoteUrl }}</dd></div>
-                    </dl>
-                </div>
-            </details>
         </form>
-        <section class="space-y-3 rounded-xl border border-bord-pr bg-bg-pr p-4">
-            <h2 class="font-medium">{{ __('virtual_cards.orders') }}</h2>
-            @forelse ($cards as $card)
-                <div class="space-y-1 border-t border-bord-pr pt-2 text-par-s">
-                    <p>{{ $card->nickname }} · {{ __('virtual_cards.mode_'.$card->provider_mode) }} · •••• {{ $card->last_four ?? '—' }} · {{ __('virtual_cards.status_'.$card->status) }} · {{ number_format($card->fee_cents / 100, 2) }} USD</p>
-                    <p class="break-all text-lab-sc">#{{ $card->user_id }} · {{ $card->id }} · {{ $card->last_synced_at?->toIso8601String() ?? '—' }}</p>
-                    @if ($card->issue)<p>{{ __('virtual_cards.'.$card->issue) }}</p>@endif
-                </div>
-            @empty
-                <p class="text-lab-sc">{{ __('virtual_cards.no_orders') }}</p>
-            @endforelse
-            {{ $cards->links() }}
-        </section>
-        <section class="space-y-2 rounded-xl border border-bord-pr bg-bg-pr p-4 text-par-s">
-            <h2 class="font-medium">{{ __('virtual_cards.exceptions') }}</h2>
-            @forelse ($exceptions as $entry)
-                <p class="break-all">{{ $entry->id }} · {{ __('virtual_cards.'.$entry->issue) }} · {{ $entry->updated_at }}</p>
-            @empty
-                <p class="text-lab-sc">{{ __('virtual_cards.none') }}</p>
-            @endforelse
-            <h2 class="border-t border-bord-pr pt-3 font-medium">{{ __('virtual_cards.sync_history') }}</h2>
-            @forelse ($receipts as $receipt)
-                <p class="break-all">{{ $receipt->resource_id }} · {{ $receipt->kind }} · {{ $receipt->processed_at ?? __('virtual_cards.status_processing') }}</p>
-            @empty
-                <p class="text-lab-sc">{{ __('virtual_cards.none') }}</p>
-            @endforelse
-        </section>
     </div>
 @endsection

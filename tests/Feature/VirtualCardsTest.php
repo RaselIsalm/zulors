@@ -194,7 +194,10 @@ final class VirtualCardsTest extends TestCase
         $admin = $this->user('card-admin', 0);
         $admin->update(['role' => UserRole::ADMIN]);
         $this->actingAs($admin)->withoutVite()->get(route('admin.acquiring.virtual-cards.show'))
-            ->assertOk()->assertSee('Settlement exceptions')->assertDontSee('test-webhook')->assertDontSee('test-key');
+            ->assertOk()->assertDontSee('Airwallex amount exceeds the Wallet reservation.')
+            ->assertDontSee('test-webhook')->assertDontSee('test-key');
+        $this->get(route('admin.acquiring.virtual-cards.exceptions'))
+            ->assertOk()->assertSee('Settlement exceptions')->assertSee('Airwallex amount exceeds the Wallet reservation.');
     }
 
     public function test_actions_are_owner_scoped_and_reveal_returns_only_a_hosted_view(): void
@@ -255,6 +258,50 @@ final class VirtualCardsTest extends TestCase
             && $request->hasHeader('x-login-as', 'acct_demo'));
         Http::assertSent(fn (Request $request) => $request->url() === self::SANDBOX.'issuing/config'
             && $request->hasHeader('Authorization', 'Bearer sandbox-token') && ! $request->hasHeader('x-on-behalf-of'));
+    }
+
+    public function test_admin_card_pages_separate_settings_orders_and_history(): void
+    {
+        $owner = $this->user('history-owner', 0);
+        $card = $this->activeCard($owner);
+        DB::table('virtual_card_transactions')->insert([
+            'id' => 'live:history-tx', 'card_id' => $card->id, 'status' => 'CLEARED',
+            'merchant' => 'Example shop', 'currency' => 'USD', 'amount_cents' => 250,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('virtual_card_receipts')->insert([
+            'id' => 'live:webhook:history-event', 'resource_id' => 'provider-card', 'kind' => 'card',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('virtual_card_receipts')->insert([
+            'id' => 'live:webhook:history-transaction-event', 'resource_id' => 'history-tx', 'kind' => 'transaction',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $admin = $this->user('history-admin', 0);
+        $admin->update(['role' => UserRole::ADMIN]);
+        $this->actingAs($admin)->withoutVite();
+
+        $this->get(route('admin.acquiring.virtual-cards.show'))
+            ->assertOk()->assertSee('Virtual Card settings')->assertDontSee('Example shop');
+        $this->get(route('admin.acquiring.virtual-cards.ordering'))
+            ->assertOk()->assertSee('Order fee (USD)')->assertDontSee('Example shop');
+        $this->get(route('admin.acquiring.virtual-cards.cards'))
+            ->assertOk()->assertSee('Total card orders')->assertSee('Online card')->assertSee('1 transactions');
+        $this->get(route('admin.acquiring.virtual-cards.card', $card))
+            ->assertOk()->assertSee('Example shop')->assertSee('Card webhook history (2)');
+        $this->get(route('admin.acquiring.virtual-cards.webhooks'))
+            ->assertOk()->assertSee('Webhook sync history')->assertSee('provider-card');
+        $this->get(route('admin.acquiring.virtual-cards.cards', ['mode' => 'test']))
+            ->assertOk()->assertDontSee('Online card');
+        $this->post(route('admin.acquiring.virtual-cards.update'), [
+            'mode' => 'live', 'return_to' => 'ordering', 'action' => 'save', 'enabled' => '0',
+            'fee' => '3.50', 'replacement_fee' => '0', 'limit' => '100', 'max_cards' => '2',
+            'program' => 'COMMERCIAL',
+        ])->assertRedirect(route('admin.acquiring.virtual-cards.ordering', ['mode' => 'live']))
+            ->assertSessionHasNoErrors();
+        $profile = app(VirtualCardSettings::class)->refresh()->profile('live');
+        $this->assertSame(350, $profile['fee_cents']);
+        $this->assertSame('test-key', $profile['api_key']);
     }
 
     public function test_test_card_uses_its_original_mode_after_switch_and_cannot_credit_the_wallet(): void
