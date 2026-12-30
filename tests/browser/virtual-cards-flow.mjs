@@ -32,7 +32,7 @@ try {
     browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
     for (const width of (process.env.VIRTUAL_CARD_TEST_WIDTH ? [Number(process.env.VIRTUAL_CARD_TEST_WIDTH)] : [320, 360, 390, 430, 768, 1024, 1440])) {
         const mobile = width < 1024;
-        const page = await browser.newPage({ viewport: { width, height: 900 },
+        const page = await browser.newPage({ timezoneId: 'Asia/Dhaka', viewport: { width, height: 900 },
             ...(mobile ? { isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36' } : {}) });
         const theme = width === 390 || width === 1024 ? 'dark' : 'light';
         let draft;
@@ -69,7 +69,7 @@ try {
             } else if (pathname.endsWith('/reveal')) {
                 data = { url: 'https://airwallex.com/issuing/pci/v2/card/details#fake-token', expires_at: new Date(Date.now() + 60000).toISOString() };
             } else {
-                data = { ...cards[0], remaining_cents: 800, spendable_cents: 800, billing: draft?.billing };
+                data = { ...cards[0], resets_at: '2027-01-01T00:00:00Z', remaining_cents: 800, spendable_cents: 800, billing: draft?.billing };
             }
             await route.fulfill({ json: { data } });
         });
@@ -83,18 +83,21 @@ try {
         await entry.click();
         await expect(page.getByRole('heading', { name: 'Virtual cards', exact: true })).toBeVisible();
         if (width <= 430) {
-            await page.getByRole('button', { name: /^Apply for/ }).click();
+            await page.getByRole('button', { name: 'Apply for $1.00', exact: true }).click();
             const form = page.getByRole('dialog');
             await form.getByRole('button', { name: 'Add address', exact: true }).click();
             await form.getByLabel('Billing name').fill('Test User');
             await form.getByLabel('Country or region').selectOption('BD');
             await form.getByLabel('Address line 1').fill('1 Test Road');
             await form.getByLabel('State or province').selectOption('Dhaka');
-            await form.getByLabel('City').fill('Dhaka');
+            await form.getByRole('textbox', { name: 'City' }).fill('Dhaka');
             await form.getByLabel('Postcode').fill('1205');
             await form.getByRole('button', { name: 'Save', exact: true }).click();
             await expect(form.getByText(/Card nickname.*Test User/)).toBeVisible();
-            await form.getByRole('button', { name: /^Pay / }).click();
+            await expect(form.getByText('One-time card fee: $1.00', { exact: true })).toBeVisible();
+            await expect(form.getByText('Available after the fee: $19.00', { exact: true })).toBeVisible();
+            await expect(form.getByRole('button', { name: /Billing address/ }).locator('svg').first().locator('path')).not.toHaveCount(0);
+            await form.getByRole('button', { name: 'Pay $1.00', exact: true }).click();
             await expect(page.getByRole('button', { name: 'View details' })).toBeEnabled({ timeout: 15000 });
             assert.equal(createRequests, 1);
         }
@@ -117,6 +120,7 @@ try {
         await page.keyboard.press('Escape');
         await expect(page.locator('iframe[title="Airwallex secure card details"]')).toHaveCount(0);
         if (process.env.CARD_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.CARD_SCREENSHOTS, 'card-' + width + '.png') });
+        await expect(page.getByText(/^Resets .*2027.*6:00/)).toBeVisible();
         const layout = await page.evaluate(() => {
             const panel = document.getElementById('virtual-cards-title').closest('section');
             const panelBounds = panel.getBoundingClientRect();
@@ -131,7 +135,7 @@ try {
         assert(layout.pageWidth <= Math.max(layout.width, walletWidth) + 1, JSON.stringify({ ...layout, walletWidth }));
         await page.getByRole('button', { name: 'Manage card', exact: true }).click();
         await page.getByRole('button', { name: 'Cancel card', exact: true }).click();
-        await expect(page.getByText(/Permanently cancel/)).toBeVisible();
+        await expect(page.getByText(/Permanently cancel the card ending in 1234/)).toBeVisible();
         await page.getByLabel('Your current password').fill('test-password');
         await page.getByRole('dialog').getByRole('button', { name: 'Cancel card', exact: true }).click();
         await expect(page.getByText(/Cancelled/)).toBeVisible();

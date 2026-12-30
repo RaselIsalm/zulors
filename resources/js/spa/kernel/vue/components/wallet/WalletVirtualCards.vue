@@ -91,7 +91,7 @@
             <VirtualCardFace />
             <div class="rounded-xl border border-bord-pr">
                 <WalletRow icon="credit-card-up" :label="$t('virtual_cards.virtual')" :description="usd(quotedLimit) + ' · ' + $t('virtual_cards.interval_MONTHLY')" />
-                <WalletRow actionable icon="edit-03" :label="$t('virtual_cards.dialog_billing')" :description="address(form.billing) || $t('virtual_cards.add_address')" @click="editBilling" />
+                <WalletRow actionable icon="pencil-line" :label="$t('virtual_cards.dialog_billing')" :description="address(form.billing) || $t('virtual_cards.add_address')" @click="editBilling" />
             </div>
             <p v-if="draft" class="wrap-anywhere">{{ $t('virtual_cards.nickname') }} · {{ form.nickname }}</p>
             <p>{{ $t('virtual_cards.wallet_available') }} · {{ usd(settings.available_cents) }}</p>
@@ -144,12 +144,12 @@
         </form>
 
         <div v-else-if="dialog === 'more'" class="divide-y divide-bord-pr">
-            <WalletRow v-if="['active', 'inactive'].includes(selected?.status)" actionable icon="lock-01"
+            <WalletRow v-if="['active', 'inactive'].includes(selected?.status)" actionable icon="lock-03"
                 :label="$t(selected.status === 'active' ? 'virtual_cards.freeze' : 'virtual_cards.unfreeze')" @click="selected.status === 'active' ? changeStatus('freeze') : openDialog('unfreeze')" />
             <WalletRow v-if="['active', 'inactive'].includes(selected?.status)" actionable icon="settings-01" :label="$t('virtual_cards.spending_limit')" @click="selected.company ? openDialog('controls') : openLimits()" />
             <WalletRow v-if="details.billing" actionable icon="info-circle" :label="$t('virtual_cards.dialog_billing')" @click="openDialog('address')" />
             <WalletRow actionable icon="receipt" :label="$t('virtual_cards.activity')" @click="goToActivity" />
-            <WalletRow v-if="['active', 'inactive', 'blocked', 'lost', 'stolen'].includes(selected?.status)" actionable icon="x"
+            <WalletRow v-if="['active', 'inactive', 'blocked', 'lost', 'stolen'].includes(selected?.status)" actionable icon="trash-04"
                 :label="$t('virtual_cards.cancel')" class="cancel-card" @click="openDialog('cancel')" />
             <p v-if="!selected?.replace_available && ['active', 'inactive', 'blocked', 'lost', 'stolen'].includes(selected?.status)" class="px-3 py-2 text-par-s text-lab-sc">
                 {{ $t('virtual_cards.replace_support') }}
