@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import tailwindcss from '@tailwindcss/vite';
 import { chromium, webkit } from '@playwright/test';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
+const legacyCss = process.env.COMPOSER_LEGACY_CSS === '1'
+    ? path.join(root, 'public/build', JSON.parse(await readFile(path.join(root, 'public/build/legacy-css.json'), 'utf8'))['resources/css/spa/apps/mobile/main.css'])
+    : null;
 const server = await createServer({
     configFile: false, envFile: false, root,
     plugins: [vue(), tailwindcss()],
@@ -26,6 +30,7 @@ try {
         ? await webkit.launch()
         : await chromium.launch({ channel: process.env.CI ? undefined : 'chrome' });
     for (const platform of ['mobile', 'desktop']) {
+        if (legacyCss && platform === 'desktop') continue;
         const page = await browser.newPage({ viewport: { width: platform === 'mobile' ? 390 : 1280, height: 844 } });
         page.setDefaultTimeout(60000);
         page.on('pageerror', error => console.error(error.message));
@@ -69,6 +74,10 @@ try {
             ? { enabled: true, user_id: 1, kinds: ['chat'], privacy_options: ['all'] } : [] } }));
         await page.goto(`${origin}/tests/browser/media-publications.html?platform=${platform}&kind=chat&thread`, { waitUntil: 'domcontentloaded', timeout: 90000 });
         await page.waitForFunction(() => window.publicationTest);
+        if (legacyCss) {
+            await page.addStyleTag({ path: legacyCss });
+            await page.locator('html').evaluate(element => element.classList.add('zulors-android-app'));
+        }
         await page.addStyleTag({ content: '.chat-composer-shell { position: fixed; inset: auto 0 0; }' });
         const field = page.locator('textarea.chat-composer-field');
         await field.waitFor();
@@ -278,6 +287,23 @@ try {
             assert.ok(layout.metaMargin >= 8, `${platform} timestamp has clear spacing from message text: ${JSON.stringify(layout)}`);
             if (layout.timeGap !== null) assert.ok(layout.timeGap >= 4, `${platform} timestamp stays spaced from message text: ${JSON.stringify(layout)}`);
             assert.equal(layout.overflow, false);
+            const longBubble = await bubbles.nth(1).evaluate(element => {
+                const box = element.getBoundingClientRect();
+                const content = element.querySelector('.chat-bubble-text');
+                return { left: box.left, right: box.right, textWidth: content.scrollWidth,
+                    innerWidth: content.clientWidth, screenWidth: window.innerWidth };
+            });
+            assert.ok(longBubble.left >= 0 && longBubble.right <= width && longBubble.textWidth <= longBubble.innerWidth + 1,
+                `${platform} long message wraps inside its bubble: ${JSON.stringify(longBubble)}`);
+            const dateBadge = await page.locator('.chat-date-separator__label').evaluate(element => {
+                const box = element.getBoundingClientRect();
+                const style = getComputedStyle(element);
+                return { left: box.left, right: box.right, border: parseFloat(style.borderTopWidth),
+                    radius: parseFloat(style.borderTopLeftRadius), padding: parseFloat(style.paddingLeft), height: box.height };
+            });
+            assert.ok(dateBadge.left >= 0 && dateBadge.right <= width && dateBadge.border >= 1
+                && dateBadge.radius >= dateBadge.height / 2 && dateBadge.padding >= 8,
+            `${platform} date stays in its rounded badge: ${JSON.stringify(dateBadge)}`);
         }
         const avatarShape = await page.locator('.chat-message-avatar').first().evaluate(element => ({
             width: element.getBoundingClientRect().width,

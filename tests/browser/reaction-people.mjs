@@ -11,6 +11,9 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const scratch = await mkdtemp(path.join(tmpdir(), 'zulors-reaction-people-'));
 await mkdir(path.join(root,'.local/reaction-people'),{recursive:true});
 const manifest = JSON.parse(await readFile(path.join(root, 'public/build/manifest.json'), 'utf8'));
+const legacyManifest = process.env.REACTION_LEGACY_CSS === '1'
+    ? JSON.parse(await readFile(path.join(root, 'public/build/legacy-css.json'), 'utf8'))
+    : null;
 await build({configFile:false, envFile:false, publicDir:false, root, plugins:[vue()], resolve:{dedupe:['vue'],alias:{'@':path.join(root,'resources/js/spa'),'@M':path.join(root,'resources/js/spa/apps/mobile')}}, build:{outDir:scratch,rollupOptions:{input:path.join(root,'tests/browser/reaction-people.html')}},logLevel:'error'});
 const server = await preview({configFile:false,envFile:false,root,build:{outDir:scratch},preview:{host:'127.0.0.1',port:0}});
 let browser;
@@ -37,7 +40,11 @@ try {
             await page.route('**/api/messenger/chats/create', route => route.fulfill({json:{data:{chat_id:'existing-chat'}}}));
             if(width===390 && height===844 && !dark) await page.route('**/ReactionPeopleList-*.js', async route => { await new Promise(resolve=>setTimeout(resolve,800)); await route.continue(); });
             await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/browser/reaction-people.html`);
-            await page.addStyleTag({path:path.join(root,'public/build',manifest['resources/css/spa/apps/mobile/main.css'].file)});
+            const stylesheet = legacyManifest
+                ? legacyManifest[dark ? 'resources/css/spa/apps/mobile/dark/main.css' : 'resources/css/spa/apps/mobile/main.css']
+                : manifest['resources/css/spa/apps/mobile/main.css'].file;
+            await page.addStyleTag({path:path.join(root,'public/build',stylesheet)});
+            if (legacyManifest) await page.locator('html').evaluate(element => element.classList.add('zulors-android-app'));
             await page.evaluate(dark=>{ document.documentElement.dataset.theme=dark?'dark':'light'; document.body.dataset.theme=dark?'dark':'light'; },dark);
             await page.addStyleTag({content:'html,body{margin:0}'});
             await page.locator('.reaction-people-trigger').first().click();
@@ -69,6 +76,14 @@ try {
             assert.ok(bounds.x>=-1&&bounds.y>=-1&&bounds.x+bounds.width<=width+1&&bounds.y+bounds.height<=height+1,`Dialog fits ${width}x${height}: ${JSON.stringify(bounds)}`);
             const overflow = await page.evaluate(()=>document.querySelector('.reaction-people-dialog').scrollWidth-document.querySelector('.reaction-people-dialog').clientWidth);
             assert.ok(overflow<=1,'No horizontal overflow');
+            const spacing = await page.locator('.reaction-people-dialog').evaluate(dialog => {
+                const header = dialog.querySelector('.reaction-people-header');
+                const rows = dialog.querySelector('.reaction-people-rows');
+                const search = dialog.querySelector('.reaction-people-search');
+                return { header: parseFloat(getComputedStyle(header).paddingLeft), rows: parseFloat(getComputedStyle(rows).paddingLeft), search: parseFloat(getComputedStyle(search).paddingLeft) };
+            });
+            assert.ok(spacing.header >= 12 && spacing.rows >= 12 && spacing.search >= 10,
+                `Reaction sheet keeps its side spacing: ${JSON.stringify(spacing)}`);
             if(width===390 && height===440) {
                 await page.addStyleTag({content:'html{font-size:200%}'});
                 await page.getByRole('button',{name:'Close',exact:true}).scrollIntoViewIfNeeded();

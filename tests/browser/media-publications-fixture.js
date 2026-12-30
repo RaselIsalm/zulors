@@ -60,6 +60,9 @@ const thread = ref([]);
 const ThreadMessage = params.has('thread')
     ? (await import(/* @vite-ignore */ `/resources/js/spa/apps/${platform}/views/messenger/children/chat/parts/ChatMessage.vue`)).default
     : null;
+const ChatDateSeparator = params.has('thread')
+    ? (await import('/resources/js/spa/kernel/vue/components/chat/ChatDateSeparator.vue')).default
+    : null;
 const showEditor = ref(!params.has('outbox'));
 const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/', name: 'home_index', component: passthrough },
@@ -69,6 +72,7 @@ await router.push('/editor');
 const app = createApp({ setup: () => () => [
     showEditor.value ? h(Editor, { ref: vm }) : null,
     sampleMessage.value ? h(ChatMediaCard, { messageData: sampleMessage.value, variant: platform }) : null,
+    ChatDateSeparator && thread.value.length ? h(ChatDateSeparator, { dateValue: '2026-01-01T13:10:00Z' }) : null,
     ...(ThreadMessage ? thread.value.map(messageData => h(ThreadMessage, { key: messageData.id, messageData, isCompacted: false })) : []),
     kind === 'chat' ? h(ChatMediaViewer) : null,
     kind !== 'chat' || !showEditor.value ? h(PublicationOutbox, { chatId: kind === 'chat' ? store.chatId : null }) : null,

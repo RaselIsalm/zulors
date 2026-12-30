@@ -89,6 +89,20 @@ jobs:
           rm -f public/hot
           php deploy/check-frontend-build.php
 
+      - name: Check legacy stylesheets keep normal component specificity
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const manifest = JSON.parse(fs.readFileSync('public/build/legacy-css.json', 'utf8'));
+          if (Object.keys(manifest).length < 12) throw new Error('Missing legacy stylesheets');
+          for (const [entry, file] of Object.entries(manifest)) {
+            const css = fs.readFileSync(`public/build/${file}`, 'utf8');
+            if (css.includes(':not(#\\#)') || css.includes('@layer')) {
+              throw new Error(`${entry} contains an unflattened layer or high-specificity reset`);
+            }
+          }
+          NODE
+
       - name: PHP syntax and route preflight
         run: |
           find app bootstrap config database routes public -type f -name '*.php' -print0 | xargs -0 -n1 php -l
@@ -149,6 +163,9 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           node tests/browser/chat-composer.mjs
+          COMPOSER_LEGACY_CSS=1 node tests/browser/chat-composer.mjs
+          node tests/browser/reaction-people.mjs
+          REACTION_LEGACY_CSS=1 node tests/browser/reaction-people.mjs
           node tests/browser/messenger-reliability.mjs
 
       - name: Check mobile Creator profile menu

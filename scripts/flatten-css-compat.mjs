@@ -2,8 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import postcss from 'postcss';
-import cascadeLayers from '@csstools/postcss-cascade-layers';
 import { transform } from 'lightningcss';
+import { flattenCssLayers } from './flatten-css-layers.mjs';
 
 const buildDirectory = path.resolve('public/build');
 const manifest = JSON.parse(await fs.readFile(path.join(buildDirectory, 'manifest.json'), 'utf8'));
@@ -20,20 +20,20 @@ for (const name of ['desktop-auth-dark.css', 'admin-main-dark.css']) {
 const legacyManifest = {};
 for (const [entry, asset] of Object.entries(stylesheets)) {
     const source = await fs.readFile(path.join(buildDirectory, asset), 'utf8');
-    const flattened = await postcss([cascadeLayers()]).process(source, { from: asset });
+    const flattened = flattenCssLayers(source, asset);
     // Old Chromium ignores @property registrations. Preserve Tailwind's
     // initial transform, border and shadow values on each element.
     const defaults = postcss.rule({ selector: '*, ::before, ::after' });
-    flattened.root.walkAtRules('property', rule => {
+    flattened.walkAtRules('property', rule => {
         if (! rule.params.startsWith('--tw-')) return;
         const initial = rule.nodes.find(node => node.prop === 'initial-value');
         if (initial) defaults.append({ prop: rule.params, value: initial.value });
     });
-    if (defaults.nodes.length) flattened.root.prepend(defaults);
+    if (defaults.nodes.length) flattened.prepend(defaults);
 
     const result = transform({
         filename: asset,
-        code: Buffer.from(flattened.root.toString()),
+        code: Buffer.from(flattened.toString()),
         targets: { chrome: 80 << 16 },
         minify: true,
     });
