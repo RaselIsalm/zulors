@@ -16,7 +16,20 @@ class ReconcileNowPayments extends Command
 
     public function handle(): int
     {
-        if (! NowPaymentsSettings::available() || ! app(NowPaymentsSettings::class)->configured()) return self::SUCCESS;
+        if (! NowPaymentsSettings::available()) return self::SUCCESS;
+        if (!$this->option('inspect')) {
+            $receipts = \Illuminate\Support\Facades\DB::table('payment_webhook_events')
+                ->where('provider','nowpayments')->whereIn('status',['pending','failed'])
+                ->where('attempts','<',8)->where('updated_at','<',now()->subMinute())
+                ->oldest('id')->limit(50)->pluck('id');
+            foreach ($receipts as $receipt) {
+                try {
+                    \App\Services\Payment\NowPayments\NowPaymentsInbox::process($receipt);
+                } catch (\Throwable $error) {
+                    report($error);
+                }
+            }
+        }
         $query = Payment::where('payment_method', 'nowpayments')->where('payment_type', PaymentType::DEPOSIT)
             ->where('status', PaymentStatus::PENDING)->where(function ($q) {
                 $q->whereNull('metadata->nowpayments->next_check_at')

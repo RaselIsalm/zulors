@@ -19,6 +19,9 @@ Route::get('/', [App\Http\Controllers\Admin\Payment\PaymentController::class, 'i
 
 Route::get('/show/{paymentId}', [App\Http\Controllers\Admin\Payment\PaymentController::class, 'show'])->name('admin.payments.show');
 
+Route::post('/nowpayments/{paymentId}/review', [App\Http\Controllers\Admin\Payment\PaymentController::class, 'review'])
+    ->whereNumber('paymentId')->middleware('throttle:8,1,nowpayments-review:')->name('admin.nowpayments.review');
+
 Route::post('/binance/{depositId}/review', [App\Http\Controllers\Payment\Binance\BinanceDepositController::class, 'review'])->middleware('throttle:binance-reviews')->name('admin.binance.review');
 
 Route::get('/binance/notices', [App\Http\Controllers\Payment\Binance\BinanceDepositController::class, 'notices'])->name('admin.binance.notices');

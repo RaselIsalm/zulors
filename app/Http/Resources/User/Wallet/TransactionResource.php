@@ -66,6 +66,7 @@ class TransactionResource extends JsonResource
                 'binance_order_id' => $this->metadata['binance_order_id'],
                 'binance_processing' => $processing,
             ] : []),
+            ...(isset($this->metadata['nowpayments_receipt']) ? ['nowpayments' => $this->metadata['nowpayments_receipt']] : []),
             'message' => (isset($this->metadata['message'])) ? $this->metadata['message'] : null
         ];
     }

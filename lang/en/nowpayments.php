@@ -1,7 +1,19 @@
 <?php
 
 return [
+    'reasons' => [
+        'overpaid' => 'Deposit credited. Excess payment is under review.',
+        'underpaid' => 'Payment is short or marked partial. Contact support before sending more.',
+        'quote_mismatch' => 'Invoice amount or currency needs review.',
+        'wrong_asset' => 'Coin or network needs review.',
+        'missing_amount' => 'Waiting for verified payment amounts.',
+        'funds_on_closed_attempt' => 'Funds detected on a closed payment. Please contact support.',
+        'refunded' => 'Provider refund reported. Wallet adjustment under review.',
+        'multiple_payments' => 'Multiple payments detected. Please contact support.',
+        'needs_review' => 'Awaiting review.',
+    ],
     'states' => [
+        'credited_review' => 'Credited · Review pending', 'refunded' => 'Refunded',
         'awaiting_payment' => 'Awaiting payment', 'processing' => 'Processing',
         'needs_review' => 'Needs review', 'expired' => 'Expired', 'failed' => 'Failed',
         'cancelled' => 'Cancelled', 'completed' => 'Completed',
@@ -19,9 +31,9 @@ return [
     'reconcile_error' => 'Status check error',
     'last_checked' => 'Last checked',
     'key_saved' => 'Saved. Leave blank to keep the current key. Use the eye to view it.',
-    'sandbox_key' => 'Enter a key from your NOWPayments Sandbox account.',
+    'sandbox_key' => 'Use a key for the selected mode. Leave blank to keep its saved value.',
     'usd_wallet_required' => 'NOWPayments requires a USD wallet.',
-    'keys_required' => 'Enter both Sandbox keys before enabling NOWPayments.',
+    'keys_required' => 'Enter both keys for the selected mode before enabling NOWPayments.',
     'checkout_unavailable' => 'NOWPayments could not create a checkout. Check the amount or try again later.',
     'checkout_review' => 'This checkout is awaiting review. Check your wallet history before making another payment.',
 ];

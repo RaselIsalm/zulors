@@ -28,9 +28,16 @@
                     </div>
                     <p v-if="providerErrors.length" :id="formId + '-provider-error'" class="mt-1 text-par-s text-red-900" role="alert">{{ providerErrors[0] }}</p>
                 </fieldset>
-                <p v-if="selected === 'nowpayments'" class="text-par-s text-lab-sc">
-                    Charge USD {{ charge.toFixed(2) }} · Total USD {{ (Number(amount || 0) + Number(charge.toFixed(2))).toFixed(2) }}
-                </p>
+                <section v-if="selected === 'nowpayments'" class="rounded-xl border border-bord-pr p-3 text-par-s text-lab-sc">
+                    <dl class="space-y-1.5 tabular-nums" aria-live="polite">
+                        <div class="flex justify-between gap-3"><dt>{{ $t('wallet.wallet_credit') }}</dt><dd class="text-lab-pr">USD {{ usd(principal) }}</dd></div>
+                        <div class="flex justify-between gap-3"><dt>{{ $t('wallet.gateway_charge') }}</dt><dd>USD {{ usd(charge) }}</dd></div>
+                        <div class="flex justify-between gap-3 border-t border-bord-pr pt-2 font-medium text-lab-pr">
+                            <dt>{{ $t('wallet.crypto_total') }}</dt><dd>USD {{ usd(principal + charge) }}</dd>
+                        </div>
+                    </dl>
+                    <p class="mt-2">{{ $t('wallet.crypto_instructions') }}</p>
+                </section>
                 <p class="text-par-s leading-relaxed text-lab-sc" v-html="$t('wallet.tos_agree', { tos_link: $getRoute('terms_of_use') })"></p>
             </fieldset>
         </form>
@@ -70,10 +77,14 @@ const min = computed(() => Number(providers.value.find(provider => provider.id =
     : embedder('config.wallet.deposit.min_amount', 0))));
 const selectedProvider = computed(() => providers.value.find(p => p.id === selected.value));
 const max = computed(() => Number(selectedProvider.value?.max_amount ?? embedder('config.wallet.deposit.max_amount', 1000000)));
-const charge = computed(() => Number(selectedProvider.value?.fixed_charge || 0) + Number(amount.value || 0) * Number(selectedProvider.value?.percent_charge || 0) / 100);
+const cents = value => Math.round(Number(value || 0) * 100);
+const usd = value => (value / 100).toFixed(2);
+const principal = computed(() => Number(amount.value) > 0 && Number(amount.value) <= max.value ? cents(amount.value) : 0);
+const charge = computed(() => cents(selectedProvider.value?.fixed_charge)
+    + Math.round(principal.value * cents(selectedProvider.value?.percent_charge) / 10000));
 const valid = computed(() => {
     const value = Number(amount.value);
-    return !loading.value && amount.value.trim() && Number.isFinite(value) && value >= min.value && value <= max.value
+    return !loading.value && (selected.value !== 'nowpayments' || /^\d+(?:\.\d{1,2})?$/.test(amount.value)) && amount.value.trim() && Number.isFinite(value) && value >= min.value && value <= max.value
         && providers.value.some(provider => provider.id === selected.value);
 });
 

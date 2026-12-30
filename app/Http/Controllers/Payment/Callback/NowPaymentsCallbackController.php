@@ -16,16 +16,16 @@ class NowPaymentsCallbackController
             ->where('payment_method', NowPaymentsSettings::DRIVER)->firstOrFail();
 
         if ($payment->status->isPending()) {
-            \App\Jobs\Payment\ReconcilePendingNowPaymentsDeposit::dispatch($payment->id);
+            \App\Jobs\Payment\ReconcilePendingNowPaymentsDeposit::dispatch($payment->id, true);
         }
 
         $status = match ($payment->status) {
             PaymentStatus::COMPLETED => 'success',
-            PaymentStatus::PENDING => $request->boolean('cancelled') ? 'cancelled' : 'pending',
+            PaymentStatus::PENDING => 'pending',
             PaymentStatus::CANCELLED => 'cancelled',
             default => 'failed',
         };
 
-        return redirect('/wallet?payment='.$status.'#transactions')->header('Cache-Control', 'no-store');
+        return redirect('/wallet?payment='.$status.'&np_order='.$payment->payment_uuid.'#transactions')->header('Cache-Control', 'no-store');
     }
 }

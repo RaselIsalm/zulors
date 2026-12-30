@@ -1,4 +1,4 @@
-@php($settings = app(\App\Settings\Acquiring\NowPaymentsSettings::class))
+@php $settings = app(\App\Settings\Acquiring\NowPaymentsSettings::class); @endphp
 <form method="POST" action="{{ route('admin.acquiring.nowpayments.update') }}">
     @csrf
     <div class="mb-8">
@@ -6,6 +6,23 @@
             :name="\App\Settings\Acquiring\NowPaymentsSettings::NAME" />
     </div>
 
+    <section class="mb-5 space-y-2 rounded-xl border border-bord-pr p-4 text-par-s text-lab-pr">
+        @php
+            $lastIpn = DB::table('payment_webhook_events')->where('provider','nowpayments')->where('event_type','like','ipn.%')->where('status','processed')->max('processed_at');
+            $unresolved = \App\Models\Payment::where('payment_method','nowpayments')->where('status','pending');
+            $failedLookups = (clone $unresolved)->whereNotNull('metadata->nowpayments->reconcile_error')->count();
+        @endphp
+        <strong>{{ strtoupper($settings->nowpayments_mode) }} · {{ $settings->nowpayments_status ? 'Enabled' : 'Disabled' }}</strong>
+        <p>Last accepted IPN · {{ $lastIpn ?: 'None recorded' }}</p>
+        <p>Pending · {{ $unresolved->count() }} &nbsp; Lookup errors · {{ $failedLookups }}</p>
+        @foreach(['live','sandbox'] as $mode)
+            <p>{{ ucfirst($mode) }} · {{ !in_array('', $settings->credentials($mode), true) ? 'Keys saved' : 'Keys missing' }}
+                · {{ filled($settings->token($mode)) ? 'Lookup token configured' : 'Lookup token missing' }}</p>
+        @endforeach
+        <a href="{{ route('admin.payments.index', ['np_status'=>'pending']) }}" class="underline">Inspect pending deposits</a>
+    </section>
+    <p class="mb-3 text-par-s text-lab-sc">The eye shows keys for the active mode. New credentials apply to the selected mode. Verify the store and payout wallet before accepting live funds.</p>
+    @if($errors->any())<p role="alert">{{ $errors->first() }}</p>@endif
     @foreach (['nowpayments_api_key' => 'api_key', 'nowpayments_ipn_secret' => 'ipn_secret'] as $field => $label)
         @php($saved = filled($settings->{$field}))
         <x-form.group>
@@ -88,6 +105,18 @@
             <option value="sandbox" @selected($settings->nowpayments_mode === 'sandbox')>Sandbox</option>
             <option value="live" @selected($settings->nowpayments_mode === 'live')>Live</option>
         </select>
+    </x-form.group>
+    <x-form.group>
+        <label class="block text-par-s text-lab-pr">Invoice lookup bearer token
+            <input type="password" name="lookup_token" autocomplete="new-password" maxlength="8192"
+                class="block w-full rounded-xl bg-input-pr px-4 h-12" placeholder="Leave blank to keep the selected mode’s token">
+        </label>
+        <p class="text-par-s text-lab-sc">Replace the token when it expires. A failed lookup never proves nonpayment.</p>
+        <label class="block text-par-s text-lab-pr"><input type="checkbox" name="clear_token" value="1"> Remove the stored lookup token</label>
+    </x-form.group>
+    <x-form.group>
+        <label class="block text-par-s text-lab-pr"><input type="checkbox" name="fixed_rate" value="1" @checked($settings->nowpayments_fixed_rate)> Use fixed rate</label>
+        <label class="block text-par-s text-lab-pr"><input type="checkbox" name="fee_by_user" value="1" @checked($settings->nowpayments_fee_by_user)> Customer pays provider fees (enables fixed rate)</label>
     </x-form.group>
     <x-form.group>
         <x-form.switcher :labelText="__('admin/config.form.provider_status')" name="status" value="1" :checked="$settings->nowpayments_status" />

@@ -6,8 +6,8 @@
         </template>
         <template #end>
             <span class="min-w-0 max-w-[42%] text-right">
-                <span class="block wrap-anywhere text-par-m font-medium tabular-nums" :class="transaction.is_incoming ? 'text-green-700' : 'text-lab-pr'">
-                    {{ transaction.is_incoming ? '+' : '−' }}{{ transaction.amount.formatted }}
+                <span class="block wrap-anywhere text-par-m font-medium tabular-nums" :class="!unposted && transaction.is_incoming ? 'text-green-700' : 'text-lab-pr'">
+                    {{ unposted ? '' : transaction.is_incoming ? '+' : '−' }}{{ transaction.amount.formatted }}
                 </span>
                 <span class="block text-par-s text-lab-sc">{{ transaction.date?.time_ago }}</span>
             </span>
@@ -23,6 +23,7 @@ import WalletRow from './WalletRow.vue';
 
 const props = defineProps({ transaction: { type: Object, required: true } });
 defineEmits(['select']);
+const unposted = computed(() => props.transaction.nowpayments && props.transaction.id < 0);
 const deposit = computed(() => props.transaction.type?.key === 'deposit');
 const icon = computed(() => deposit.value ? 'credit-card-up'
     : props.transaction.is_incoming ? 'arrow-narrow-down-left' : 'arrow-narrow-up-right');

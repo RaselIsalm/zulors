@@ -3,6 +3,7 @@
 namespace App\Services\Payment\NowPayments;
 
 use App\Enums\Payment\PaymentStatus;
+use App\Events\Wallet\DepositChanged;
 use App\Enums\Payment\PaymentType;
 use App\Models\Payment;
 use App\Models\User;
@@ -13,7 +14,6 @@ use App\Services\Payment\Handlers\DepositPaymentHandler;
 use App\Services\Payment\PaymentIntentService;
 use App\Settings\Acquiring\NowPaymentsSettings;
 use Brick\Math\BigDecimal;
-use Brick\Math\Exception\MathException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\DB;
@@ -50,7 +50,9 @@ class NowPaymentsCheckout
             $existing = $requestKey === null ? null : $user->payments()->where('request_idempotency_key', $requestKey)->first();
 
             if ($existing) {
-                if ($existing->payment_method !== NowPaymentsSettings::DRIVER || ! $this->sameAmount($existing->amount, $usd)) {
+                if ($existing->payment_method !== NowPaymentsSettings::DRIVER
+                    || data_get($existing->metadata, 'nowpayments.mode','sandbox') !== $settings->nowpayments_mode
+                    || !$this->sameAmount($existing->amount, $usd)) {
                     throw ValidationException::withMessages(['Idempotency-Key' => 'This deposit key was already used with different deposit details.']);
                 }
 
@@ -70,7 +72,9 @@ class NowPaymentsCheckout
         }, 3);
 
         if (! $payment->wasRecentlyCreated) {
-            $url = $payment->status->isPending() ? data_get($payment->metadata, 'nowpayments.checkout_url') : null;
+            $url = $payment->status->isPending()
+                && in_array(data_get($payment->metadata, 'nowpayments.state'), ['open','awaiting_payment'], true)
+                ? data_get($payment->metadata, 'nowpayments.checkout_url') : null;
 
             return $url
                 ? new PaymentIntentResult($payment->reference_id, true, $url)
@@ -113,6 +117,28 @@ class NowPaymentsCheckout
         return $result;
     }
 
+    public static function walletReceipt(Payment $payment): array
+    {
+        $checkout = $payment->metadata['nowpayments'] ?? [];
+        $id = $checkout['credited_id'] ?? $checkout['payment_id'] ?? null;
+        $attempt = $checkout['attempts'][$id] ?? [];
+        $details = array_intersect_key($attempt['details'] ?? [], array_flip([
+            'pay_amount','actually_paid','network','txid','difference','actually_paid_currency',
+        ]));
+        $reason = $checkout['review_reason'] ?? null;
+        if ($payment->status === PaymentStatus::REFUNDED) $reason = null;
+
+        return $details + [
+            'charge_usd' => $checkout['charge_usd'] ?? '0.00',
+            'total_usd' => $checkout['total_usd'] ?? $payment->amount,
+            'credited_usd' => $checkout['credited_usd'] ?? ($payment->status->isCompleted() ? $payment->amount : '0.00'),
+            'credited_at' => $checkout['credited_at'] ?? null,
+            'payment_id' => $id,
+            'currency' => $attempt['currency'] ?? $checkout['pay_currency'] ?? null,
+            'review' => $reason ? __('nowpayments.reasons.'.$reason) : null,
+        ];
+    }
+
     public function applyStatus(array $payload, ?Payment $knownPayment = null): bool
     {
         $orderId = $payload['order_id'] ?? null;
@@ -121,175 +147,188 @@ class NowPaymentsCheckout
             return false;
         }
 
-        return DB::transaction(function () use ($payload, $orderId, $providerId, $knownPayment) {
-            $payment = Payment::query()->where('payment_uuid', $orderId)
-                ->where('payment_method', NowPaymentsSettings::DRIVER)
-                ->where('payment_type', PaymentType::DEPOSIT->value)
-                ->lockForUpdate()->first();
+        return $this->applyBatch([$payload], $orderId, $knownPayment);
+    }
 
-            $invoiceId = $payload['invoice_id'] ?? $knownPayment?->reference_id;
-            if (! $payment || $payment->currency !== 'USD' || ! NowPaymentsDriver::validId($invoiceId)
-                || ($knownPayment && $knownPayment->id !== $payment->id)) {
-                return false;
-            }
-
+    private function applyBatch(array $batch, string $orderId, ?Payment $known): bool
+    {
+        return DB::transaction(function () use ($batch, $orderId, $known) {
+            $payment = Payment::where('payment_uuid', $orderId)->where('payment_method', 'nowpayments')
+                ->where('payment_type', PaymentType::DEPOSIT)->lockForUpdate()->first();
+            if (!$payment || $payment->currency !== 'USD' || ($known && $known->id !== $payment->id)) return false;
             $metadata = $payment->metadata ?? [];
             $checkout = $metadata['nowpayments'] ?? [];
-            $sameQuote = is_string($payload['price_currency'] ?? null) && strtolower($payload['price_currency']) === 'usd'
-                && $this->sameAmount($payload['price_amount'] ?? null, $checkout['total_usd'] ?? $payment->amount);
-            $canRecoverInvoice = $payment->reference_id === null && ! $knownPayment && $sameQuote
-                && ($checkout['state'] ?? null) === 'needs_review';
-            if (! $canRecoverInvoice && (string) $invoiceId !== $payment->reference_id) {
-                return false;
-            }
-            $providerId = (string) $providerId;
-            $status = $payload['payment_status'] ?? null;
-            if (! in_array($status, ['waiting', 'confirming', 'confirmed', 'sending', 'finished', 'failed', 'expired', 'partially_paid', 'refunded', 'wrong_asset_confirmed'], true)) {
-                return false;
-            }
             $attempts = $checkout['attempts'] ?? [];
-            // Migrate the previously stored single attempt without losing its history.
-            if (isset($checkout['payment_id']) && ! isset($attempts[$checkout['payment_id']])) {
+            if (isset($checkout['payment_id']) && !isset($attempts[$checkout['payment_id']])) {
                 $attempts[$checkout['payment_id']] = [
-                    'status' => $checkout['provider_status'] ?? 'waiting',
-                    'funded' => in_array($checkout['state'] ?? '', ['processing', 'finished', 'needs_review'], true),
+                    'status' => $checkout['provider_status'] ?? ($payment->status->isCompleted() ? 'finished' : 'waiting'),
+                    'currency' => $checkout['pay_currency'] ?? null,
+                    'funded' => in_array($checkout['state'] ?? '', ['processing','finished','needs_review'], true),
                 ];
             }
-            if (! isset($attempts[$providerId]) && count($attempts) >= 100) return false;
-            $previous = $attempts[$providerId] ?? [];
-            $funded = is_numeric($payload['actually_paid'] ?? null) && (float) $payload['actually_paid'] > 0;
-            $sameAsset = is_string($payload['pay_currency'] ?? null) && filled($payload['pay_currency'])
-                && (! isset($payload['actually_paid_currency']) || $payload['actually_paid_currency'] === $payload['pay_currency']);
-            $eligible = $sameQuote && $sameAsset
-                && $this->sameAmount($payload['actually_paid'] ?? null, $payload['pay_amount'] ?? null);
-            $needsReview = ! $sameQuote || ($funded && ! $sameAsset)
-                || in_array($status, ['partially_paid', 'wrong_asset_confirmed', 'refunded'], true)
-                || ($status === 'finished' && ! $eligible);
-            // Older notifications cannot undo evidence of funds or a final attempt.
-            if (in_array($previous['status'] ?? '', ['finished', 'partially_paid', 'refunded'], true)
-                && ! in_array($status, ['finished', 'partially_paid', 'refunded'], true)) return true;
-            if (in_array($previous['status'] ?? '', ['confirming', 'confirmed', 'sending'], true) && $status === 'waiting') return true;
-            $attempts[$providerId] = ['status' => $status, 'funded' => $funded || ($previous['funded'] ?? false),
-                'review' => $needsReview, 'eligible' => $eligible, 'currency' => $payload['pay_currency'] ?? null];
-            $checkout['attempts'] = $attempts;
-            $checkout['last_checked_at'] = now()->toDateTimeString();
-            $checkout['provider_status'] = $status;
-            $fundedAttempts = array_filter($attempts, fn ($a) => ($a['funded'] ?? false)
-                || in_array($a['status'], ['confirming', 'confirmed', 'sending', 'finished', 'partially_paid'], true));
-            $needsReview = count($fundedAttempts) > 1 || collect($attempts)->contains(fn ($a) => $a['review'] ?? false);
-            $processing = collect($attempts)->contains(fn ($a) => in_array($a['status'], ['confirming', 'confirmed', 'sending'], true));
+            $invoice = $payment->reference_id;
+            $before = [$attempts, $checkout['state'] ?? null];
+            // Validate the entire response before deciding whether a single funded attempt is eligible.
+            $quotes = [];
+            foreach ($batch as $payload) {
+                if (!is_array($payload)) return false;
+                $id = $payload['payment_id'] ?? null;
+                if (!NowPaymentsDriver::validId($id)) return false;
+                $invoiceId = $payload['invoice_id'] ?? ($known && isset($attempts[$id]) ? $invoice : null);
+                if (!NowPaymentsDriver::validId($invoiceId)
+                    || ($payload['order_id'] ?? null) !== $orderId || isset($quotes[$id])
+                    || !in_array($payload['payment_status'] ?? null, NowPaymentsAttempt::STATUSES, true)) return false;
+
+                $quotes[$id] = is_string($payload['price_currency'] ?? null) && strtolower($payload['price_currency']) === 'usd'
+                    && $this->sameAmount($payload['price_amount'] ?? null, $checkout['total_usd'] ?? $payment->amount);
+                if ($invoice === null && !$known && $quotes[$id] && ($checkout['state'] ?? '') === 'needs_review') {
+                    $invoice = (string) $invoiceId;
+                }
+                if ($invoice !== (string) $invoiceId) return false;
+            }
+            if (count($attempts + $quotes) > 100) return false;
+            $mode = $checkout['mode'] ?? 'sandbox';
+            if (DB::table('nowpayment_attempts')->where('mode',$mode)->whereIn('provider_id',array_map('strval',array_keys($quotes)))
+                ->where('payment_id','!=',$payment->id)->exists()) return false;
+            foreach ($batch as $payload) {
+                $id = (string) $payload['payment_id'];
+                $attempt = NowPaymentsAttempt::record($payment, $payload, $quotes[$id], $attempts[$id] ?? []);
+                if ($attempt === null) throw new \UnexpectedValueException('Payment attempt already bound');
+                $attempts[$id] = $attempt;
+                if ($known) {
+                    $body = NowPaymentsInbox::safePayload($payload);
+                    DB::table('payment_webhook_events')->insertOrIgnore([
+                        'provider' => 'nowpayments', 'provider_event_id' => hash('sha256', 'api|'.$mode.'|'.$body),
+                        'object_id' => $orderId, 'event_type' => 'api.'.$payload['payment_status'],
+                        'payload' => $body, 'status' => 'processed', 'attempts' => 1, 'processed_at' => now(),
+                        'created_at' => now(), 'updated_at' => now(),
+                    ]);
+                }
+            }
+            $funded = array_filter($attempts, fn ($a) => ($a['funded'] ?? false)
+                || in_array($a['status'], [...NowPaymentsAttempt::PROCESSING,'finished','partially_paid'], true));
+            $problems = array_filter($attempts, fn ($a) => $a['review'] ?? false);
             $finished = collect($attempts)->search(fn ($a) => $a['status'] === 'finished' && ($a['eligible'] ?? false));
-            $allClosed = collect($attempts)->every(fn ($a) => in_array($a['status'], ['failed', 'expired'], true));
+            $processing = collect($attempts)->contains(fn ($a) => in_array($a['status'], NowPaymentsAttempt::PROCESSING, true));
+            $closed = collect($attempts)->every(fn ($a) => in_array($a['status'], NowPaymentsAttempt::CLOSED, true));
+            $review = count($funded) > 1 || $problems !== [];
+            $selected = (string) ($checkout['credited_id'] ?? array_key_first($funded) ?? array_key_first($problems) ?? $id);
+            $active = $attempts[$selected];
             $checkout['state'] = match (true) {
-                $needsReview => 'needs_review',
+                $payment->status === PaymentStatus::REFUNDED => 'refunded',
+                $review => 'needs_review',
                 $finished !== false => 'finished',
                 $processing => 'processing',
-                $allClosed => $status,
+                $closed => $attempts[$id]['status'],
                 default => 'awaiting_payment',
             };
-            $checkout['payment_id'] = $finished !== false ? (string) $finished : $providerId;
-            $checkout['pay_currency'] = $payload['pay_currency'] ?? null;
-            $metadata['nowpayments'] = $checkout;
-            $payment->update(['reference_id' => (string) $invoiceId, 'metadata' => $metadata]);
-            if ($payment->status->isCompleted()) return true;
-            // A failed old attempt must not close a newer waiting/processing attempt.
-            $status = $checkout['state'];
-            if (in_array($status, ['awaiting_payment', 'processing', 'needs_review'], true) && ! $payment->status->isPending()) {
-                $payment->update(['status' => PaymentStatus::PENDING]);
+            $checkout['review_reason'] = count($funded) > 1 ? 'multiple_payments'
+                : ($problems ? (reset($problems)['reason'] ?? 'needs_review') : ($active['reason'] ?? null));
+            $checkout['attempts'] = $attempts;
+            $checkout['provider_status'] = $active['status'];
+            $checkout['payment_id'] = $selected;
+            $checkout['pay_currency'] = $active['currency'] ?? null;
+            $checkout['last_checked_at'] = now()->toDateTimeString();
+            $settle = !$review && $finished !== false && in_array($payment->status, [
+                PaymentStatus::PENDING, PaymentStatus::EXPIRED, PaymentStatus::FAILED, PaymentStatus::CANCELLED,
+            ], true);
+            if ($settle) {
+                $checkout['credited_id'] = (string) $finished;
+                $checkout['credited_at'] = now()->toIso8601String();
+                $checkout['credited_usd'] = $payment->amount;
             }
-            $handler = new DepositPaymentHandler($payment);
-            if (! $needsReview) {
-                match ($status) {
-                    'finished' => $handler->handleSuccess(),
-                    'failed' => $handler->handleFailure(),
-                    'expired' => $handler->handleExpiration(),
-                    default => null,
-                };
+            $metadata['nowpayments'] = $checkout;
+            $payment->update(['reference_id' => $invoice, 'metadata' => $metadata]);
+            if ($settle) {
+                (new DepositPaymentHandler($payment))->handleSuccess();
+            } elseif (in_array($payment->status, [PaymentStatus::PENDING,PaymentStatus::FAILED,PaymentStatus::EXPIRED,PaymentStatus::CANCELLED], true)) {
+                $payment->update(['status' => match ($checkout['state']) {
+                    'failed' => PaymentStatus::FAILED,
+                    'expired' => PaymentStatus::EXPIRED,
+                    'cancelled' => PaymentStatus::CANCELLED,
+                    default => PaymentStatus::PENDING,
+                }]);
+            }
+            if ($settle || $before !== [$attempts, $checkout['state']]) {
+                DB::afterCommit(fn () => DepositChanged::notify($payment->user_id, $orderId));
             }
 
             return true;
         }, 3);
     }
 
-    public function reconcile(Payment $payment, NowPaymentsDriver $driver): void
+    public function reconcile(Payment $payment, NowPaymentsDriver $driver, ?string $manualId = null, ?string $requiredStatus = null): bool
     {
         $mode = data_get($payment->metadata, 'nowpayments.mode', 'sandbox');
         $error = null;
         try {
-            if (! NowPaymentsDriver::validId($payment->reference_id)) {
-                throw new \UnexpectedValueException('Missing invoice ID');
-            }
+            if ($manualId !== null && !NowPaymentsDriver::validId($manualId)) throw new \UnexpectedValueException('Invalid provider ID');
+            if (!NowPaymentsDriver::validId($payment->reference_id)) throw new \UnexpectedValueException('Missing invoice ID');
             $providerId = data_get($payment->metadata, 'nowpayments.payment_id');
-            if (NowPaymentsDriver::validId($providerId)) {
-                $ids = array_unique(array_merge([(string) $providerId], array_keys(data_get($payment->metadata, 'nowpayments.attempts', []))));
+            $batch = [];
+            if ($manualId !== null || NowPaymentsDriver::validId($providerId)) {
+                $ids = array_unique(array_filter([$manualId, $providerId, ...array_keys(data_get($payment->metadata, 'nowpayments.attempts', []))],
+                    fn ($id) => NowPaymentsDriver::validId($id)));
+                // Bound sequential requests within the queue timeout. A list must cover every known attempt.
+                if (count($ids) > 10) {
+                    $batch = $driver->retrieveInvoicePayments($payment->reference_id, $mode);
+                    if (array_diff($ids, array_column($batch, 'payment_id'))) {
+                        throw new \UnexpectedValueException('Missing invoice attempts');
+                    }
+                    $ids = [];
+                }
                 foreach ($ids as $id) {
                     $payload = $driver->retrievePayment((string) $id, $mode);
-                    if ((string) ($payload['payment_id'] ?? '') !== (string) $id || ! $this->applyStatus($payload, $payment)) {
-                        throw new \UnexpectedValueException('Unmatched payment');
-                    }
+                    if ((string) ($payload['payment_id'] ?? '') !== (string) $id) throw new \UnexpectedValueException('Unmatched payment');
+                    $batch[] = $payload;
                 }
             } else {
-                $attempts = $driver->retrieveInvoicePayments($payment->reference_id, $mode);
-                // Validate and register the whole batch before any credit can occur.
-                foreach ($attempts as $payload) {
-                    if (! is_array($payload) || ! NowPaymentsDriver::validId($payload['payment_id'] ?? null)
-                        || (string) ($payload['invoice_id'] ?? '') !== $payment->reference_id
-                        || ($payload['order_id'] ?? '') !== $payment->payment_uuid) {
-                        throw new \UnexpectedValueException('Unmatched invoice lookup');
-                    }
-                }
-                if ($attempts !== []) {
-                    DB::transaction(function () use ($payment, $attempts) {
-                        $fresh = Payment::lockForUpdate()->findOrFail($payment->id);
-                        $metadata = $fresh->metadata ?? [];
-                        foreach ($attempts as $payload) {
-                            $id = (string) $payload['payment_id'];
-                            if (! isset($metadata['nowpayments']['attempts'][$id])) {
-                                $metadata['nowpayments']['attempts'][$id] = ['status' => 'waiting',
-                                    'funded' => (is_numeric($payload['actually_paid'] ?? null) && (float) $payload['actually_paid'] > 0)
-                                        || in_array($payload['payment_status'] ?? '', ['confirming', 'confirmed', 'sending', 'finished', 'partially_paid'], true)];
-                            }
-                        }
-                        $fresh->update(['metadata' => $metadata]);
-                    });
-                }
-                foreach ($attempts as $payload) {
-                    if (! is_array($payload) || ! $this->applyStatus($payload, $payment)) {
-                        throw new \UnexpectedValueException('Unmatched invoice attempt');
-                    }
-                }
-                if ($attempts === [] && ! $payment->created_at->isGt(now()->subDays(7))) {
+                $batch = $driver->retrieveInvoicePayments($payment->reference_id, $mode);
+                if ($batch === [] && !$payment->created_at->isGt(now()->subDays(7))) {
                     DB::transaction(function () use ($payment) {
                         $fresh = Payment::lockForUpdate()->findOrFail($payment->id);
-                        // A webhook may have arrived while the lookup was in flight.
-                        if ($fresh->status->isPending() && ! data_get($fresh->metadata, 'nowpayments.payment_id')) {
+                        if ($fresh->status->isPending() && !data_get($fresh->metadata, 'nowpayments.payment_id')
+                            && in_array(data_get($fresh->metadata,'nowpayments.state'), ['open','awaiting_payment'], true)) {
                             $metadata = $fresh->metadata;
                             $metadata['nowpayments']['state'] = 'expired';
                             $metadata['nowpayments']['expiry_reason'] = 'unpaid_invoice';
                             $fresh->update(['metadata' => $metadata]);
                             (new DepositPaymentHandler($fresh))->handleExpiration();
+                            DB::afterCommit(fn () => DepositChanged::notify($fresh->user_id, $fresh->payment_uuid));
                         }
                     });
                 }
             }
+            if ($requiredStatus !== null && ($manualId === null || !collect($batch)->contains(
+                fn ($row) => (string) ($row['payment_id'] ?? '') === $manualId && ($row['payment_status'] ?? null) === $requiredStatus
+            ))) {
+                throw new \UnexpectedValueException('Unverified provider status');
+            }
+            if ($batch !== [] && !$this->applyBatch($batch, $payment->payment_uuid, $payment)) {
+                throw new \UnexpectedValueException('Unmatched invoice lookup');
+            }
         } catch (ConnectionException|RequestException|\UnexpectedValueException $exception) {
             $error = $exception instanceof RequestException ? 'http_'.$exception->response->status() : 'lookup_failed';
             Log::warning('NOWPayments reconciliation incomplete', ['payment_id' => $payment->id, 'reason' => $error]);
-        } finally {
-            DB::transaction(function () use ($payment, $error) {
-                $fresh = Payment::lockForUpdate()->find($payment->id);
-                if (! $fresh) return;
-                $metadata = $fresh->metadata ?? [];
-                $metadata['nowpayments']['last_reconciled_at'] = now()->toDateTimeString();
-                $metadata['nowpayments']['reconcile_error'] = $error;
-                $metadata['nowpayments']['next_check_at'] = now()->addMinutes($error ? 60 : 5)->toDateTimeString();
-                $fresh->update(['metadata' => $metadata]);
-            });
         }
+        DB::transaction(function () use ($payment, $error) {
+            $fresh = Payment::lockForUpdate()->find($payment->id);
+            if (!$fresh) return;
+            $metadata = $fresh->metadata ?? [];
+            $metadata['nowpayments']['last_reconciled_at'] = now()->toDateTimeString();
+            $metadata['nowpayments']['reconcile_error'] = $error;
+            $metadata['nowpayments']['next_check_at'] = now()->addMinutes($error ? 60 : 5)->toDateTimeString();
+            $fresh->update(['metadata' => $metadata]);
+        });
+
+        return $error === null;
     }
 
     public static function detailState(Payment $payment): string
     {
+        if ($payment->status->isCompleted() && data_get($payment->metadata, 'nowpayments.state') === 'needs_review') {
+            return 'credited_review';
+        }
         if (! $payment->status->isPending()) return $payment->status->value;
         return match (data_get($payment->metadata, 'nowpayments.state')) {
             'needs_review' => 'needs_review',
@@ -300,16 +339,9 @@ class NowPaymentsCheckout
 
     private function sameAmount(mixed $left, mixed $right): bool
     {
-        if (! is_numeric($left) || ! is_numeric($right)) {
-            return false;
-        }
+        $amount = NowPaymentsAmounts::amount($left);
+        $other = NowPaymentsAmounts::amount($right);
 
-        try {
-            $amount = BigDecimal::of((string) $left);
-
-            return $amount->isPositive() && $amount->isEqualTo((string) $right);
-        } catch (MathException) {
-            return false;
-        }
+        return $amount?->isPositive() && $other && $amount->isEqualTo($other);
     }
 }

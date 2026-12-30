@@ -115,8 +115,8 @@ class NowPaymentsCheckoutTest extends TestCase
         $payload = $this->payload($payment);
         $callback = route('callback.nowpayments', ['uuid' => $payment->payment_uuid]);
 
-        $this->get($callback)->assertRedirect('/wallet?payment=pending#transactions');
-        $this->get($callback.'?cancelled=1')->assertRedirect('/wallet?payment=cancelled#transactions');
+        $this->get($callback)->assertRedirect('/wallet?payment=pending&np_order='.$payment->payment_uuid.'#transactions');
+        $this->get($callback.'?cancelled=1')->assertRedirect('/wallet?payment=pending&np_order='.$payment->payment_uuid.'#transactions');
         $this->assertSame(PaymentStatus::PENDING, $payment->fresh()->status);
         $this->postJson(route('webhook.nowpayments'), $payload, ['x-nowpayments-sig' => 'bad'])->assertUnauthorized();
         $this->sendNotification(array_replace($payload, ['invoice_id' => 9999]))->assertUnprocessable();
@@ -128,7 +128,7 @@ class NowPaymentsCheckoutTest extends TestCase
         $this->sendNotification($payload)->assertNoContent();
         $this->sendNotification($payload)->assertNoContent();
         $this->sendNotification(array_replace($payload, ['payment_status' => 'failed']))->assertNoContent();
-        $this->get($callback)->assertRedirect('/wallet?payment=success#transactions');
+        $this->get($callback)->assertRedirect('/wallet?payment=success&np_order='.$payment->payment_uuid.'#transactions');
         $this->assertSame(PaymentStatus::COMPLETED, $payment->fresh()->status);
         $this->assertDatabaseCount('wallet_transactions', 1);
         $this->assertEquals(10, $owner->wallet->fresh()->balance->getAmount());
@@ -145,8 +145,8 @@ class NowPaymentsCheckoutTest extends TestCase
         $this->actingAs($this->walletUser('nowpayments-reconcile'));
         $payment = $this->createInvoice();
         $payload = $this->payload($payment);
-        $this->sendNotification(array_replace($payload, ['payment_status' => 'waiting']))->assertNoContent();
-        $this->sendNotification(array_replace($payload, ['payment_status' => 'expired']))->assertNoContent();
+        $this->sendNotification(array_replace($payload, ['payment_status' => 'waiting', 'actually_paid' => 0]))->assertNoContent();
+        $this->sendNotification(array_replace($payload, ['payment_status' => 'expired', 'actually_paid' => 0]))->assertNoContent();
         $this->assertSame(PaymentStatus::EXPIRED, $payment->fresh()->status);
         $this->assertDatabaseCount('wallet_transactions', 0);
 
@@ -256,6 +256,7 @@ class NowPaymentsCheckoutTest extends TestCase
 
     public function test_unpaid_old_invoice_expires_only_after_a_successful_empty_lookup_and_recovers_late_payment(): void
     {
+        config(['services.nowpayments.sandbox_token' => 'test-invoice-lookup-token']);
         $this->actingAs($this->walletUser('np-old-invoice'));
         $payment = $this->createInvoice();
         $this->travel(8)->days();
@@ -336,12 +337,12 @@ class NowPaymentsCheckoutTest extends TestCase
         $this->actingAs($this->walletUser('np-auth-lookup'));
         $payment = $this->createInvoice();
         $this->travel(8)->days();
-        config(['services.nowpayments.reconciliation_token' => 'private-test-token']);
+        config(['services.nowpayments.sandbox_token' => 'private-test-token']);
         Http::fake([NowPaymentsDriver::API.'/payment/*' => Http::response(['unexpected' => []])]);
         app(NowPaymentsCheckout::class)->reconcile($payment, app(NowPaymentsDriver::class));
         $this->assertSame(PaymentStatus::PENDING, $payment->fresh()->status);
         Http::assertSent(fn (Request $r) => str_contains($r->url(), '/payment/')
-            && $r->hasHeader('Authorization', 'Bearer private-test-token') && $r['invoiceId'] === '1234');
+            && $r->hasHeader('Authorization', 'Bearer private-test-token') && $r['invoiceid'] === '1234');
         $this->getJson('/api/wallet/transactions')->assertOk()->assertDontSee('private-test-token');
         $this->assertDatabaseCount('wallet_transactions', 0);
     }
@@ -358,6 +359,176 @@ class NowPaymentsCheckoutTest extends TestCase
         $this->assertDatabaseCount('wallet_transactions', 0);
     }
 
+    public static function cryptoCases(): array
+    {
+        return [
+            'exact' => ['19.97837595','finished',20,null],
+            'excess' => ['20','finished',20,'overpaid'],
+            'rounded up' => ['19.978376','finished',20,'overpaid'],
+            'one unit short' => ['19.97837594','finished',0,'underpaid'],
+            'high precision' => ['19.978375949999999999','finished',0,'underpaid'],
+            'provider partial' => ['19.97837595','partially_paid',0,'underpaid'],
+            'provider confirming' => ['19.97837595','confirmed',0,null],
+            'expired with funds' => ['19.97837595','expired',0,'funds_on_closed_attempt'],
+            'cancelled' => ['0','cancelled',0,null],
+            'wrong asset' => ['19.97837595','wrong_asset_confirmed',0,'wrong_asset'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('cryptoCases')]
+    public function test_usdt_credit_and_receipts(string $amount, string $status, int $credit, ?string $reason): void
+    {
+        $this->actingAs($owner = $this->walletUser('np-receipt'));
+        $payment = $this->createInvoice('20.00');
+        $payload = array_replace($this->payload($payment), [
+            'price_amount'=>20, 'pay_currency'=>'usdtbsc','pay_amount'=>'19.97837595',
+            'actually_paid'=>$amount, 'payment_status'=>$status,'payin_hash'=>'0xabc123',
+            'outcome_amount'=>'19.2','outcome_currency'=>'usdtbsc',
+        ]);
+        $this->sendNotification($payload)->assertNoContent();
+        $this->sendNotification($payload)->assertNoContent();
+        $payment->refresh();
+        $this->assertSame($reason, data_get($payment->metadata,'nowpayments.review_reason'));
+        $this->assertDatabaseCount('wallet_transactions', $credit ? 1 : 0);
+        $this->assertDatabaseCount('payment_webhook_events', 1);
+        $this->assertDatabaseCount('nowpayment_attempts', 1);
+        $this->assertEquals($credit,$owner->wallet->fresh()->balance->getAmount());
+        if ($status === 'cancelled') $this->assertSame(PaymentStatus::CANCELLED,$payment->status);
+        $this->getJson('/api/wallet/transactions')->assertOk()
+            ->assertJsonFragment(['tnx_id'=>$payment->payment_uuid, 'network'=>'BSC / BEP20', 'txid'=>'0xabc123',
+                'actually_paid'=>$amount, 'credited_usd'=>$credit ? '20.00' : '0.00'])
+            ->assertDontSee('outcome_amount')->assertDontSee('checkout_url');
+        if ($credit) {
+            $this->sendNotification(array_replace($payload, ['payment_status'=>'expired']))->assertNoContent();
+            $this->assertSame(PaymentStatus::COMPLETED, $payment->fresh()->status);
+        }
+    }
+
+    public function test_webhook_while_api_check_is_in_flight_posts_once(): void
+    {
+        $this->actingAs($owner=$this->walletUser('np-interleave'));
+        $p=$this->createInvoice();
+        $payload=$this->payload($p);
+        Http::fake([NowPaymentsDriver::API.'/payment/789'=>function () use ($payload) {
+            $this->sendNotification($payload)->assertNoContent();
+            return Http::response($payload);
+        }]);
+        $this->assertTrue(app(NowPaymentsCheckout::class)->reconcile($p,app(NowPaymentsDriver::class),'789'));
+        $this->assertDatabaseCount('wallet_transactions',1);
+        $this->assertEquals(10,$owner->wallet->fresh()->balance->getAmount());
+    }
+
+    public function test_receipt_recovery_retries_a_persisted_notification_without_double_posting(): void
+    {
+        $this->actingAs($owner=$this->walletUser('np-replay'));
+        $p=$this->createInvoice();
+        DB::table('payment_webhook_events')->insert([
+            'provider'=>'nowpayments', 'provider_event_id'=>'stored-receipt', 'event_type'=>'ipn.finished',
+            'object_id'=>$p->payment_uuid, 'payload'=>json_encode($this->payload($p)),
+            'status'=>'failed','attempts'=>1,'created_at'=>now(),'updated_at'=>now()->subMinutes(3),
+        ]);
+        $this->artisan('payments:reconcile-nowpayments --inspect')->assertSuccessful();
+        $this->assertDatabaseCount('wallet_transactions',0);
+        $this->artisan('payments:reconcile-nowpayments')->assertSuccessful();
+        $this->artisan('payments:reconcile-nowpayments')->assertSuccessful();
+        $this->assertDatabaseCount('wallet_transactions',1);
+        $this->assertEquals(10,$owner->wallet->fresh()->balance->getAmount());
+    }
+
+    public function test_multiple_funded_ipns_keep_original_credit_and_flag_review(): void
+    {
+        $this->actingAs($owner=$this->walletUser('np-dup'));
+        $p = $this->createInvoice();
+        $payload = $this->payload($p);
+        $this->sendNotification(array_replace($payload,['payment_status'=>'waiting','actually_paid'=>0,'payment_id'=>777]))->assertNoContent();
+        $this->sendNotification($payload)->assertNoContent();
+        $this->sendNotification(array_replace($payload,['payment_id'=>991]))->assertNoContent();
+        $this->assertSame('multiple_payments',data_get($p->fresh()->metadata,'nowpayments.review_reason'));
+        $this->assertDatabaseCount('wallet_transactions',1);
+        $this->assertEquals(10,$owner->wallet->fresh()->balance->getAmount());
+        $this->getJson('/api/wallet/transactions')->assertJsonFragment(['detail_key'=>'credited_review']);
+    }
+
+    public function test_explicit_payment_recovery_requires_matching_invoice_and_order_and_keeps_audit_history(): void
+    {
+        $this->actingAs($owner = $this->walletUser('np-review'));
+        $p = $this->createInvoice();
+        $url = route('admin.nowpayments.review', $p->id);
+        $data = ['action'=>'recheck','provider_id'=>'789','reason'=>'Customer provided receipt'];
+        $this->post($url, $data)->assertRedirect();
+        $this->assertDatabaseCount('nowpayment_reviews',0);
+        $admin = $this->walletUser('np-staff');
+        $admin->update(['role'=>UserRole::ADMIN]);
+        Http::fake([NowPaymentsDriver::API.'/payment/789' => Http::sequence()
+            ->push(array_replace($this->payload($p),['invoice_id'=>9999]))
+            ->push(array_replace($this->payload($p),['payin_hash'=>'abc1234tx']))]);
+        $this->actingAs($admin)->post($url,$data)->assertRedirect();
+        $this->assertDatabaseCount('wallet_transactions',0);
+        $this->post($url,$data)->assertRedirect();
+        $this->assertDatabaseCount('wallet_transactions',1);
+        $this->assertDatabaseCount('nowpayment_reviews',2);
+        $this->withoutVite()->get(route('admin.payments.show',$p->id))->assertOk()->assertSee('abc1234tx')->assertSee('Customer provided receipt');
+        $this->get(route('admin.payments.index',['np_search'=>'abc1234tx']))->assertOk()->assertSee(route('admin.payments.show',$p->id));
+    }
+
+    public function test_refund_is_verified_and_recovered_once_and_late_success_does_not_recredit(): void
+    {
+        $this->actingAs($owner = $this->walletUser('np-refund'));
+        $p=$this->createInvoice();
+        $this->sendNotification($this->payload($p))->assertNoContent();
+        $refund=array_replace($this->payload($p),['payment_status'=>'refunded']);
+        $this->sendNotification($refund)->assertNoContent();
+        $this->assertEquals(10,$owner->wallet->fresh()->balance->getAmount());
+        $admin=$this->walletUser('np-operator');
+        $admin->update(['role'=>UserRole::ROOT,'password'=>'operator-test']);
+        $url=route('admin.nowpayments.review',$p->id);
+        Http::fake([NowPaymentsDriver::API.'/payment/789'=>Http::sequence()->push($this->payload($p))->push($refund)]);
+        $this->actingAs($admin)->post($url,['action'=>'refund','reason'=>'Stale refund notification',
+            'current_password'=>'operator-test','confirm'=>'1'])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame(PaymentStatus::COMPLETED,$p->fresh()->status);
+        $this->assertDatabaseCount('payment_adjustments',0);
+        $this->actingAs($admin)->post($url,['action'=>'refund','reason'=>'Confirmed full refund',
+            'current_password'=>'operator-test','confirm'=>'1'])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame(PaymentStatus::REFUNDED,$p->fresh()->status);
+        $this->sendNotification(array_replace($this->payload($p),['updated_at'=>'later']))->assertNoContent();
+        $this->assertSame(PaymentStatus::REFUNDED,$p->fresh()->status);
+        $this->assertDatabaseCount('payment_adjustments',1);
+        $this->assertEquals(0,$owner->wallet->fresh()->balance->getAmount());
+    }
+
+    public function test_live_and_sandbox_profiles_do_not_share_keys_or_tokens(): void
+    {
+        $this->actingAs($owner = $this->walletUser('np-profiles'));
+        $p=$this->createInvoice();
+        $owner->update(['role'=>UserRole::ADMIN]);
+        $url=route('admin.acquiring.nowpayments.update');
+        $this->post($url,['status'=>1,'nowpayments_mode'=>'live'])->assertSessionHasErrors('status');
+        $this->post($url,['status'=>1,'nowpayments_mode'=>'live','nowpayments_api_key'=>'test-live-api',
+            'nowpayments_ipn_secret'=>'test-live-secret','lookup_token'=>'live-test-token','fee_by_user'=>1])->assertSessionHasNoErrors();
+        $s=app(NowPaymentsSettings::class);
+        $this->assertSame([self::API_KEY,self::IPN_SECRET],$s->credentials('sandbox'));
+        $this->assertSame(['test-live-api','test-live-secret'],$s->credentials('live'));
+        $this->assertSame('live-test-token',$s->token('live'));
+        $this->assertTrue($s->nowpayments_fixed_rate);
+        $this->withoutVite()->get(route('admin.acquiring.edit','nowpayments'))->assertDontSee('live-test-token')->assertDontSee('test-live-secret');
+        $this->sendNotification($this->payload($p))->assertNoContent();
+        $this->assertDatabaseCount('wallet_transactions',1);
+    }
+
+    public function test_api_preserves_precise_decimal_tokens_and_never_credits_a_malformed_result(): void
+    {
+        $this->actingAs($this->walletUser('np-precision'));
+        $p=$this->createInvoice();
+        $raw=str_replace('0.002','0.0020000000000000001',json_encode($this->payload($p)));
+        $raw=str_replace('"actually_paid":0.0020000000000000001','"actually_paid":0.002',$raw);
+        Http::fake([NowPaymentsDriver::API.'/payment/789'=>Http::sequence()->push('not json')->push($raw)]);
+        $service=app(NowPaymentsCheckout::class);
+        $this->assertFalse($service->reconcile($p,app(NowPaymentsDriver::class),'789'));
+        $this->assertTrue($service->reconcile($p,app(NowPaymentsDriver::class),'789'));
+        $this->assertSame('underpaid',data_get($p->fresh()->metadata,'nowpayments.review_reason'));
+        $this->assertDatabaseCount('wallet_transactions',0);
+    }
+
     private function walletUser(string $name, string $currency = 'USD')
     {
         $user = AdBuilderFixtures::createUser($name);
@@ -366,12 +537,12 @@ class NowPaymentsCheckoutTest extends TestCase
         return $user;
     }
 
-    private function createInvoice(): Payment
+    private function createInvoice(string $usd = '10.00'): Payment
     {
         Http::fake([NowPaymentsDriver::API.'/invoice' => Http::response([
             'id' => 1234, 'invoice_url' => 'https://sandbox.nowpayments.io/payment/?iid=1234',
         ], 201)]);
-        $this->postJson('/api/wallet/deposit', ['provider' => 'nowpayments', 'amount' => '10.00'])->assertSuccessful();
+        $this->postJson('/api/wallet/deposit', ['provider' => 'nowpayments', 'amount' => $usd])->assertSuccessful();
 
         return Payment::firstOrFail();
     }

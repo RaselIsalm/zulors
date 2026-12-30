@@ -1,6 +1,16 @@
 <?php
 
 return [
+    'wallet_credit' => 'Wallet credit',
+    'gateway_charge' => 'Service charge',
+    'crypto_expected' => 'Requested amount',
+    'crypto_paid' => 'Amount received',
+    'crypto_network' => 'Network',
+    'crypto_txid' => 'Blockchain TXID',
+    'provider_id' => 'Provider payment ID',
+    'crypto_instructions' => 'Send the exact crypto amount shown at checkout. Check the network and any withdrawal fee before sending.',
+    'crypto_pending' => 'Waiting for payment verification. Your wallet will update automatically.',
+    'crypto_total' => 'Invoice total',
 	'wallet_page' => 'Wallet',
 	'current_balance' => 'Total balance',
 	'cash_balance' => 'Cash balance',

@@ -37,6 +37,7 @@ class WalletController extends Controller
         return $this->responseSuccess([
             'data' => array_merge($rewardService->getWalletSummary(me()), [
                 'reward_progress' => $rewardService->getRewardProgress(me()),
+                'viewer_id' => $wallet->user_id,
                 'virtual_cards' => \App\Settings\VirtualCardSettings::available(),
                 'wallet_number' => $wallet->wallet_number,
                 'currency' => $fiatCurrencyService->getCurrencyData($wallet->currency)->toArray()
@@ -190,6 +191,20 @@ class WalletController extends Controller
             $entries = $wallet->transactions()->where('created_at', '>=', $recent)->get()
                 ->concat($wallet->transactions()->where('created_at', '<', $recent)->latest('id')->limit(30)->get());
 
+            $orderIds = $entries->map(fn ($entry) => data_get($entry->metadata, 'nowpayments_order_id'))->filter();
+            if ($orderIds->isNotEmpty()) {
+                $orders = \App\Models\Payment::where('user_id', $wallet->user_id)->where('payment_method', 'nowpayments')
+                    ->whereIn('payment_uuid', $orderIds)->get()->keyBy('payment_uuid');
+                foreach ($entries as $entry) {
+                    $order = $orders->get(data_get($entry->metadata, 'nowpayments_order_id'));
+                    if (!$order) continue;
+                    $entry->metadata = array_merge($entry->metadata, [
+                        'nowpayments_detail' => \App\Services\Payment\NowPayments\NowPaymentsCheckout::detailState($order),
+                        'nowpayments_receipt' => \App\Services\Payment\NowPayments\NowPaymentsCheckout::walletReceipt($order),
+                    ]);
+                }
+            }
+
             // Pending claims are display-only. Only approval writes to the ledger.
             $claims = \App\Models\BinanceDeposit::with('payment')
                 ->whereHas('payment', fn ($query) => $query->where('user_id', $wallet->user_id)
@@ -226,8 +241,8 @@ class WalletController extends Controller
                 ->latest('id')->limit(50)->get();
 
             foreach ($checkoutAttempts as $attempt) {
-                if ($attempt->status->isPending()) {
-                    \App\Jobs\Payment\ReconcilePendingNowPaymentsDeposit::dispatch($attempt->id);
+                if ($attempt->status->isPending() && data_get($attempt->metadata,'nowpayments.next_check_at', '') <= now()->toDateTimeString()) {
+                    \App\Jobs\Payment\ReconcilePendingNowPaymentsDeposit::dispatch($attempt->id)->afterCommit();
                 }
                 $entries->push(new \App\Models\WalletTransaction([
                     'id' => -1000000000000 - $attempt->id, 'wallet_id' => $wallet->id, 'amount' => $attempt->amount,
@@ -239,6 +254,7 @@ class WalletController extends Controller
                     'metadata' => [
                         'source' => ['name' => $attempt->provider_name],
                         'checkout_order_id' => $attempt->payment_uuid,
+                        'nowpayments_receipt' => \App\Services\Payment\NowPayments\NowPaymentsCheckout::walletReceipt($attempt),
                         'nowpayments_detail' => \App\Services\Payment\NowPayments\NowPaymentsCheckout::detailState($attempt),
                     ],
                     'created_at' => $attempt->created_at->getTimestamp(),
@@ -264,7 +280,7 @@ class WalletController extends Controller
             return array_map(fn ($items) => TransactionCollection::make($items), $groups);
         });
 
-        return $this->responseSuccess(['data' => $groups]);
+        return $this->responseSuccess(['data' => $groups])->header('Cache-Control', 'private, no-store');
     }
 
     public function getReceivers(Request $request)

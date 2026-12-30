@@ -3,6 +3,19 @@
 @section('pageContent')
     <x-page-title titleText=" {{ __('admin/payments.index_title') }}"></x-page-title>
 
+    @if(\App\Settings\Acquiring\NowPaymentsSettings::available())
+        <form method="GET" class="mb-4 flex flex-wrap items-center gap-2 text-par-s text-lab-pr">
+            <input class="h-11 flex-1 rounded-xl bg-input-pr px-3" name="np_search" maxlength="192"
+                aria-label="Search NOWPayments" placeholder="Order, invoice, payment ID or TXID" value="{{ request('np_search') }}">
+            <select name="np_status" class="h-11 rounded-xl bg-input-pr px-3" aria-label="NOWPayments status">
+                @foreach(['all','pending','completed','failed','cancelled','expired','needs_review','underpaid','overpaid','wrong_asset','multiple_payments','refunded'] as $key)
+                    <option value="{{ $key }}" @selected(request('np_status') === $key)>{{ $key === 'all' ? 'All NOWPayments' : ucfirst(str_replace('_',' ',$key)) }}</option>
+                @endforeach
+            </select>
+            <x-ui.buttons.pill size="sm" type="submit" btnText="Search" />
+            <a href="{{ route('admin.payments.index') }}" class="underline">Reset</a>
+        </form>
+    @endif
     @if(config('binance.mail_checkout'))
         <a class="mb-4 inline-block underline" href="{{ route('admin.binance.notices') }}">{{ __('binance.inbox_title') }}</a>
     @endif

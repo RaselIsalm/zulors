@@ -34,6 +34,14 @@ class DepositPaymentHandler implements PaymentHandlerInterface
 				PaymentStatus::CANCELLED,
 			], true)) return;
 
+            if ($payment->payment_method === 'nowpayments') {
+                $checkout = data_get($payment->metadata, 'nowpayments', []);
+                $verified = $checkout['attempts'][$checkout['credited_id'] ?? ''] ?? [];
+                if (($checkout['state'] ?? '') !== 'finished' || !($verified['eligible'] ?? false)
+                    || ($verified['status'] ?? null) !== 'finished' || $payment->currency !== 'USD') {
+                    throw new \UnexpectedValueException('A verified NOWPayments receipt is required.');
+                }
+            }
             $reviewed = null;
             if ($payment->payment_method === 'binance') {
                 $reviewed = \App\Models\BinanceDeposit::where('payment_id', $payment->id)
@@ -55,7 +63,7 @@ class DepositPaymentHandler implements PaymentHandlerInterface
 			}
 			app(WalletPostingService::class)->postLocked(
 				$wallet,
-				(int) round((float) $payment->amount * 100),
+                \Brick\Math\BigDecimal::of((string) $payment->amount)->multipliedBy(100)->toScale(0, \Brick\Math\RoundingMode::HalfUp)->toInt(),
 				TransactionDirection::INCOMING,
 				TransactionType::DEPOSIT,
 				[

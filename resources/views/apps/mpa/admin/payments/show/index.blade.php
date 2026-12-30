@@ -128,6 +128,9 @@
 				</x-striped-table.table>
 			</div>
 
+            @if($paymentData->payment_method === 'nowpayments')
+                @include('admin::payments.show.nowpayments')
+            @endif
             @if($paymentData->payment_method === 'binance')
                 @php($binanceDeposit = \App\Models\BinanceDeposit::where('payment_id', $paymentData->id)->first())
                 @if($binanceDeposit) @include('payment.binance.review') @endif

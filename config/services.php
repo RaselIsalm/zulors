@@ -3,6 +3,7 @@
 return [
     'nowpayments' => [
         'reconciliation_token' => env('NOWPAYMENTS_RECONCILIATION_TOKEN'),
+        'sandbox_token' => env('NOWPAYMENTS_SANDBOX_RECONCILIATION_TOKEN'),
     ],
 
     /*

@@ -99,6 +99,29 @@ const groups = computed(() => [
 const processingBinance = computed(() => groups.value.some(group => group.items.some(item => item.binance_processing)));
 let processingTimer;
 let processingRequest = false;
+let listener;
+let activeViewer;
+let dirty = false;
+let lastCheck = 0;
+
+const nowPaymentsPending = computed(() => groups.value.some(group => group.items.some(item =>
+    item.nowpayments && item.status?.key === 'pending' && !item.nowpayments.review)));
+
+function bindDeposits() {
+    const viewer = wallet.value?.viewer_id;
+    if (listener && viewer === activeViewer) return;
+    listener?.stopListening('.wallet.deposit.changed', depositChanged);
+    activeViewer = viewer;
+    listener = viewer && window.ColibriBRD?.private('App.Models.User.' + viewer);
+    listener?.listen('.wallet.deposit.changed', depositChanged);
+}
+
+function depositChanged() {
+    dirty = true;
+    refreshProcessing();
+}
+
+watch(() => wallet.value?.viewer_id, bindDeposits);
 
 function syncSelectedTransaction() {
     const current = selectedTransaction.value;
@@ -109,8 +132,11 @@ function syncSelectedTransaction() {
     ) ?? null;
 }
 
-async function refreshBinanceProcessing() {
-    if (document.hidden || loading.value || processingRequest || !processingBinance.value) return;
+async function refreshProcessing() {
+    if (document.hidden || loading.value || processingRequest) return;
+    if (!dirty && !processingBinance.value && (!nowPaymentsPending.value || Date.now() - lastCheck < 3800)) return;
+    dirty = false;
+    lastCheck = Date.now();
     processingRequest = true;
     try {
         await props.walletStore.fetchTransactions();
@@ -150,13 +176,20 @@ async function claimReward() {
 
 onMounted(async () => {
     await load();
-    processingTimer = setInterval(refreshBinanceProcessing, 1000);
+    bindDeposits();
+    window.addEventListener('colibri:ws-status', bindDeposits);
+    processingTimer = setInterval(refreshProcessing, 1000);
     if (route.hash === '#transactions') document.getElementById('transactions')?.scrollIntoView();
 });
-onUnmounted(() => clearInterval(processingTimer));
+onUnmounted(() => {
+    clearInterval(processingTimer);
+    window.removeEventListener('colibri:ws-status', bindDeposits);
+    listener?.stopListening('.wallet.deposit.changed', depositChanged);
+});
 useInstantRevalidation(async (reason) => {
     if (loading.value || processingRequest || processingBinance.value) return;
     if (reason === 'interval') {
+        if (nowPaymentsPending.value) return;
         if (document.hidden) return;
         const pending = groups.value.some(group => group.items.some(item => item.status?.key === 'pending'));
         if (pending) {
@@ -187,12 +220,20 @@ watch([loading, () => route.query.payment], async ([isLoading, requested]) => {
     }
     if (handledPayment.value === status) return;
     handledPayment.value = status;
-    if (['success', 'pending'].includes(status)) toastSuccess(__t('toast.wallet.deposit.' + status));
-    if (['cancelled', 'failed'].includes(status)) toastError(__t('toast.wallet.deposit.' + status));
+    const orderId = route.query.np_order;
     await refresh();
+    if (orderId) {
+        const entry = groups.value.flatMap(group => group.items).find(item => item.nowpayments && item.tnx_id === orderId);
+        if (entry?.status?.detail_key === 'completed') toastSuccess(__t('toast.wallet.deposit.success'));
+        else if (entry) selectedTransaction.value = entry;
+    } else {
+        if (['success', 'pending'].includes(status)) toastSuccess(__t('toast.wallet.deposit.' + status));
+        if (['cancelled', 'failed'].includes(status)) toastError(__t('toast.wallet.deposit.' + status));
+    }
     if (route.name === 'wallet_index' && route.query.payment === requested) {
         const query = { ...route.query };
         delete query.payment;
+        delete query.np_order;
         await router.replace({ path: route.path, query, hash: route.hash });
     }
 });
