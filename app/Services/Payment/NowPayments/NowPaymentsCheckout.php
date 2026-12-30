@@ -16,6 +16,7 @@ use App\Settings\Acquiring\NowPaymentsSettings;
 use Brick\Math\BigDecimal;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -89,7 +90,10 @@ class NowPaymentsCheckout
                 ? data_get($payment->metadata, 'nowpayments.checkout_url') : null;
 
             return $url
-                ? new PaymentIntentResult($payment->reference_id, true, $url, data: ['order_id' => $payment->payment_uuid])
+                ? new PaymentIntentResult($payment->reference_id, true, $url, data: [
+                    'order_id' => $payment->payment_uuid,
+                    'quote' => Cache::get('nowpayments:quote:'.$payment->payment_uuid),
+                ])
                 : new PaymentIntentResult(null, false, message: __($payment->status->isPending()
                     ? 'nowpayments.checkout_review' : 'nowpayments.checkout_unavailable'));
         }
@@ -125,6 +129,13 @@ class NowPaymentsCheckout
                 'checkout_url' => $result->success ? $result->url : null,
             ]],
         ]);
+
+        // Keep the address out of the permanent ledger. A retry can reuse the
+        // same invoice even after the short-lived QR quote leaves the cache.
+        $quote = $result->data['quote'] ?? null;
+        if ($quote && $quote['expires_at'] > time()) {
+            Cache::put('nowpayments:quote:'.$payment->payment_uuid, $quote, $quote['expires_at'] - time());
+        }
 
         if ($review) {
             Log::warning('NOWPayments invoice creation needs review', ['payment_id' => $payment->id]);

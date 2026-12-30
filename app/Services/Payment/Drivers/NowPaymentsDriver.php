@@ -15,13 +15,15 @@ class NowPaymentsDriver implements PaymentGatewayInterface
 {
     public const API = 'https://api-sandbox.nowpayments.io/v1';
 
+    private const WALLET_COINS = ['usdtbsc' => 'USDT', 'bnbbsc' => 'BNB'];
+
     public function currencies(): array
     {
         $settings = app(NowPaymentsSettings::class);
         $mode = $settings->nowpayments_mode;
         [$key] = $settings->credentials($mode);
 
-        return Cache::remember('nowpayments:coins:'.$mode.':'.hash('sha256', $key), 300, function () {
+        return Cache::remember('nowpayments:wallet-bsc:'.$mode.':'.hash('sha256', $key), 300, function () {
             $selected = $this->client()->get('merchant/coins')->throw()->json('selectedCurrencies');
             $currencies = $this->client()->get('full-currencies')->throw()->json('currencies');
             if (!is_array($selected) || !is_array($currencies)) throw new \UnexpectedValueException('Invalid currency list');
@@ -29,20 +31,16 @@ class NowPaymentsDriver implements PaymentGatewayInterface
             $coins = [];
             foreach ($currencies as $coin) {
                 $code = strtolower($coin['code'] ?? '');
-                if (!preg_match('/^[a-z0-9]{2,40}$/D', $code) || !($coin['enable'] ?? false)
+                if (!isset(self::WALLET_COINS[$code]) || !($coin['enable'] ?? false)
                     || !($coin['available_for_payment'] ?? false) || !in_array(strtoupper($code), $selected, true)) continue;
 
-                $label = strtoupper($coin['ticker'] ?? $code);
-                $network = NowPaymentsAmounts::details(['pay_currency' => $code])['network'] ?? strtoupper($coin['network'] ?? '');
-                $coins[$code] = ['code' => $code, 'label' => $label.' · '.($network ?: strtoupper($code))];
+                $ticker = self::WALLET_COINS[$code];
+                $network = NowPaymentsAmounts::details(['pay_currency' => $code])['network'];
+                $coins[$code] = ['code' => $code, 'ticker' => $ticker, 'network' => $network, 'label' => $ticker.' · '.$network];
             }
             if (!$coins) throw new \UnexpectedValueException('No payment networks available');
 
-            // Keep common networks together and sort the rest by the label shown in the selector.
-            uasort($coins, fn ($a, $b) => strnatcasecmp($a['label'], $b['label']));
-            $preferred = array_flip(['usdtbsc', 'usdttrc20', 'usdterc20', 'bnbbsc', 'btc']);
-
-            return array_values(array_replace(array_intersect_key($preferred, $coins), $coins));
+            return array_values(array_replace(array_intersect_key(self::WALLET_COINS, $coins), $coins));
         });
     }
 
@@ -85,7 +83,11 @@ class NowPaymentsDriver implements PaymentGatewayInterface
         if ($response->clientError()) {
             return new PaymentIntentResult((string) $id, false, message: __('nowpayments.network_unavailable'));
         }
-        $payment = $response->json();
+        try {
+            $payment = NowPaymentsAmounts::decode($response->body());
+        } catch (\UnexpectedValueException) {
+            $payment = [];
+        }
         $paymentId = $payment['payment_id'] ?? null;
         if (!$response->successful() || !self::validId($paymentId)
             || ($payment['payment_status'] ?? null) !== 'waiting'
@@ -100,7 +102,44 @@ class NowPaymentsDriver implements PaymentGatewayInterface
         $url = preg_replace('~^https://nowpayments\.io/payment/\?~', 'https://nowpayments.io/payment?', $url);
         $url .= (str_contains($url, '?') ? '&' : '?').'paymentId='.$paymentId;
 
-        return new PaymentIntentResult((string) $id, true, $url, data: ['payment_id' => (string) $paymentId]);
+        return new PaymentIntentResult((string) $id, true, $url, data: [
+            'payment_id' => (string) $paymentId,
+            'quote' => $this->walletQuote($payment),
+        ]);
+    }
+
+    private function walletQuote(array $payment): ?array
+    {
+        $code = $payment['pay_currency'];
+        $address = $payment['pay_address'] ?? null;
+        $network = $payment['network'] ?? 'bsc';
+        $amount = NowPaymentsAmounts::amount($payment['pay_amount'] ?? null);
+        if (!isset(self::WALLET_COINS[$code]) || !$amount?->isPositive()
+            || !is_string($address) || !preg_match('/^0x[0-9a-fA-F]{40}$/D', $address)
+            || $address === '0x'.str_repeat('0', 40)
+            || filled($payment['payin_extra_id'] ?? null) || filled($payment['pay_extra_id'] ?? null)
+            || !is_string($network) || !in_array(strtolower($network), ['bsc', 'bep20'], true)) {
+            return null;
+        }
+
+        // Never display an estimate beyond the earlier provider deadline.
+        $deadlines = [];
+        foreach (['expiration_estimate_date', 'valid_until'] as $key) {
+            if (empty($payment[$key])) continue;
+            if (!is_string($payment[$key]) || !($timestamp = strtotime($payment[$key]))) return null;
+            $deadlines[] = $timestamp;
+        }
+        if (!$deadlines || min($deadlines) <= time()) return null;
+
+        return [
+            'payment_id' => (string) $payment['payment_id'],
+            'code' => $code,
+            'ticker' => self::WALLET_COINS[$code],
+            'network' => NowPaymentsAmounts::details(['pay_currency' => $code])['network'],
+            'address' => $address,
+            'amount' => (string) $amount,
+            'expires_at' => min($deadlines),
+        ];
     }
 
     public function retrievePayment(string $id, ?string $mode = null): array

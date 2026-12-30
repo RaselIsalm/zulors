@@ -1,7 +1,7 @@
 <template>
     <WalletDialog :title="$t('wallet.transaction_details')" icon="receipt" @close="$emit('close')">
         <div class="rounded-xl border border-bord-pr px-3 py-2.5">
-            <p class="wrap-anywhere text-par-m font-medium text-lab-pr">{{ transaction.source?.name || transaction.type?.label }}</p>
+            <p class="wrap-anywhere text-par-m font-medium text-lab-pr">{{ transaction.nowpayments ? $t('wallet.crypto') : transaction.source?.name || transaction.type?.label }}</p>
             <p v-if="transaction.source?.name" class="text-par-s text-lab-sc">{{ transaction.type?.label }}</p>
             <p class="mt-1 wrap-anywhere text-xl font-semibold tabular-nums text-lab-pr">
                 {{ transaction.nowpayments && transaction.id < 0 ? '' : transaction.is_incoming ? '+' : '−' }}{{ transaction.amount.formatted }}

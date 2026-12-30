@@ -173,13 +173,17 @@ class WalletController extends Controller
 				$responseData = [
 					'is_hosted_checkout' => true,
 					'checkout_url' => $paymentIntentResult->url,
-                    ...($request->provider === 'nowpayments' ? ['order_id' => $paymentIntentResult->data['order_id']] : []),
+                    ...($request->provider === 'nowpayments' ? [
+                        'order_id' => $paymentIntentResult->data['order_id'],
+                        'quote' => $paymentIntentResult->data['quote'] ?? null,
+                        'server_time' => time(),
+                    ] : []),
 				];
 			}
 
             return $this->responseSuccess([
                 'data' => $responseData
-            ]);
+            ])->header('Cache-Control', 'private, no-store');
         } catch (Exception $e) {
             return $this->responseValidationError([
                 'message' => $e->getMessage(),

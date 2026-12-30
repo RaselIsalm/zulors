@@ -117,7 +117,8 @@ class NowPaymentsCheckoutTest extends TestCase
             $api.'/merchant/coins' => ['selectedCurrencies' => ['BNBBSC', 'BTC']],
             $api.'/full-currencies' => ['currencies' => [
                 ['code' => 'BNBBSC', 'ticker' => 'bnb', 'enable' => true, 'available_for_payment' => true],
-                ['code' => 'BTC', 'enable' => true, 'available_for_payment' => false],
+                ['code' => 'BTC', 'enable' => true, 'available_for_payment' => true],
+                ['code' => 'USDTBSC', 'enable' => true, 'available_for_payment' => true],
                 ['code' => 'ETH', 'enable' => true, 'available_for_payment' => true],
             ]],
             $api.'/invoice' => ['id' => 1234, 'invoice_url' => 'https://nowpayments.io/payment/?iid=1234'],
@@ -127,6 +128,9 @@ class NowPaymentsCheckoutTest extends TestCase
                     'order_id' => Payment::sole()->payment_uuid, 'payment_id' => 123,
                     'payment_status' => 'waiting', 'pay_currency' => 'bnbbsc',
                     'price_currency' => 'usd', 'price_amount' => 5,
+                    'pay_address' => '0x'.str_repeat('a', 40), 'pay_amount' => '0.010000000000000001',
+                    'expiration_estimate_date' => gmdate('c', time() + 900),
+                    'valid_until' => gmdate('c', time() + 1800),
                 ], 201);
             },
         ]);
@@ -136,10 +140,16 @@ class NowPaymentsCheckoutTest extends TestCase
         $this->postJson('/api/wallet/deposit', array_replace($data, ['pay_currency' => 'btc']))->assertJsonStructure(['errors' => ['provider']]);
         $this->assertDatabaseCount('payments', 0);
         $this->postJson('/api/wallet/deposit', $data)->assertSuccessful()
-            ->assertJsonPath('data.checkout_url', 'https://nowpayments.io/payment?iid=1234&paymentId=123');
+            ->assertJsonPath('data.checkout_url', 'https://nowpayments.io/payment?iid=1234&paymentId=123')
+            ->assertJsonPath('data.quote.amount', '0.010000000000000001')
+            ->assertJsonPath('data.quote.address', '0x'.str_repeat('a', 40))
+            ->assertJsonPath('data.quote.code', 'bnbbsc')
+            ->assertJsonPath('data.quote.payment_id', '123');
         $payment = Payment::sole();
         $this->assertSame('123', data_get($payment->metadata, 'nowpayments.payment_id'));
-        $this->postJson('/api/wallet/deposit', $data)->assertSuccessful()->assertJsonPath('data.order_id', $payment->payment_uuid);
+        $this->assertStringNotContainsString('0x'.str_repeat('a', 40), json_encode($payment->metadata));
+        $this->postJson('/api/wallet/deposit', $data)->assertSuccessful()->assertJsonPath('data.order_id', $payment->payment_uuid)
+            ->assertJsonPath('data.quote.amount', '0.010000000000000001');
         Http::assertSentCount(4);
 
         $parent = array_replace($this->payload($payment), [
@@ -161,6 +171,38 @@ class NowPaymentsCheckoutTest extends TestCase
         $this->assertSame('789', data_get($payment->fresh()->metadata, 'nowpayments.credited_id'));
         $this->assertDatabaseCount('wallet_transactions', 1);
         $this->assertEquals(5, $owner->wallet->fresh()->balance->getAmount());
+    }
+
+    public function test_wallet_never_suggests_an_unsafe_or_stale_qr_address(): void
+    {
+        $api = NowPaymentsDriver::API;
+        $driver = app(NowPaymentsDriver::class);
+        $intent = new \App\Services\Payment\DTO\PaymentIntent('Deposit', 'Test', '5.20', 'USD', '', '', [
+            'payment_uuid' => (string) Str::uuid(), 'pay_currency' => 'usdtbsc',
+        ]);
+        $payment = [
+            'order_id' => $intent->metadata['payment_uuid'], 'payment_id' => '789', 'invoice_id' => '1234',
+            'payment_status' => 'waiting', 'price_currency' => 'usd', 'price_amount' => '5.20',
+            'pay_currency' => 'usdtbsc', 'pay_amount' => '5.19', 'pay_address' => '0x'.str_repeat('c', 40),
+            'expiration_estimate_date' => gmdate('c', time() + 600),
+        ];
+        $sequence = Http::sequence();
+        $cases = [
+            ['pay_address' => '0x'.str_repeat('0', 40)], ['network' => []],
+            ['pay_address' => 'not-a-wallet'], ['pay_amount' => 0], ['network' => 'eth'],
+            ['payin_extra_id' => '123'], ['expiration_estimate_date' => null],
+            ['valid_until' => gmdate('c', time() - 5)],
+        ];
+        foreach ($cases as $case) $sequence->push(array_replace($payment, $case));
+        Http::fake([
+            $api.'/invoice' => ['id' => 1234, 'invoice_url' => 'https://nowpayments.io/payment/?iid=1234'],
+            $api.'/invoice-payment' => $sequence,
+        ]);
+        foreach ($cases as $case) {
+            $result = $driver->createPaymentIntent($intent);
+            $this->assertSame('https://nowpayments.io/payment?iid=1234&paymentId=789', $result->url);
+            $this->assertNull($result->data['quote']);
+        }
     }
 
     public function test_only_a_matching_finished_notification_credits_the_wallet_once(): void

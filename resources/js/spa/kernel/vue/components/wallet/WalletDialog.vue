@@ -13,7 +13,7 @@
                             </span>
                             <button ref="closeButton" type="button" class="inline-flex size-11 items-center justify-center rounded-lg text-lab-sc hover:bg-fill-qt focus-visible:outline-2 focus-visible:outline-brand-900 disabled:opacity-50"
                                 :aria-label="$t('labels.close')" :disabled="busy" @click="close">
-                                <SvgIcon name="x" type="line" classes="size-5" aria-hidden="true" />
+                                <SvgIcon name="x" type="solid" classes="size-5" aria-hidden="true" />
                             </button>
                         </div>
                         <DialogTitle class="mt-3 shrink-0 text-par-l font-medium leading-snug">{{ title }}</DialogTitle>

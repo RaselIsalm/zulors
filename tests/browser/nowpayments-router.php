@@ -10,6 +10,7 @@ Illuminate\Support\Facades\Queue::fake();
 Illuminate\Support\Facades\Notification::fake();
 $route = Illuminate\Support\Facades\Route::middleware('web')->get('/__nowpayments-test/login', function () {
     Illuminate\Support\Facades\Auth::loginUsingId((int) file_get_contents(getenv('AD_BUILDER_TEST_DIR').'/owner'));
+    store_theme_preference(request('theme', 'light'));
     return redirect('/wallet');
 });
 $routes = new Illuminate\Routing\RouteCollection();
@@ -21,13 +22,18 @@ $app['router']->setRoutes($routes);
 Illuminate\Support\Facades\Http::preventStrayRequests();
 $api = App\Services\Payment\Drivers\NowPaymentsDriver::API;
 Illuminate\Support\Facades\Http::fake([
-    $api.'/merchant/coins' => ['selectedCurrencies' => ['USDTBSC']],
+    $api.'/merchant/coins' => ['selectedCurrencies' => ['USDTBSC', 'BNBBSC', 'USDTTRC20', 'BTC']],
     $api.'/full-currencies' => ['currencies' => [
+        ['code' => 'BNBBSC', 'enable' => true, 'available_for_payment' => true],
+        ['code' => 'USDTTRC20', 'enable' => true, 'available_for_payment' => true],
+        ['code' => 'BTC', 'enable' => true, 'available_for_payment' => true],
         ['code' => 'USDTBSC', 'ticker' => 'usdt', 'network' => 'bsc', 'enable' => true, 'available_for_payment' => true],
     ]],
     $api.'/invoice-payment' => function ($request) {
         $order = json_decode(file_get_contents(getenv('AD_BUILDER_TEST_DIR').'/issued.json'), true);
         return Illuminate\Support\Facades\Http::response([
+            'pay_address' => '0x'.str_repeat('Ab12', 10), 'pay_amount' => '19.97837595',
+            'expiration_estimate_date' => gmdate('c', time() + 1200),
             'payment_id' => 789, 'order_id' => $order['order_id'], 'price_amount' => $order['price_amount'],
             'price_currency' => 'usd', 'payment_status' => 'waiting', 'pay_currency' => $request['pay_currency'],
         ], 201);

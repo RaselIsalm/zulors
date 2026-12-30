@@ -1,6 +1,6 @@
 <template>
     <WalletRow actionable aria-haspopup="dialog" :icon="icon" :icon-type="deposit ? 'line' : 'solid'"
-        :label="transaction.source?.name || transaction.type?.label || transaction.amount.formatted" @click="$emit('select', transaction)">
+        :label="transaction.nowpayments ? $t('wallet.crypto') : transaction.source?.name || transaction.type?.label || transaction.amount.formatted" @click="$emit('select', transaction)">
         <template #description>
             {{ [transaction.type?.label, transaction.status?.label].filter(Boolean).join(' · ') }}
         </template>

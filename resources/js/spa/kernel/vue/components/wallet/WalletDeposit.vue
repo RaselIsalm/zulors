@@ -18,9 +18,12 @@
                             class="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-brand-900"
                             :class="selected === provider.id ? 'border-edge-pr bg-fill-qt' : 'border-transparent hover:bg-fill-fv'">
                             <input v-model="selected" class="sr-only" type="radio" :name="formId + '-provider'" :value="provider.id" @change="providerErrors = []">
-                            <img v-if="provider.logo" :src="provider.logo" alt="" class="size-8 shrink-0 rounded-md bg-bg-pr object-contain p-0.5">
+                            <span v-if="provider.id === 'nowpayments'" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-fill-qt text-lab-pr">
+                                <SvgIcon name="coins-stacked-01" type="line" classes="size-5" aria-hidden="true" />
+                            </span>
+                            <img v-else-if="provider.logo" :src="provider.logo" alt="" class="size-8 shrink-0 rounded-md bg-bg-pr object-contain p-0.5">
                             <SvgIcon v-else name="credit-card-up" type="line" classes="size-5 shrink-0 text-lab-sc" aria-hidden="true" />
-                            <span class="min-w-0 flex-1 wrap-anywhere text-par-m">{{ provider.name }}</span>
+                            <span class="min-w-0 flex-1 wrap-anywhere text-par-m">{{ provider.id === 'nowpayments' ? $t('wallet.crypto') : provider.name }}</span>
                             <span class="inline-flex size-4 shrink-0 items-center justify-center rounded-full border" :class="selected === provider.id ? 'border-lab-pr2' : 'border-edge-pr'" aria-hidden="true">
                                 <SvgIcon v-if="selected === provider.id" name="check" classes="size-3" />
                             </span>
@@ -29,17 +32,26 @@
                     <p v-if="providerErrors.length" :id="formId + '-provider-error'" class="mt-1 text-par-s text-red-900" role="alert">{{ providerErrors[0] }}</p>
                 </fieldset>
                 <section v-if="selected === 'nowpayments'" class="rounded-xl border border-bord-pr p-3 text-par-s text-lab-sc">
-                    <label class="mb-3 block text-lab-pr">
-                        {{ $t('wallet.crypto_network') }}
-                        <select v-model="currency" required class="mt-1 block min-h-11 w-full rounded-lg border border-edge-pr bg-bg-pr px-2"
-                            :disabled="!coins.length" @change="providerErrors = []">
-                            <option value="" disabled>{{ $t(loadingCoins ? 'labels.loading' : 'wallet.crypto_choose') }}</option>
-                            <option v-for="coin in coins" :key="coin.code" :value="coin.code">{{ coin.label }}</option>
-                        </select>
-                    </label>
-                    <button v-if="!loadingCoins && !coins.length" type="button" class="mb-3 underline" @click="loadCoins">
-                        {{ $t('wallet.crypto_retry') }}
-                    </button>
+                    <fieldset class="mb-4 min-w-0">
+                        <legend class="mb-2 font-medium text-lab-pr">{{ $t('wallet.crypto_network') }}</legend>
+                        <p v-if="loadingCoins" role="status">{{ $t('labels.loading') }}</p>
+                        <button v-else-if="!coins.length" type="button" class="min-h-11 underline" @click="loadCoins">
+                            {{ $t('wallet.crypto_retry') }}
+                        </button>
+                        <div v-else class="grid gap-2">
+                            <label v-for="coin in coins" :key="coin.code"
+                                class="flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2.5 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-brand-900"
+                                :class="currency === coin.code ? 'border-brand-900 bg-fill-qt' : 'border-bord-pr hover:bg-fill-fv'">
+                                <input v-model="currency" required type="radio" class="sr-only" :name="formId + '-coin'"
+                                    :value="coin.code" @change="providerErrors = []">
+                                <WalletCoin :coin="coin" />
+                                <span class="inline-flex size-5 shrink-0 items-center justify-center rounded-full border"
+                                    :class="currency === coin.code ? 'border-brand-900 bg-brand-900 text-white' : 'border-edge-pr'" aria-hidden="true">
+                                    <SvgIcon v-if="currency === coin.code" name="check" type="solid" classes="size-3.5" />
+                                </span>
+                            </label>
+                        </div>
+                    </fieldset>
                     <dl class="space-y-1.5 tabular-nums" aria-live="polite">
                         <div class="flex justify-between gap-3"><dt>{{ $t('wallet.wallet_credit') }}</dt><dd class="text-lab-pr">USD {{ usd(principal) }}</dd></div>
                         <div class="flex justify-between gap-3"><dt>{{ $t('wallet.gateway_charge') }}</dt><dd>USD {{ usd(charge) }}</dd></div>
@@ -63,6 +75,7 @@
 import { computed, onMounted, ref, useId, watch } from 'vue';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
+import WalletCoin from './WalletCoin.vue';
 import WalletButton from './WalletButton.vue';
 import WalletDialog from './WalletDialog.vue';
 import WalletField from './WalletField.vue';
@@ -154,7 +167,7 @@ async function submit() {
         const payment = response.data.data;
         if (payment?.is_hosted_checkout && payment.checkout_url) {
             if (selected.value === 'nowpayments' && payment.order_id) {
-                emit('checkout', payment.order_id, payment.checkout_url);
+                emit('checkout', payment);
             } else {
                 window.location.href = payment.checkout_url;
             }
