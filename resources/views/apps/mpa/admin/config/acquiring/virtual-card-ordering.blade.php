@@ -23,13 +23,29 @@
                 @endforeach
                 <span class="text-par-s text-lab-sc">{{ __('virtual_cards.active_mode', ['mode' => __('virtual_cards.mode_'.$activeMode)]) }}</span>
             </nav>
+            <div class="space-y-2 rounded-lg border border-bord-pr p-3 text-par-s">
+                <p>{{ __('virtual_cards.ordering_requirements', ['mode' => __('virtual_cards.mode_'.$mode)]) }}</p>
+                <ul class="list-inside list-disc">
+                    @foreach ([
+                        __('virtual_cards.client_id').' / '.__('virtual_cards.api_key') => $saved['client_id'] && $saved['api_key'],
+                        __('virtual_cards.program') => $config['program'] === 'COMMERCIAL',
+                        __('virtual_cards.account_id') => filled($config['account_id']) && $config['account_id'] === config("issuing.$mode.account"),
+                        __('virtual_cards.webhook_secret') => $saved['webhook_secret'],
+                        __('virtual_cards.remote_secret') => $saved['remote_secret'],
+                    ] as $requirement => $ready)
+                        <li>{{ $requirement }}: {{ __('virtual_cards.requirement_'.($ready ? 'saved' : 'missing')) }}</li>
+                    @endforeach
+                </ul>
+                <p>{{ __('virtual_cards.save_before_enable') }}</p>
+                <a class="underline" href="{{ route('admin.acquiring.virtual-cards.show', ['mode' => $mode]) }}">{{ __('virtual_cards.settings_title') }}</a>
+            </div>
             <label class="flex gap-2">
                 <input type="hidden" name="enabled" value="0">
                 <input name="enabled" type="checkbox" value="1" @checked($config['enabled'])>
                 {{ __('virtual_cards.enable_orders') }}
             </label>
             <div class="grid gap-4 sm:grid-cols-2">
-                @foreach (['fee' => 'fee_cents', 'replacement_fee' => 'replacement_fee_cents', 'limit' => 'limit_cents', 'max_cards' => 'max_cards'] as $input => $field)
+                @foreach (['fee' => 'company_fee_cents', 'limit' => 'company_limit_cents', 'max_cards' => 'max_cards'] as $input => $field)
                     <label class="block">
                         <span class="mb-1 block">{{ __('virtual_cards.admin_'.$input) }}</span>
                         <input class="w-full rounded-lg border border-bord-pr bg-fill-fv p-2 text-lab-pr"
@@ -42,7 +58,7 @@
                     <span class="mb-1 block">{{ __('virtual_cards.program') }}</span>
                     <select class="w-full rounded-lg border border-bord-pr bg-fill-fv p-2 text-lab-pr" name="program">
                         <option value="">—</option>
-                        @foreach (['COMMERCIAL', 'CONSUMER'] as $program)
+                        @foreach (['COMMERCIAL'] as $program)
                             <option value="{{ $program }}" @selected($config['program'] === $program)>{{ $program }}</option>
                         @endforeach
                     </select>

@@ -58,6 +58,7 @@ const rows = computed(() => {
     return [
         { icon: 'calendar-check-01', label: 'wallet.transaction_date', value: transaction.date?.formatted },
         { icon: 'info-circle', label: 'wallet.transaction_status', value: transaction.status?.label },
+        ...(transaction.card_reference ? [{ icon: 'credit-card-up', label: 'virtual_cards.reference', value: transaction.card_reference, copy: true }] : []),
         ...(receipt ? crypto : [{ icon: 'receipt', label: 'wallet.commission', value: transaction.commission?.amount?.formatted }]),
         { icon: 'copy-06', label: 'wallet.transaction_tnxid', value: transaction.tnx_id, copy: true },
         { icon: 'coins-stacked-01', label: 'wallet.transaction_currency', value: transaction.currency?.name },

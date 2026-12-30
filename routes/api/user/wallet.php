@@ -30,6 +30,7 @@ Route::prefix('virtual-cards')
     ->controller(App\Http\Controllers\Api\User\Wallet\VirtualCardController::class)
     ->group(function () {
         Route::get('/', 'index');
+        Route::post('/draft', 'draft')->middleware('throttle:12,1,virtual-card-draft:');
         Route::post('/', 'store')->middleware('throttle:12,1,virtual-card-create:');
         Route::get('/{id}', 'show')->whereUuid('id');
         Route::get('/{id}/activity', 'activity')->whereUuid('id');

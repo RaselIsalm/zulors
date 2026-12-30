@@ -31,6 +31,8 @@ final class VirtualCardSettings extends Settings
     {
         return array_replace([
             'enabled' => false,
+            'company_fee_cents' => 100,
+            'company_limit_cents' => 500000,
             'fee_cents' => 0,
             'replacement_fee_cents' => 0,
             'max_cards' => 1,
@@ -62,6 +64,15 @@ final class VirtualCardSettings extends Settings
         $profile = $this->profile($mode);
 
         return self::available() && filled($profile['client_id']) && filled($profile['api_key']);
+    }
+
+    public function companyReady(string $mode): bool
+    {
+        $profile = $this->profile($mode);
+
+        return $profile['program'] === 'COMMERCIAL' && filled($profile['account_id'])
+            && $profile['account_id'] === config("issuing.$mode.account")
+            && $profile['company_limit_cents'] > 0 && $profile['company_limit_cents'] <= 500000;
     }
 
     public function ordering(?string $mode = null): bool

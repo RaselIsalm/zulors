@@ -43,5 +43,15 @@
                 @endforelse
                 {{ $receipts->links() }}
         </section>
+        <section class="space-y-2 rounded-xl border border-bord-pr bg-bg-pr p-4">
+            <h2 class="font-medium">{{ __('virtual_cards.security_log') }}</h2>
+            @forelse ($audit as $event)
+                <p class="break-all border-t border-bord-pr pt-2 text-par-s">
+                    {{ $event->created_at }} · {{ $event->action }} · IP #{{ substr($event->network_hash, 0, 10) }} · {{ __('virtual_cards.session') }} #{{ substr($event->session_hash, 0, 10) }}
+                </p>
+            @empty
+                <p class="text-lab-sc">{{ __('virtual_cards.none') }}</p>
+            @endforelse
+        </section>
     </div>
 @endsection

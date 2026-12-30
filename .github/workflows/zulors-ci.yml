@@ -155,6 +155,7 @@ jobs:
           php artisan migrate --force
           php tests/Support/campaign-mysql-concurrency.php
           php tests/Support/messenger-mysql-concurrency.php
+          php tests/Support/card-mysql-concurrency.php
 
       - name: Run JavaScript unit checks
         run: npm run test:ws
@@ -167,6 +168,9 @@ jobs:
           node tests/browser/reaction-people.mjs
           REACTION_LEGACY_CSS=1 node tests/browser/reaction-people.mjs
           node tests/browser/messenger-reliability.mjs
+
+      - name: Check company card checkout and management
+        run: node tests/browser/virtual-cards-flow.mjs
 
       - name: Check mobile Creator profile menu
         run: npx vitest run --config tests/vue/creator.config.mjs

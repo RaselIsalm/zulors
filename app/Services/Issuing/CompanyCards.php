@@ -1,0 +1,113 @@
+<?php
+
+namespace App\Services\Issuing;
+
+use App\Enums\User\UserStatus;
+use App\Models\User;
+use App\Models\VirtualCard;
+use App\Models\Wallet;
+use App\Services\Wallet\WalletPostingService;
+use App\Settings\VirtualCardSettings;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+final class CompanyCards
+{
+    public function __construct(private VirtualCardSettings $settings, private WalletPostingService $ledger) {}
+
+    public function eligible(User $user, string $mode): bool
+    {
+        return $user->status === UserStatus::ACTIVE && filled($user->email_verified_at) && filter_var($user->email, FILTER_VALIDATE_EMAIL)
+            && in_array((string) $user->id, config("issuing.$mode.members", []), true)
+            && $this->settings->companyReady($mode);
+    }
+
+    public function available(Wallet $wallet, string $mode): int
+    {
+        if ($mode === 'live') {
+            return $this->ledger->availableCents($wallet);
+        }
+        // The demo ledger never reads or changes the user's real USD balance.
+        $held = DB::table('virtual_card_reservations')->where('wallet_id', $wallet->id)
+            ->whereIn('card_id', VirtualCard::where('provider_mode', 'test')->select('id'))->sum('held_cents');
+
+        return max(0, 1000 + (int) DB::table('virtual_card_test_postings')->where('wallet_id', $wallet->id)->sum('delta_cents') - $held);
+    }
+
+    public function demoPosting(Wallet $wallet, string $reference, int $delta): void
+    {
+        DB::table('virtual_card_test_postings')->insert([
+            'reference' => $reference, 'wallet_id' => $wallet->id, 'delta_cents' => $delta, 'created_at' => now(),
+        ]);
+    }
+
+    public function monthlyRemaining(VirtualCard $card): int
+    {
+        $period = now('UTC')->format('Y-m');
+        $spent = DB::table('virtual_card_transactions')->where('card_id', $card->id)->where('period', $period)->sum('debited_cents');
+        $held = DB::table('virtual_card_reservations')->where('card_id', $card->id)->where('period', $period)->sum('held_cents');
+
+        return max(0, min(500000, $card->limit_cents) - $spent - $held);
+    }
+
+    public function saveDraft(Request $request, array $input): array
+    {
+        $mode = $this->settings->airwallex_mode;
+        $config = $this->settings->profile($mode);
+        $user = $request->user();
+        abort_unless($this->settings->ordering() && $this->eligible($user, $mode), 403, __('virtual_cards.ineligible'));
+        $id = (string) Str::uuid();
+        $payload = [
+            'request_id' => $id, 'provider_mode' => $mode, 'issuer_account' => $config['account_id'],
+            'wallet_id' => $user->wallet()->firstOrFail()->id, 'email' => $user->email,
+            'billing' => $input['billing'], 'nickname' => $input['nickname'] ?? $input['billing']['name'],
+            'fee_cents' => $config['company_fee_cents'], 'limit_cents' => $config['company_limit_cents'],
+            'session' => $this->sessionHash($request),
+        ];
+        DB::table('virtual_card_drafts')->upsert([[
+            'id' => $id, 'user_id' => $user->id, 'mode' => $mode, 'payload' => Crypt::encrypt($payload),
+            'expires_at' => now()->addMinutes(30),
+        ]], ['user_id', 'mode'], ['id', 'payload', 'expires_at']);
+
+        return $this->review($payload);
+    }
+
+    public function draft(Request $request, ?string $id = null): ?array
+    {
+        $row = DB::table('virtual_card_drafts')->where('user_id', $request->user()->id)
+            ->where('mode', $this->settings->airwallex_mode)->where('expires_at', '>', now())
+            ->when($id, fn ($q) => $q->where('id', $id)->lockForUpdate())->first();
+        if (! $row) {
+            return null;
+        }
+        $payload = Crypt::decrypt($row->payload);
+        if ($payload['email'] !== $request->user()->email || $payload['session'] !== $this->sessionHash($request)) {
+            return null;
+        }
+
+        return $id ? $payload : $this->review($payload);
+    }
+
+    private function review(array $payload): array
+    {
+        return array_intersect_key($payload, array_flip(['request_id', 'provider_mode', 'billing', 'nickname', 'fee_cents', 'limit_cents']));
+    }
+
+    private function sessionHash(Request $request): string
+    {
+        $session = $request->hasSession() ? $request->session()->getId() : $request->bearerToken();
+
+        return hash_hmac('sha256', $session.'|'.$request->userAgent(), config('app.key'));
+    }
+
+    public function audit(Request $request, VirtualCard $card, string $action): void
+    {
+        DB::table('virtual_card_audit')->insert([
+            'user_id' => $request->user()->id, 'card_id' => $card->id, 'action' => $action,
+            'network_hash' => hash_hmac('sha256', (string) $request->ip(), config('app.key')),
+            'session_hash' => $this->sessionHash($request), 'created_at' => now(),
+        ]);
+    }
+}

@@ -72,7 +72,8 @@ final class VirtualCardsController
         $this->guard($request);
         $mode = $card->provider_mode;
         $holderStatus = VirtualCardProfile::where('user_id', $card->user_id)
-            ->where('provider_mode', $mode)->value('status');
+            ->where('provider_mode', $mode)->where('issuer_account', $card->issuer_account ?? '')->value('status');
+        $audit = DB::table('virtual_card_audit')->where('card_id', $card->id)->latest('id')->limit(25)->get();
         $transactions = DB::table('virtual_card_transactions')->where('card_id', $card->id)
             ->latest('created_at')->paginate(25)->withQueryString();
         $transactionIds = DB::table('virtual_card_transactions')->where('card_id', $card->id)
@@ -89,7 +90,7 @@ final class VirtualCardsController
             ->when($mode === 'test', fn ($query) => $query->where('id', 'not like', 'live:%'))
             ->latest()->paginate(25, ['*'], 'receipts_page')->withQueryString();
 
-        return response()->view('admin::config.acquiring.virtual-card-detail', compact('mode', 'card', 'holderStatus', 'transactions', 'receipts'))
+        return response()->view('admin::config.acquiring.virtual-card-detail', compact('mode', 'card', 'holderStatus', 'transactions', 'receipts', 'audit'))
             ->header('Cache-Control', 'private, no-store');
     }
 
@@ -140,7 +141,7 @@ final class VirtualCardsController
             'enabled' => ['sometimes', 'boolean'],
             'fee' => ['sometimes', 'required', 'numeric', 'decimal:0,2', 'min:0', 'max:10000'],
             'replacement_fee' => ['sometimes', 'required', 'numeric', 'decimal:0,2', 'min:0', 'max:10000'],
-            'limit' => ['sometimes', 'required', 'numeric', 'decimal:0,2', 'min:0.01', 'max:100000'],
+            'limit' => ['sometimes', 'required', 'numeric', 'decimal:0,2', 'min:0.01', 'max:5000'],
             'max_cards' => ['sometimes', 'required', 'integer', 'min:1', 'max:25'],
             'program' => ['sometimes', 'nullable', 'in:COMMERCIAL,CONSUMER'],
             'login_as' => ['sometimes', 'nullable', 'regex:/^acct_[A-Za-z0-9]{1,80}$/D'],
@@ -182,7 +183,7 @@ final class VirtualCardsController
                 $candidate[$field] = $data[$field] ?? '';
             }
         }
-        foreach (['fee' => 'fee_cents', 'replacement_fee' => 'replacement_fee_cents', 'limit' => 'limit_cents'] as $input => $field) {
+        foreach (['fee' => 'company_fee_cents', 'replacement_fee' => 'replacement_fee_cents', 'limit' => 'company_limit_cents'] as $input => $field) {
             if (isset($data[$input])) {
                 $candidate[$field] = (int) round($data[$input] * 100);
             }
@@ -217,6 +218,24 @@ final class VirtualCardsController
             return $back->withErrors(['login_as' => __('virtual_cards.account_locked')]);
         }
 
+        if ($candidate['enabled'] && ! $check) {
+            $missing = [];
+            if (! filled($candidate['client_id']) || ! filled($candidate['api_key'])) {
+                $missing['client_id'] = __('virtual_cards.missing_credentials');
+            }
+            foreach (['program', 'webhook_secret', 'remote_secret'] as $field) {
+                if (! filled($candidate[$field])) {
+                    $missing[$field] = __('virtual_cards.missing_'.$field);
+                }
+            }
+            if (! $proposed->companyReady($mode)) {
+                $missing['company'] = __('virtual_cards.company_missing');
+            }
+            if ($missing !== []) {
+                return $back->withErrors($missing);
+            }
+        }
+
         // Basic settings may be saved before Issuing or Remote Authorization has been provisioned.
         if ($check || $candidate['enabled'] || $data['action'] === 'activate') {
             try {
@@ -229,8 +248,8 @@ final class VirtualCardsController
                     return $back->with('virtual_cards_saved', __($remoteReady
                         ? 'virtual_cards.connection_ready' : 'virtual_cards.connection_remote_needed'));
                 }
-                if ($candidate['enabled'] && (! $remoteReady || ! $proposed->ordering($mode))) {
-                    return $back->withErrors(['enabled' => __('virtual_cards.configure_remote')]);
+                if ($candidate['enabled'] && ! $remoteReady) {
+                    return $back->withErrors(['enabled' => __('virtual_cards.remote_not_ready')]);
                 }
             } catch (AirwallexUnavailable $error) {
                 return $back->withErrors(['connection' => __(match ($error->status) {

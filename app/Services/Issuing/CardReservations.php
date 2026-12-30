@@ -34,6 +34,7 @@ final class CardReservations
                 'card_id' => $card->id,
                 'wallet_id' => $wallet->id,
                 'held_cents' => $cents,
+                'period' => str_starts_with($reference, 'spend:') ? ($record->period ?? now('UTC')->format('Y-m')) : null,
             ]);
         } elseif ($previous > 0) {
             DB::table('virtual_card_reservations')->where('reference', $reference)->delete();

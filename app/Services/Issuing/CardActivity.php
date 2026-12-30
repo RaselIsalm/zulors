@@ -4,6 +4,7 @@ namespace App\Services\Issuing;
 
 use App\Enums\Wallet\TransactionDirection;
 use App\Enums\Wallet\TransactionType;
+use App\Models\User;
 use App\Models\VirtualCard;
 use App\Models\Wallet;
 use App\Services\Wallet\WalletPostingService;
@@ -19,6 +20,7 @@ final class CardActivity
         private Airwallex $airwallex,
         private WalletPostingService $ledger,
         private CardReservations $reservations,
+        private CompanyCards $company,
     ) {}
 
     public function authorize(array $data, string $nonce, string $mode): bool
@@ -30,10 +32,13 @@ final class CardActivity
 
         return DB::transaction(function () use ($card, $data, $nonce, $mode) {
             $wallet = Wallet::lockForUpdate()->find($card->wallet_id);
-            if (! $wallet) {
+            if (! $wallet || (int) $wallet->user_id !== (int) $card->user_id) {
                 return false;
             }
             $card->refresh();
+            if (($mode === 'live') !== $card->wallet_posting) {
+                return false;
+            }
             $event = $data['card_transaction_event_id'];
             $transaction = $data['card_transaction_id'];
             $transactionKey = self::modeKey($mode, $transaction);
@@ -47,25 +52,40 @@ final class CardActivity
             }
 
             $key = self::modeKey($mode, 'auth:'.$event);
+            $fingerprint = hash('sha256', json_encode([$card->id, $transaction, $data['transaction_type'],
+                $data['transaction_category'] ?? '', $data['transaction_currency'], self::cents($data['transaction_amount']),
+                $data['billing_order'] ?? []], JSON_THROW_ON_ERROR));
             if ($record = DB::table('virtual_card_receipts')->where('id', $key)->first()) {
-                return $record->resource_id === $transaction && $record->result === 'authorized';
+                return $record->resource_id === $transaction && $record->fingerprint === $fingerprint && $record->result === 'authorized';
             }
 
-            if (! $this->record($key, $transaction, 'authorization')) {
+            if (! $this->record($key, $transaction, 'authorization', $fingerprint)) {
                 return false;
             }
             $amount = self::cents($data['transaction_amount']);
             $stored = DB::table('virtual_card_transactions')->where('id', $transactionKey)->first();
-            $approve = $card->status === 'active' && $wallet->currency === 'USD' && ! $wallet->payment_review_required
+            $reference = 'spend:'.$transactionKey;
+            $reservation = DB::table('virtual_card_reservations')->where('reference', $reference)->first();
+            $held = (int) ($reservation->held_cents ?? 0);
+            // Clearing can consume an existing authorization. Only reserve the uncovered amount.
+            $delta = $data['transaction_type'] === 'CLEARING' ? max(0, $amount - $held) : $amount;
+            $owner = $card->issuer_account ? User::find($card->user_id) : null;
+            $approve = $card->status === 'active' && ! $card->freeze_requested
+                && (! $reservation || ($reservation->card_id === $card->id
+                    && ($delta === 0 || $reservation->period === now('UTC')->format('Y-m'))))
+                && (! $card->issuer_account || ($card->issuer_account === ($data['account_id'] ?? null)
+                    && $owner && $this->company->eligible($owner, $mode)
+                    && $delta <= $this->company->monthlyRemaining($card)))
+                && $wallet->currency === 'USD' && ! $wallet->payment_review_required
                 && $data['transaction_currency'] === 'USD'
-                && data_get($data, 'billing_order.0.currency', 'USD') === 'USD' && in_array($data['transaction_type'], ['AUTHORIZATION', 'CLEARING'], true)
+                && collect($data['billing_order'] ?? [])->every(fn ($item) => ($item['currency'] ?? '') === 'USD')
+                && in_array($data['transaction_type'], ['AUTHORIZATION', 'CLEARING'], true)
                 && ($data['transaction_category'] ?? '') === 'PURCHASE'
                 && $amount !== null && $amount > 0
-                && (! $card->wallet_posting || $this->ledger->availableCents($wallet) >= $amount)
+                && ($card->wallet_posting ? $this->ledger->availableCents($wallet) >= $delta : $this->company->available($wallet, $mode) >= $delta)
                 && (! $stored || ($stored->card_id === $card->id && $stored->status === 'AUTHORIZED'));
             if ($approve) {
-                $reference = 'spend:'.$transactionKey;
-                $this->reservations->set($wallet, $card, $reference, $this->reservations->held($reference) + $amount);
+                $this->reservations->set($wallet, $card, $reference, $held + $delta);
             }
             $this->complete($key, $approve ? 'authorized' : 'declined');
             $this->complete($nonceKey, 'used');
@@ -74,9 +94,15 @@ final class CardActivity
         }, 2);
     }
 
-    public function reconcile(string $transactionId, string $mode): void
+    public function reconcile(string $transactionId, string $mode): bool
     {
-        $this->apply($this->airwallex->request('GET', 'card_transactions/'.rawurlencode($transactionId), mode: $mode), $mode);
+        $data = $this->airwallex->request('GET', 'card_transactions/'.rawurlencode($transactionId), mode: $mode);
+        if (($data['id'] ?? null) !== $transactionId) {
+            return false;
+        }
+        $this->apply($data, $mode);
+
+        return DB::table('virtual_card_transactions')->where('id', self::modeKey($mode, $transactionId))->exists();
     }
 
     public function reconcileRecent(string $mode): void
@@ -123,11 +149,16 @@ final class CardActivity
         }
 
         $id = self::modeKey($mode, $id);
-        DB::transaction(function () use ($card, $data, $id, $status) {
+        DB::transaction(function () use ($card, $data, $id, $status, $mode) {
             $wallet = Wallet::lockForUpdate()->findOrFail($card->wallet_id);
+            if ((int) $wallet->user_id !== (int) $card->user_id
+                || ($card->issuer_account && $card->issuer_account !== config("issuing.$mode.account"))) {
+                return;
+            }
             $entry = DB::table('virtual_card_transactions')->where('id', $id)->first();
             $updated = isset($data['updated_at']) ? Carbon::parse($data['updated_at'])->utc() : null;
             if ($entry && ($entry->card_id !== $card->id
+                || (! $updated && $entry->provider_updated_at)
                 || ($updated && $entry->provider_updated_at && $updated->lt(Carbon::parse($entry->provider_updated_at, 'UTC')))
                 || ($status === 'AUTHORIZED' && $entry->status !== 'AUTHORIZED'))) {
                 return;
@@ -139,10 +170,17 @@ final class CardActivity
             $postedDebit = (int) ($entry->debited_cents ?? 0);
             $postedCredit = (int) ($entry->credited_cents ?? 0);
             $ref = 'spend:'.$id;
-            $held = $this->reservations->held($ref);
+            $reservation = DB::table('virtual_card_reservations')->where('reference', $ref)->first();
+            if ($reservation && $reservation->card_id !== $card->id) {
+                return;
+            }
+            $held = (int) ($reservation->held_cents ?? 0);
             $issue = null;
 
-            if (($amounts['currency'] ?? null) !== 'USD' || $wallet->currency !== 'USD'
+            if (($card->provider_mode === 'live') !== $card->wallet_posting) {
+                $issue = 'settlement_wallet_review';
+            } elseif (($amounts['currency'] ?? null) !== 'USD' || $wallet->currency !== 'USD'
+                || ($status === 'AUTHORIZED' && ! isset($amounts['total_pending']))
                 || $debit === null || $credit === null || $pending === null) {
                 $issue = 'unsupported_billing';
             } elseif ($debit < $postedDebit || $credit < $postedCredit) {
@@ -151,15 +189,16 @@ final class CardActivity
                 $issue = 'unreserved_settlement';
             } elseif ($debit > $postedDebit && $wallet->payment_review_required) {
                 $issue = 'settlement_wallet_review';
-            } elseif ($card->provider_mode === 'test' && $card->wallet_posting && $credit > $debit) {
-                $issue = 'sandbox_credit_review';
             } else {
                 $this->reservations->set($wallet, $card, $ref, $pending);
-                $meta = ['source' => ['name' => 'Airwallex'], 'reason' => 'virtual_card_activity', 'issuer_transaction_id' => $data['id']];
+                $meta = ['source' => ['name' => 'Airwallex'], 'reason' => 'virtual_card_activity', 'issuer_transaction_id' => $data['id'], 'card_id' => $card->id, 'last_four' => $card->last_four];
                 if ($debit > $postedDebit) {
                     if ($card->wallet_posting) {
                         $this->ledger->postLocked($wallet, $debit - $postedDebit, TransactionDirection::OUTGOING,
                             TransactionType::PAYMENT, $meta, 'virtual-card:'.$id.':debit:'.$debit, 'USD');
+                    }
+                    if (! $card->wallet_posting && $card->issuer_account) {
+                        $this->company->demoPosting($wallet, $id.':debit:'.$debit, $postedDebit - $debit);
                     }
                     $postedDebit = $debit;
                 }
@@ -167,6 +206,9 @@ final class CardActivity
                     if ($card->wallet_posting) {
                         $this->ledger->postLocked($wallet, $credit - $postedCredit, TransactionDirection::INCOMING,
                             TransactionType::REFUND, $meta, 'virtual-card:'.$id.':credit:'.$credit, 'USD');
+                    }
+                    if (! $card->wallet_posting && $card->issuer_account) {
+                        $this->company->demoPosting($wallet, $id.':credit:'.$credit, $credit - $postedCredit);
                     }
                     $postedCredit = $credit;
                 }
@@ -179,6 +221,7 @@ final class CardActivity
                 'currency' => ($amounts['currency'] ?? null) === 'USD' ? 'USD' : null,
                 'amount_cents' => max($debit ?? 0, $credit ?? 0, self::cents($amounts['total_authorized'] ?? 0) ?? 0,
                     self::cents($amounts['total_declined'] ?? 0) ?? 0),
+                'period' => $entry->period ?? $reservation->period ?? Carbon::parse($data['created_at'] ?? 'now')->utc()->format('Y-m'),
                 'debited_cents' => $postedDebit,
                 'credited_cents' => $postedCredit,
                 'issue' => $issue,
@@ -190,10 +233,10 @@ final class CardActivity
         }, 3);
     }
 
-    public function record(string $key, string $resource, string $kind): bool
+    public function record(string $key, string $resource, string $kind, ?string $fingerprint = null): bool
     {
         return DB::table('virtual_card_receipts')->insertOrIgnore([
-            'id' => $key, 'resource_id' => $resource, 'kind' => $kind, 'created_at' => now(), 'updated_at' => now(),
+            'id' => $key, 'resource_id' => $resource, 'kind' => $kind, 'fingerprint' => $fingerprint, 'created_at' => now(), 'updated_at' => now(),
         ]) === 1;
     }
 

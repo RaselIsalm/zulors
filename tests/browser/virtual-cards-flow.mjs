@@ -26,16 +26,17 @@ server.stderr.on('data', chunk => { output += chunk; });
 let browser;
 const mockCard = { id: 'a85a8915-049a-447e-8c4f-e9f2fad483b9', nickname: 'Subscriptions', status: 'active',
     last_four: '1234', name_on_card: 'A longer cardholder name for narrow screens', brand: 'VISA',
-    purpose: 'subscriptions', limit_cents: 1000, interval: 'MONTHLY', fee_cents: 500, replace_available: false };
+    company: true, purpose: 'business', limit_cents: 1000, interval: 'MONTHLY', fee_cents: 500, replace_available: false };
 try {
     await expect.poll(async () => { try { return (await fetch(origin + '/up')).status; } catch { return 0; } }).toBe(200);
     browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
-    for (const width of (process.env.VIRTUAL_CARD_TEST_WIDTH ? [Number(process.env.VIRTUAL_CARD_TEST_WIDTH)] : [320, 390, 768, 1024, 1440])) {
+    for (const width of (process.env.VIRTUAL_CARD_TEST_WIDTH ? [Number(process.env.VIRTUAL_CARD_TEST_WIDTH)] : [320, 360, 390, 430, 768, 1024, 1440])) {
         const mobile = width < 1024;
         const page = await browser.newPage({ viewport: { width, height: 900 },
             ...(mobile ? { isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36' } : {}) });
         const theme = width === 390 || width === 1024 ? 'dark' : 'light';
-        let cards = width === 320 ? [] : [{ ...mockCard }];
+        let draft;
+        let cards = width <= 430 ? [] : [{ ...mockCard }];
         let createRequests = 0;
         let readsUntilActive = 0;
         await page.route('**/api/wallet/virtual-cards**', async route => {
@@ -45,16 +46,22 @@ try {
             let data;
             if (method === 'GET' && (!pathname || pathname === '/')) {
                 if (readsUntilActive > 0 && --readsUntilActive === 0) cards[0].status = 'active';
-                data = { cards, ordering: true, eligible_wallet: true, fee_cents: 500, max_limit_cents: 5000,
+                data = { cards, ordering: true, eligible_wallet: true, eligible_member: true, provider_mode: 'test',
+                    countries: { BD: 'Bangladesh', US: 'United States' }, draft, fee_cents: 100, max_limit_cents: 500000,
                     max_cards: 3, used_slots: cards.length, available_cents: 2000, needs_holder: false };
+            } else if (pathname.endsWith('/draft')) {
+                const { billing } = route.request().postDataJSON();
+                assert.equal(billing.postcode, '1205');
+                draft = data = { request_id: 'review-id', nickname: billing.name, billing, fee_cents: 100, limit_cents: 500000 };
             } else if (method === 'POST' && (!pathname || pathname === '/')) {
                 createRequests++;
-                assert.equal(route.request().postDataJSON().fee_cents, 500);
-                cards = [{ ...mockCard, nickname: route.request().postDataJSON().nickname, status: 'processing' }];
+                assert.deepEqual(route.request().postDataJSON(), { request_id: 'review-id' });
+                cards = [{ ...mockCard, nickname: draft.nickname, status: 'processing' }];
                 readsUntilActive = 2;
                 data = cards[0];
             } else if (pathname.endsWith('/activity')) {
-                data = { items: [], has_more: false };
+                data = { items: [{ id: 'purchase-1', merchant: 'Sandbox shop', status: 'CLEARED', currency: 'USD', amount_cents: 200,
+                    occurred_at: '2026-12-31 01:23:45', debited_cents: 200, credited_cents: 0 }], has_more: false };
             } else if (pathname.endsWith('/status')) {
                 const action = route.request().postDataJSON().action;
                 cards[0].status = { freeze: 'inactive', unfreeze: 'active', cancel: 'closed' }[action];
@@ -62,7 +69,7 @@ try {
             } else if (pathname.endsWith('/reveal')) {
                 data = { url: 'https://airwallex.com/issuing/pci/v2/card/details#fake-token', expires_at: new Date(Date.now() + 60000).toISOString() };
             } else {
-                data = { ...cards[0], remaining_cents: 800 };
+                data = { ...cards[0], remaining_cents: 800, spendable_cents: 800, billing: draft?.billing };
             }
             await route.fulfill({ json: { data } });
         });
@@ -75,21 +82,33 @@ try {
         const walletWidth = await page.evaluate(() => document.documentElement.scrollWidth);
         await entry.click();
         await expect(page.getByRole('heading', { name: 'Virtual cards', exact: true })).toBeVisible();
-        if (width === 320) {
-            await page.getByRole('button', { name: 'Create card', exact: true }).click();
-            await page.getByLabel('Card nickname').fill('My first card');
+        if (width <= 430) {
+            await page.getByRole('button', { name: /^Apply for/ }).click();
             const form = page.getByRole('dialog');
-            await form.getByRole('button', { name: 'Create card', exact: true }).click();
-            await expect(page.getByText('My first card', { exact: true })).toBeVisible();
-            await expect(page.getByRole('button', { name: 'View details' })).toBeEnabled();
+            await form.getByRole('button', { name: 'Add address', exact: true }).click();
+            await form.getByLabel('Billing name').fill('Test User');
+            await form.getByLabel('Country or region').selectOption('BD');
+            await form.getByLabel('Address line 1').fill('1 Test Road');
+            await form.getByLabel('State or province').selectOption('Dhaka');
+            await form.getByLabel('City').fill('Dhaka');
+            await form.getByLabel('Postcode').fill('1205');
+            await form.getByRole('button', { name: 'Save', exact: true }).click();
+            await expect(form.getByText(/Card nickname.*Test User/)).toBeVisible();
+            await form.getByRole('button', { name: /^Pay / }).click();
+            await expect(page.getByRole('button', { name: 'View details' })).toBeEnabled({ timeout: 15000 });
             assert.equal(createRequests, 1);
         }
+        await page.getByRole('button', { name: /Sandbox shop/ }).click();
+        await expect(page.getByText(/Card transaction ID.*purchase-1/)).toBeVisible();
+        await page.keyboard.press('Escape');
         await expect(page.getByText('•••• 1234').first()).toBeVisible();
-        await page.getByRole('button', { name: 'More', exact: true }).click();
+        await page.getByRole('button', { name: 'Manage card', exact: true }).click();
         await page.getByRole('button', { name: 'Freeze card', exact: true }).click();
         await expect(page.getByText(/Frozen/)).toBeVisible();
-        await page.getByRole('button', { name: 'More', exact: true }).click();
+        await page.getByRole('button', { name: 'Manage card', exact: true }).click();
         await page.getByRole('button', { name: 'Unfreeze card', exact: true }).click();
+        await page.getByLabel('Your current password').fill('test-password');
+        await page.getByRole('dialog').getByRole('button', { name: 'Unfreeze card', exact: true }).click();
         await expect(page.getByRole('button', { name: 'View details' })).toBeEnabled();
         await page.getByRole('button', { name: 'View details' }).click();
         await page.getByLabel('Your current password').fill('test-password');
@@ -97,6 +116,7 @@ try {
         await expect(page.locator('iframe[title="Airwallex secure card details"]')).toBeVisible();
         await page.keyboard.press('Escape');
         await expect(page.locator('iframe[title="Airwallex secure card details"]')).toHaveCount(0);
+        if (process.env.CARD_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.CARD_SCREENSHOTS, 'card-' + width + '.png') });
         const layout = await page.evaluate(() => {
             const panel = document.getElementById('virtual-cards-title').closest('section');
             const panelBounds = panel.getBoundingClientRect();
@@ -109,9 +129,10 @@ try {
         });
         assert(layout.cardRight <= layout.width + 1 && !layout.overflow.length, JSON.stringify(layout));
         assert(layout.pageWidth <= Math.max(layout.width, walletWidth) + 1, JSON.stringify({ ...layout, walletWidth }));
-        await page.getByRole('button', { name: 'More', exact: true }).click();
+        await page.getByRole('button', { name: 'Manage card', exact: true }).click();
         await page.getByRole('button', { name: 'Cancel card', exact: true }).click();
         await expect(page.getByText(/Permanently cancel/)).toBeVisible();
+        await page.getByLabel('Your current password').fill('test-password');
         await page.getByRole('dialog').getByRole('button', { name: 'Cancel card', exact: true }).click();
         await expect(page.getByText(/Cancelled/)).toBeVisible();
         await page.getByRole('button', { name: 'Go back', exact: true }).click();
@@ -122,7 +143,7 @@ try {
     const admin = await browser.newPage();
     await admin.goto(origin + '/__binance-test/login/reviewer');
     await admin.goto(origin + '/admin/acquiring/virtual-cards');
-    await expect(admin.getByRole('heading', { name: 'Airwallex Virtual Cards' })).toBeVisible();
+    await expect(admin.getByRole('heading', { name: 'Virtual Card settings' })).toBeVisible();
     await expect(admin.getByText('Active for new orders · Test')).toBeVisible();
     for (const label of ['Client ID', 'API Key', 'Login As (optional)', 'Webhook Secret', 'Created By', 'Default Limit Currency']) {
         await expect(admin.getByLabel(label, { exact: false }).first()).toBeVisible();

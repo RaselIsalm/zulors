@@ -29,6 +29,8 @@ class TransactionResource extends JsonResource
                 'name' => $this->currency_name,
                 'code' => $this->currency
             ],
+            'card_reference' => $this->metadata['issuer_transaction_id'] ?? null,
+            'card_last_four' => $this->metadata['last_four'] ?? null,
             'source' => $this->metadata['source'] ?? null,
             'commission' => [
                 'rate' => $this->commission,

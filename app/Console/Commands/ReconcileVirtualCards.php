@@ -18,6 +18,8 @@ final class ReconcileVirtualCards extends Command
 
     public function handle(VirtualCardSettings $settings, CardActivity $activity): int
     {
+        DB::table('virtual_card_drafts')->where('expires_at', '<=', now())->delete();
+        DB::table('virtual_card_audit')->where('created_at', '<', now()->subDays(30))->delete();
         $modes = array_filter(VirtualCardSettings::MODES, fn ($mode) => $settings->configured($mode));
         if (! $modes) {
             return self::SUCCESS;

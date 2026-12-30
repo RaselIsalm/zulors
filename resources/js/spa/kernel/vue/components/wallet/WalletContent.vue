@@ -5,7 +5,7 @@
         <div class="skeleton h-56 rounded-xl"></div>
     </div>
     <WalletVirtualCards v-else-if="wallet?.virtual_cards && route.query.action === 'virtual-cards'"
-        :wallet-store="walletStore" @close="setPanel('')" />
+        :wallet-store="walletStore" @close="setPanel('')" @deposit="panel = 'deposit'" />
     <template v-else>
         <div v-if="wallet" class="space-y-3">
             <WalletBalance :formatted-balance="wallet.balance.formatted" :address="wallet.wallet_number" />

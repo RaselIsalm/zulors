@@ -35,7 +35,8 @@ final class AirwallexEventsController
         // A webhook may report the numeric account ID while login uses its open ID.
         // The worker always retrieves the referenced resource with this mode's scoped credentials.
         abort_unless($this->matchesAccount($account, $config)
-            || (is_string($account) && preg_match('/^\d{1,32}$/D', $account) === 1), 403);
+            || (is_string($account) && preg_match('/^\d{1,32}$/D', $account) === 1
+                && $account === config("issuing.$mode.webhook_account") && $config['account_id'] === config("issuing.$mode.account")), 403);
         abort_unless(CardActivity::validId($id) && CardActivity::validId($resource), 422);
         $key = CardActivity::modeKey($mode, 'webhook:'.$id);
         if ($activity->record($key, $resource, $kind)) {
@@ -86,7 +87,7 @@ final class AirwallexEventsController
         $expected = $config['account_id'] ?: $config['login_as'];
 
         return is_string($account) && preg_match('/^acct_[a-zA-Z0-9]{1,80}$/D', $account) === 1
-            && (blank($expected) || $account === $expected);
+            && $account === $expected;
     }
 
     private function fresh(string $timestamp): bool
