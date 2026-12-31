@@ -248,8 +248,10 @@ try {
         await page.keyboard.press('Escape');
         await expect(page.getByText('•••• 1234').first()).toBeVisible();
         await page.getByRole('button', { name: 'Manage card', exact: true }).click();
-        if (reserved) await expect(page.getByRole('button', { name: 'Replace card' })).toBeVisible();
-        else await expect(page.getByText(/Replace card is unavailable/)).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Replace card' })).toBeVisible();
+        if (!reserved) await expect(page.getByRole('button', { name: 'Replace card' })).toBeDisabled();
+        await expect(page.getByRole('button', { name: 'Spending controls' })).toHaveCount(0);
+        await expect(page.getByRole('dialog').getByRole('button', { name: 'Transactions' })).toHaveCount(0);
         await page.getByRole('button', { name: 'Freeze card', exact: true }).click();
         await expect(page.getByText(/Frozen/)).toBeVisible();
         await expect(offer.getByText('$0.00', { exact: true })).toBeVisible();

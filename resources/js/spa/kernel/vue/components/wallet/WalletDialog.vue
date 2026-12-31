@@ -6,7 +6,7 @@
             </TransitionChild>
             <div class="wallet-dialog-viewport fixed inset-0 flex justify-center p-4" :class="bottomSheet ? 'items-end sm:items-center' : 'items-center'">
                 <TransitionChild as="template" :enter="instantClose ? 'transition-none' : 'transition duration-150 ease-out motion-reduce:transition-none'" :enter-from="flat ? 'opacity-0' : 'opacity-0 scale-95 motion-reduce:scale-100'" :enter-to="flat ? 'opacity-100' : 'opacity-100 scale-100'" :leave="instantClose ? 'transition-none' : 'transition duration-150 ease-in motion-reduce:transition-none'" :leave-from="flat ? 'opacity-100' : 'opacity-100 scale-100'" :leave-to="flat ? 'opacity-0' : 'opacity-0 scale-95 motion-reduce:scale-100'">
-                    <DialogPanel :class="['flex max-h-full w-full max-w-[420px] flex-col rounded-2xl border border-bord-pr bg-bg-pr p-4 text-lab-pr sm:p-5', flat ? 'shadow-none' : 'shadow-sm', darkActions && 'wallet-dialog-dark-actions']" :aria-busy="busy">
+                    <DialogPanel :class="['flex max-h-full w-full max-w-[420px] flex-col rounded-2xl border border-bord-pr bg-bg-pr p-4 text-lab-pr sm:p-5', flat ? 'shadow-none' : 'shadow-sm']" :aria-busy="busy">
                         <div class="flex shrink-0 items-center justify-between">
                             <span class="inline-flex size-11 items-center justify-center rounded-xl border border-bord-pr bg-fill-fv text-lab-pr2" aria-hidden="true">
                                 <SvgIcon :name="icon" type="line" classes="size-6" />
@@ -48,7 +48,6 @@ const props = defineProps({
     bottomSheet: Boolean,
     flat: Boolean,
     instantClose: Boolean,
-    darkActions: Boolean,
 });
 const emit = defineEmits(['close']);
 const closeButton = ref(null);
@@ -64,17 +63,4 @@ function close() {
     padding-top: max(1rem, var(--mobile-safe-top, env(safe-area-inset-top, 0px)));
     padding-bottom: max(1rem, var(--mobile-safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
-.wallet-dialog-dark-actions :deep(button) {
-    background: #111113 !important;
-    border: 1px solid #52525b !important;
-    border-radius: .5rem;
-    color: #fff !important;
-}
-.wallet-dialog-dark-actions :deep(button:hover:not(:disabled)) { background: #27272a !important; }
-.wallet-dialog-dark-actions :deep(button:disabled) { background: #3f3f46 !important; color: #f4f4f5 !important; opacity: .75; }
-.wallet-dialog-dark-actions :deep(button .text-lab-pr),
-.wallet-dialog-dark-actions :deep(button .text-lab-pr2),
-.wallet-dialog-dark-actions :deep(button .text-lab-sc) { color: #fff !important; }
-.wallet-dialog-dark-actions :deep(button .bg-fill-fv) { background: transparent !important; }
-.wallet-dialog-dark-actions :deep(button:focus-visible) { outline-color: #a5b4fc; outline-offset: 2px; }
 </style>
