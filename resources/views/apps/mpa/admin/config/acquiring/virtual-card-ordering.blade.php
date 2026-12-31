@@ -30,6 +30,7 @@
                         __('virtual_cards.client_id').' / '.__('virtual_cards.api_key') => $saved['client_id'] && $saved['api_key'],
                         __('virtual_cards.program') => $config['program'] === 'COMMERCIAL',
                         __('virtual_cards.account_id') => filled($config['account_id']) && $config['account_id'] === config("issuing.$mode.account"),
+                        __('virtual_cards.members') => !empty(array_filter(config("issuing.$mode.members", []))),
                         __('virtual_cards.webhook_secret') => $saved['webhook_secret'],
                         __('virtual_cards.remote_secret') => $saved['remote_secret'],
                     ] as $requirement => $ready)

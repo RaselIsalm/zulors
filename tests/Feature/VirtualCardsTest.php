@@ -108,6 +108,52 @@ final class VirtualCardsTest extends TestCase
 
     }
 
+    public function test_one_dollar_order_and_purchase_holds_cannot_spend_more_than_the_owners_wallet(): void
+    {
+        $user = $this->user('card-budget', 403);
+        $user->wallet()->update(['balance' => 403.20]);
+        $this->actingAs($user);
+        $settings = app(VirtualCardSettings::class);
+        $settings->airwallex_live = array_replace($settings->profile('live'), ['enabled' => false, 'company_fee_cents' => 100]);
+        $settings->save();
+        $this->getJson(self::ENDPOINT)->assertOk()->assertJsonPath('data.ordering', false)
+            ->assertJsonPath('data.available_cents', 40320)->assertJsonPath('data.fee_cents', 100);
+        Http::assertNothingSent();
+
+        $settings->airwallex_live = array_replace($settings->profile('live'), ['enabled' => true]);
+        $settings->save();
+        Http::fake([
+            self::ISSUER.'authentication/login' => Http::response(['token' => 'test-access-token']),
+            self::ISSUER.'issuing/config' => Http::response($this->remoteConfig('live')),
+            self::ISSUER.'issuing/cardholders/create' => Http::response(['cardholder_id' => 'holder-01', 'status' => 'READY', 'type' => 'DELEGATE', 'email' => $user->email]),
+            self::ISSUER.'issuing/cards/create' => Http::response($this->issuerCard('ACTIVE')),
+            self::ISSUER.'issuing/cards/provider-card/limits' => Http::response(['currency' => 'USD',
+                'limits' => [['interval' => 'MONTHLY', 'remaining' => 5000]]]),
+        ]);
+        $this->getJson(self::ENDPOINT)->assertOk()->assertJsonPath('data.ordering', true)
+            ->assertJsonPath('data.eligible_member', true)->assertJsonPath('data.eligible_wallet', true);
+        $order = $this->order();
+        $id = $this->postJson(self::ENDPOINT, $order)->assertAccepted()->assertJsonPath('data.status', 'active')->json('data.id');
+        $this->postJson(self::ENDPOINT, $order)->assertAccepted()->assertJsonPath('data.id', $id);
+        $this->getJson(self::ENDPOINT.'/'.$id)->assertOk()->assertJsonPath('data.available_cents', 40220)
+            ->assertJsonPath('data.spendable_cents', 40220)->assertJsonPath('data.remaining_cents', 500000);
+
+        $authorize = fn (string $ref, float $amount) => app(CardActivity::class)->authorize([
+            'card_id' => 'provider-card', 'account_id' => 'acct_sandbox', 'card_transaction_id' => $ref,
+            'card_transaction_event_id' => 'event-'.$ref, 'transaction_type' => 'AUTHORIZATION',
+            'transaction_category' => 'PURCHASE', 'transaction_currency' => 'USD', 'transaction_amount' => $amount,
+        ], 'nonce-'.$ref, 'live');
+        $this->assertFalse($authorize('over', 403));
+        $this->assertTrue($authorize('first', 400));
+        $this->assertFalse($authorize('second', 3));
+        $this->getJson(self::ENDPOINT.'/'.$id)->assertOk()->assertJsonPath('data.available_cents', 220)
+            ->assertJsonPath('data.spendable_cents', 220)->assertJsonPath('data.remaining_cents', 460000);
+        $this->assertTrue($authorize('exact', 2.20));
+        $this->assertFalse($authorize('extra', 0.01));
+        $this->assertSame(1, WalletTransaction::count());
+        $this->assertSame(40220, (int) $user->wallet()->first()->virtual_card_reserved_cents);
+    }
+
     public function test_checkout_rejects_insufficient_funds_and_supports_a_zero_fee(): void
     {
         $user = $this->user('card-free', 0);
@@ -331,11 +377,13 @@ final class VirtualCardsTest extends TestCase
         ]));
         $settings->save();
         $admin = $this->user('ordering-admin', 0);
+        config(['issuing.live.members' => ['']]);
         $admin->update(['role' => UserRole::ADMIN]);
         $this->actingAs($admin)->withoutVite();
 
         $this->get(route('admin.acquiring.virtual-cards.ordering', ['mode' => 'live']))
             ->assertOk()->assertSee('Approved issuing program: Missing')
+            ->assertSee('Company member list: Missing')
             ->assertSee('Webhook Secret: Missing')
             ->assertSee('Remote Authorization shared secret: Missing');
 
@@ -381,7 +429,8 @@ final class VirtualCardsTest extends TestCase
         $settings->save();
         $this->postJson(self::ENDPOINT, $input)->assertAccepted()->assertJsonPath('data.id', $id);
         $this->postJson(self::ENDPOINT, [...$input, 'request_id' => (string) Str::uuid()])->assertUnprocessable()->assertJsonValidationErrors('request_id');
-        $this->getJson(self::ENDPOINT.'/'.$id)->assertOk();
+        $this->getJson(self::ENDPOINT.'/'.$id)->assertOk()->assertJsonPath('data.available_cents', 500)
+            ->assertJsonPath('data.spendable_cents', null);
         Http::assertSent(fn (Request $request) => $request->url() === self::SANDBOX.'issuing/cards/create'
             && $request['created_by'] === 'Sandbox Requester');
         Http::assertSent(fn (Request $request) => $request->url() === self::SANDBOX.'issuing/cards/provider-card/limits');

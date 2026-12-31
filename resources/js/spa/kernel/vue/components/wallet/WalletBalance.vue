@@ -7,10 +7,7 @@
                     {{ visible ? formattedBalance : '••••' }}
                 </p>
             </div>
-            <button type="button" class="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-lab-sc hover:bg-fill-fv focus-visible:outline-2 focus-visible:outline-brand-900"
-                :aria-label="$t(visible ? 'wallet.hide_balance' : 'wallet.show_balance')" @click="toggle">
-                <SvgIcon :name="visible ? 'eye-off' : 'eye'" type="line" classes="size-5" aria-hidden="true" />
-            </button>
+            <WalletBalanceToggle v-model="visible" />
         </div>
         <WalletRow class="border-t border-bord-pr" icon="wallet-02" :label="$t('wallet.wallet_address')" :description="address || '—'">
             <template #end>
@@ -21,19 +18,11 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue';
-import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
+import { ref } from 'vue';
+import WalletBalanceToggle from './WalletBalanceToggle.vue';
 import WalletCopy from './WalletCopy.vue';
 import WalletRow from './WalletRow.vue';
 
 defineProps({ formattedBalance: String, address: String });
-const visible = ref(true);
-
-onMounted(() => { visible.value = !localStorage.getItem('hide_wallet_balance'); });
-
-function toggle() {
-    visible.value = !visible.value;
-    if (visible.value) localStorage.removeItem('hide_wallet_balance');
-    else localStorage.setItem('hide_wallet_balance', '1');
-}
+const visible = ref(!localStorage.getItem('hide_wallet_balance'));
 </script>

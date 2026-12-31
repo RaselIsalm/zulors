@@ -129,11 +129,13 @@ final class VirtualCardController
         }
 
         $wallet = $request->user()->wallet()->firstOrFail();
+        // A previously issued card can belong to a different mode than new orders.
+        $data['available_cents'] = $wallet->currency === 'USD' ? $this->company->available($wallet, $card->provider_mode) : 0;
         if ($card->issuer_account && $data['remaining_cents'] !== null) {
             $data['remaining_cents'] = min($data['remaining_cents'], $this->company->monthlyRemaining($card));
         }
         $data['spendable_cents'] = $data['remaining_cents'] === null ? null : max(0, min(
-            $data['remaining_cents'], $this->company->available($wallet, $card->provider_mode)
+            $data['remaining_cents'], $data['available_cents']
         ));
         if ($data['status'] !== 'active' || $wallet->payment_review_required
             || ($card->issuer_account && ! $this->company->eligible($request->user(), $card->provider_mode))) {

@@ -10,16 +10,21 @@
         <p v-if="error" role="alert" class="rounded-xl border border-bord-pr p-3 text-par-s text-lab-pr">{{ error }}</p>
         <p v-if="loading" class="skeleton h-40 rounded-xl" role="status"><span class="sr-only">{{ $t('labels.loading') }}</span></p>
         <WalletButton v-else-if="!settings" :label="$t('wallet.try_again')" @click="load()" />
-        <div v-else-if="!selected" class="mx-auto max-w-lg space-y-4 rounded-2xl border border-bord-pr bg-bg-pr p-4 text-center">
-            <VirtualCardFace />
-            <dl class="space-y-2 pt-2 text-left">
+        <div v-else-if="!selected" class="mx-auto max-w-md space-y-3 bg-bg-pr pb-4 text-center text-lab-pr">
+            <VirtualCardFace portrait />
+            <p class="mx-auto w-fit rounded-full bg-fill-qt px-4 py-1.5 text-sm font-medium">{{ $t('virtual_cards.design_free') }}</p>
+            <dl class="space-y-2 px-1 pt-2 text-left text-sm text-lab-sc">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                    <dt class="text-base font-medium text-lab-pr">{{ $t('virtual_cards.fee_label') }}</dt>
-                    <dd class="text-2xl font-semibold tabular-nums text-lab-pr">{{ usd(settings.fee_cents) }}</dd>
-                </div>
-                <div class="flex flex-wrap items-center justify-between gap-2 text-sm text-lab-sc">
                     <dt>{{ $t('virtual_cards.monthly_limit') }}</dt>
-                    <dd class="tabular-nums">{{ usd(settings.max_limit_cents) }}</dd>
+                    <dd class="font-medium tabular-nums text-lab-pr">{{ usd(settings.max_limit_cents) }}</dd>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-x-2">
+                    <dt class="flex items-center">{{ balanceLabel(settings.provider_mode) }}<WalletBalanceToggle v-model="visible" /></dt>
+                    <dd class="font-medium tabular-nums text-lab-pr">{{ balance(settings.available_cents) }}</dd>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-2 border-t border-bord-pr pt-3 text-base font-medium text-lab-pr">
+                    <dt>{{ $t('virtual_cards.fee_label') }}</dt>
+                    <dd class="text-xl font-semibold tabular-nums">{{ usd(settings.fee_cents) }}</dd>
                 </div>
             </dl>
             <p v-if="settings.provider_mode === 'test'" class="text-sm text-lab-sc">{{ $t('virtual_cards.test_fee_note') }}</p>
@@ -38,7 +43,8 @@
             </nav>
             <div class="dashboard">
                 <div class="min-w-0 space-y-4 rounded-2xl border border-bord-pr bg-bg-pr p-4">
-                    <VirtualCardFace :card="selected" />
+                    <VirtualCardFace :card="selected" :portrait="selected.status === 'processing'"
+                        :issuing="selected.id === newCardId && selected.status === 'active'" />
                     <div class="grid grid-cols-2 gap-2">
                         <WalletButton icon="eye" :label="$t('virtual_cards.view_details')" :disabled="selected.status !== 'active'" @click="openDialog('reveal')" />
                         <WalletButton icon="settings-01" :label="$t('virtual_cards.dialog_more')" @click="openDialog('more')" />
@@ -49,12 +55,16 @@
                         <p v-if="selected.message" class="text-par-s text-lab-sc">{{ selected.message }}</p>
                     </div>
                     <div class="space-y-2 border-t border-bord-pr pt-4 text-sm">
-                        <p class="text-lab-sc">{{ $t('virtual_cards.spendable') }}</p>
-                        <p class="text-2xl font-semibold tabular-nums">{{ details.spendable_cents == null ? '—' : usd(details.spendable_cents) }}</p>
+                        <div class="flex items-center justify-between gap-2">
+                            <p class="text-lab-sc">{{ $t('virtual_cards.spendable') }}</p>
+                            <WalletBalanceToggle v-model="visible" />
+                        </div>
+                        <p class="text-2xl font-semibold tabular-nums">{{ balance(selected.status === 'active' ? details.spendable_cents : 0) }}</p>
+                        <p class="text-lab-sc">{{ balanceLabel(selected.provider_mode) }} · {{ balance(details.available_cents) }}</p>
                         <p>{{ $t('virtual_cards.interval_' + selected.interval) }} · {{ remaining == null ? '—' : usd(used) }} / {{ usd(selected.limit_cents) }}</p>
                         <div v-if="remaining != null" class="flex items-center gap-2">
                             <progress class="h-2 min-w-0 flex-1 accent-indigo-500" :aria-label="$t('virtual_cards.spent_against_limit')" :value="used" :max="selected.limit_cents"></progress>
-                            <span>{{ (used / selected.limit_cents * 100).toFixed(1) }}%</span>
+                            <span>{{ spentPercent }}</span>
                         </div>
                         <p v-if="resetsAt" class="text-lab-sc">{{ $t('virtual_cards.resets', { time: dateLabel(resetsAt) }) }}</p>
                     </div>
@@ -103,11 +113,14 @@
                 <WalletRow actionable icon="pencil-line" :label="$t('virtual_cards.dialog_billing')" :description="address(form.billing) || $t('virtual_cards.add_address')" @click="editBilling" />
             </div>
             <p v-if="draft" class="wrap-anywhere">{{ $t('virtual_cards.nickname') }} · {{ form.nickname }}</p>
-            <p>{{ $t('virtual_cards.wallet_available') }} · {{ usd(settings.available_cents) }}</p>
+            <div class="flex items-center justify-between gap-2">
+                <p>{{ balanceLabel(quotedMode) }} · {{ balance(settings.available_cents) }}</p>
+                <WalletBalanceToggle v-model="visible" />
+            </div>
             <p v-if="quotedMode === 'test'" class="text-lab-sc">{{ $t('virtual_cards.test_fee_note') }}</p>
             <p class="font-medium">{{ $t('virtual_cards.order_fee', { amount: usd(quotedFee) }) }}</p>
             <p v-if="short" role="status">{{ $t('virtual_cards.balance_low') }}</p>
-            <p v-else class="text-lab-sc">{{ $t('virtual_cards.after_fee', { amount: usd(settings.available_cents - quotedFee) }) }}</p>
+            <p v-else class="text-lab-sc">{{ $t('virtual_cards.after_fee', { amount: balance(settings.available_cents - quotedFee) }) }}</p>
         </div>
         <form v-else-if="dialog === 'billing'" id="billing-form" ref="billingForm" class="space-y-4" @submit.prevent="saveBilling">
             <VirtualCardBilling v-model="form.billing" :countries="settings.countries" :errors="fields" :disabled="busy" />
@@ -214,6 +227,7 @@ import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import VirtualCardFace from './VirtualCardFace.vue';
 import VirtualCardBilling from './VirtualCardBilling.vue';
 import WalletButton from './WalletButton.vue';
+import WalletBalanceToggle from './WalletBalanceToggle.vue';
 import WalletDialog from './WalletDialog.vue';
 import WalletRow from './WalletRow.vue';
 
@@ -224,6 +238,8 @@ const router = useRouter();
 
 const settings = ref(null);
 const selectedId = ref(null);
+const newCardId = ref(null);
+const visible = ref(!localStorage.getItem('hide_wallet_balance'));
 const loading = ref(true);
 const error = ref('');
 const dialog = ref('');
@@ -252,6 +268,10 @@ const filter = ref('');
 const filters = ref({});
 const states = ['AUTHORIZED', 'CLEARED', 'DECLINED', 'REFUNDED', 'REVERSED', 'EXPIRED', 'VERIFIED'];
 const used = computed(() => Math.max(0, selected.value.limit_cents - remaining.value));
+const spentPercent = computed(() => {
+    const percent = used.value / selected.value.limit_cents * 100;
+    return percent > 0 && percent < 0.1 ? '<0.1%' : percent.toFixed(1) + '%';
+});
 const short = computed(() => settings.value.available_cents < quotedFee.value);
 const chart = computed(() => {
     const now = new Date();
@@ -281,7 +301,7 @@ const selected = computed(() => cards.value.find(card => card.id === selectedId.
 const quotedFee = ref(0);
 const quotedMode = ref(null);
 const orderingMessage = computed(() => {
-    if (!settings.value?.ordering) return __t('virtual_cards.ordering_off');
+    if (!settings.value?.ordering) return __t('virtual_cards.ordering_closed');
     if (!settings.value.eligible_wallet) return __t('virtual_cards.wallet_ineligible');
     if (cards.value.some(card => card.status === 'processing' && card.provider_mode === settings.value.provider_mode)) return __t('virtual_cards.order_processing');
     if (settings.value.used_slots >= settings.value.max_cards) return __t('virtual_cards.quota');
@@ -301,6 +321,8 @@ let disposed = false;
 
 const api = () => colibriAPI().wallet();
 const usd = cents => new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol' }).format(cents / 100);
+const balance = cents => !visible.value ? '••••' : cents == null ? '—' : usd(cents);
+const balanceLabel = mode => __t(mode === 'test' ? 'virtual_cards.test_balance' : 'virtual_cards.wallet_available');
 const dateLabel = (date, onlyDay = false) => {
     const value = new Date(date.replace(' ', 'T') + (date.includes('T') ? '' : 'Z'));
     return onlyDay ? value.toLocaleDateString() : value.toLocaleString();
@@ -533,9 +555,10 @@ async function submitForm() {
         if (disposed) return;
         settings.value.draft = null;
         draft.value = null;
+        if (mode === 'create') newCardId.value = data.data.id;
         settings.value.cards = [data.data, ...cards.value.filter(card => card.id !== data.data.id)];
+        if (selectedId.value === data.data.id) refreshDetails(data.data.id);
         selectCard(data.data.id);
-        refreshDetails(data.data.id);
         if (version === generation) dismiss();
         load(true);
         refreshWallet();
@@ -605,6 +628,10 @@ async function goToActivity() {
     document.getElementById('card-activity-title')?.focus();
 }
 
+watch(selected, card => {
+    if (!card || card.id !== newCardId.value || !['processing', 'active'].includes(card.status)) newCardId.value = null;
+});
+
 watch(selectedId, id => {
     items.value = [];
     page.value = 0;
@@ -642,7 +669,7 @@ onUnmounted(() => {
 
 <style scoped>
 section[aria-labelledby="virtual-cards-title"] { container-type: inline-size; }
-.apply-card { min-height: 3rem; border-radius: 1rem; font-size: 1rem; font-weight: 500; }
+.apply-card { min-height: 3.25rem; border-radius: 999px; font-size: 1rem; font-weight: 600; }
 .apply-card:enabled { background: var(--color-lab-pr); color: var(--color-bg-pr); }
 .apply-card:disabled { opacity: 1; color: var(--color-lab-sc); }
 .cards-layout, .dashboard { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
