@@ -34,6 +34,12 @@ try {
         const mobile = width < 1024;
         const page = await browser.newPage({ timezoneId: 'Asia/Dhaka', viewport: { width, height: width === 430 ? 932 : 900 },
             ...(mobile ? { isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36' } : {}) });
+        const backToWallet = async () => {
+            const arrow = page.getByRole('button', { name: 'Go back', exact: true });
+            await expect(arrow).toHaveCount(1);
+            await arrow.click();
+            await expect(page).toHaveURL(origin + '/wallet');
+        };
         const theme = width === 390 || width === 1024 ? 'dark' : 'light';
         const reduced = width === 320;
         await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
@@ -157,15 +163,14 @@ try {
             await page.goto(origin + '/wallet?action=virtual-cards');
             await expect(page.getByRole('heading', { name: 'Virtual cards', exact: true })).toBeVisible();
         }
-        await page.getByRole('button', { name: 'Go back', exact: true }).click();
-        await expect(page).toHaveURL(origin + '/wallet');
+        await backToWallet();
         ordering = true;
         if (width === 430) {
             eligible = false;
             await entry.click();
             await expect(offer.getByRole('button', { name: /^Apply for card/ })).toBeDisabled();
             await expect(offer.getByText(/You need a verified email/)).toBeVisible();
-            await page.getByRole('button', { name: 'Go back', exact: true }).click();
+            await backToWallet();
             eligible = true;
         }
         if (!checkout) cards = [{ ...mockCard }];
@@ -294,7 +299,7 @@ try {
         await page.getByLabel('Your current password').fill('test-password');
         await page.getByRole('dialog').getByRole('button', { name: 'Cancel card', exact: true }).click();
         await expect(page.getByText(/Cancelled/)).toBeVisible();
-        await page.getByRole('button', { name: 'Go back', exact: true }).click();
+        await backToWallet();
         await expect(page.getByRole('button', { name: /^Deposit money/ })).toBeVisible();
         console.log('Virtual Cards flow passed at ' + width + 'px');
         await page.close();
