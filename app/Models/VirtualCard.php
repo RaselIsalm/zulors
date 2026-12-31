@@ -10,7 +10,7 @@ final class VirtualCard extends Model
     protected $keyType = 'string';
     protected $guarded = [];
     protected $hidden = ['billing', 'issuer_account'];
-    protected $casts = ['funded_limit_cents' => 'integer', 'billing' => 'encrypted:array', 'freeze_requested' => 'boolean', 'program' => 'array', 'last_synced_at' => 'datetime', 'wallet_posting' => 'boolean'];
+    protected $casts = ['funded_limit_cents' => 'integer', 'wallet_auto_frozen' => 'boolean', 'billing' => 'encrypted:array', 'freeze_requested' => 'boolean', 'program' => 'array', 'last_synced_at' => 'datetime', 'wallet_posting' => 'boolean'];
 
     public const TERMINAL = ['closed', 'failed', 'expired'];
     public const INTERVALS = ['DAILY', 'WEEKLY', 'MONTHLY', 'ALL_TIME'];

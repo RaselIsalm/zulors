@@ -15,6 +15,7 @@ class Wallet extends Model
         'balance' => BalanceCast::class,
         'payment_hold_cents' => 'integer',
         'payment_review_required' => 'boolean',
+        'virtual_card_debt_cents' => 'integer',
     ];
 
     public function scopeExcludeSelf($query)

@@ -32,13 +32,13 @@
             @endif
             <label class="block">{{ __('virtual_cards.funding') }}
                 <select name="funding" class="block w-full rounded-lg border border-bord-pr bg-fill-fv p-2">
-                    @foreach (['remote', 'reserved'] as $method)
+                    @foreach (['remote', 'linked', 'reserved'] as $method)
                         @continue($method === 'reserved' && $config['funding'] !== 'reserved' && !config("issuing.$mode.allow_reserved_orders"))
                         <option value="{{ $method }}" @selected($config['funding'] === $method)>{{ __('virtual_cards.funding_'.$method) }}</option>
                     @endforeach
                 </select>
             </label>
-            <p class="text-par-s">{{ __('virtual_cards.funding_help') }}</p>
+            <p class="text-par-s">{{ __($config['funding'] === 'linked' ? 'virtual_cards.funding_linked_help' : 'virtual_cards.funding_help') }}</p>
             <div class="space-y-2 rounded-lg border border-bord-pr p-3 text-par-s">
                 <p>{{ __('virtual_cards.ordering_requirements', ['mode' => __('virtual_cards.mode_'.$mode)]) }}</p>
                 <ul class="list-inside list-disc">

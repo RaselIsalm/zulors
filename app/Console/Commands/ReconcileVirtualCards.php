@@ -47,7 +47,7 @@ final class ReconcileVirtualCards extends Command
         }
 
         VirtualCard::whereIn('provider_mode', $modes)->whereIn('status', ['closed', 'expired'])
-            ->whereNotNull('funded_limit_cents')->whereNull('budget_released_at')
+            ->where('funded_limit_cents', '>', 0)->whereNull('budget_released_at')
             ->eachById(fn ($card) => $budgets->releaseClosed($card));
         DB::table('virtual_card_moves')->whereIn('phase', ['reduce', 'increase'])
             ->chunkById(50, function ($rows) use ($budgets) {

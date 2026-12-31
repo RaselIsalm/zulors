@@ -51,6 +51,7 @@ final class WalletPostingService
         ?string $idempotencyKey = null,
         ?string $currency = null,
         float $commission = 0,
+        bool $allowIssuerSettlementOverdraft = false,
     ): WalletTransaction {
         if ($amountCents < 1) {
             throw new \InvalidArgumentException('Wallet postings must use a positive amount.');
@@ -82,15 +83,19 @@ final class WalletPostingService
 
         $currentCents = (int) round((float) $wallet->balance->getAmount() * 100);
         $heldCents = (int) $wallet->payment_hold_cents;
+        $issuerDebtCents = (int) $wallet->virtual_card_debt_cents;
         if ($direction->isOutgoing() && $wallet->payment_review_required && $type !== TransactionType::REFUND) {
             throw ValidationException::withMessages([
                 'formData.amount' => __('business/wallet.validation.amount.insufficient_balance'),
             ]);
         }
-        $holdRecoveredCents = $direction->isIncoming() ? min($amountCents, $heldCents) : 0;
-        $walletDelta = $direction->isIncoming() ? $amountCents - $holdRecoveredCents : -$amountCents;
-        $nextCents = $currentCents + $walletDelta;
-        if ($nextCents < 0 || ($direction->isOutgoing() && $nextCents < $heldCents + (int) $wallet->virtual_card_reserved_cents)) {
+        $debtRecoveredCents = $direction->isIncoming() ? min($amountCents, $issuerDebtCents) : 0;
+        $holdRecoveredCents = $direction->isIncoming() ? min($amountCents - $debtRecoveredCents, $heldCents) : 0;
+        $walletDelta = $direction->isIncoming() ? $amountCents - $debtRecoveredCents - $holdRecoveredCents : -$amountCents;
+        $shortfallCents = $direction->isOutgoing() && $allowIssuerSettlementOverdraft ? max(0, -($currentCents + $walletDelta)) : 0;
+        $nextCents = $currentCents + $walletDelta + $shortfallCents;
+        if ($direction->isOutgoing() && ! $allowIssuerSettlementOverdraft
+            && ($nextCents < 0 || $nextCents < $heldCents + (int) $wallet->virtual_card_reserved_cents)) {
             throw ValidationException::withMessages([
                 'formData.amount' => __('business/wallet.validation.amount.insufficient_balance'),
             ]);
@@ -98,11 +103,14 @@ final class WalletPostingService
 
         $wallet->balance = $nextCents / 100;
         $wallet->payment_hold_cents = $heldCents - $holdRecoveredCents;
+        $wallet->virtual_card_debt_cents = $issuerDebtCents + $shortfallCents - $debtRecoveredCents;
         $wallet->save();
 
         if ($holdRecoveredCents > 0) {
             $metadata['payment_hold_recovered_cents'] = $holdRecoveredCents;
         }
+        if ($shortfallCents > 0) $metadata['virtual_card_debt_added_cents'] = $shortfallCents;
+        if ($debtRecoveredCents > 0) $metadata['virtual_card_debt_recovered_cents'] = $debtRecoveredCents;
 
         $transaction = $wallet->transactions()->create([
             'amount' => $amountCents / 100,
@@ -126,6 +134,27 @@ final class WalletPostingService
                 'idempotency_key' => $idempotencyKey ? $idempotencyKey.':hold-recovery' : null,
             ]);
         }
+        if ($shortfallCents > 0) {
+            $wallet->transactions()->create([
+                'amount' => $shortfallCents / 100, 'transaction_type' => TransactionType::ADJUSTMENT,
+                'status' => TransactionStatus::COMPLETED, 'direction' => TransactionDirection::INCOMING,
+                'currency' => $currency, 'metadata' => ['reason' => 'virtual_card_issuer_debt'],
+                'idempotency_key' => $idempotencyKey ? $idempotencyKey.':issuer-debt' : null,
+            ]);
+        }
+        if ($debtRecoveredCents > 0) {
+            $wallet->transactions()->create([
+                'amount' => $debtRecoveredCents / 100, 'transaction_type' => TransactionType::ADJUSTMENT,
+                'status' => TransactionStatus::COMPLETED, 'direction' => TransactionDirection::OUTGOING,
+                'currency' => $currency, 'metadata' => ['reason' => 'virtual_card_debt_recovery'],
+                'idempotency_key' => $idempotencyKey ? $idempotencyKey.':issuer-debt-recovery' : null,
+            ]);
+        }
+
+        // A wallet change can alter the issuer limit of every linked card.
+        \App\Models\VirtualCard::query()->where('wallet_id', $wallet->id)->where('funded_limit_cents', 0)
+            ->whereNotIn('status', \App\Models\VirtualCard::TERMINAL)->pluck('id')
+            ->each(fn ($id) => \App\Jobs\SyncVirtualCard::dispatch($id)->afterCommit());
 
         return $transaction;
     }
@@ -140,7 +169,8 @@ final class WalletPostingService
         if ($amountCents < 1) return ['debited_cents' => 0, 'held_cents' => 0];
 
         $balanceCents = (int) round((float) $wallet->balance->getAmount() * 100);
-        $availableCents = max(0, $balanceCents - (int) $wallet->payment_hold_cents - (int) $wallet->virtual_card_reserved_cents);
+        $availableCents = max(0, $balanceCents - (int) $wallet->payment_hold_cents
+            - (int) $wallet->virtual_card_reserved_cents - (int) $wallet->virtual_card_debt_cents);
         $debitedCents = min($amountCents, $availableCents);
         $heldCents = $amountCents - $debitedCents;
 
@@ -191,7 +221,8 @@ final class WalletPostingService
     {
         if ($wallet->payment_review_required) return 0;
 
-        return max(0, (int) round((float) $wallet->balance->getAmount() * 100) - (int) $wallet->payment_hold_cents - (int) $wallet->virtual_card_reserved_cents);
+        return max(0, (int) round((float) $wallet->balance->getAmount() * 100) - (int) $wallet->payment_hold_cents
+            - (int) $wallet->virtual_card_reserved_cents - (int) $wallet->virtual_card_debt_cents);
     }
 
     public function transfer(

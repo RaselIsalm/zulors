@@ -121,7 +121,7 @@ final class VirtualCardController
         $data = $this->cardData($card);
         $data['remaining_cents'] = null;
         $providerBalance = null;
-        if ($card->funded_limit_cents !== null) {
+        if ($card->funded_limit_cents > 0) {
             $data['budget_cents'] = $this->budgets->balance($card);
             $data['budget_pending'] = CardBudgets::pending($card->id);
             $data['moves'] = DB::table('virtual_card_moves')->where('wallet_id', $card->wallet_id)
@@ -157,7 +157,11 @@ final class VirtualCardController
         $data['spendable_cents'] = $data['remaining_cents'] === null ? null : max(0, min(
             $data['remaining_cents'], $data['available_cents']
         ));
-        if ($card->funded_limit_cents !== null) {
+        if ($card->funded_limit_cents === 0) {
+            $data['spendable_cents'] = $providerBalance === null || $data['remaining_cents'] === null
+                ? null : max(0, min($data['remaining_cents'], $data['available_cents'], $providerBalance));
+        }
+        if ($card->funded_limit_cents > 0) {
             $data['spendable_cents'] = $providerBalance === null || $data['remaining_cents'] === null || $data['budget_pending']
                 ? null : max(0, min($data['remaining_cents'], $providerBalance, $data['budget_cents']));
         }
@@ -310,7 +314,8 @@ final class VirtualCardController
     {
         $status = $card->freeze_requested && $card->status === 'active' ? 'freezing' : $card->status;
 
-        return ['reserved' => $card->funded_limit_cents !== null, 'company' => (bool) $card->issuer_account, 'status' => $status] + $card->only(['id', 'provider_mode', 'nickname', 'purpose', 'status', 'fee_cents', 'last_four', 'brand',
+        return ['reserved' => $card->funded_limit_cents > 0, 'wallet_linked' => $card->funded_limit_cents === 0,
+            'company' => (bool) $card->issuer_account, 'status' => $status] + $card->only(['id', 'provider_mode', 'nickname', 'purpose', 'status', 'fee_cents', 'last_four', 'brand',
             'name_on_card', 'limit_cents', 'interval', 'created_at'])
             + ['message' => $card->issue ? __("virtual_cards.{$card->issue}") : null, 'replace_available' => $this->canReorder($card)];
     }

@@ -155,7 +155,7 @@ final class VirtualCardsController
             'action' => ['required', 'in:save,check,activate'],
             'return_to' => ['sometimes', 'in:settings,ordering'],
             'enabled' => ['sometimes', 'boolean'],
-            'funding' => ['sometimes', 'required', 'in:remote,reserved'],
+            'funding' => ['sometimes', 'required', 'in:remote,reserved,linked'],
             'fee' => ['sometimes', 'required', 'numeric', 'decimal:0,2', 'min:0', 'max:10000'],
             'replacement_fee' => ['sometimes', 'required', 'numeric', 'decimal:0,2', 'min:0', 'max:10000'],
             'limit' => ['sometimes', 'required', 'numeric', 'decimal:0,2', 'min:0.01', 'max:5000'],
@@ -251,7 +251,7 @@ final class VirtualCardsController
             if (!array_filter(config("issuing.$mode.members", []))) {
                 $missing['members'] = __('virtual_cards.members_missing');
             }
-            foreach ($reserved ? ['program', 'webhook_secret'] : ['program', 'webhook_secret', 'remote_secret'] as $field) {
+            foreach ($candidate['funding'] === 'remote' ? ['program', 'webhook_secret', 'remote_secret'] : ['program', 'webhook_secret'] as $field) {
                 if (! filled($candidate[$field])) {
                     $missing[$field] = __('virtual_cards.missing_'.$field);
                 }
@@ -268,7 +268,7 @@ final class VirtualCardsController
         if ($check || $candidate['enabled'] || $data['action'] === 'activate') {
             try {
                 $issues = $airwallex->fundingIssues($mode, $candidate['funding']);
-                if ($check || ($reserved && $candidate['enabled'])) {
+                if ($check || ($candidate['funding'] === 'linked' && $candidate['enabled']) || ($reserved && $candidate['enabled'])) {
                     $airwallex->request('GET', 'cards', ['page_size' => 10], $mode);
                     $airwallex->request('GET', 'cardholders', ['page_size' => 10], $mode);
                     $airwallex->request('GET', 'card_transactions', ['page_size' => 10], $mode);
@@ -283,7 +283,7 @@ final class VirtualCardsController
                 }
                 if ($check && $issues === []) {
                     $back->with('virtual_cards_saved', __('virtual_cards.connection_ready'));
-                    if (!filled($candidate['remote_secret'])) {
+                    if ($candidate['funding'] === 'remote' && !filled($candidate['remote_secret'])) {
                         $back->with('virtual_cards_setup_hint', __('virtual_cards.missing_remote_secret'));
                     }
 

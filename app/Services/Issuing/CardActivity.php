@@ -202,6 +202,7 @@ final class CardActivity
             $issue = null;
             $card->refresh();
             $budget = $card->funded_limit_cents === null ? 0 : $this->reservations->held('budget:'.$card->id);
+            $linked = $card->funded_limit_cents === 0;
             // Move collateral to/from merchant holds. Only clearing changes the ledger.
             $cost = ($debit - $postedDebit) + $pending - $held;
             $refund = $credit - $postedCredit;
@@ -214,13 +215,13 @@ final class CardActivity
                 $issue = 'unsupported_billing';
             } elseif ($debit < $postedDebit || $credit < $postedCredit) {
                 $issue = 'provider_totals_changed';
-            } elseif ($cost > $budget || ($card->funded_limit_cents !== null && $refund > 0
+            } elseif ((!$linked && $cost > $budget) || ($card->funded_limit_cents > 0 && $refund > 0
                 && !in_array($status, ['CLEARED', 'REVERSED'], true))) {
                 $issue = 'unreserved_settlement';
             } elseif ($debit > $postedDebit && $wallet->payment_review_required) {
                 $issue = 'settlement_wallet_review';
             } else {
-                if ($card->funded_limit_cents !== null && !$card->budget_released_at) {
+                if ($card->funded_limit_cents > 0 && !$card->budget_released_at) {
                     $this->reservations->set($wallet, $card, 'budget:'.$card->id, $budget - $cost);
                 }
                 $this->reservations->set($wallet, $card, $ref, $pending);
@@ -228,7 +229,8 @@ final class CardActivity
                 if ($debit > $postedDebit) {
                     if ($card->wallet_posting) {
                         $this->ledger->postLocked($wallet, $debit - $postedDebit, TransactionDirection::OUTGOING,
-                            TransactionType::PAYMENT, $meta, 'virtual-card:'.$id.':debit:'.$debit, 'USD');
+                            TransactionType::PAYMENT, $meta, 'virtual-card:'.$id.':debit:'.$debit, 'USD',
+                            allowIssuerSettlementOverdraft: $linked);
                     }
                     if (! $card->wallet_posting && $card->issuer_account) {
                         $this->company->demoPosting($wallet, $id.':debit:'.$debit, $postedDebit - $debit);
@@ -243,7 +245,7 @@ final class CardActivity
                     if (! $card->wallet_posting && $card->issuer_account) {
                         $this->company->demoPosting($wallet, $id.':credit:'.$credit, $credit - $postedCredit);
                     }
-                    if ($card->funded_limit_cents !== null && !$card->budget_released_at) {
+                    if ($card->funded_limit_cents > 0 && !$card->budget_released_at) {
                         // Issuer restores credits to the lifetime limit. Re-reserve the same funds.
                         $this->reservations->set($wallet, $card, 'budget:'.$card->id, $budget - $cost + $refund);
                     }
@@ -279,6 +281,9 @@ final class CardActivity
                 'created_at' => $entry->created_at ?? now(),
                 'updated_at' => now(),
             ]);
+            if ($linked && ($cost !== 0 || $refund > 0 || ($issue && $entry?->issue !== $issue))) {
+                \App\Jobs\SyncVirtualCard::dispatch($card->id)->afterCommit();
+            }
         }, 3);
     }
 

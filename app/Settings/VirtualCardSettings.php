@@ -83,7 +83,9 @@ final class VirtualCardSettings extends Settings
 
         return $this->configured($mode) && $profile['enabled']
             && filled($profile['webhook_secret'])
-            && (($profile['funding'] === 'reserved' && config("issuing.$mode.allow_reserved_orders")) || ($profile['funding'] === 'remote' && filled($profile['remote_secret'])))
+            && (($profile['funding'] === 'reserved' && config("issuing.$mode.allow_reserved_orders"))
+                || $profile['funding'] === 'linked'
+                || ($profile['funding'] === 'remote' && filled($profile['remote_secret'])))
             && filled($profile['program']);
     }
 

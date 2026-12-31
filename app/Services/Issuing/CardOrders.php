@@ -48,11 +48,17 @@ final class CardOrders
             $active = $cards->where('provider_mode', $mode)->whereNotIn('status', VirtualCard::TERMINAL);
             $this->check(! (clone $active)->where('status', 'processing')->exists(), 'request_id', 'order_processing');
             $this->check($active->count() < $config['max_cards'], 'request_id', 'quota');
+            if ($config['funding'] === 'linked') {
+                $this->check($active->count() === 0, 'request_id', 'quota');
+            }
             $this->check($input['fee_cents'] === $config['company_fee_cents'] && $input['limit_cents'] === $config['company_limit_cents'],
                 'request_id', 'expired_review');
             $budget = $input['budget_cents'] ?? null;
-            $this->check($config['funding'] === 'reserved'
-                ? $budget > 0 && $budget <= $input['limit_cents'] : $budget === null, 'request_id', 'expired_review');
+            $this->check(match ($config['funding']) {
+                'reserved' => $budget > 0 && $budget <= $input['limit_cents'],
+                'linked' => $budget === null,
+                default => $budget === null,
+            }, 'request_id', 'expired_review');
             $this->check($wallet->currency === 'USD' && ! $wallet->payment_review_required
                 && $this->company->available($wallet, $mode) >= $input['fee_cents'] + (int) $budget, 'fee_cents', $budget === null ? 'balance_low' : 'budget_invalid');
 
@@ -66,11 +72,12 @@ final class CardOrders
             $card = VirtualCard::create($owner + [
                 'id' => (string) Str::uuid(), 'wallet_id' => $wallet->id, 'wallet_posting' => $mode === 'live',
                 'client_request_id' => $requestId, 'status' => 'processing', 'nickname' => $input['nickname'],
-                'funded_limit_cents' => $budget, 'purpose' => 'business', 'billing' => $input['billing'], 'limit_cents' => $input['limit_cents'],
+                'funded_limit_cents' => $config['funding'] === 'linked' ? 0 : $budget,
+                'purpose' => 'business', 'billing' => $input['billing'], 'limit_cents' => $input['limit_cents'],
                 'interval' => 'MONTHLY', 'fee_cents' => $input['fee_cents'], 'program' => ['purpose' => 'COMMERCIAL'],
             ]);
             $this->reservations->set($wallet, $card, 'fee:'.$card->id, $card->fee_cents);
-            if ($budget !== null) {
+            if ($budget !== null && $config['funding'] === 'reserved') {
                 $this->reservations->set($wallet, $card, 'budget:'.$card->id, $budget);
             }
             DB::table('virtual_card_drafts')->where('id', $requestId)->delete();
@@ -98,11 +105,16 @@ final class CardOrders
                         $card->update(['freeze_requested' => true]);
                     }
                 }
-                if ($card->funded_limit_cents !== null && CardBudgets::pending($card->id) && !$card->freeze_requested) return;
+                if ($card->funded_limit_cents > 0 && CardBudgets::pending($card->id) && !$card->freeze_requested) return;
                 if ($card->provider_id) {
                     $this->apply($card, $this->airwallex->request('GET', 'cards/'.rawurlencode($card->provider_id), mode: $card->provider_mode));
                 } elseif ($card->status === 'processing') {
                     $this->issue($card);
+                }
+                $card->refresh();
+                if ($card->funded_limit_cents === 0 && $card->provider_id && !in_array($card->status, VirtualCard::TERMINAL, true)) {
+                    $this->syncLinkedLimit($card);
+                    $card->refresh();
                 }
                 if ($card->provider_id && $card->freeze_requested
                     && in_array($card->status, ['active', 'processing'], true)) {
@@ -115,6 +127,63 @@ final class CardOrders
                 $card->update(['last_synced_at' => now()]);
             }
         });
+    }
+
+    private function syncLinkedLimit(VirtualCard $card): void
+    {
+        $wallet = Wallet::findOrFail($card->wallet_id);
+        $owner = User::find($card->user_id);
+        $available = $wallet->currency === 'USD' && !$wallet->payment_review_required
+            && $owner && $this->company->eligible($owner, $card->provider_mode)
+            ? min($card->limit_cents, $this->company->available($wallet, $card->provider_mode)) : 0;
+        $path = 'cards/'.rawurlencode($card->provider_id);
+        $limits = $this->airwallex->request('GET', $path.'/limits', mode: $card->provider_mode);
+        $remaining = CardBudgets::remaining($limits);
+        $provider = $this->airwallex->request('GET', $path, mode: $card->provider_mode);
+        $current = CardActivity::cents(collect($provider['authorization_controls']['transaction_limits']['limits'] ?? [])
+            ->firstWhere('interval', 'ALL_TIME')['amount'] ?? null);
+        if ($remaining === null || $current === null || $remaining > $current
+            || ($provider['card_id'] ?? null) !== $card->provider_id) {
+            $card->update(['freeze_requested' => true, 'issue' => 'limit_invalid']);
+            return;
+        }
+        if ($available === 0 && !$card->freeze_requested && $card->status === 'active') {
+            $card->update(['freeze_requested' => true, 'wallet_auto_frozen' => true]);
+            return;
+        }
+        if ($card->issue || ($card->freeze_requested && !$card->wallet_auto_frozen)) return;
+
+        $spent = $current - $remaining;
+        $localSpent = (int) DB::table('virtual_card_transactions')->where('card_id', $card->id)
+            ->selectRaw('COALESCE(SUM(debited_cents - credited_cents), 0) AS net')->value('net');
+        $localHeld = (int) DB::table('virtual_card_reservations')->where('card_id', $card->id)
+            ->where('reference', 'like', 'spend:%')->sum('held_cents');
+        $unsettled = max(0, $spent - $localSpent - $localHeld);
+        $spendable = max(0, $available - $unsettled);
+        if ($spendable === 0 && !$card->freeze_requested && $card->status === 'active') {
+            $card->update(['freeze_requested' => true, 'wallet_auto_frozen' => true]);
+            return;
+        }
+        $target = max(1, $spent + $spendable);
+        if ($current !== $target) {
+            $this->airwallex->request('POST', $path.'/update', [
+                'request_id' => (string) Str::uuid(),
+                'authorization_controls' => self::controls($card->limit_cents, 'MONTHLY', 'USD', $target),
+            ], $card->provider_mode);
+            $provider = $this->airwallex->request('GET', $path, mode: $card->provider_mode);
+            $updated = CardActivity::cents(collect($provider['authorization_controls']['transaction_limits']['limits'] ?? [])
+                ->firstWhere('interval', 'ALL_TIME')['amount'] ?? null);
+            if ($updated !== $target) return;
+        }
+        if ($spendable > 0 && $card->wallet_auto_frozen && $card->status === 'inactive') {
+            $response = $this->airwallex->request('POST', $path.'/update', [
+                'request_id' => (string) Str::uuid(), 'card_status' => 'ACTIVE',
+            ], $card->provider_mode);
+            $this->apply($card, $response);
+            if ($card->refresh()->status === 'active') {
+                $card->update(['freeze_requested' => false, 'wallet_auto_frozen' => false]);
+            }
+        }
     }
 
     private function issue(VirtualCard $card): void
@@ -162,14 +231,23 @@ final class CardOrders
             return;
         }
         $wasSubmitted = $card->issue === 'issuance_submitted';
-        $method = $card->funded_limit_cents === null ? 'remote' : 'reserved';
+        $method = $card->funded_limit_cents === null ? 'remote' : ($card->funded_limit_cents === 0 ? 'linked' : 'reserved');
         if (! $wasSubmitted && ($method !== $this->settings->profile($card->provider_mode)['funding']
             || !$this->airwallex->fundingReady($card->provider_mode, $method))) {
-            $this->fail($card, $method === 'reserved' ? 'reserved_not_ready' : 'configure_remote');
+            $this->fail($card, $method === 'remote' ? 'configure_remote' : 'reserved_not_ready');
 
             return;
         }
         $config = $this->settings->profile($card->provider_mode);
+        $linked = $method === 'linked';
+        $available = 0;
+        if ($linked) {
+            $wallet = Wallet::findOrFail($card->wallet_id);
+            $available = min($card->limit_cents, $this->company->available($wallet, $card->provider_mode));
+            if ($available === 0) {
+                $card->update(['freeze_requested' => true, 'wallet_auto_frozen' => true]);
+            }
+        }
         $card->update(['issue' => 'issuance_submitted', 'last_synced_at' => now()]);
         try {
             $response = $this->airwallex->request('POST', 'cards/create', [
@@ -180,7 +258,8 @@ final class CardOrders
                 'is_personalized' => ! $card->issuer_account,
                 'program' => $card->program,
                 'nick_name' => $card->nickname,
-                'authorization_controls' => self::controls($card->limit_cents, $card->interval, $config['limit_currency'], $card->funded_limit_cents),
+                'authorization_controls' => self::controls($card->limit_cents, $card->interval, $config['limit_currency'],
+                    $linked ? max(1, $available) : ($card->funded_limit_cents > 0 ? $card->funded_limit_cents : null)),
             ], $card->provider_mode);
         } catch (AirwallexUnavailable $error) {
             if ($error->rejected && ! $wasSubmitted) {
@@ -200,6 +279,11 @@ final class CardOrders
             return;
         }
         $this->apply($card, $response);
+        if ($linked && $card->wallet_auto_frozen && $card->provider_id) {
+            $inactive = $this->airwallex->request('POST', 'cards/'.rawurlencode($card->provider_id).'/update',
+                ['card_status' => 'INACTIVE', 'request_id' => (string) Str::uuid()], $card->provider_mode);
+            $this->apply($card, $inactive);
+        }
     }
 
     private function findSubmittedCard(VirtualCard $card, VirtualCardProfile $profile): bool
@@ -297,12 +381,20 @@ final class CardOrders
     {
         $result = Cache::lock('virtual-card:'.$card->id, 45)->get(function () use ($card, $payload) {
             $card->refresh();
-            if ($card->funded_limit_cents !== null && ($payload['card_status'] ?? null) !== 'INACTIVE') {
+            if ($card->funded_limit_cents > 0 && ($payload['card_status'] ?? null) !== 'INACTIVE') {
                 abort_if(CardBudgets::pending($card->id) || DB::table('virtual_card_transactions')
                     ->where('card_id', $card->id)->whereNotNull('issue')->exists(), 409, __('virtual_cards.action_unavailable'));
             }
             if (in_array($payload['card_status'] ?? '', ['INACTIVE', 'CLOSED'], true)) {
-                $card->update(['freeze_requested' => true]);
+                $card->update(['freeze_requested' => true, 'wallet_auto_frozen' => false]);
+            }
+            if ($card->funded_limit_cents === 0 && ($payload['card_status'] ?? null) === 'ACTIVE') {
+                $wallet = Wallet::findOrFail($card->wallet_id);
+                abort_if($this->company->available($wallet, $card->provider_mode) < 1,
+                    409, __('virtual_cards.balance_low'));
+                $this->syncLinkedLimit($card);
+                $card->refresh();
+                abort_if($card->issue, 409, __('virtual_cards.action_unavailable'));
             }
             $provider = $this->airwallex->request('GET', 'cards/'.rawurlencode($card->provider_id), mode: $card->provider_mode);
             abort_unless(($provider['card_id'] ?? null) === $card->provider_id && filled($provider['card_status'] ?? null),
@@ -364,10 +456,10 @@ final class CardOrders
                 $issue = 'settlement_wallet_review';
                 $card->freeze_requested = true;
             }
-            if ($card->funded_limit_cents !== null && $status === 'failed' && $card->status === 'processing') {
+            if ($card->funded_limit_cents > 0 && $status === 'failed' && $card->status === 'processing') {
                 $this->reservations->set($wallet, $card, 'budget:'.$card->id, 0);
             }
-            if ($card->funded_limit_cents !== null && !CardBudgets::pending($card->id) && !in_array($status, VirtualCard::TERMINAL, true)
+            if ($card->funded_limit_cents > 0 && !CardBudgets::pending($card->id) && !in_array($status, VirtualCard::TERMINAL, true)
                 && !CardBudgets::matches($response, $card, $card->funded_limit_cents)) {
                 $card->update(['provider_id' => $response['card_id'], 'issue' => 'limit_invalid',
                     'freeze_requested' => true, 'last_synced_at' => now()]);

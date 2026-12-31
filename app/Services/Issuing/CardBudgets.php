@@ -48,7 +48,7 @@ final class CardBudgets
     public function releaseClosed(VirtualCard $card): void
     {
         $mode = $card->provider_mode;
-        if ($card->funded_limit_cents === null || $card->budget_released_at || !$card->provider_id
+        if ($card->funded_limit_cents === null || $card->funded_limit_cents === 0 || $card->budget_released_at || !$card->provider_id
             || !in_array($card->status, ['closed', 'expired'], true) || self::pending($card->id)
             || $card->issuer_account !== $this->settings->profile($mode)['account_id']
             || $card->issuer_account !== config("issuing.$mode.account")) return;
@@ -79,6 +79,7 @@ final class CardBudgets
     // Only transfer reserved spending rights within one owner's USD wallet.
     public function move(Request $request, VirtualCard $card, array $input): string
     {
+        abort_unless($card->funded_limit_cents > 0, 409, __('virtual_cards.action_unavailable'));
         $from = $input['direction'] === 'add' ? null : $card->id;
         $to = match ($input['direction']) {
             'add' => $card->id, 'transfer' => $input['destination'], default => null,
@@ -101,7 +102,7 @@ final class CardBudgets
             foreach (array_filter([$from, $to]) as $key) {
                 $item = VirtualCard::where('wallet_id', $wallet->id)->where('user_id', $wallet->user_id)
                     ->where('provider_mode', $mode)->where('issuer_account', $this->settings->profile($mode)['account_id'])
-                    ->whereNotNull('funded_limit_cents')->lockForUpdate()->findOrFail($key);
+                    ->where('funded_limit_cents', '>', 0)->lockForUpdate()->findOrFail($key);
                 abort_unless($item->provider_id && $item->wallet_posting === ($mode === 'live')
                     && $item->status === 'active' && !$item->freeze_requested && !$item->issue
                     && !self::pending($key) && !$this->underReview($key), 409, __('virtual_cards.action_unavailable'));

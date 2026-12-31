@@ -73,7 +73,7 @@ final class Airwallex
     public function fundingIssues(string $mode, string $funding): array
     {
         $config = $this->request('GET', 'config', mode: $mode);
-        if ($funding === 'reserved') {
+        if (in_array($funding, ['reserved', 'linked'], true)) {
             // Do not change account-wide settings on an issuer shared with other products.
             $ready = is_array($config['spending_limit_settings'] ?? null)
                 && (!isset($config['remote_auth_settings']) || ($config['remote_auth_settings']['enabled'] ?? null) === false);

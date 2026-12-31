@@ -15,6 +15,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Tests\Support\AdBuilderFixtures;
@@ -930,6 +931,127 @@ final class VirtualCardsTest extends TestCase
     {
         return ['remote_auth_settings' => ['enabled' => true, 'version' => 2, 'default_action' => 'DECLINED',
             'url' => route(VirtualCardSettings::callbackRoute('remote-authorization', $mode))]];
+    }
+
+    public function test_linked_order_needs_only_its_fee_and_keeps_no_nine_dollar_floor(): void
+    {
+        Queue::fake();
+        $settings = app(VirtualCardSettings::class);
+        $settings->setProfile('live', array_replace($settings->profile('live'), [
+            'funding' => 'linked', 'remote_secret' => '', 'company_fee_cents' => 100,
+        ]));
+        $settings->save();
+        $user = $this->user('linked-fee', 1);
+        $this->actingAs($user);
+        $this->postJson(self::ENDPOINT, $this->order())->assertAccepted()
+            ->assertJsonPath('data.wallet_linked', true)->assertJsonPath('data.reserved', false);
+        $this->assertSame(0, VirtualCard::firstOrFail()->funded_limit_cents);
+        $this->assertSame(100, (int) $user->wallet()->first()->virtual_card_reserved_cents);
+        $this->assertDatabaseMissing('virtual_card_reservations', ['reference' => 'budget:'.VirtualCard::firstOrFail()->id]);
+    }
+
+    public function test_linked_issuer_settlement_can_overdraw_and_refund_same_wallet_once(): void
+    {
+        Queue::fake();
+        $user = $this->user('linked-settlement', 1);
+        $card = $this->activeCard($user);
+        $card->update(['issuer_account' => 'acct_sandbox', 'wallet_posting' => true, 'funded_limit_cents' => 0]);
+        $activity = app(CardActivity::class);
+        $payment = ['id' => 'linked-payment', 'card_id' => 'provider-card', 'status' => 'CLEARED',
+            'billing_amounts' => ['currency' => 'USD', 'total_pending' => 0, 'total_debited' => 1.5, 'total_credited' => 0]];
+        $activity->apply($payment, 'live');
+        $activity->apply($payment, 'live');
+        $this->assertSame(0.0, (float) $user->wallet()->first()->balance->getAmount());
+        $this->assertSame(50, (int) $user->wallet()->first()->virtual_card_debt_cents);
+        $this->assertSame(2, WalletTransaction::count());
+        $activity->apply([...$payment, 'billing_amounts' => [...$payment['billing_amounts'], 'total_credited' => 0.5]], 'live');
+        $this->assertSame(0.0, (float) $user->wallet()->first()->balance->getAmount());
+        $this->assertSame(0, (int) $user->wallet()->first()->virtual_card_debt_cents);
+        $this->assertSame(4, WalletTransaction::count());
+    }
+
+    public function test_linked_card_with_zero_after_fee_is_frozen_by_issuer(): void
+    {
+        Queue::fake();
+        $settings = app(VirtualCardSettings::class);
+        $settings->setProfile('live', array_replace($settings->profile('live'), [
+            'funding' => 'linked', 'remote_secret' => '', 'company_fee_cents' => 100,
+        ]));
+        $settings->save();
+        $user = $this->user('linked-zero', 1);
+        $this->actingAs($user);
+        $cardData = $this->issuerCard('ACTIVE') + ['authorization_controls' =>
+            \App\Services\Issuing\CardOrders::controls(500000, 'MONTHLY', 'USD', 1)];
+        Http::fake([
+            self::ISSUER.'authentication/login' => Http::response(['token' => 'test-access-token']),
+            self::ISSUER.'issuing/config' => Http::response(['spending_limit_settings' => []]),
+            self::ISSUER.'issuing/cardholders/create' => Http::response([
+                'cardholder_id' => 'holder-01', 'status' => 'READY', 'type' => 'DELEGATE', 'email' => $user->email,
+            ]),
+            self::ISSUER.'issuing/cards/create' => Http::response($cardData),
+            self::ISSUER.'issuing/cards/provider-card/update' => Http::response([...$cardData, 'card_status' => 'INACTIVE']),
+            self::ISSUER.'issuing/cards/provider-card/limits' => Http::response(['currency' => 'USD',
+                'limits' => [['interval' => 'ALL_TIME', 'remaining' => 0.01]]]),
+            self::ISSUER.'issuing/cards/provider-card' => Http::response([...$cardData, 'card_status' => 'INACTIVE']),
+        ]);
+        $this->postJson(self::ENDPOINT, $this->order())->assertAccepted();
+        app(\App\Services\Issuing\CardOrders::class)->sync(VirtualCard::firstOrFail());
+        $card = VirtualCard::firstOrFail();
+        $this->assertSame('inactive', $card->status);
+        $this->assertTrue($card->freeze_requested);
+        $this->assertTrue($card->wallet_auto_frozen);
+        $this->assertSame(0.0, (float) $user->wallet()->first()->balance->getAmount());
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/cards/create')
+            && collect($request['authorization_controls']['transaction_limits']['limits'])
+                ->firstWhere('interval', 'ALL_TIME')['amount'] === 0.01);
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/cards/provider-card/update')
+            && $request['card_status'] === 'INACTIVE');
+    }
+
+    public function test_linked_card_limit_and_status_follow_a_later_wallet_deposit(): void
+    {
+        Queue::fake();
+        $settings = app(VirtualCardSettings::class);
+        $settings->setProfile('live', array_replace($settings->profile('live'), [
+            'funding' => 'linked', 'remote_secret' => '', 'company_fee_cents' => 100,
+        ]));
+        $settings->save();
+        $user = $this->user('linked-deposit', 1);
+        $this->actingAs($user);
+        $status = 'ACTIVE';
+        $allTime = 1;
+        Http::fake(function (Request $request) use (&$status, &$allTime) {
+            $url = $request->url();
+            if (str_ends_with($url, '/authentication/login')) return Http::response(['token' => 'test-access-token']);
+            if (str_ends_with($url, '/issuing/config')) return Http::response(['spending_limit_settings' => []]);
+            if (str_ends_with($url, '/cardholders/create')) return Http::response([
+                'cardholder_id' => 'holder-01', 'status' => 'READY', 'type' => 'DELEGATE', 'email' => $request['email'],
+            ]);
+            if (str_ends_with($url, '/cards/provider-card/limits')) return Http::response(['currency' => 'USD',
+                'limits' => [['interval' => 'ALL_TIME', 'remaining' => $allTime / 100]]]);
+            if (str_ends_with($url, '/cards/provider-card/update')) {
+                if ($request->data()['card_status'] ?? null) $status = $request['card_status'];
+                if ($request->data()['authorization_controls'] ?? null) {
+                    $allTime = (int) round(100 * collect($request['authorization_controls']['transaction_limits']['limits'])
+                        ->firstWhere('interval', 'ALL_TIME')['amount']);
+                }
+            }
+            if (str_ends_with($url, '/cards/create') || str_ends_with($url, '/cards/provider-card')
+                || str_ends_with($url, '/cards/provider-card/update')) {
+                return Http::response($this->issuerCard($status) + ['authorization_controls' =>
+                    \App\Services\Issuing\CardOrders::controls(500000, 'MONTHLY', 'USD', $allTime)]);
+            }
+            return Http::response([], 404);
+        });
+        $this->postJson(self::ENDPOINT, $this->order())->assertAccepted();
+        $orders = app(\App\Services\Issuing\CardOrders::class);
+        $orders->sync(VirtualCard::firstOrFail());
+        $this->assertSame('inactive', VirtualCard::firstOrFail()->status);
+        app(WalletPostingService::class)->post($user, 100, TransactionDirection::INCOMING, TransactionType::ADJUSTMENT);
+        $orders->sync(VirtualCard::firstOrFail());
+        $this->assertSame(100, $allTime);
+        $this->assertSame('active', VirtualCard::firstOrFail()->status);
+        $this->assertFalse(VirtualCard::firstOrFail()->freeze_requested);
     }
 
     private function issuerCard(string $status): array
