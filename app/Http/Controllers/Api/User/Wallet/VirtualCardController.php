@@ -207,9 +207,14 @@ final class VirtualCardController
         abort_unless($card->provider_id && $card->status === 'active', 409, __('virtual_cards.action_unavailable'));
         abort_if($card->freeze_requested || ($card->issuer_account && ! $this->company->eligible($request->user(), $card->provider_mode)), 403);
         $this->company->audit($request, $card, 'reveal');
-        $result = $this->provider(fn () => $this->airwallex->request('POST', 'pantokens/create', [
-            'card_id' => $card->provider_id,
-        ], $card->provider_mode));
+        try {
+            $result = $this->airwallex->request('POST', 'pantokens/create', [
+                'card_id' => $card->provider_id,
+            ], $card->provider_mode);
+        } catch (AirwallexUnavailable $error) {
+            abort($error->status === 403 ? 502 : ($error->rejected ? 422 : 503),
+                __($error->status === 403 ? 'virtual_cards.pan_access_denied' : 'virtual_cards.provider_unavailable'));
+        }
         abort_unless(is_string($result['token'] ?? null) && filled($result['token']), 502, __('virtual_cards.provider_unavailable'));
 
         return $this->response([

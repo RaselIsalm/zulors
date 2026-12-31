@@ -425,6 +425,19 @@ final class VirtualCardsTest extends TestCase
         $this->assertDatabaseCount('virtual_card_audit', 2);
     }
 
+    public function test_reveal_identifies_airwallex_pan_denial_after_password_validation(): void
+    {
+        $owner = $this->user('pan-denied-owner', 10);
+        $card = $this->activeCard($owner);
+        Http::fake([
+            self::ISSUER.'authentication/login' => Http::response(['token' => 'test-access-token']),
+            self::ISSUER.'issuing/pantokens/create' => Http::response(['code' => 'access_denied'], 403),
+        ]);
+
+        $this->actingAs($owner)->postJson(self::ENDPOINT.'/'.$card->id.'/reveal', ['current_password' => 'password'])
+            ->assertStatus(502)->assertJsonPath('message', __('virtual_cards.pan_access_denied'));
+    }
+
     public function test_admin_saves_each_mode_and_checks_issuing_with_login_as(): void
     {
         $admin = $this->user('settings-admin', 0);
