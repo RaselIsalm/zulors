@@ -116,6 +116,7 @@ try {
                 cards[0].status = { reorder: 'closed', freeze: 'inactive', unfreeze: 'active', cancel: 'closed' }[action];
                 data = cards[0];
             } else if (pathname.endsWith('/reveal')) {
+                assert.deepEqual(route.request().postDataJSON(), {});
                 data = { url: 'https://airwallex.com/issuing/pci/v2/card/details#fake-token', expires_at: new Date(Date.now() + 60000).toISOString() };
             } else {
                 data = { ...cards[0], resets_at: '2027-01-01T00:00:00Z', remaining_cents: 499800,
@@ -260,8 +261,6 @@ try {
         await expect(page.getByRole('button', { name: 'View details' })).toBeEnabled();
         assert.equal(await page.evaluate(() => window.cardTurns), expectedTurns);
         await page.getByRole('button', { name: 'View details' }).click();
-        await page.getByLabel('Your current password').fill('test-password');
-        await page.getByRole('dialog').getByRole('button', { name: 'View details' }).click();
         await expect(page.locator('iframe[title="Airwallex secure card details"]')).toBeVisible();
         await page.keyboard.press('Escape');
         await expect(page.locator('iframe[title="Airwallex secure card details"]')).toHaveCount(0);

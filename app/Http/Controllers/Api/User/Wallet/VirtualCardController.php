@@ -203,7 +203,6 @@ final class VirtualCardController
     public function reveal(Request $request, string $id): JsonResponse
     {
         $card = $this->owned($request, $id);
-        $request->validate(['current_password' => ['required', 'string', 'max:512', 'current_password']]);
         abort_unless($card->provider_id && $card->status === 'active', 409, __('virtual_cards.action_unavailable'));
         abort_if($card->freeze_requested || ($card->issuer_account && ! $this->company->eligible($request->user(), $card->provider_mode)), 403);
         $this->company->audit($request, $card, 'reveal');

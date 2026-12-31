@@ -407,15 +407,15 @@ final class VirtualCardsTest extends TestCase
         $card = $this->activeCard($owner);
         $url = self::ENDPOINT.'/'.$card->id;
         $this->actingAs($this->user('reveal-other', 10))->getJson($url)->assertNotFound();
-        $this->postJson($url.'/reveal', ['current_password' => 'password'])->assertNotFound();
-        $this->actingAs($owner)->postJson($url.'/reveal', ['current_password' => 'incorrect'])->assertUnprocessable();
+        $this->postJson($url.'/reveal')->assertNotFound();
+        $this->actingAs($owner);
         Http::fake([
             self::ISSUER.'authentication/login' => Http::response(['token' => 'test-access-token']),
             self::ISSUER.'issuing/pantokens/create' => Http::response(['token' => 'iframe-token']),
             self::ISSUER.'issuing/cards/provider-card' => Http::response($this->issuerCard('ACTIVE')),
             self::ISSUER.'issuing/cards/provider-card/update' => Http::response($this->issuerCard('INACTIVE')),
         ]);
-        $reveal = $this->postJson($url.'/reveal', ['current_password' => 'password'])->assertOk();
+        $reveal = $this->postJson($url.'/reveal')->assertOk();
         $this->assertStringStartsWith('https://airwallex.com/issuing/pci/v2/provider-card/details#', $reveal->json('data.url'));
         $this->assertStringContainsString('no-store', $reveal->headers->get('Cache-Control'));
         $this->postJson($url.'/status', ['action' => 'freeze'])->assertOk()->assertJsonPath('data.status', 'inactive');
@@ -425,7 +425,7 @@ final class VirtualCardsTest extends TestCase
         $this->assertDatabaseCount('virtual_card_audit', 2);
     }
 
-    public function test_reveal_identifies_airwallex_pan_denial_after_password_validation(): void
+    public function test_reveal_identifies_airwallex_pan_denial_without_a_password_prompt(): void
     {
         $owner = $this->user('pan-denied-owner', 10);
         $card = $this->activeCard($owner);
@@ -434,7 +434,7 @@ final class VirtualCardsTest extends TestCase
             self::ISSUER.'issuing/pantokens/create' => Http::response(['code' => 'access_denied'], 403),
         ]);
 
-        $this->actingAs($owner)->postJson(self::ENDPOINT.'/'.$card->id.'/reveal', ['current_password' => 'password'])
+        $this->actingAs($owner)->postJson(self::ENDPOINT.'/'.$card->id.'/reveal')
             ->assertStatus(502)->assertJsonPath('message', __('virtual_cards.pan_access_denied'));
     }
 
@@ -744,9 +744,9 @@ final class VirtualCardsTest extends TestCase
             ->assertJsonFragment(['card_last_four' => '1234']);
         $this->assertSame(1, WalletTransaction::count());
         $auth = ['current_password' => 'password'];
-        $this->postJson($path.'/reveal', $auth)->assertOk()->assertSee('isolated-test-token');
+        $this->postJson($path.'/reveal')->assertOk()->assertSee('isolated-test-token');
         $this->postJson($path.'/status', ['action' => 'freeze'])->assertJsonPath('data.status', 'inactive');
-        $this->postJson($path.'/reveal', $auth)->assertConflict();
+        $this->postJson($path.'/reveal')->assertConflict();
         $this->postJson($path.'/status', ['action' => 'unfreeze'] + $auth)->assertJsonPath('data.status', 'active');
         $replace = ['action' => 'reorder', 'quoted_fee' => 100];
         $this->postJson($path.'/status', $replace + $auth)->assertUnprocessable();

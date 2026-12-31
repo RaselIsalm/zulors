@@ -43,7 +43,7 @@
                     <VirtualCardFace :card="selected" :portrait="selected.status === 'processing'"
                         :issuing="selected.id === newCardId && selected.status === 'active'" />
                     <div class="grid grid-cols-2 gap-2">
-                        <WalletButton icon="eye" :label="$t('virtual_cards.view_details')" :disabled="selected.status !== 'active'" @click="openDialog('reveal')" />
+                        <WalletButton icon="eye" :label="$t('virtual_cards.view_details')" :disabled="selected.status !== 'active'" @click="openReveal" />
                         <WalletButton icon="settings-01" :label="$t('virtual_cards.dialog_more')" @click="openDialog('more')" />
                     </div>
                     <div class="space-y-1">
@@ -211,12 +211,7 @@
         <div v-else-if="dialog === 'reveal'">
             <iframe v-if="revealUrl" :src="revealUrl" title="Airwallex secure card details" referrerpolicy="no-referrer"
                 class="w-full rounded-lg border-0 bg-white" :style="{ height: frameHeight + 'px' }" />
-            <form v-else id="virtual-card-reveal" @submit.prevent="reveal">
-                <label class="block">{{ $t('virtual_cards.password') }}
-                    <input v-model="password" type="password" autocomplete="current-password" :disabled="busy" required class="card-field border border-bord-pr bg-fill-fv text-lab-pr">
-                    <span v-if="fields.current_password" class="field-error">{{ fields.current_password[0] }}</span>
-                </label>
-            </form>
+            <p v-else-if="!dialogError" role="status">{{ $t('labels.loading') }}</p>
         </div>
 
         <form v-else-if="['cancel','unfreeze','reorder'].includes(dialog)" id="manage-form" @submit.prevent="changeStatus(dialog)">
@@ -240,8 +235,6 @@
                 <WalletButton v-if="dialog === 'create' && short && quotedMode === 'live'" :label="$t('wallet.deposit_money')" @click="deposit" />
                 <WalletButton v-else-if="dialog === 'create'" :disabled="short || !canStart" :label="$t('virtual_cards.pay', { amount: usd(quotedFee) })" :busy="busy" type="submit" form="billing-form" />
                 <WalletButton v-if="dialog === 'filter'" :label="$t('virtual_cards.filter')" @click="applyFilters" />
-                <WalletButton v-if="dialog === 'reveal' && !revealUrl" type="submit" form="virtual-card-reveal"
-                    :label="$t('virtual_cards.view_details')" :busy="busy" />
                 <WalletButton v-if="dialog === 'reorder'" type="submit" form="manage-form" :disabled="!canReorder" :label="$t('virtual_cards.reorder')" :busy="busy" />
                 <WalletButton v-if="['cancel', 'unfreeze'].includes(dialog)" type="submit" form="manage-form" :label="$t('virtual_cards.' + dialog)" :busy="busy" />
             </template>
@@ -455,6 +448,11 @@ function openDialog(name) {
     fields.value = {};
     dialog.value = name;
     if (!route.query.card_dialog) router.push({ query: { ...route.query, card_dialog: '1' } });
+}
+
+function openReveal() {
+    openDialog('reveal');
+    reveal();
 }
 
 function openCreate() {
@@ -710,10 +708,9 @@ async function reveal() {
     if (busy.value) return;
     const generation = version;
     busy.value = true;
-    fields.value = {};
     dialogError.value = '';
     try {
-        const { data } = await api().with({ current_password: password.value }).sendTo('virtual-cards/' + selectedId.value + '/reveal');
+        const { data } = await api().with({}).sendTo('virtual-cards/' + selectedId.value + '/reveal');
         if (version !== generation || document.hidden) return;
         const url = new URL(data.data.url);
         if (url.origin !== 'https://airwallex.com' || !url.pathname.startsWith('/issuing/pci/v2/')) throw new Error();
@@ -722,13 +719,9 @@ async function reveal() {
         revealTimer = setTimeout(hideSensitive, Math.max(0, Math.min(60000, (expiry || Date.now() + 60000) - Date.now())));
     } catch (err) {
         if (version !== generation) return;
-        fields.value = err.response?.data?.errors ?? {};
         dialogError.value = message(err);
     } finally {
-        if (version === generation) {
-            password.value = '';
-            busy.value = false;
-        }
+        if (version === generation) busy.value = false;
     }
 }
 
