@@ -5,7 +5,7 @@
         <div class="skeleton h-56 rounded-xl"></div>
     </div>
     <WalletVirtualCards v-else-if="wallet?.virtual_cards && route.query.action === 'virtual-cards'"
-        :card-revision="cardRevision" :wallet-store="walletStore" @close="setPanel('')" @deposit="panel = 'deposit'" />
+        :card-revision="cardRevision" :wallet-store="walletStore" @deposit="panel = 'deposit'" />
     <template v-else>
         <div v-if="wallet" class="space-y-3">
             <WalletBalance :pending-cents="wallet.pending_card_cents" :formatted-balance="wallet.balance.formatted" :address="wallet.wallet_number" />
@@ -78,6 +78,17 @@ function setPanel(action) {
     }
     panel.value = action === 'virtual-cards' ? '' : action;
 }
+
+function goBack() {
+    if (route.query.action === 'virtual-cards') {
+        setPanel('');
+        return;
+    }
+
+    router.back();
+}
+
+defineExpose({ goBack });
 
 function closeDeposit() {
     panel.value = '';

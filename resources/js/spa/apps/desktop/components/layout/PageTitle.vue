@@ -1,10 +1,9 @@
 <template>
     <div class="flex gap-2 items-center leading-none">
-        <div class="shrink-0 cursor-pointer" v-if="hasBack">
-            <span v-on:click="goBack" class="text-lab-pr">
-                <SvgIcon name="arrow-left" :type="iconType" classes="size-icon-normal"></SvgIcon>
-            </span>
-        </div>
+        <button v-if="hasBack" type="button" :aria-label="backLabel" @click="goBack"
+            class="shrink-0 cursor-pointer rounded-sm text-lab-pr focus-visible:outline-2 focus-visible:outline-brand-900">
+            <SvgIcon name="arrow-left" :type="iconType" classes="size-icon-normal" aria-hidden="true" />
+        </button>
         <div class="flex-1">
             <h1 class="text-title-3 2xl:text-title-2 font-bold text-lab-pr2 leading-tight">
                 {{ titleText }}
@@ -20,6 +19,7 @@
     export default defineComponent({
         emits: ['back'],
         props: {
+            backLabel: String,
             hasBack: {
                 type: Boolean,
                 default: true

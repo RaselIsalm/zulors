@@ -520,7 +520,7 @@ final class VirtualCardsTest extends TestCase
         $this->actingAs($admin)->withoutVite();
 
         $this->get(route('admin.acquiring.virtual-cards.ordering', ['mode' => 'live']))
-            ->assertOk()->assertSee('Approved issuing program: Missing')
+            ->assertOk()->assertSee('New card orders are currently paused.')->assertSee('Approved issuing program: Missing')
             ->assertSee('Company member list: Missing')
             ->assertSee('Webhook Secret: Missing')
             ->assertSee('Remote Authorization shared secret: Missing');
@@ -860,10 +860,18 @@ final class VirtualCardsTest extends TestCase
         $url = route('admin.acquiring.virtual-cards.update');
         $input = ['mode' => 'live', 'action' => 'save', 'return_to' => 'ordering', 'funding' => 'reserved', 'enabled' => '1'];
         $settings = app(VirtualCardSettings::class);
-        $settings->setProfile('live', array_replace($settings->profile('live'), ['remote_secret' => '', 'enabled' => false]));
+        $settings->setProfile('live', array_replace($settings->profile('live'), [
+            'funding' => 'reserved', 'remote_secret' => '', 'enabled' => true,
+        ]));
         $settings->save();
+        $this->assertFalse($settings->ordering('live'));
+        $this->get(route('admin.acquiring.virtual-cards.ordering', ['mode' => 'live']))->assertOk()
+            ->assertSee('New card orders are currently paused.')
+            ->assertSee(__('virtual_cards.remote_required'));
         config(['issuing.live.members' => [], 'issuing.live.account' => 'other']);
         $this->post($url, $input)->assertSessionHasErrors(['members', 'company', 'funding']);
+        $settings->refresh()->setProfile('live', array_replace($settings->profile('live'), ['enabled' => false]));
+        $settings->save();
         config(['issuing.live.allow_reserved_orders' => true]);
         Http::assertNothingSent();
         config(['issuing.live.members' => [(string) $admin->id], 'issuing.live.account' => 'acct_sandbox']);

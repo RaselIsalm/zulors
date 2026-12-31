@@ -43,6 +43,11 @@ final class VirtualCardsController
             'mode' => $mode,
             'activeMode' => $settings->airwallex_mode,
             'modes' => VirtualCardSettings::MODES,
+            'acceptingOrders' => $mode === $settings->airwallex_mode
+                && $settings->ordering($mode)
+                && $settings->companyReady($mode)
+                && (bool) array_filter(config("issuing.$mode.members", [])),
+            'reservedOrdersBlocked' => $profile['funding'] === 'reserved' && !config("issuing.$mode.allow_reserved_orders"),
             'webhookUrl' => route(VirtualCardSettings::callbackRoute('webhook', $mode)),
             'remoteUrl' => route(VirtualCardSettings::callbackRoute('remote-authorization', $mode)),
         ])->header('Cache-Control', 'private, no-store');

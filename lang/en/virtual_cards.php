@@ -9,6 +9,8 @@ return [
     'wallet_id' => 'Wallet ID',
     'issuer_card_id' => 'Issuer card ID',
     'posted_debit' => 'Posted debit',
+    'orders_currently_paused' => 'New card orders are currently paused.',
+    'ordering_status_help' => 'Review the requirements below, then test the issuer connection in Virtual Card settings.',
     'remote_required' => 'New wallet-linked cards require Remote Authorization v2. Pause orders and configure the callback first.',
     'pending_payments' => 'Pending card payments',
     'funding_help' => 'Pause orders and save the method first. Reserved cards use a wallet reservation and issuer spending limits. Only approved business members can order.',

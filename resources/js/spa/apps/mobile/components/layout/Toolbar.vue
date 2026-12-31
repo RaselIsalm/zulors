@@ -3,6 +3,7 @@
 		<div class="shrink-0 w-12">
 			<PrimaryIconButton 
 				v-on:click="$emit('close')"
+				:aria-label="backLabel"
 				buttonColor="text-lab-pr"
 				iconSize="icon-medium"
 			iconName="chevron-left"
@@ -26,6 +27,7 @@
 	export default defineComponent({
 		emits: ['close'],
 		props: {
+			backLabel: String,
 			title: {
 				type: String,
 				required: true

@@ -153,14 +153,19 @@ try {
             await offer.getByRole('button', { name: 'Show balance' }).click();
             await expect(offer.getByText('$403.20', { exact: true })).toBeVisible();
         }
-        await offer.getByRole('button', { name: 'Go back', exact: true }).click();
+        if (width === 430) {
+            await page.goto(origin + '/wallet?action=virtual-cards');
+            await expect(page.getByRole('heading', { name: 'Virtual cards', exact: true })).toBeVisible();
+        }
+        await page.getByRole('button', { name: 'Go back', exact: true }).click();
+        await expect(page).toHaveURL(origin + '/wallet');
         ordering = true;
         if (width === 430) {
             eligible = false;
             await entry.click();
             await expect(offer.getByRole('button', { name: /^Apply for card/ })).toBeDisabled();
             await expect(offer.getByText(/You need a verified email/)).toBeVisible();
-            await offer.getByRole('button', { name: 'Go back', exact: true }).click();
+            await page.getByRole('button', { name: 'Go back', exact: true }).click();
             eligible = true;
         }
         if (!checkout) cards = [{ ...mockCard }];

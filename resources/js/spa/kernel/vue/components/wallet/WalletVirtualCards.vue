@@ -1,10 +1,7 @@
 <template>
     <section class="space-y-4" aria-labelledby="virtual-cards-title">
         <header class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-                <WalletButton :label="$t('virtual_cards.back')" secondary @click="$emit('close')" />
-                <h2 id="virtual-cards-title" class="text-par-l font-medium text-lab-pr">{{ $t('virtual_cards.title') }}</h2>
-            </div>
+            <h2 id="virtual-cards-title" class="text-par-l font-medium text-lab-pr">{{ $t('virtual_cards.title') }}</h2>
             <WalletButton v-if="cards.length && canStart" :label="$t('virtual_cards.create')" @click="openCreate" />
         </header>
         <p v-if="error" role="alert" class="rounded-xl border border-bord-pr p-3 text-par-s text-lab-pr">{{ error }}</p>
@@ -264,7 +261,7 @@ import WalletDialog from './WalletDialog.vue';
 import WalletRow from './WalletRow.vue';
 
 const props = defineProps({ walletStore: Object, cardRevision: Number });
-const emit = defineEmits(['close', 'deposit']);
+const emit = defineEmits(['deposit']);
 const route = useRoute();
 const router = useRouter();
 

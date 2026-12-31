@@ -23,8 +23,11 @@
                 @endforeach
                 <span class="text-par-s text-lab-sc">{{ __('virtual_cards.active_mode', ['mode' => __('virtual_cards.mode_'.$activeMode)]) }}</span>
             </nav>
-            @if (!config("issuing.$mode.allow_reserved_orders"))
-                <p class="text-par-s">{{ __('virtual_cards.remote_required') }}</p>
+            @if ($mode === $activeMode && !$acceptingOrders)
+                <div class="space-y-1 rounded-lg border border-bord-pr bg-fill-fv p-3 text-par-s" role="status">
+                    <p class="font-medium">{{ __('virtual_cards.orders_currently_paused') }}</p>
+                    <p>{{ __($reservedOrdersBlocked ? 'virtual_cards.remote_required' : 'virtual_cards.ordering_status_help') }}</p>
+                </div>
             @endif
             <label class="block">{{ __('virtual_cards.funding') }}
                 <select name="funding" class="block w-full rounded-lg border border-bord-pr bg-fill-fv p-2">
