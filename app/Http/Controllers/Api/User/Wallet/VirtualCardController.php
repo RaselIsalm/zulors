@@ -55,9 +55,11 @@ final class VirtualCardController
     public function draft(Request $request, WorldService $world): JsonResponse
     {
         $this->available();
-        $postcode = match ($request->input('billing.country')) {
-            'BD' => '/^\d{4}$/D', 'US' => '/^\d{5}(-\d{4})?$/D', 'IN' => '/^\d{6}$/D',
-            default => '/^[a-zA-Z0-9][a-zA-Z0-9 -]{0,15}$/D',
+        [$postcode, $hint] = match ($request->input('billing.country')) {
+            'BD' => ['/^\d{4}$/D', 'postcode_bd'],
+            'US' => ['/^\d{5}(-\d{4})?$/D', 'postcode_us'],
+            'IN' => ['/^\d{6}$/D', 'postcode_in'],
+            default => ['/^[a-zA-Z0-9][a-zA-Z0-9 -]{0,15}$/D', 'postcode_format'],
         };
         $data = $request->validate([
             'nickname' => ['nullable', 'string', 'max:50'],
@@ -69,6 +71,18 @@ final class VirtualCardController
             'billing.city' => ['required', 'string', 'max:80', 'regex:/^[ -~]+$/D'],
             'billing.state' => ['nullable', 'required_if:billing.country,BD,US,IN,CA,AU', 'string', 'max:80', 'regex:/^[ -~]+$/D'],
             'billing.postcode' => ['nullable', 'required_unless:billing.country,AE,HK,MO', 'string', 'regex:'.$postcode],
+        ], [
+            'billing.postcode.regex' => __('virtual_cards.'.$hint),
+        ], [
+            'billing' => __('virtual_cards.dialog_billing'),
+            'billing.name' => __('virtual_cards.name'),
+            'billing.country' => __('virtual_cards.country'),
+            'billing.line1' => __('virtual_cards.line1'),
+            'billing.line2' => __('virtual_cards.line2'),
+            'billing.city' => __('virtual_cards.city'),
+            'billing.state' => __('virtual_cards.state'),
+            'billing.postcode' => __('virtual_cards.postcode'),
+            'nickname' => __('virtual_cards.nickname'),
         ]);
 
         return $this->response($this->company->saveDraft($request, $data));

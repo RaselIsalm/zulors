@@ -421,6 +421,20 @@ final class VirtualCardsTest extends TestCase
         return ['request_id' => $draft->json('data.request_id')];
     }
 
+    public function test_invalid_postcode_explains_the_format_and_does_not_create_a_draft(): void
+    {
+        $this->actingAs($this->user('invalid-postcode', 10));
+        foreach (['BD' => 'postcode_bd', 'IN' => 'postcode_in', 'US' => 'postcode_us', 'CA' => 'postcode_format'] as $country => $hint) {
+            $this->postJson(self::ENDPOINT.'/draft', [
+                'billing' => ['name' => 'Test User', 'country' => $country, 'city' => 'Test City', 'state' => 'Test',
+                    'line1' => '1 Sandbox Lane', 'postcode' => '12!'],
+            ])->assertUnprocessable()->assertJsonValidationErrors(['billing.postcode' => __('virtual_cards.'.$hint)]);
+        }
+        $this->assertDatabaseCount('virtual_card_drafts', 0);
+        $this->assertDatabaseCount('virtual_cards', 0);
+        Http::assertNothingSent();
+    }
+
     public function test_checkout_is_bound_to_owner_price_and_expiry(): void
     {
         $owner = $this->user('checkout-owner', 10);

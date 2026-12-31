@@ -32,11 +32,16 @@ try {
     browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
     for (const width of (process.env.VIRTUAL_CARD_TEST_WIDTH ? [Number(process.env.VIRTUAL_CARD_TEST_WIDTH)] : [320, 360, 390, 430, 768, 1024, 1440])) {
         const mobile = width < 1024;
-        const page = await browser.newPage({ timezoneId: 'Asia/Dhaka', viewport: { width, height: 900 },
+        const page = await browser.newPage({ timezoneId: 'Asia/Dhaka', viewport: { width, height: width === 430 ? 932 : 900 },
             ...(mobile ? { isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36' } : {}) });
         const theme = width === 390 || width === 1024 ? 'dark' : 'light';
         let draft;
-        let cards = width <= 430 ? [] : [{ ...mockCard }];
+        let ordering = false;
+        let available = 2000;
+        const checkout = width <= 430 || width === 1440;
+        const closedFee = width === 430 ? 100 : 250;
+        const closedPrice = width === 430 ? '$1.00' : '$2.50';
+        let cards = [];
         let createRequests = 0;
         let readsUntilActive = 0;
         await page.route('**/api/wallet/virtual-cards**', async route => {
@@ -46,17 +51,21 @@ try {
             let data;
             if (method === 'GET' && (!pathname || pathname === '/')) {
                 if (readsUntilActive > 0 && --readsUntilActive === 0) cards[0].status = 'active';
-                data = { cards, ordering: true, eligible_wallet: true, eligible_member: true, provider_mode: 'test',
-                    countries: { BD: 'Bangladesh', US: 'United States' }, draft, fee_cents: 100, max_limit_cents: 500000,
-                    max_cards: 3, used_slots: cards.length, available_cents: 2000, needs_holder: false };
+                data = { cards, ordering, eligible_wallet: true, eligible_member: ordering, provider_mode: ordering ? 'test' : 'live',
+                    countries: { BD: 'Bangladesh', US: 'United States' }, draft, fee_cents: ordering ? 100 : closedFee, max_limit_cents: 500000,
+                    max_cards: 3, used_slots: cards.length, available_cents: available, needs_holder: false };
             } else if (pathname.endsWith('/draft')) {
                 const { billing } = route.request().postDataJSON();
+                if (billing.postcode === 'bad') {
+                    return route.fulfill({ status: 422, json: { errors: { 'billing.postcode': ['Enter a 4-digit postcode for Bangladesh.'] } } });
+                }
                 assert.equal(billing.postcode, '1205');
                 draft = data = { request_id: 'review-id', nickname: billing.name, billing, fee_cents: 100, limit_cents: 500000 };
             } else if (method === 'POST' && (!pathname || pathname === '/')) {
                 createRequests++;
                 assert.deepEqual(route.request().postDataJSON(), { request_id: 'review-id' });
                 cards = [{ ...mockCard, nickname: draft.nickname, status: 'processing' }];
+                draft = null;
                 readsUntilActive = 2;
                 data = cards[0];
             } else if (pathname.endsWith('/activity')) {
@@ -82,21 +91,60 @@ try {
         const walletWidth = await page.evaluate(() => document.documentElement.scrollWidth);
         await entry.click();
         await expect(page.getByRole('heading', { name: 'Virtual cards', exact: true })).toBeVisible();
-        if (width <= 430) {
-            await page.getByRole('button', { name: 'Apply for $1.00', exact: true }).click();
+        const offer = page.locator('section[aria-labelledby="virtual-cards-title"]');
+        await expect(offer.getByText('One-time card fee', { exact: true })).toBeVisible();
+        await expect(offer.getByText(closedPrice, { exact: true })).toBeVisible();
+        await expect(offer.getByText('Monthly spending limit', { exact: true })).toBeVisible();
+        await expect(offer.getByText('$5,000.00', { exact: true })).toBeVisible();
+        const closed = offer.getByRole('button', { name: 'Apply for card · ' + closedPrice, exact: true });
+        await expect(closed).toBeInViewport();
+        await expect(closed).toBeDisabled();
+        await expect(closed).toHaveAccessibleDescription('Card ordering is currently closed.');
+        if (process.env.CARD_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.CARD_SCREENSHOTS, 'closed-' + width + '.png') });
+        assert.equal(createRequests, 0);
+        await offer.getByRole('button', { name: 'Go back', exact: true }).click();
+        ordering = true;
+        if (!checkout) cards = [{ ...mockCard }];
+        await entry.click();
+        if (checkout) {
+            await expect(offer.getByText('$1.00', { exact: true })).toBeVisible();
+            if (process.env.CARD_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.CARD_SCREENSHOTS, 'apply-' + width + '.png') });
+            await page.getByRole('button', { name: 'Apply for card · $1.00', exact: true }).click();
             const form = page.getByRole('dialog');
+            await expect(form.getByRole('button', { name: /^Pay / })).toHaveCount(0);
             await form.getByRole('button', { name: 'Add address', exact: true }).click();
             await form.getByLabel('Billing name').fill('Test User');
             await form.getByLabel('Country or region').selectOption('BD');
             await form.getByLabel('Address line 1').fill('1 Test Road');
             await form.getByLabel('State or province').selectOption('Dhaka');
             await form.getByRole('textbox', { name: 'City' }).fill('Dhaka');
-            await form.getByLabel('Postcode').fill('1205');
+            const postcode = form.locator('[autocomplete="postal-code"]');
+            if (width === 430 || width === 1440) {
+                await postcode.fill('bad');
+                await form.getByRole('button', { name: 'Save', exact: true }).click();
+                await expect(postcode).toBeFocused();
+                await expect(postcode).toHaveAccessibleDescription('Enter a 4-digit postcode for Bangladesh.');
+                await expect(form.getByRole('alert')).toBeInViewport();
+                assert.equal(createRequests, 0);
+                if (process.env.CARD_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.CARD_SCREENSHOTS, 'validation-' + width + '.png') });
+            }
+            await postcode.fill('1205');
             await form.getByRole('button', { name: 'Save', exact: true }).click();
             await expect(form.getByText(/Card nickname.*Test User/)).toBeVisible();
             await expect(form.getByText('One-time card fee: $1.00', { exact: true })).toBeVisible();
             await expect(form.getByText('Available after the fee: $19.00', { exact: true })).toBeVisible();
             await expect(form.getByRole('button', { name: /Billing address/ }).locator('svg').first().locator('path')).not.toHaveCount(0);
+            if (width === 430) {
+                available = 0;
+                await page.reload();
+                await expect(form.getByRole('button', { name: 'Pay $1.00', exact: true })).toBeDisabled();
+                await expect(form.getByText(/does not cover the card fee/)).toBeVisible();
+                assert.equal(createRequests, 0);
+                available = 2000;
+                await page.reload();
+                await expect(form.getByText('Available after the fee: $19.00', { exact: true })).toBeVisible();
+            }
+            if (process.env.CARD_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.CARD_SCREENSHOTS, 'review-' + width + '.png') });
             await form.getByRole('button', { name: 'Pay $1.00', exact: true }).click();
             await expect(page.getByRole('button', { name: 'View details' })).toBeEnabled({ timeout: 15000 });
             assert.equal(createRequests, 1);
@@ -106,8 +154,10 @@ try {
         await page.keyboard.press('Escape');
         await expect(page.getByText('•••• 1234').first()).toBeVisible();
         await page.getByRole('button', { name: 'Manage card', exact: true }).click();
+        await expect(page.getByText(/Replace card is unavailable/)).toBeVisible();
         await page.getByRole('button', { name: 'Freeze card', exact: true }).click();
         await expect(page.getByText(/Frozen/)).toBeVisible();
+        await expect(page.getByRole('button', { name: 'View details' })).toBeDisabled();
         await page.getByRole('button', { name: 'Manage card', exact: true }).click();
         await page.getByRole('button', { name: 'Unfreeze card', exact: true }).click();
         await page.getByLabel('Your current password').fill('test-password');

@@ -12,11 +12,20 @@
         <WalletButton v-else-if="!settings" :label="$t('wallet.try_again')" @click="load()" />
         <div v-else-if="!selected" class="mx-auto max-w-lg space-y-4 rounded-2xl border border-bord-pr bg-bg-pr p-4 text-center">
             <VirtualCardFace />
-            <p class="text-base font-medium">{{ $t('virtual_cards.standard') }}</p>
-            <p class="text-sm text-lab-sc">{{ $t('virtual_cards.interval_MONTHLY') }} · {{ usd(settings.max_limit_cents) }}</p>
+            <dl class="space-y-2 pt-2 text-left">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <dt class="text-base font-medium text-lab-pr">{{ $t('virtual_cards.fee_label') }}</dt>
+                    <dd class="text-2xl font-semibold tabular-nums text-lab-pr">{{ usd(settings.fee_cents) }}</dd>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-2 text-sm text-lab-sc">
+                    <dt>{{ $t('virtual_cards.monthly_limit') }}</dt>
+                    <dd class="tabular-nums">{{ usd(settings.max_limit_cents) }}</dd>
+                </div>
+            </dl>
             <p v-if="settings.provider_mode === 'test'" class="text-sm text-lab-sc">{{ $t('virtual_cards.test_fee_note') }}</p>
-            <p v-if="orderingMessage" class="text-sm text-lab-sc">{{ orderingMessage }}</p>
-            <WalletButton v-else class="w-full" :label="$t('virtual_cards.apply', { amount: usd(settings.fee_cents) })" @click="openCreate" />
+            <WalletButton class="apply-card w-full" :disabled="!canStart" :aria-describedby="orderingMessage ? 'card-order-status' : undefined"
+                :label="$t('virtual_cards.apply', { amount: usd(settings.fee_cents) })" @click="openCreate" />
+            <p v-if="orderingMessage" id="card-order-status" role="status" class="text-sm text-lab-sc">{{ orderingMessage }}</p>
         </div>
         <div v-else class="cards-layout">
             <nav v-if="cards.length > 1" class="cards-picker min-w-0" :aria-label="$t('virtual_cards.choose')">
@@ -100,10 +109,12 @@
             <p v-if="short" role="status">{{ $t('virtual_cards.balance_low') }}</p>
             <p v-else class="text-lab-sc">{{ $t('virtual_cards.after_fee', { amount: usd(settings.available_cents - quotedFee) }) }}</p>
         </div>
-        <form v-else-if="dialog === 'billing'" id="billing-form" class="space-y-4" @submit.prevent="saveBilling">
+        <form v-else-if="dialog === 'billing'" id="billing-form" ref="billingForm" class="space-y-4" @submit.prevent="saveBilling">
             <VirtualCardBilling v-model="form.billing" :countries="settings.countries" :errors="fields" :disabled="busy" />
             <label class="block text-sm">{{ $t('virtual_cards.nickname') }}
-                <input v-model.trim="form.nickname" :placeholder="form.billing.name" maxlength="50" class="card-field border border-bord-pr bg-fill-fv text-lab-pr">
+                <input v-model.trim="form.nickname" :placeholder="form.billing.name" maxlength="50" class="card-field border border-bord-pr bg-fill-fv text-lab-pr"
+                    :aria-invalid="fields.nickname ? 'true' : undefined" :aria-describedby="fields.nickname ? 'nickname-error' : undefined">
+                <span v-if="fields.nickname" id="nickname-error" role="alert" class="block text-sm text-lab-pr">{{ fields.nickname[0] }}</span>
             </label>
         </form>
         <div v-else-if="dialog === 'address'" class="wrap-anywhere">{{ address(details.billing) }}</div>
@@ -218,6 +229,7 @@ const error = ref('');
 const dialog = ref('');
 const dialogError = ref('');
 const fields = ref({});
+const billingForm = ref(null);
 const form = ref({});
 const password = ref('');
 const busy = ref(false);
@@ -412,7 +424,16 @@ async function saveBilling() {
     } catch (err) {
         if (version !== generation) return;
         fields.value = err.response?.data?.errors ?? {};
-        dialogError.value = Object.values(fields.value).flat()[0] || message(err);
+        busy.value = false;
+        await nextTick();
+        if (version !== generation) return;
+        const invalid = billingForm.value?.querySelector('[aria-invalid="true"]');
+        if (invalid) {
+            invalid.focus({ preventScroll: true });
+            invalid.scrollIntoView({ block: 'center' });
+        } else {
+            dialogError.value = Object.values(fields.value).flat()[0] || message(err);
+        }
     } finally {
         if (version === generation) busy.value = false;
     }
@@ -621,6 +642,9 @@ onUnmounted(() => {
 
 <style scoped>
 section[aria-labelledby="virtual-cards-title"] { container-type: inline-size; }
+.apply-card { min-height: 3rem; border-radius: 1rem; font-size: 1rem; font-weight: 500; }
+.apply-card:enabled { background: var(--color-lab-pr); color: var(--color-bg-pr); }
+.apply-card:disabled { opacity: 1; color: var(--color-lab-sc); }
 .cards-layout, .dashboard { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .chart { display: none; }
 @container (min-width: 40rem) {
