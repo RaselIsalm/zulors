@@ -92,7 +92,8 @@ class AdRewardCreditTest extends TestCase
 
         $summary = $service->getWalletSummary($user->refresh());
 
-        $this->assertSame(850.0, $summary['balance']['raw']);
+        $this->assertSame(850.0, $summary['campaign_balance']['raw']);
+        $this->assertSame(550.0, $summary['balance']['raw']);
         $this->assertSame(550.0, $summary['cash_balance']['raw']);
         $this->assertSame(550.0, $summary['transferable_balance']['raw']);
         $this->assertSame(300.0, $summary['ads_reward_credit']['raw']);

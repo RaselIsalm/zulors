@@ -8,6 +8,7 @@ use App\Services\World\WorldService;
 use App\Services\Issuing\Airwallex;
 use App\Services\Issuing\AirwallexUnavailable;
 use App\Services\Issuing\CardOrders;
+use App\Services\Issuing\CardBudgets;
 use App\Services\Issuing\CompanyCards;
 use App\Settings\VirtualCardSettings;
 use Illuminate\Http\JsonResponse;
@@ -21,6 +22,7 @@ final class VirtualCardController
         private VirtualCardSettings $settings,
         private Airwallex $airwallex,
         private CardOrders $orders,
+        private CardBudgets $budgets,
         private CompanyCards $company,
     ) {}
 
@@ -35,12 +37,16 @@ final class VirtualCardController
         $config = $this->settings->profile($mode);
         $eligible = $this->company->eligible($user, $mode);
 
+        $countries = $eligible ? app(WorldService::class)->setLocale('en')->countries() : [];
+
         return $this->response([
             'cards' => $cards->map(fn (VirtualCard $card) => $this->cardData($card)),
             'ordering' => $this->settings->ordering() && $this->settings->companyReady($mode),
             'eligible_member' => $eligible,
+            'funding' => $config['funding'],
             'draft' => $eligible ? $this->company->draft($request) : null,
-            'countries' => $eligible ? app(WorldService::class)->setLocale('en')->countries() : [],
+            'countries' => $countries,
+            'billing_defaults' => $eligible ? $this->company->billingDefaults($request, $countries) : null,
             'provider_mode' => $mode,
             'eligible_wallet' => $wallet->currency === 'USD' && ! $wallet->payment_review_required,
             'fee_cents' => $config['company_fee_cents'],
@@ -55,6 +61,9 @@ final class VirtualCardController
     public function draft(Request $request, WorldService $world): JsonResponse
     {
         $this->available();
+        if (is_array($request->input('billing'))) {
+            $request->merge(['billing' => ['name' => trim($request->user()->name)] + $request->input('billing')]);
+        }
         [$postcode, $hint] = match ($request->input('billing.country')) {
             'BD' => ['/^\d{4}$/D', 'postcode_bd'],
             'US' => ['/^\d{5}(-\d{4})?$/D', 'postcode_us'],
@@ -62,7 +71,9 @@ final class VirtualCardController
             default => ['/^[a-zA-Z0-9][a-zA-Z0-9 -]{0,15}$/D', 'postcode_format'],
         };
         $data = $request->validate([
-            'nickname' => ['nullable', 'string', 'max:50'],
+            'budget_cents' => $this->settings->profile()['funding'] === 'reserved'
+                ? ['required', 'integer', 'min:1', 'max:'.$this->settings->profile()['company_limit_cents']]
+                : ['prohibited'],
             'billing' => ['required', 'array:name,country,line1,line2,state,city,postcode'],
             'billing.name' => ['required', 'string', 'max:50', "regex:/^[A-Za-z][A-Za-z .'-]+$/D"],
             'billing.country' => ['required', 'string', Rule::in($world->setLocale('en')->getCountryKeys())],
@@ -72,6 +83,7 @@ final class VirtualCardController
             'billing.state' => ['nullable', 'required_if:billing.country,BD,US,IN,CA,AU', 'string', 'max:80', 'regex:/^[ -~]+$/D'],
             'billing.postcode' => ['nullable', 'required_unless:billing.country,AE,HK,MO', 'string', 'regex:'.$postcode],
         ], [
+            'billing.name.*' => __('virtual_cards.profile_name_required'),
             'billing.postcode.regex' => __('virtual_cards.'.$hint),
         ], [
             'billing' => __('virtual_cards.dialog_billing'),
@@ -82,7 +94,6 @@ final class VirtualCardController
             'billing.city' => __('virtual_cards.city'),
             'billing.state' => __('virtual_cards.state'),
             'billing.postcode' => __('virtual_cards.postcode'),
-            'nickname' => __('virtual_cards.nickname'),
         ]);
 
         return $this->response($this->company->saveDraft($request, $data));
@@ -93,7 +104,7 @@ final class VirtualCardController
         $this->available();
         $data = $request->validate([
             'request_id' => ['required', 'uuid'],
-            'fee_cents' => ['prohibited'], 'limit_cents' => ['prohibited'], 'holder' => ['prohibited'],
+            'budget_cents' => ['prohibited'], 'fee_cents' => ['prohibited'], 'limit_cents' => ['prohibited'], 'holder' => ['prohibited'],
             'provider_mode' => ['prohibited'], 'wallet_id' => ['prohibited'], 'user_id' => ['prohibited'],
         ]);
         $card = $this->orders->create($request, $data['request_id']);
@@ -109,6 +120,14 @@ final class VirtualCardController
         $card = $this->owned($request, $id);
         $data = $this->cardData($card);
         $data['remaining_cents'] = null;
+        $providerBalance = null;
+        if ($card->funded_limit_cents !== null) {
+            $data['budget_cents'] = $this->budgets->balance($card);
+            $data['budget_pending'] = CardBudgets::pending($card->id);
+            $data['moves'] = DB::table('virtual_card_moves')->where('wallet_id', $card->wallet_id)
+                ->where(fn ($q) => $q->where('from_card', $card->id)->orWhere('to_card', $card->id))
+                ->latest('created_at')->limit(10)->get(['id', 'from_card', 'to_card', 'amount_cents', 'phase', 'created_at']);
+        }
         $utc = now('UTC');
         $data['resets_at'] = match ($card->interval) {
             'DAILY' => $utc->addDay()->startOfDay()->toIso8601String(),
@@ -119,6 +138,7 @@ final class VirtualCardController
         if ($card->provider_id && $card->status === 'active' && $this->settings->configured($card->provider_mode)) {
             try {
                 $limits = $this->airwallex->request('GET', 'cards/'.rawurlencode($card->provider_id).'/limits', mode: $card->provider_mode);
+                $providerBalance = CardBudgets::remaining($limits);
                 $limit = collect($limits['limits'] ?? [])->firstWhere('interval', $card->interval);
                 if (($limits['currency'] ?? null) === 'USD' && isset($limit['remaining'])) {
                     $data['remaining_cents'] = (int) round($limit['remaining'] * 100);
@@ -131,13 +151,17 @@ final class VirtualCardController
         $wallet = $request->user()->wallet()->firstOrFail();
         // A previously issued card can belong to a different mode than new orders.
         $data['available_cents'] = $wallet->currency === 'USD' ? $this->company->available($wallet, $card->provider_mode) : 0;
-        if ($card->issuer_account && $data['remaining_cents'] !== null) {
+        if ($card->issuer_account && $card->funded_limit_cents === null && $data['remaining_cents'] !== null) {
             $data['remaining_cents'] = min($data['remaining_cents'], $this->company->monthlyRemaining($card));
         }
         $data['spendable_cents'] = $data['remaining_cents'] === null ? null : max(0, min(
             $data['remaining_cents'], $data['available_cents']
         ));
-        if ($data['status'] !== 'active' || $wallet->payment_review_required
+        if ($card->funded_limit_cents !== null) {
+            $data['spendable_cents'] = $providerBalance === null || $data['remaining_cents'] === null || $data['budget_pending']
+                ? null : max(0, min($data['remaining_cents'], $providerBalance, $data['budget_cents']));
+        }
+        if ($data['status'] !== 'active' || $card->issue || $card->freeze_requested || $wallet->currency !== 'USD' || $wallet->payment_review_required
             || ($card->issuer_account && ! $this->company->eligible($request->user(), $card->provider_mode))) {
             $data['spendable_cents'] = 0;
         }
@@ -161,6 +185,13 @@ final class VirtualCardController
             ->orderByDesc('occurred_at')->orderByDesc('id')->simplePaginate(20, [
                 'id', 'merchant', 'status', 'currency', 'amount_cents', 'debited_cents', 'credited_cents', 'occurred_at', 'issue',
             ]);
+
+        $holds = DB::table('virtual_card_reservations')->where('card_id', $card->id)
+            ->whereIn('reference', $items->getCollection()->map(fn ($item) => 'spend:'.$item->id))
+            ->pluck('held_cents', 'reference');
+        foreach ($items as $item) {
+            $item->pending_cents = (int) ($holds['spend:'.$item->id] ?? 0);
+        }
 
         return $this->response(['items' => $items->items(), 'has_more' => $items->hasMorePages()]);
     }
@@ -189,8 +220,9 @@ final class VirtualCardController
         $card = $this->owned($request, $id);
         abort_unless($card->provider_id && $card->status !== 'processing', 409, __('virtual_cards.action_unavailable'));
         $data = $request->validate([
-            'action' => ['required', Rule::in(['freeze', 'unfreeze', 'cancel'])],
-            'confirm' => ['accepted_if:action,cancel'],
+            'action' => ['required', Rule::in(['freeze', 'unfreeze', 'cancel', 'reorder'])],
+            'confirm' => ['accepted_if:action,cancel', 'accepted_if:action,reorder'],
+            'quoted_fee' => ['required_if:action,reorder', 'integer', 'min:0'],
         ]);
         if ($data['action'] !== 'freeze') {
             $request->validate(['current_password' => ['required', 'string', 'max:512', 'current_password']]);
@@ -198,11 +230,36 @@ final class VirtualCardController
         if ($data['action'] === 'unfreeze' && $card->issuer_account) {
             abort_unless($this->company->eligible($request->user(), $card->provider_mode) && ! $card->issue, 403);
         }
+        if ($data['action'] === 'reorder') {
+            $mode = $card->provider_mode;
+            $wallet = $request->user()->wallet()->firstOrFail();
+            abort_unless($this->canReorder($card) && $this->company->eligible($request->user(), $mode)
+                && $wallet->currency === 'USD' && !$wallet->payment_review_required
+                && (int) $data['quoted_fee'] === $this->settings->profile($mode)['company_fee_cents']
+                && !CardBudgets::pending($card->id) && !$this->company->draft($request)
+                && !VirtualCard::where('user_id', $card->user_id)->where('provider_mode', $mode)
+                    ->where('status', 'processing')->exists(), 409, __('virtual_cards.action_unavailable'));
+        }
         $this->company->audit($request, $card, $data['action']);
-        $status = ['freeze' => 'INACTIVE', 'unfreeze' => 'ACTIVE', 'cancel' => 'CLOSED'][$data['action']];
+        $status = ['freeze' => 'INACTIVE', 'unfreeze' => 'ACTIVE', 'cancel' => 'CLOSED', 'reorder' => 'CLOSED'][$data['action']];
         $card = $this->provider(fn () => $this->orders->change($card, ['card_status' => $status]));
 
         return $this->response($this->cardData($card));
+    }
+
+    public function move(Request $request, string $id): JsonResponse
+    {
+        $card = $this->owned($request, $id);
+        $data = $request->validate([
+            'current_password' => ['required', 'string', 'max:512', 'current_password'],
+            'request_id' => ['required', 'uuid'],
+            'direction' => ['required', 'in:add,return,transfer'],
+            'amount_cents' => ['required', 'integer', 'min:1', 'max:500000'],
+            'destination' => ['required_if:direction,transfer', 'prohibited_unless:direction,transfer', 'uuid'],
+        ]);
+        $result = $this->budgets->move($request, $card, $data);
+        $pending = in_array($result, ['reduce', 'increase'], true);
+        return $this->response(['phase' => $pending ? 'pending' : $result], $pending ? 202 : 200);
     }
 
     public function limits(Request $request, string $id): JsonResponse
@@ -242,13 +299,20 @@ final class VirtualCardController
         return $card;
     }
 
+    private function canReorder(VirtualCard $card): bool
+    {
+        return $card->issuer_account && $this->settings->airwallex_mode === $card->provider_mode
+            && $this->settings->ordering() && !$card->issue && in_array($card->status, ['active', 'inactive'], true)
+            && !($card->freeze_requested && $card->status === 'active');
+    }
+
     private function cardData(VirtualCard $card): array
     {
-        $status = $card->freeze_requested && $card->status === 'active' ? 'inactive' : $card->status;
+        $status = $card->freeze_requested && $card->status === 'active' ? 'freezing' : $card->status;
 
-        return ['company' => (bool) $card->issuer_account, 'status' => $status] + $card->only(['id', 'provider_mode', 'nickname', 'purpose', 'status', 'fee_cents', 'last_four', 'brand',
+        return ['reserved' => $card->funded_limit_cents !== null, 'company' => (bool) $card->issuer_account, 'status' => $status] + $card->only(['id', 'provider_mode', 'nickname', 'purpose', 'status', 'fee_cents', 'last_four', 'brand',
             'name_on_card', 'limit_cents', 'interval', 'created_at'])
-            + ['message' => $card->issue ? __("virtual_cards.{$card->issue}") : null, 'replace_available' => false];
+            + ['message' => $card->issue ? __("virtual_cards.{$card->issue}") : null, 'replace_available' => $this->canReorder($card)];
     }
 
     private function provider(callable $callback): mixed

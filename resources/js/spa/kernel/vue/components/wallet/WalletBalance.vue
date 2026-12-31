@@ -6,6 +6,9 @@
                 <p class="mt-1 wrap-anywhere text-3xl font-semibold tabular-nums text-lab-pr">
                     {{ visible ? formattedBalance : '••••' }}
                 </p>
+                <p v-if="pendingCents > 0" class="mt-1 text-par-s text-lab-sc" role="status">
+                    {{ $t('virtual_cards.pending_payments') }} · {{ visible ? '$' + (pendingCents / 100).toFixed(2) : '••••' }}
+                </p>
             </div>
             <WalletBalanceToggle v-model="visible" />
         </div>
@@ -23,6 +26,6 @@ import WalletBalanceToggle from './WalletBalanceToggle.vue';
 import WalletCopy from './WalletCopy.vue';
 import WalletRow from './WalletRow.vue';
 
-defineProps({ formattedBalance: String, address: String });
+defineProps({ pendingCents: Number, formattedBalance: String, address: String });
 const visible = ref(!localStorage.getItem('hide_wallet_balance'));
 </script>

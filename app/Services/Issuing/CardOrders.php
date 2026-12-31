@@ -2,6 +2,7 @@
 
 namespace App\Services\Issuing;
 
+use App\Events\Wallet\CardChanged;
 use App\Enums\Wallet\TransactionDirection;
 use App\Enums\Wallet\TransactionType;
 use App\Models\User;
@@ -24,6 +25,7 @@ final class CardOrders
         private CardReservations $reservations,
         private WalletPostingService $ledger,
         private CompanyCards $company,
+        private CardBudgets $budgets,
     ) {}
 
     public function create(Request $request, string $requestId): VirtualCard
@@ -48,8 +50,11 @@ final class CardOrders
             $this->check($active->count() < $config['max_cards'], 'request_id', 'quota');
             $this->check($input['fee_cents'] === $config['company_fee_cents'] && $input['limit_cents'] === $config['company_limit_cents'],
                 'request_id', 'expired_review');
+            $budget = $input['budget_cents'] ?? null;
+            $this->check($config['funding'] === 'reserved'
+                ? $budget > 0 && $budget <= $input['limit_cents'] : $budget === null, 'request_id', 'expired_review');
             $this->check($wallet->currency === 'USD' && ! $wallet->payment_review_required
-                && $this->company->available($wallet, $mode) >= $input['fee_cents'], 'fee_cents', 'balance_low');
+                && $this->company->available($wallet, $mode) >= $input['fee_cents'] + (int) $budget, 'fee_cents', $budget === null ? 'balance_low' : 'budget_invalid');
 
             $owner = ['user_id' => $user->id, 'provider_mode' => $mode, 'issuer_account' => $config['account_id']];
             $profile = VirtualCardProfile::firstOrCreate($owner, [
@@ -61,10 +66,13 @@ final class CardOrders
             $card = VirtualCard::create($owner + [
                 'id' => (string) Str::uuid(), 'wallet_id' => $wallet->id, 'wallet_posting' => $mode === 'live',
                 'client_request_id' => $requestId, 'status' => 'processing', 'nickname' => $input['nickname'],
-                'purpose' => 'business', 'billing' => $input['billing'], 'limit_cents' => $input['limit_cents'],
+                'funded_limit_cents' => $budget, 'purpose' => 'business', 'billing' => $input['billing'], 'limit_cents' => $input['limit_cents'],
                 'interval' => 'MONTHLY', 'fee_cents' => $input['fee_cents'], 'program' => ['purpose' => 'COMMERCIAL'],
             ]);
             $this->reservations->set($wallet, $card, 'fee:'.$card->id, $card->fee_cents);
+            if ($budget !== null) {
+                $this->reservations->set($wallet, $card, 'budget:'.$card->id, $budget);
+            }
             DB::table('virtual_card_drafts')->where('id', $requestId)->delete();
             $this->company->audit($request, $card, 'order');
 
@@ -78,14 +86,31 @@ final class CardOrders
             || ($card->issuer_account && $card->issuer_account !== $this->settings->profile($card->provider_mode)['account_id'])) {
             return;
         }
-        Cache::lock('virtual-card:'.$card->id, 45)->get(function () use ($card) {
+        Cache::lock('virtual-card:'.$card->id, 75)->get(function () use ($card) {
             $card->refresh();
             try {
+                if ($card->funded_limit_cents !== null && $card->provider_id && $card->status === 'active') {
+                    $owner = User::find($card->user_id);
+                    $wallet = Wallet::find($card->wallet_id);
+                    if (!$owner || !$wallet || (int) $wallet->user_id !== (int) $card->user_id
+                        || !$this->company->eligible($owner, $card->provider_mode)
+                        || $wallet->payment_review_required || $wallet->currency !== 'USD') {
+                        $card->update(['freeze_requested' => true]);
+                    }
+                }
+                if ($card->funded_limit_cents !== null && CardBudgets::pending($card->id) && !$card->freeze_requested) return;
                 if ($card->provider_id) {
                     $this->apply($card, $this->airwallex->request('GET', 'cards/'.rawurlencode($card->provider_id), mode: $card->provider_mode));
                 } elseif ($card->status === 'processing') {
                     $this->issue($card);
                 }
+                if ($card->provider_id && $card->freeze_requested
+                    && in_array($card->status, ['active', 'processing'], true)) {
+                    $response = $this->airwallex->request('POST', 'cards/'.rawurlencode($card->provider_id).'/update',
+                        ['card_status' => 'INACTIVE', 'request_id' => (string) Str::uuid()], $card->provider_mode);
+                    $this->apply($card, $response);
+                }
+                $this->budgets->releaseClosed($card);
             } catch (AirwallexUnavailable) {
                 $card->update(['last_synced_at' => now()]);
             }
@@ -137,8 +162,10 @@ final class CardOrders
             return;
         }
         $wasSubmitted = $card->issue === 'issuance_submitted';
-        if (! $wasSubmitted && ! $this->airwallex->remoteAuthorizationReady($card->provider_mode)) {
-            $this->fail($card, 'configure_remote');
+        $method = $card->funded_limit_cents === null ? 'remote' : 'reserved';
+        if (! $wasSubmitted && ($method !== $this->settings->profile($card->provider_mode)['funding']
+            || !$this->airwallex->fundingReady($card->provider_mode, $method))) {
+            $this->fail($card, $method === 'reserved' ? 'reserved_not_ready' : 'configure_remote');
 
             return;
         }
@@ -153,7 +180,7 @@ final class CardOrders
                 'is_personalized' => ! $card->issuer_account,
                 'program' => $card->program,
                 'nick_name' => $card->nickname,
-                'authorization_controls' => self::controls($card->limit_cents, $card->interval, $config['limit_currency']),
+                'authorization_controls' => self::controls($card->limit_cents, $card->interval, $config['limit_currency'], $card->funded_limit_cents),
             ], $card->provider_mode);
         } catch (AirwallexUnavailable $error) {
             if ($error->rejected && ! $wasSubmitted) {
@@ -249,12 +276,16 @@ final class CardOrders
         return $profile;
     }
 
-    public static function controls(int $cents, string $interval, string $currency = 'USD'): array
+    public static function controls(int $cents, string $interval, string $currency = 'USD', ?int $funded = null): array
     {
+        $limits = [['amount' => $cents / 100, 'interval' => $interval]];
+        if ($funded !== null) {
+            $limits[] = ['amount' => $funded / 100, 'interval' => 'ALL_TIME'];
+        }
         return [
             'allowed_transaction_count' => 'MULTIPLE',
             'allowed_currencies' => ['USD'],
-            'transaction_limits' => ['currency' => $currency, 'limits' => [['amount' => $cents / 100, 'interval' => $interval]]],
+            'transaction_limits' => ['currency' => $currency, 'limits' => $limits],
             'blocked_transaction_usages' => [
                 ['transaction_scope' => 'CASH_WITHDRAWAL', 'usage_scope' => 'ALL'],
                 ['transaction_scope' => 'ACCOUNT_FUNDING', 'usage_scope' => 'ALL'],
@@ -266,6 +297,10 @@ final class CardOrders
     {
         $result = Cache::lock('virtual-card:'.$card->id, 45)->get(function () use ($card, $payload) {
             $card->refresh();
+            if ($card->funded_limit_cents !== null && ($payload['card_status'] ?? null) !== 'INACTIVE') {
+                abort_if(CardBudgets::pending($card->id) || DB::table('virtual_card_transactions')
+                    ->where('card_id', $card->id)->whereNotNull('issue')->exists(), 409, __('virtual_cards.action_unavailable'));
+            }
             if (in_array($payload['card_status'] ?? '', ['INACTIVE', 'CLOSED'], true)) {
                 $card->update(['freeze_requested' => true]);
             }
@@ -301,6 +336,7 @@ final class CardOrders
         });
         abort_unless($result instanceof VirtualCard, 409, __('virtual_cards.order_processing'));
 
+        $this->budgets->releaseClosed($result);
         return $result;
     }
 
@@ -323,6 +359,21 @@ final class CardOrders
                 $status = $card->status === 'processing' ? 'processing' : $card->status;
             }
             $issue = $status === 'failed' ? 'issuer_rejected' : null;
+            if ($card->issuer_account && DB::table('virtual_card_transactions')
+                ->where('card_id', $card->id)->whereNotNull('issue')->exists()) {
+                $issue = 'settlement_wallet_review';
+                $card->freeze_requested = true;
+            }
+            if ($card->funded_limit_cents !== null && $status === 'failed' && $card->status === 'processing') {
+                $this->reservations->set($wallet, $card, 'budget:'.$card->id, 0);
+            }
+            if ($card->funded_limit_cents !== null && !CardBudgets::pending($card->id) && !in_array($status, VirtualCard::TERMINAL, true)
+                && !CardBudgets::matches($response, $card, $card->funded_limit_cents)) {
+                $card->update(['provider_id' => $response['card_id'], 'issue' => 'limit_invalid',
+                    'freeze_requested' => true, 'last_synced_at' => now()]);
+                return;
+            }
+            preg_match('/[0-9]{4}$/D', (string) ($response['card_number'] ?? ''), $digits);
             $feeRef = 'fee:'.$card->id;
             if ($this->reservations->held($feeRef) > 0) {
                 if (in_array($status, VirtualCard::TERMINAL, true)) {
@@ -335,13 +386,13 @@ final class CardOrders
                         $issue = 'fee_review';
                     } elseif ($card->wallet_posting) {
                         $this->ledger->postLocked($wallet, $card->fee_cents, TransactionDirection::OUTGOING,
-                            TransactionType::PAYMENT, ['source' => ['name' => 'Airwallex'], 'reason' => 'virtual_card_order', 'card_id' => $card->id], 'virtual-card:'.$feeRef, 'USD');
+                            TransactionType::PAYMENT, ['source' => ['name' => 'Airwallex'], 'reason' => 'virtual_card_order',
+                                'card_id' => $card->id, 'last_four' => $digits[0] ?? $card->last_four], 'virtual-card:'.$feeRef, 'USD');
                     } elseif ($card->issuer_account) {
                         $this->company->demoPosting($wallet, $feeRef, -$card->fee_cents);
                     }
                 }
             }
-            preg_match('/[0-9]{4}$/D', (string) ($response['card_number'] ?? ''), $digits);
             $limits = $response['authorization_controls']['transaction_limits']['limits'] ?? [];
             $limit = $card->issuer_account ? (collect($limits)->firstWhere('interval', 'MONTHLY') ?? []) : ($limits[0] ?? []);
             if ($card->issuer_account && $limits && (($limit['interval'] ?? '') !== 'MONTHLY'
@@ -360,6 +411,9 @@ final class CardOrders
                 'interval' => $card->issuer_account ? 'MONTHLY' : ($limit['interval'] ?? $card->interval),
                 'last_synced_at' => now(),
             ]);
+            if ($card->wasChanged(['status', 'issue', 'last_four', 'freeze_requested'])) {
+                CardChanged::notify($card->user_id);
+            }
         }, 3);
     }
 
@@ -368,6 +422,8 @@ final class CardOrders
         DB::transaction(function () use ($card, $issue) {
             $wallet = Wallet::lockForUpdate()->findOrFail($card->wallet_id);
             $this->reservations->set($wallet, $card, 'fee:'.$card->id, 0);
+            $this->reservations->set($wallet, $card, 'budget:'.$card->id, 0);
+            CardChanged::notify($card->user_id);
             $card->update(['status' => 'failed', 'issue' => $issue, 'last_synced_at' => now()]);
         }, 3);
     }

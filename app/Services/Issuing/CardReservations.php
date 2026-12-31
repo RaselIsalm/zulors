@@ -9,6 +9,15 @@ use LogicException;
 
 final class CardReservations
 {
+    public function pendingSpend(Wallet $wallet): int
+    {
+        return (int) DB::table('virtual_card_reservations')
+            ->where('wallet_id', $wallet->id)->where('reference', 'like', 'spend:%')
+            ->whereIn('card_id', VirtualCard::where('user_id', $wallet->user_id)
+                ->where('provider_mode', 'live')->where('wallet_posting', true)->select('id'))
+            ->sum('held_cents');
+    }
+
     public function held(string $reference): int
     {
         return (int) DB::table('virtual_card_reservations')->where('reference', $reference)->value('held_cents');

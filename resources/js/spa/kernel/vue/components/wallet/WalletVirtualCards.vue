@@ -61,6 +61,19 @@
                         </div>
                         <p class="text-2xl font-semibold tabular-nums">{{ balance(selected.status === 'active' ? details.spendable_cents : 0) }}</p>
                         <p class="text-lab-sc">{{ balanceLabel(selected.provider_mode) }} · {{ balance(details.available_cents) }}</p>
+                        <template v-if="selected.reserved">
+                            <p class="text-lab-sc">{{ $t('virtual_cards.budget') }} · {{ balance(details.budget_cents) }}</p>
+                            <p v-if="details.budget_pending" role="status">{{ $t('virtual_cards.move_pending') }}</p>
+                            <WalletButton v-else-if="selected.status === 'active' && details.id === selected.id" class="w-full"
+                                :label="$t('virtual_cards.dialog_move')" @click="openMove" />
+                            <details v-if="details.moves?.length" class="text-sm">
+                                <summary class="cursor-pointer py-2">{{ $t('virtual_cards.moves') }}</summary>
+                                <div v-for="move in details.moves" :key="move.id" class="flex justify-between gap-2 py-1">
+                                    <span>{{ dateLabel(move.created_at) }} · {{ $t('virtual_cards.move_' + (['increase','reduce'].includes(move.phase) ? 'pending' : move.phase)) }}</span>
+                                    <span class="shrink-0">{{ move.from_card === selected.id ? '−' : '+' }}{{ balance(move.amount_cents) }}</span>
+                                </div>
+                            </details>
+                        </template>
                         <p>{{ $t('virtual_cards.interval_' + selected.interval) }} · {{ remaining == null ? '—' : usd(used) }} / {{ usd(selected.limit_cents) }}</p>
                         <div v-if="remaining != null" class="flex items-center gap-2">
                             <progress class="h-2 min-w-0 flex-1 accent-indigo-500" :aria-label="$t('virtual_cards.spent_against_limit')" :value="used" :max="selected.limit_cents"></progress>
@@ -106,28 +119,44 @@
         :busy="busy" bottom-sheet @close="closeDialog">
         <p v-if="dialogError" role="alert" class="mb-3 text-par-s text-lab-pr">{{ dialogError }}</p>
 
-        <div v-if="dialog === 'create'" class="space-y-4 text-sm">
-            <VirtualCardFace />
-            <div class="rounded-xl border border-bord-pr">
-                <WalletRow icon="credit-card-up" :label="$t('virtual_cards.virtual')" :description="usd(quotedLimit) + ' · ' + $t('virtual_cards.interval_MONTHLY')" />
-                <WalletRow actionable icon="pencil-line" :label="$t('virtual_cards.dialog_billing')" :description="address(form.billing) || $t('virtual_cards.add_address')" @click="editBilling" />
-            </div>
-            <p v-if="draft" class="wrap-anywhere">{{ $t('virtual_cards.nickname') }} · {{ form.nickname }}</p>
+        <form v-if="dialog === 'create'" id="billing-form" ref="billingForm" class="space-y-3 text-sm" @submit.prevent="saveBilling">
+            <label v-if="settings.funding === 'reserved'" class="block">{{ $t('virtual_cards.initial_budget') }}
+                <input v-model="form.budget" type="number" inputmode="decimal" min="0.01" step="0.01" :max="quotedLimit / 100" required
+                    class="card-field border border-bord-pr bg-fill-fv text-lab-pr">
+                <span class="text-lab-sc">{{ $t('virtual_cards.budget_note') }}</span>
+            </label>
+            <VirtualCardBilling v-model="form.billing" :countries="settings.countries" :errors="fields" :disabled="busy" />
             <div class="flex items-center justify-between gap-2">
                 <p>{{ balanceLabel(quotedMode) }} · {{ balance(settings.available_cents) }}</p>
                 <WalletBalanceToggle v-model="visible" />
             </div>
             <p v-if="quotedMode === 'test'" class="text-lab-sc">{{ $t('virtual_cards.test_fee_note') }}</p>
             <p class="font-medium">{{ $t('virtual_cards.order_fee', { amount: usd(quotedFee) }) }}</p>
-            <p v-if="short" role="status">{{ $t('virtual_cards.balance_low') }}</p>
-            <p v-else class="text-lab-sc">{{ $t('virtual_cards.after_fee', { amount: balance(settings.available_cents - quotedFee) }) }}</p>
-        </div>
-        <form v-else-if="dialog === 'billing'" id="billing-form" ref="billingForm" class="space-y-4" @submit.prevent="saveBilling">
-            <VirtualCardBilling v-model="form.billing" :countries="settings.countries" :errors="fields" :disabled="busy" />
-            <label class="block text-sm">{{ $t('virtual_cards.nickname') }}
-                <input v-model.trim="form.nickname" :placeholder="form.billing.name" maxlength="50" class="card-field border border-bord-pr bg-fill-fv text-lab-pr"
-                    :aria-invalid="fields.nickname ? 'true' : undefined" :aria-describedby="fields.nickname ? 'nickname-error' : undefined">
-                <span v-if="fields.nickname" id="nickname-error" role="alert" class="block text-sm text-lab-pr">{{ fields.nickname[0] }}</span>
+            <p v-if="orderBudget">{{ $t('virtual_cards.budget') }} · {{ balance(orderBudget) }}</p>
+            <p v-if="short" role="status">{{ $t(orderBudget ? 'virtual_cards.budget_invalid' : 'virtual_cards.balance_low') }}</p>
+            <p v-else class="text-lab-sc">{{ $t(orderBudget ? 'virtual_cards.after_budget' : 'virtual_cards.after_fee', { amount: balance(settings.available_cents - quotedFee - (orderBudget || 0)) }) }}</p>
+        </form>
+        <form v-else-if="dialog === 'move'" id="move-form" class="space-y-4 text-sm" @submit.prevent="moveBudget">
+            <p class="wrap-anywhere">{{ cardLabel(selected) }}</p>
+            <p>{{ balanceLabel(selected.provider_mode) }} · {{ balance(details.available_cents) }}</p>
+            <p>{{ $t('virtual_cards.budget') }} · {{ balance(details.budget_cents) }}</p>
+            <select v-model="move.direction" :aria-label="$t('virtual_cards.dialog_move')" class="card-field border border-bord-pr bg-bg-pr">
+                <option value="add">{{ $t('virtual_cards.move_add') }}</option>
+                <option value="return">{{ $t('virtual_cards.move_return') }}</option>
+                <option v-if="destinations.length" value="transfer">{{ $t('virtual_cards.move_transfer') }}</option>
+            </select>
+            <select v-if="move.direction === 'transfer'" v-model="move.destination" required :aria-label="$t('virtual_cards.choose')" class="card-field border border-bord-pr bg-bg-pr">
+                <option value="" disabled>{{ $t('virtual_cards.choose') }}</option>
+                <option v-for="dest in destinations" :key="dest.id" :value="dest.id">{{ cardLabel(dest) }}</option>
+            </select>
+            <label class="block">{{ $t('virtual_cards.move_amount') }}
+                <input v-model="move.amount" type="number" inputmode="decimal" min="0.01" step="0.01" required
+                    :max="(move.direction === 'add' ? details.available_cents : details.budget_cents) / 100"
+                    class="card-field border border-bord-pr bg-fill-fv text-lab-pr">
+            </label>
+            <p class="text-lab-sc">{{ $t('virtual_cards.budget_note') }}</p>
+            <label class="block">{{ $t('virtual_cards.password') }}
+                <input v-model="password" type="password" autocomplete="current-password" required class="card-field border border-bord-pr bg-fill-fv text-lab-pr">
             </label>
         </form>
         <div v-else-if="dialog === 'address'" class="wrap-anywhere">{{ address(details.billing) }}</div>
@@ -144,6 +173,7 @@
             <p>{{ receipt.merchant }} · •••• {{ selected.last_four }}</p>
             <p class="text-2xl">{{ amountLabel(receipt) }}</p>
             <p>{{ statusLabel(receipt) }} · {{ receipt.occurred_at ? dateLabel(receipt.occurred_at) : '—' }}</p>
+            <p v-if="receipt.pending_cents">{{ $t('virtual_cards.tx_AUTHORIZED') }} · {{ usd(receipt.pending_cents) }}</p>
             <p v-if="receipt.debited_cents">{{ $t('virtual_cards.ledger_purchase') }} · {{ usd(receipt.debited_cents) }}</p>
             <p v-if="receipt.credited_cents">{{ $t('virtual_cards.ledger_refund') }} · {{ usd(receipt.credited_cents) }}</p>
             <p>{{ $t('virtual_cards.reference') }} · {{ receipt.id.replace(/^live:/, '') }}</p>
@@ -173,9 +203,10 @@
             <WalletRow v-if="['active', 'inactive'].includes(selected?.status)" actionable icon="settings-01" :label="$t('virtual_cards.spending_limit')" @click="selected.company ? openDialog('controls') : openLimits()" />
             <WalletRow v-if="details.billing" actionable icon="info-circle" :label="$t('virtual_cards.dialog_billing')" @click="openDialog('address')" />
             <WalletRow actionable icon="receipt" :label="$t('virtual_cards.activity')" @click="goToActivity" />
+            <WalletRow v-if="canReorder" actionable icon="credit-card-up" :label="$t('virtual_cards.replace')" @click="openDialog('reorder')" />
             <WalletRow v-if="['active', 'inactive', 'blocked', 'lost', 'stolen'].includes(selected?.status)" actionable icon="trash-04"
                 :label="$t('virtual_cards.cancel')" class="cancel-card" @click="openDialog('cancel')" />
-            <p v-if="!selected?.replace_available && ['active', 'inactive', 'blocked', 'lost', 'stolen'].includes(selected?.status)" class="px-3 py-2 text-par-s text-lab-sc">
+            <p v-if="!canReorder && ['active', 'inactive', 'blocked', 'lost', 'stolen'].includes(selected?.status)" class="px-3 py-2 text-par-s text-lab-sc">
                 {{ $t('virtual_cards.replace_support') }}
             </p>
         </div>
@@ -191,7 +222,8 @@
             </form>
         </div>
 
-        <form v-else-if="['cancel','unfreeze'].includes(dialog)" id="manage-form" @submit.prevent="changeStatus(dialog)">
+        <form v-else-if="['cancel','unfreeze','reorder'].includes(dialog)" id="manage-form" @submit.prevent="changeStatus(dialog)">
+            <p v-if="dialog === 'reorder'" class="mb-4 text-sm">{{ $t('virtual_cards.reorder_confirm', { digits: selected?.last_four ?? '—', fee: usd(settings.fee_cents) }) }}</p>
             <p v-if="dialog === 'cancel'" class="mb-4 text-sm">{{ $t('virtual_cards.cancel_confirm', { digits: selected?.last_four ?? '—' }) }}</p>
             <label class="block">{{ $t('virtual_cards.password') }}
                 <input v-model="password" type="password" autocomplete="current-password" required class="card-field border border-bord-pr bg-fill-fv text-lab-pr">
@@ -206,14 +238,14 @@
             </template>
             <template v-else>
                 <WalletButton secondary :label="$t(dialog === 'cancel' ? 'virtual_cards.back' : 'labels.close')" @click="closeDialog()" />
+                <WalletButton v-if="dialog === 'move'" type="submit" form="move-form" :label="$t('virtual_cards.dialog_move')" :busy="busy" />
                 <WalletButton v-if="dialog === 'limits'" type="submit" form="virtual-card-form" :label="$t('virtual_cards.save')" :busy="busy" />
-                <WalletButton v-if="dialog === 'billing'" type="submit" form="billing-form" :label="$t('virtual_cards.save')" :busy="busy" />
-                <WalletButton v-if="dialog === 'create' && !draft" :label="$t('virtual_cards.add_address')" @click="editBilling" />
-                <WalletButton v-else-if="dialog === 'create' && short && quotedMode === 'live'" :label="$t('wallet.deposit_money')" @click="deposit" />
-                <WalletButton v-else-if="dialog === 'create'" :disabled="short || !canStart" :label="$t('virtual_cards.pay', { amount: usd(quotedFee) })" :busy="busy" @click="submitForm" />
+                <WalletButton v-if="dialog === 'create' && short && quotedMode === 'live'" :label="$t('wallet.deposit_money')" @click="deposit" />
+                <WalletButton v-else-if="dialog === 'create'" :disabled="short || !canStart" :label="$t('virtual_cards.pay', { amount: usd(quotedFee) })" :busy="busy" type="submit" form="billing-form" />
                 <WalletButton v-if="dialog === 'filter'" :label="$t('virtual_cards.filter')" @click="applyFilters" />
                 <WalletButton v-if="dialog === 'reveal' && !revealUrl" type="submit" form="virtual-card-reveal"
                     :label="$t('virtual_cards.view_details')" :busy="busy" />
+                <WalletButton v-if="dialog === 'reorder'" type="submit" form="manage-form" :disabled="!canReorder" :label="$t('virtual_cards.reorder')" :busy="busy" />
                 <WalletButton v-if="['cancel', 'unfreeze'].includes(dialog)" type="submit" form="manage-form" :label="$t('virtual_cards.' + dialog)" :busy="busy" />
             </template>
         </template>
@@ -231,7 +263,7 @@ import WalletBalanceToggle from './WalletBalanceToggle.vue';
 import WalletDialog from './WalletDialog.vue';
 import WalletRow from './WalletRow.vue';
 
-const props = defineProps({ walletStore: Object });
+const props = defineProps({ walletStore: Object, cardRevision: Number });
 const emit = defineEmits(['close', 'deposit']);
 const route = useRoute();
 const router = useRouter();
@@ -272,7 +304,11 @@ const spentPercent = computed(() => {
     const percent = used.value / selected.value.limit_cents * 100;
     return percent > 0 && percent < 0.1 ? '<0.1%' : percent.toFixed(1) + '%';
 });
-const short = computed(() => settings.value.available_cents < quotedFee.value);
+const orderBudget = computed(() => settings.value?.funding === 'reserved' ? Math.round(Number(form.value.budget || 0) * 100) : 0);
+const short = computed(() => settings.value.available_cents < quotedFee.value + orderBudget.value);
+const move = ref({});
+const destinations = computed(() => cards.value.filter(c => c.reserved && c.id !== selectedId.value &&
+    c.status === 'active' && c.provider_mode === selected.value?.provider_mode));
 const chart = computed(() => {
     const now = new Date();
     const months = details.value.monthly ?? {};
@@ -308,6 +344,10 @@ const orderingMessage = computed(() => {
     if (!settings.value.eligible_member) return __t('virtual_cards.ineligible');
     return '';
 });
+const canReorder = computed(() => selected.value?.replace_available && settings.value.eligible_member
+    && settings.value.eligible_wallet && settings.value.ordering && !settings.value.draft
+    && details.value.id === selectedId.value && details.value.billing && !details.value.budget_pending
+    && !cards.value.some(card => card.provider_mode === selected.value.provider_mode && card.status === 'processing'));
 const canStart = computed(() => settings.value && !orderingMessage.value);
 let initialForm;
 let editingDialog;
@@ -368,6 +408,10 @@ async function refreshDetails(id) {
     try {
         const { data } = await api().getFrom('virtual-cards/' + id);
         if (id === selectedId.value && current === detailVersion) {
+            if (selected.value && data.data.status !== selected.value.status) {
+                if (dialog.value === 'reveal') dismiss();
+                load(true);
+            }
             details.value = data.data;
             remaining.value = data.data.remaining_cents ?? null;
             resetsAt.value = data.data.resets_at ?? null;
@@ -421,28 +465,41 @@ function openCreate() {
     quotedFee.value = draft.value?.fee_cents ?? settings.value.fee_cents;
     quotedLimit.value = draft.value?.limit_cents ?? settings.value.max_limit_cents;
     quotedMode.value = draft.value?.provider_mode ?? settings.value.provider_mode;
-    form.value = { nickname: draft.value?.nickname ?? '', billing: { country: '', ...draft.value?.billing } };
+    const defaults = settings.value.billing_defaults ?? {};
+    form.value = { billing: { country: '', ...defaults, ...draft.value?.billing, name: defaults.name } };
+    if (settings.value.funding === 'reserved') form.value.budget = draft.value ? draft.value.budget_cents / 100 : '';
+    initialForm = JSON.stringify(form.value);
     openDialog('create');
 }
 
-function editBilling() {
-    if (form.value.nickname === form.value.billing.name) form.value.nickname = '';
-    initialForm = JSON.stringify(form.value);
-    openDialog('billing');
-}
-
 async function saveBilling() {
-    if (busy.value) return;
+    if (busy.value || short.value || !canStart.value) return;
+    if (draft.value && JSON.stringify(form.value) === initialForm) return submitForm();
     const generation = version;
     busy.value = true;
     dialogError.value = '';
     fields.value = {};
     try {
-        const { data } = await api().with(form.value).sendTo('virtual-cards/draft');
+        const { budget } = form.value;
+        const payload = { billing: { ...form.value.billing } };
+        if (settings.value.funding === 'reserved') payload.budget_cents = Math.round(Number(budget) * 100);
+        const { data } = await api().with(payload).sendTo('virtual-cards/draft');
         if (version !== generation) return;
-        settings.value.draft = data.data;
-        openCreate();
-        load(true);
+        const review = data.data;
+        settings.value.draft = review;
+        if (review.fee_cents !== quotedFee.value || review.provider_mode !== quotedMode.value
+            || JSON.stringify(payload.billing) !== JSON.stringify(form.value.billing)
+            || review.billing.name !== form.value.billing.name || (review.budget_cents ?? 0) !== orderBudget.value) {
+            await load(true);
+            if (version !== generation) return;
+            openCreate();
+            dialogError.value = __t('virtual_cards.expired_review');
+            return;
+        }
+        draft.value = review;
+        initialForm = JSON.stringify(form.value);
+        busy.value = false;
+        await submitForm();
     } catch (err) {
         if (version !== generation) return;
         fields.value = err.response?.data?.errors ?? {};
@@ -478,7 +535,7 @@ function openLimits() {
 }
 
 function dirty() {
-    return !busy.value && ['billing', 'limits'].includes(dialog.value) && JSON.stringify(form.value) !== initialForm;
+    return !busy.value && ['create', 'limits'].includes(dialog.value) && JSON.stringify(form.value) !== initialForm;
 }
 
 function closeDialog() {
@@ -518,7 +575,7 @@ onBeforeRouteUpdate(to => {
 onBeforeRouteLeave(allowNavigation);
 
 function hideSensitive() {
-    if (['reveal', 'address', 'cancel', 'unfreeze'].includes(dialog.value)) dismiss();
+    if (['reveal', 'address', 'cancel', 'reorder', 'unfreeze', 'move'].includes(dialog.value)) dismiss();
 }
 
 function visibilityChange() {
@@ -569,9 +626,40 @@ async function submitForm() {
         if (mode === 'create') {
             if (fields.value.request_id) draft.value = null;
             await load(true);
+            if (version === generation && settings.value.billing_defaults) {
+                form.value.billing.name = settings.value.billing_defaults.name;
+            }
         }
     } finally {
         if (version === generation) busy.value = false;
+    }
+}
+
+function openMove() {
+    move.value = { id: selectedId.value, direction: 'add', destination: '', amount: '', request_id: crypto.randomUUID() };
+    openDialog('move');
+}
+
+async function moveBudget() {
+    if (busy.value || move.value.id !== selectedId.value || details.value.budget_pending) return;
+    const { id, direction, amount, destination, request_id } = move.value;
+    const generation = version;
+    busy.value = true;
+    dialogError.value = '';
+    try {
+        const payload = { direction, amount_cents: Math.round(Number(amount) * 100), current_password: password.value, request_id };
+        if (direction === 'transfer') payload.destination = destination;
+        const { data } = await api().with(payload).sendTo('virtual-cards/' + id + '/move');
+        if (generation === version) {
+            dismiss();
+            error.value = ['failed', 'returned'].includes(data.data.phase) ? __t('virtual_cards.move_' + data.data.phase) : '';
+        }
+    } catch (err) {
+        if (generation === version) dialogError.value = Object.values(err.response?.data?.errors ?? {}).flat()[0] || message(err);
+    } finally {
+        if (generation === version) busy.value = false;
+        password.value = '';
+        await Promise.allSettled([refreshDetails(id), load(true), refreshWallet()]);
     }
 }
 
@@ -581,10 +669,35 @@ async function changeStatus(action) {
     busy.value = true;
     dialogError.value = '';
     try {
-        const { data } = await api().with({ action, confirm: action === 'cancel', current_password: password.value }).sendTo('virtual-cards/' + selectedId.value + '/status');
+        const reorder = action === 'reorder';
+        if (reorder && !canReorder.value) return;
+        const oldCard = selected.value;
+        const billing = { ...details.value.billing };
+        const payload = { action, confirm: action === 'cancel' || reorder, current_password: password.value };
+        if (reorder) payload.quoted_fee = settings.value.fee_cents;
+        const { data } = await api().with(payload).sendTo('virtual-cards/' + oldCard.id + '/status');
+        if (disposed) return;
         settings.value.cards = cards.value.map(card => card.id === data.data.id ? data.data : card);
-        refreshDetails(data.data.id);
-        if (version === generation) dismiss();
+        if (selectedId.value === oldCard.id) refreshDetails(oldCard.id);
+        if (!reorder) {
+            if (version === generation) dismiss();
+            if (data.data.status === 'closed') {
+                load(true);
+                refreshWallet();
+            }
+            return;
+        }
+        await Promise.allSettled([load(true), refreshWallet()]);
+        if (version !== generation) return;
+        password.value = '';
+        if (data.data.status === 'closed' && canStart.value && !settings.value.draft
+            && settings.value.provider_mode === oldCard.provider_mode) {
+            openCreate();
+            form.value.billing = { ...billing, name: settings.value.billing_defaults.name };
+        } else {
+            dismiss();
+            error.value = orderingMessage.value || __t('virtual_cards.action_unavailable');
+        }
     } catch (err) {
         if (version === generation) {
             password.value = '';
@@ -628,6 +741,15 @@ async function goToActivity() {
     document.getElementById('card-activity-title')?.focus();
 }
 
+watch(() => props.cardRevision, async () => {
+    if (disposed || document.hidden) return;
+    await load(true);
+    if (disposed) return;
+    if (selected.value?.status !== 'active' && dialog.value === 'reveal') dismiss();
+    refreshDetails(selectedId.value);
+    if (page.value <= 1) loadActivity();
+});
+
 watch(selected, card => {
     if (!card || card.id !== newCardId.value || !['processing', 'active'].includes(card.status)) newCardId.value = null;
 });
@@ -644,12 +766,16 @@ onMounted(() => {
     if (route.query.card_dialog) dismiss();
     load();
     pollTimer = setInterval(() => {
-        if (!document.hidden && cards.value.some(card => card.status === 'processing')) load(true);
+        if (!document.hidden && details.value.budget_pending) {
+            refreshDetails(selectedId.value).then(() => { if (!details.value.budget_pending) refreshWallet(); });
+        }
+        if (!document.hidden && cards.value.some(card => ['processing', 'freezing'].includes(card.status))) load(true);
     }, 3500);
     activityTimer = setInterval(() => {
         if (!document.hidden && page.value <= 1 && !dialog.value) {
             loadActivity();
             refreshDetails(selectedId.value);
+            props.walletStore.fetchWalletData().catch(() => {});
         }
     }, 20000);
     document.addEventListener('visibilitychange', visibilityChange);

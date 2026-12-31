@@ -60,6 +60,18 @@ final class Airwallex
         return $response->json();
     }
 
+    public function fundingReady(string $mode, string $funding): bool
+    {
+        $config = $this->request('GET', 'config', mode: $mode);
+        if ($funding === 'reserved') {
+            // Do not change account-wide settings on an issuer shared with other products.
+            return is_array($config['spending_limit_settings'] ?? null)
+                && (!isset($config['remote_auth_settings']) || ($config['remote_auth_settings']['enabled'] ?? null) === false);
+        }
+
+        return $funding === 'remote' && $this->remoteAuthorizationReady($mode, $config);
+    }
+
     public function remoteAuthorizationReady(string $mode, ?array $config = null): bool
     {
         $remote = ($config ?? $this->request('GET', 'config', mode: $mode))['remote_auth_settings'] ?? [];

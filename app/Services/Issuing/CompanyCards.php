@@ -52,6 +52,32 @@ final class CompanyCards
         return max(0, min(500000, $card->limit_cents) - $spent - $held);
     }
 
+    public function billingDefaults(Request $request, array $countries): array
+    {
+        $user = $request->user();
+        $address = $user->businessAccount;
+        $country = strtoupper(trim((string) $address?->country));
+        if (!isset($countries[$country])) {
+            $country = strtoupper(trim((string) $user->country));
+        }
+        if (!isset($countries[$country])) {
+            $country = app(\App\Services\Ad\BangladeshAdBudget::class)->trustedCountry($request);
+        }
+
+        $billing = $address?->billing_address;
+        $street = is_string($billing) ? $billing : ($billing['line1'] ?? null);
+
+        return [
+            'name' => trim($user->name),
+            'country' => isset($countries[$country]) ? $country : '',
+            'line1' => $street ?: ($address?->address_line1 ?? ''),
+            'line2' => $address?->address_line2 ?? '',
+            'city' => $address?->city ?: ($user->city ?? ''),
+            'state' => $address?->state ?? '',
+            'postcode' => $address?->postal_code ?? '',
+        ];
+    }
+
     public function saveDraft(Request $request, array $input): array
     {
         $mode = $this->settings->airwallex_mode;
@@ -62,8 +88,10 @@ final class CompanyCards
         $payload = [
             'request_id' => $id, 'provider_mode' => $mode, 'issuer_account' => $config['account_id'],
             'wallet_id' => $user->wallet()->firstOrFail()->id, 'email' => $user->email,
-            'billing' => $input['billing'], 'nickname' => $input['nickname'] ?? $input['billing']['name'],
+            'billing' => $input['billing'], 'nickname' => $input['billing']['name'],
             'fee_cents' => $config['company_fee_cents'], 'limit_cents' => $config['company_limit_cents'],
+            'funding' => $config['funding'],
+            'budget_cents' => $config['funding'] === 'reserved' ? (int) $input['budget_cents'] : null,
             'session' => $this->sessionHash($request),
         ];
         DB::table('virtual_card_drafts')->upsert([[
@@ -83,7 +111,11 @@ final class CompanyCards
             return null;
         }
         $payload = Crypt::decrypt($row->payload);
-        if ($payload['email'] !== $request->user()->email || $payload['session'] !== $this->sessionHash($request)) {
+        if (($payload['billing']['name'] ?? null) !== trim($request->user()->name)
+            || $payload['nickname'] !== trim($request->user()->name)
+            || ($payload['funding'] ?? 'remote') !== $this->settings->profile()['funding']
+            || $payload['email'] !== $request->user()->email
+            || $payload['session'] !== $this->sessionHash($request)) {
             return null;
         }
 
@@ -92,7 +124,7 @@ final class CompanyCards
 
     private function review(array $payload): array
     {
-        return array_intersect_key($payload, array_flip(['request_id', 'provider_mode', 'billing', 'nickname', 'fee_cents', 'limit_cents']));
+        return array_intersect_key($payload, array_flip(['request_id', 'provider_mode', 'billing', 'nickname', 'fee_cents', 'limit_cents', 'funding', 'budget_cents']));
     }
 
     private function sessionHash(Request $request): string

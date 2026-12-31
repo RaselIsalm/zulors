@@ -735,7 +735,7 @@ class Upsert extends Component
 
         $fixedBudget = $this->usesBangladeshBudget();
         $this->scheduleClock = now(BangladeshAdBudget::ZONE)->format('Y-m-d\TH:i');
-        $budgetBalance = $fixedBudget ? app(AdRewardService::class)->getWalletSummary($this->adData->user)['balance'] + [
+        $budgetBalance = $fixedBudget ? app(AdRewardService::class)->getWalletSummary($this->adData->user)['campaign_balance'] + [
             'usd' => ($this->adData->user->wallet?->currency ?? config('app.default_currency')) === 'USD',
         ] : null;
         $schedule = $this->currentStep === 6 && $this->reviewFingerprint ? $this->billingFields() : [];

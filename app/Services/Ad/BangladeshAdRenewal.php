@@ -54,7 +54,7 @@ class BangladeshAdRenewal
 
                 $wallet = $ad->user->wallet;
                 $available = $wallet?->currency === 'USD'
-                    ? BangladeshAdBudget::cents($this->funds->getWalletSummary($ad->user)['balance']['raw']) : 0;
+                    ? BangladeshAdBudget::cents($this->funds->getWalletSummary($ad->user)['campaign_balance']['raw']) : 0;
                 if ($available < $required) {
                     $ad->user->notify(new AdRenewalFundsLow($ad));
                     $ad->update(['renewal_warned_at' => $now]);

@@ -6,6 +6,7 @@ use Exception;
 use App\Support\Num;
 use App\Models\Wallet;
 use App\Rules\X\XRule;
+use App\Services\Issuing\CardReservations;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -29,14 +30,17 @@ class WalletController extends Controller
 
     public function getData(Request $request)
     {
-        $wallet = me()->wallet;
+        $owner = me()->load('wallet');
+        $wallet = $owner->wallet;
         $rewardService = app(AdRewardService::class);
 
         $fiatCurrencyService = app(FiatCurrencyService::class);
 
         return $this->responseSuccess([
-            'data' => array_merge($rewardService->getWalletSummary(me()), [
+            'data' => array_merge($rewardService->getWalletSummary($owner), [
                 'reward_progress' => $rewardService->getRewardProgress(me()),
+                'pending_card_cents' => $wallet->virtual_card_reserved_cents > 0
+                    ? app(CardReservations::class)->pendingSpend($wallet) : 0,
                 'viewer_id' => $wallet->user_id,
                 'virtual_cards' => \App\Settings\VirtualCardSettings::available(),
                 'wallet_number' => $wallet->wallet_number,

@@ -27,6 +27,7 @@
                 @endforeach
                 <span class="text-par-s text-lab-sc">{{ __('virtual_cards.active_mode', ['mode' => __('virtual_cards.mode_'.$activeMode)]) }}</span>
             </nav>
+            <p class="text-par-s">{{ __('virtual_cards.scope_help') }}</p>
             <div class="grid gap-4 sm:grid-cols-2">
                 @foreach (['client_id', 'api_key', 'login_as', 'webhook_secret', 'created_by', 'limit_currency'] as $field)
                     <label class="block min-w-0">

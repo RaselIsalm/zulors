@@ -43,13 +43,15 @@ try {
                 if (event.target.matches('.issuing .face')) window.cardTurns++;
             });
         });
-        let draft;
+        let draft, savedBilling;
         let ordering = false;
         let eligible = true;
         let available = 2000;
         const checkout = width <= 430 || width === 1440;
         const closedFee = width === 430 ? 100 : 250;
         const closedPrice = width === 430 ? '$1.00' : '$2.50';
+        const reserved = [390, 1440].includes(width);
+        let budget = 0;
         let cards = [];
         let createRequests = 0;
         let readsUntilActive = 0;
@@ -60,36 +62,58 @@ try {
             let data;
             if (method === 'GET' && (!pathname || pathname === '/')) {
                 if (readsUntilActive > 0 && --readsUntilActive === 0) cards[0].status = 'active';
-                data = { cards, ordering, eligible_wallet: true, eligible_member: eligible, provider_mode: ordering ? 'test' : 'live',
-                    countries: { BD: 'Bangladesh', US: 'United States' }, draft, fee_cents: ordering ? 100 : closedFee, max_limit_cents: 500000,
+                data = { cards, funding: reserved ? 'reserved' : 'remote', ordering, eligible_wallet: true, eligible_member: eligible, provider_mode: ordering ? 'test' : 'live',
+                    billing_defaults: { name: 'Test User', country: 'BD', line1: '1 Test Road' }, countries: { BD: 'Bangladesh', US: 'United States' }, draft, fee_cents: ordering ? 100 : closedFee, max_limit_cents: 500000,
                     max_cards: 3, used_slots: cards.length, available_cents: ordering ? available : 40320, needs_holder: false };
             } else if (pathname.endsWith('/draft')) {
-                const { billing } = route.request().postDataJSON();
+                const { billing, nickname } = route.request().postDataJSON();
                 if (billing.postcode === 'bad') {
                     return route.fulfill({ status: 422, json: { errors: { 'billing.postcode': ['Enter a 4-digit postcode for Bangladesh.'] } } });
                 }
                 assert.equal(billing.postcode, '1205');
-                draft = data = { request_id: 'review-id', nickname: billing.name, billing, fee_cents: 100, limit_cents: 500000 };
+                if (reserved) {
+                    budget = route.request().postDataJSON().budget_cents;
+                    assert.equal(budget, 500);
+                }
+                draft = data = { provider_mode: 'test', budget_cents: budget, request_id: 'review-id', nickname: nickname || billing.name, billing, fee_cents: 100, limit_cents: 500000 };
             } else if (method === 'POST' && (!pathname || pathname === '/')) {
                 createRequests++;
                 assert.deepEqual(route.request().postDataJSON(), { request_id: 'review-id' });
-                cards = [{ ...mockCard, nickname: draft.nickname, status: width === 360 ? 'active' : 'processing' }];
-                available -= draft.fee_cents;
+                savedBilling = draft.billing;
+                cards = [{ ...mockCard, id: createRequests > 1 ? 'new-card-id' : mockCard.id, reserved,
+                    replace_available: reserved, nickname: draft.nickname, status: width === 360 ? 'active' : 'processing' }];
+                available -= draft.fee_cents + budget;
                 draft = null;
                 readsUntilActive = width === 360 ? 0 : 2;
                 data = cards[0];
+            } else if (pathname.endsWith('/move')) {
+                const input = route.request().postDataJSON();
+                assert.equal(input.direction, 'add');
+                assert.equal(input.amount_cents, 225);
+                assert.equal(input.current_password, 'test-password');
+                assert.match(input.request_id, /^[0-9a-f-]{36}$/);
+                budget += input.amount_cents;
+                available -= input.amount_cents;
+                data = { phase: 'done' };
             } else if (pathname.endsWith('/activity')) {
                 data = { items: [{ id: 'purchase-1', merchant: 'Sandbox shop', status: 'CLEARED', currency: 'USD', amount_cents: 200,
                     occurred_at: '2026-12-31 01:23:45', debited_cents: 200, credited_cents: 0 }], has_more: false };
             } else if (pathname.endsWith('/status')) {
                 const action = route.request().postDataJSON().action;
-                cards[0].status = { freeze: 'inactive', unfreeze: 'active', cancel: 'closed' }[action];
+                if (action === 'reorder') {
+                    assert.deepEqual(route.request().postDataJSON(), {
+                        action, confirm: true, quoted_fee: 100, current_password: 'test-password',
+                    });
+                    available += budget;
+                    budget = 0;
+                }
+                cards[0].status = { reorder: 'closed', freeze: 'inactive', unfreeze: 'active', cancel: 'closed' }[action];
                 data = cards[0];
             } else if (pathname.endsWith('/reveal')) {
                 data = { url: 'https://airwallex.com/issuing/pci/v2/card/details#fake-token', expires_at: new Date(Date.now() + 60000).toISOString() };
             } else {
                 data = { ...cards[0], resets_at: '2027-01-01T00:00:00Z', remaining_cents: 499800,
-                    available_cents: available, spendable_cents: cards[0].status === 'active' ? available : 0, billing: draft?.billing };
+                    budget_cents: budget, available_cents: available, spendable_cents: cards[0].status === 'active' ? (budget || available) : 0, billing: savedBilling };
             }
             await route.fulfill({ json: { data } });
         });
@@ -147,17 +171,18 @@ try {
             await page.getByRole('button', { name: 'Apply for card · $1.00', exact: true }).click();
             const form = page.getByRole('dialog');
             await expect(form.getByText(/Standard edition/i)).toHaveCount(0);
-            await expect(form.getByRole('button', { name: /^Pay / })).toHaveCount(0);
-            await form.getByRole('button', { name: 'Add address', exact: true }).click();
-            await form.getByLabel('Billing name').fill('Test User');
-            await form.getByLabel('Country or region').selectOption('BD');
+            if (reserved) await form.getByLabel(/Initial card budget/).fill('5');
+            await expect(form.getByLabel('Full name')).toHaveValue('Test User');
+            await expect(form.getByLabel('Full name')).not.toBeEditable();
+            await expect(form.getByLabel('Country or region')).toHaveValue('BD');
+            await expect(form.getByLabel('Address line 1')).toHaveValue('1 Test Road');
             await form.getByLabel('Address line 1').fill('1 Test Road');
             await form.getByLabel('State or province').selectOption('Dhaka');
             await form.getByRole('textbox', { name: 'City' }).fill('Dhaka');
             const postcode = form.locator('[autocomplete="postal-code"]');
             if (width === 430 || width === 1440) {
                 await postcode.fill('bad');
-                await form.getByRole('button', { name: 'Save', exact: true }).click();
+                await form.getByRole('button', { name: 'Pay $1.00', exact: true }).click();
                 await expect(postcode).toBeFocused();
                 await expect(postcode).toHaveAccessibleDescription('Enter a 4-digit postcode for Bangladesh.');
                 await expect(form.getByRole('alert')).toBeInViewport();
@@ -165,27 +190,14 @@ try {
                 if (process.env.CARD_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.CARD_SCREENSHOTS, 'validation-' + width + '.png') });
             }
             await postcode.fill('1205');
-            await form.getByRole('button', { name: 'Save', exact: true }).click();
-            await expect(form.getByText(/Card nickname.*Test User/)).toBeVisible();
             await expect(form.getByText('One-time card fee: $1.00', { exact: true })).toBeVisible();
-            await expect(form.getByText('Available after the fee: $19.00', { exact: true })).toBeVisible();
-            await expect(form.getByRole('button', { name: /Billing address/ }).locator('svg').first().locator('path')).not.toHaveCount(0);
-            if (width === 430) {
-                available = 0;
-                await page.reload();
-                await expect(form.getByRole('button', { name: 'Pay $1.00', exact: true })).toBeDisabled();
-                await expect(form.getByText(/does not cover the card fee/)).toBeVisible();
-                assert.equal(createRequests, 0);
-                available = 2000;
-                await page.reload();
-                await expect(form.getByText('Available after the fee: $19.00', { exact: true })).toBeVisible();
-            }
+            await expect(form.getByText(reserved ? 'Wallet available after fee and reservation · $14.00' : 'Available after the fee: $19.00', { exact: true })).toBeVisible();
             if (process.env.CARD_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.CARD_SCREENSHOTS, 'review-' + width + '.png') });
             await form.getByRole('button', { name: 'Pay $1.00', exact: true }).click();
             await expect(page.getByRole('button', { name: 'View details' })).toBeEnabled({ timeout: 15000 });
             assert.equal(createRequests, 1);
         }
-        await expect(offer.getByText('Available sandbox balance · ' + (checkout ? '$19.00' : '$20.00'))).toBeVisible();
+        await expect(offer.getByText('Available sandbox balance · ' + (reserved ? '$14.00' : checkout ? '$19.00' : '$20.00'))).toBeVisible();
         await expect(offer.getByRole('progressbar')).toHaveAttribute('value', '200');
         await expect(offer.getByText('<0.1%', { exact: true })).toBeVisible();
         await expect.poll(async () => {
@@ -197,6 +209,15 @@ try {
         if (process.env.CARD_SCREENSHOTS) {
             await offer.locator('header').evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
             await page.screenshot({ path: path.join(process.env.CARD_SCREENSHOTS, 'card-' + width + '.png'), fullPage: true });
+        }
+        if (reserved) {
+            await offer.getByRole('button', { name: 'Move funds' }).click();
+            const move = page.getByRole('dialog');
+            await move.getByLabel('Amount (USD)').fill('2.25');
+            await move.getByLabel('Your current password').fill('test-password');
+            await move.getByRole('button', { name: 'Move funds' }).click();
+            await expect(offer.getByText('Reserved for this card · $7.25')).toBeVisible();
+            await expect(offer.getByText('Available sandbox balance · $11.75')).toBeVisible();
         }
         if (width === 430) {
             await offer.getByRole('button', { name: 'Filter', exact: true }).click();
@@ -216,7 +237,8 @@ try {
         await page.keyboard.press('Escape');
         await expect(page.getByText('•••• 1234').first()).toBeVisible();
         await page.getByRole('button', { name: 'Manage card', exact: true }).click();
-        await expect(page.getByText(/Replace card is unavailable/)).toBeVisible();
+        if (reserved) await expect(page.getByRole('button', { name: 'Replace card' })).toBeVisible();
+        else await expect(page.getByText(/Replace card is unavailable/)).toBeVisible();
         await page.getByRole('button', { name: 'Freeze card', exact: true }).click();
         await expect(page.getByText(/Frozen/)).toBeVisible();
         await expect(offer.getByText('$0.00', { exact: true })).toBeVisible();
@@ -247,6 +269,21 @@ try {
         assert(layout.cardRight <= layout.width + 1 && !layout.overflow.length, JSON.stringify(layout));
         assert(layout.pageWidth <= Math.max(layout.width, walletWidth) + 1, JSON.stringify({ ...layout, walletWidth }));
         await page.getByRole('button', { name: 'Manage card', exact: true }).click();
+        if (reserved) {
+            const dialog = page.getByRole('dialog');
+            await dialog.getByRole('button', { name: 'Replace card' }).click();
+            await expect(dialog.getByText(/permanently closes.*1234.*\$1.00/)).toBeVisible();
+            await dialog.getByLabel('Your current password').fill('test-password');
+            await dialog.getByRole('button', { name: 'Close and review new order' }).click();
+            await expect(dialog.getByLabel('Full name')).toHaveValue('Test User');
+            assert.equal(createRequests, 1);
+            await dialog.getByLabel(/Initial card budget/).fill('5');
+            await dialog.getByRole('button', { name: 'Pay $1.00', exact: true }).click();
+            await expect(page.getByRole('button', { name: 'View details' })).toBeEnabled({ timeout: 15000 });
+            assert.equal(createRequests, 2);
+            assert.equal(cards[0].id, 'new-card-id');
+            await page.getByRole('button', { name: 'Manage card', exact: true }).click();
+        }
         await page.getByRole('button', { name: 'Cancel card', exact: true }).click();
         await expect(page.getByText(/Permanently cancel the card ending in 1234/)).toBeVisible();
         await page.getByLabel('Your current password').fill('test-password');

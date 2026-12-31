@@ -162,7 +162,8 @@ class AdRewardService
         $totalBalance = round($cashBalance + $rewardBalance, 2);
 
         return [
-            'balance' => $this->moneyData($totalBalance, $currency),
+            'balance' => $this->moneyData($cashBalance, $currency),
+            'campaign_balance' => $this->moneyData($totalBalance, $currency),
             'cash_balance' => $this->moneyData($cashBalance, $currency),
             'transferable_balance' => $this->moneyData($cashBalance, $currency),
             'ads_reward_credit' => $this->moneyData($rewardBalance, $currency),

@@ -23,6 +23,18 @@
                 @endforeach
                 <span class="text-par-s text-lab-sc">{{ __('virtual_cards.active_mode', ['mode' => __('virtual_cards.mode_'.$activeMode)]) }}</span>
             </nav>
+            @if (!config("issuing.$mode.allow_reserved_orders"))
+                <p class="text-par-s">{{ __('virtual_cards.remote_required') }}</p>
+            @endif
+            <label class="block">{{ __('virtual_cards.funding') }}
+                <select name="funding" class="block w-full rounded-lg border border-bord-pr bg-fill-fv p-2">
+                    @foreach (['remote', 'reserved'] as $method)
+                        @continue($method === 'reserved' && $config['funding'] !== 'reserved' && !config("issuing.$mode.allow_reserved_orders"))
+                        <option value="{{ $method }}" @selected($config['funding'] === $method)>{{ __('virtual_cards.funding_'.$method) }}</option>
+                    @endforeach
+                </select>
+            </label>
+            <p class="text-par-s">{{ __('virtual_cards.funding_help') }}</p>
             <div class="space-y-2 rounded-lg border border-bord-pr p-3 text-par-s">
                 <p>{{ __('virtual_cards.ordering_requirements', ['mode' => __('virtual_cards.mode_'.$mode)]) }}</p>
                 <ul class="list-inside list-disc">
@@ -32,12 +44,15 @@
                         __('virtual_cards.account_id') => filled($config['account_id']) && $config['account_id'] === config("issuing.$mode.account"),
                         __('virtual_cards.members') => !empty(array_filter(config("issuing.$mode.members", []))),
                         __('virtual_cards.webhook_secret') => $saved['webhook_secret'],
-                        __('virtual_cards.remote_secret') => $saved['remote_secret'],
+                        ...($config['funding'] === 'remote' ? [__('virtual_cards.remote_secret') => $saved['remote_secret']] : []),
                     ] as $requirement => $ready)
                         <li>{{ $requirement }}: {{ __('virtual_cards.requirement_'.($ready ? 'saved' : 'missing')) }}</li>
                     @endforeach
                 </ul>
-                <p>{{ __('virtual_cards.save_before_enable') }}</p>
+                <p>{{ __($config['funding'] === 'remote' ? 'virtual_cards.save_before_enable' : 'virtual_cards.reserved_before_enable') }}</p>
+                <p>{{ __('virtual_cards.server_help') }}</p>
+                <code class="block break-all">ISSUING_{{ strtoupper($mode) }}_COMPANY_ACCOUNT</code>
+                <code class="block break-all">ISSUING_{{ strtoupper($mode) }}_COMPANY_USERS</code>
                 <a class="underline" href="{{ route('admin.acquiring.virtual-cards.show', ['mode' => $mode]) }}">{{ __('virtual_cards.settings_title') }}</a>
             </div>
             <label class="flex gap-2">
@@ -64,15 +79,19 @@
                         @endforeach
                     </select>
                 </label>
+                @if ($config['funding'] === 'remote')
                 <label class="block">
                     <span class="mb-1 block">{{ __('virtual_cards.remote_secret') }}</span>
                     <input class="w-full rounded-lg border border-bord-pr bg-fill-fv p-2 text-lab-pr"
                         name="remote_secret" type="password" autocomplete="new-password" placeholder="{{ $saved['remote_secret'] ? __('virtual_cards.secret_saved') : '' }}">
                 </label>
+                @endif
             </div>
             <dl class="space-y-2 text-par-s text-lab-sc">
                 <div><dt class="font-medium">{{ __('virtual_cards.webhook_url') }}</dt><dd class="break-all">{{ $webhookUrl }}</dd></div>
+                @if ($config['funding'] === 'remote')
                 <div><dt class="font-medium">{{ __('virtual_cards.remote_url') }}</dt><dd class="break-all">{{ $remoteUrl }}</dd></div>
+                @endif
             </dl>
             <button class="rounded-lg border border-bord-pr bg-fill-qt px-4 py-2 text-lab-pr" type="submit" name="action" value="save">{{ __('virtual_cards.save') }}</button>
         </form>

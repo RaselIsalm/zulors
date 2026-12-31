@@ -31,6 +31,7 @@ final class VirtualCardSettings extends Settings
     {
         return array_replace([
             'enabled' => false,
+            'funding' => 'remote',
             'company_fee_cents' => 100,
             'company_limit_cents' => 500000,
             'fee_cents' => 0,
@@ -77,11 +78,12 @@ final class VirtualCardSettings extends Settings
 
     public function ordering(?string $mode = null): bool
     {
+        $mode ??= $this->airwallex_mode;
         $profile = $this->profile($mode);
 
         return $this->configured($mode) && $profile['enabled']
             && filled($profile['webhook_secret'])
-            && filled($profile['remote_secret'])
+            && (($profile['funding'] === 'reserved' && config("issuing.$mode.allow_reserved_orders")) || ($profile['funding'] === 'remote' && filled($profile['remote_secret'])))
             && filled($profile['program']);
     }
 

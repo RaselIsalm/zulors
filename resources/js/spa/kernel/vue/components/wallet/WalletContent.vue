@@ -5,10 +5,10 @@
         <div class="skeleton h-56 rounded-xl"></div>
     </div>
     <WalletVirtualCards v-else-if="wallet?.virtual_cards && route.query.action === 'virtual-cards'"
-        :wallet-store="walletStore" @close="setPanel('')" @deposit="panel = 'deposit'" />
+        :card-revision="cardRevision" :wallet-store="walletStore" @close="setPanel('')" @deposit="panel = 'deposit'" />
     <template v-else>
         <div v-if="wallet" class="space-y-3">
-            <WalletBalance :formatted-balance="wallet.balance.formatted" :address="wallet.wallet_number" />
+            <WalletBalance :pending-cents="wallet.pending_card_cents" :formatted-balance="wallet.balance.formatted" :address="wallet.wallet_number" />
             <WalletActions :active="panel" :virtual-cards="wallet.virtual_cards" @open="setPanel" />
             <WalletReward v-if="wallet.reward_progress" :progress="wallet.reward_progress" :claim-reward="claimReward" />
         </div>
@@ -107,6 +107,17 @@ let processingRequest = false;
 let listener;
 let activeViewer;
 let dirty = false;
+const cardRevision = ref(0);
+let cardRefreshTimer;
+function cardChanged() {
+    if (cardRefreshTimer || disposed) return;
+    cardRefreshTimer = setTimeout(() => {
+        cardRefreshTimer = null;
+        cardRevision.value++;
+        dirty = true;
+        refreshProcessing();
+    }, 250);
+}
 let lastCheck = 0;
 const checkout = ref(null);
 
@@ -132,9 +143,11 @@ function bindDeposits() {
     const viewer = wallet.value?.viewer_id;
     if (listener && viewer === activeViewer) return;
     listener?.stopListening('.wallet.deposit.changed', depositChanged);
+    listener?.stopListening('.wallet.card.changed', cardChanged);
     activeViewer = viewer;
     listener = viewer && window.ColibriBRD?.private('App.Models.User.' + viewer);
     listener?.listen('.wallet.deposit.changed', depositChanged);
+    listener?.listen('.wallet.card.changed', cardChanged);
 }
 
 function depositChanged() {
@@ -262,8 +275,10 @@ onUnmounted(() => {
     disposed = true;
     clearTimeout(retryTimer);
     clearInterval(processingTimer);
+    clearTimeout(cardRefreshTimer);
     window.removeEventListener('colibri:ws-status', bindDeposits);
     listener?.stopListening('.wallet.deposit.changed', depositChanged);
+    listener?.stopListening('.wallet.card.changed', cardChanged);
 });
 useInstantRevalidation(async (reason) => {
     if (loading.value || processingRequest || processingBinance.value) return;
@@ -271,7 +286,7 @@ useInstantRevalidation(async (reason) => {
         if (nowPaymentsPending.value) return;
         if (document.hidden) return;
         const pending = groups.value.some(group => group.items.some(item => item.status?.key === 'pending'));
-        if (pending) {
+        if (pending || (wallet.value?.virtual_cards && localStorage.getItem('wallet:virtual-card:' + wallet.value.wallet_number))) {
             await props.walletStore.fetchTransactions();
             syncSelectedTransaction();
         }

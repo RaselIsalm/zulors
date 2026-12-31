@@ -36,5 +36,6 @@ Route::prefix('virtual-cards')
         Route::get('/{id}/activity', 'activity')->whereUuid('id');
         Route::post('/{id}/reveal', 'reveal')->whereUuid('id')->middleware('throttle:5,1,virtual-card-reveal:');
         Route::post('/{id}/status', 'status')->whereUuid('id')->middleware('throttle:12,1,virtual-card-status:');
+        Route::post('/{id}/move', 'move')->whereUuid('id')->middleware('throttle:6,1,virtual-card-move:');
         Route::post('/{id}/limits', 'limits')->whereUuid('id')->middleware('throttle:12,1,virtual-card-limits:');
     });

@@ -19,7 +19,11 @@ return [
     ],
     'form' => [
         'wallet_balance' => 'Wallet balance',
-        'wallet_balance_helper' => 'Current balance of the user\'s wallet. Enter new balance to make add or subtract money from the wallet.',
+        'wallet_available' => 'Available to spend',
+        'wallet_add' => 'Add money',
+        'wallet_subtract' => 'Subtract money',
+        'wallet_amount' => 'Adjustment amount',
+        'wallet_balance_helper' => 'Enter the amount to add or subtract. Pending funds are protected. Leave at zero to edit rewards only.',
         'ads_reward_credit' => 'Ads reward credit',
         'ads_reward_credit_helper' => 'Current month campaign-only reward credit. Verified users can use it for ads, but cannot transfer or withdraw it.',
         'ads_reward_active' => 'Ads reward active',

@@ -154,6 +154,144 @@ final class VirtualCardsTest extends TestCase
         $this->assertSame(40220, (int) $user->wallet()->first()->virtual_card_reserved_cents);
     }
 
+    public function test_wallet_linked_card_uses_cash_to_the_cent_and_posts_only_once(): void
+    {
+        $this->actingAs($user = $this->user('cash-card', 4));
+        $card = $this->activeCard($user);
+        $activity = app(CardActivity::class);
+        $authorize = fn ($id, $amount) => $activity->authorize([
+            'card_id' => $card->provider_id, 'card_transaction_id' => $id,
+            'card_transaction_event_id' => 'event-'.$id, 'transaction_type' => 'AUTHORIZATION',
+            'transaction_category' => 'PURCHASE', 'transaction_currency' => 'USD', 'transaction_amount' => $amount,
+        ], 'nonce-'.$id, 'live');
+        $this->assertTrue($authorize('four', 4));
+        $this->assertTrue($authorize('four', 4));
+        $this->getJson('/api/wallet/data')->assertOk()->assertJsonPath('data.pending_card_cents', 400)
+            ->assertJsonPath('data.balance.raw', 0);
+        $this->getJson(self::ENDPOINT.'/'.$card->id.'/activity')->assertOk()
+            ->assertJsonPath('data.items.0.status', 'AUTHORIZED')->assertJsonPath('data.items.0.pending_cents', 400);
+        $this->assertFalse($authorize('again', 0.01));
+        $cleared = ['id' => 'four', 'card_id' => $card->provider_id, 'status' => 'CLEARED',
+            'billing_amounts' => ['currency' => 'USD', 'total_debited' => 4]];
+        $activity->apply($cleared, 'live');
+        $activity->apply($cleared, 'live');
+        $this->getJson('/api/wallet/data')->assertJsonPath('data.pending_card_cents', 0)->assertJsonPath('data.balance.raw', 0);
+        $this->assertSame(1, WalletTransaction::count());
+        $this->assertDatabaseCount('virtual_card_transactions', 1);
+        $user->wallet()->update(['balance' => 0.97]);
+        $this->assertFalse($authorize('low', 1));
+        $user->wallet()->update(['balance' => 1.27]);
+        $this->assertTrue($authorize('retry', 1));
+        $this->assertSame(27, app(WalletPostingService::class)->availableCents($user->wallet()->first()));
+    }
+
+    public function test_admin_adjustments_change_remote_card_spendable_cash_and_protect_pending_holds(): void
+    {
+        $admin = $this->user('adjustment-admin', 0);
+        $admin->update(['role' => UserRole::ADMIN]);
+        $owner = $this->user('adjustment-user', 4);
+        $card = $this->activeCard($owner);
+        Http::fake([
+            self::ISSUER.'authentication/login' => Http::response(['token' => 'test-token']),
+            self::ISSUER.'issuing/cards/provider-card/limits' => Http::response(['currency' => 'USD',
+                'limits' => [['interval' => 'MONTHLY', 'remaining' => 100]]]),
+        ]);
+        $adjust = fn ($action, $amount) => \Livewire\Livewire::actingAs($admin)
+            ->test(\App\Livewire\Admin\User\Wallet::class, ['userData' => $owner])
+            ->set('operation', $action)->set('walletBalance', $amount)->call('submitForm');
+        $check = function (int $cents) use ($owner, $card) {
+            $this->actingAs($owner)->getJson(self::ENDPOINT.'/'.$card->id)->assertOk()
+                ->assertJsonPath('data.available_cents', $cents)->assertJsonPath('data.spendable_cents', $cents);
+        };
+        $add = $adjust('add', '5.00')->assertHasNoErrors();
+        $add->call('submitForm')->assertHasNoErrors();
+        $adjust('subtract', '-1')->assertHasErrors('walletBalance');
+        $adjust('add', '0.001')->assertHasErrors('walletBalance');
+        $check(900);
+        $this->assertTrue(app(CardActivity::class)->authorize([
+            'card_id' => $card->provider_id, 'card_transaction_id' => 'adjust-hold',
+            'card_transaction_event_id' => 'adjust-event', 'transaction_type' => 'AUTHORIZATION',
+            'transaction_category' => 'PURCHASE', 'transaction_currency' => 'USD', 'transaction_amount' => 4,
+        ], 'adjust-nonce', 'live'));
+        $check(500);
+        $adjust('subtract', '5.01')->assertHasErrors('walletBalance');
+        $adjust('subtract', '4.03')->assertHasNoErrors();
+        $check(97);
+        $adjust('add', '0.30')->assertHasNoErrors();
+        $check(127);
+        $this->assertSame(3, WalletTransaction::count());
+        $this->assertSame(400, (int) $owner->wallet()->first()->virtual_card_reserved_cents);
+    }
+
+    public function test_remote_one_thousand_authorizations_clear_once_and_reject_a_stale_hold(): void
+    {
+        $user = $this->user('remote-replay', 10);
+        $card = $this->activeCard($user);
+        $activity = app(CardActivity::class);
+        \Illuminate\Support\Facades\Event::fake([\App\Events\Wallet\CardChanged::class]);
+        for ($i = 0; $i < 1000; ++$i) {
+            $id = 'small-'.$i;
+            $event = ['card_id' => $card->provider_id, 'card_transaction_id' => $id,
+                'card_transaction_event_id' => 'event-'.$id, 'transaction_type' => 'AUTHORIZATION',
+                'transaction_category' => 'PURCHASE', 'transaction_currency' => 'USD', 'transaction_amount' => '0.01'];
+            $this->assertTrue($activity->authorize($event, 'nonce-'.$id, 'live'));
+            $snapshot = ['id' => $id, 'card_id' => $card->provider_id, 'status' => 'CLEARED',
+                'billing_amounts' => ['currency' => 'USD', 'total_debited' => '0.01']];
+            $activity->apply($snapshot, 'live');
+            $activity->apply($snapshot, 'live');
+        }
+        $activity->apply([...$snapshot, 'status' => 'AUTHORIZED',
+            'billing_amounts' => ['currency' => 'USD', 'total_pending' => 0.01]], 'live');
+        $this->assertDatabaseCount('virtual_card_transactions', 1000);
+        $this->assertSame(1000, WalletTransaction::count());
+        $this->assertSame(0, (int) $user->wallet()->first()->virtual_card_reserved_cents);
+        $this->assertSame(0.0, (float) $user->wallet()->first()->balance->getAmount());
+    }
+
+    public function test_remote_card_releases_only_the_unpaid_portion_and_ignores_stale_holds(): void
+    {
+        $this->actingAs($owner = $this->user('partial-remote', 9));
+        $card = $this->activeCard($owner);
+        $activity = app(CardActivity::class);
+        $event = ['card_id' => $card->provider_id, 'card_transaction_id' => 'split',
+            'card_transaction_event_id' => 'split-hold', 'transaction_type' => 'AUTHORIZATION',
+            'transaction_category' => 'PURCHASE', 'transaction_currency' => 'USD', 'transaction_amount' => 4];
+        $this->assertTrue($activity->authorize($event, 'split-nonce', 'live'));
+        $this->getJson('/api/wallet/data')->assertJsonPath('data.balance.raw', 5)->assertJsonPath('data.pending_card_cents', 400);
+        $snapshot = ['id' => 'split', 'card_id' => $card->provider_id, 'status' => 'AUTHORIZED',
+            'updated_at' => '2026-12-20T12:01:00Z',
+            'billing_amounts' => ['currency' => 'USD', 'total_debited' => 1, 'total_pending' => 3]];
+        $activity->apply($snapshot, 'live');
+        $activity->apply([...$snapshot, 'updated_at' => '2026-12-20T12:00:00Z',
+            'billing_amounts' => ['currency' => 'USD', 'total_pending' => 4]], 'live');
+        $this->getJson('/api/wallet/data')->assertJsonPath('data.balance.raw', 5)->assertJsonPath('data.pending_card_cents', 300);
+        $final = [...$snapshot, 'status' => 'CLEARED', 'updated_at' => '2026-12-20T12:02:00Z',
+            'billing_amounts' => ['currency' => 'USD', 'total_debited' => 2]];
+        $activity->apply($final, 'live');
+        $activity->apply($final, 'live');
+        $this->getJson('/api/wallet/data')->assertJsonPath('data.balance.raw', 7)->assertJsonPath('data.pending_card_cents', 0);
+        $this->assertSame(2, WalletTransaction::count());
+        $this->assertDatabaseCount('virtual_card_transactions', 1);
+    }
+
+    public function test_checkout_uses_the_account_name_and_invalidates_a_stale_draft(): void
+    {
+        $this->actingAs($user = $this->user('billing-profile', 10));
+        $user->update(['first_name' => 'Sam', 'country' => 'BD', 'city' => 'Dhaka']);
+        $user->businessAccount()->updateOrCreate([], ['name' => 'Office', 'billing_address' => [],
+            'address_line1' => '1 Test Road', 'postal_code' => '1205']);
+        $this->getJson(self::ENDPOINT)->assertOk()->assertJsonPath('data.billing_defaults.name', 'Sam User')
+            ->assertJsonPath('data.billing_defaults.country', 'BD')->assertJsonPath('data.billing_defaults.city', 'Dhaka')
+            ->assertJsonPath('data.billing_defaults.line1', '1 Test Road')->assertJsonPath('data.billing_defaults.postcode', '1205');
+        $order = $this->order(null, 'Other Name');
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.draft.nickname', 'Sam User')
+            ->assertJsonPath('data.draft.billing.name', 'Sam User');
+        $user->update(['first_name' => 'New']);
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.draft', null)->assertJsonPath('data.billing_defaults.name', 'New User');
+        $this->postJson(self::ENDPOINT, $order)->assertUnprocessable();
+        Http::assertNothingSent();
+    }
+
     public function test_checkout_rejects_insufficient_funds_and_supports_a_zero_fee(): void
     {
         $user = $this->user('card-free', 0);
@@ -448,6 +586,301 @@ final class VirtualCardsTest extends TestCase
         $this->assertDatabaseHas('virtual_card_transactions', ['id' => 'live:same-tx']);
     }
 
+    private function reservedIssuer(object $state): void
+    {
+        config(['issuing.live.allow_reserved_orders' => true]);
+        $settings = app(VirtualCardSettings::class);
+        $settings->setProfile('live', array_replace($settings->profile('live'), [
+            'funding' => 'reserved', 'remote_secret' => '', 'max_cards' => 2, 'company_fee_cents' => 100,
+        ]));
+        $settings->save();
+        $state->updates = 0;
+        $state->cards = [];
+        Http::fake(function (Request $request) use ($state) {
+            $path = str_replace(self::ISSUER, '', $request->url());
+            if ($path === 'authentication/login') return Http::response(['token' => 'fake']);
+            if ($path === 'issuing/config') return Http::response(['spending_limit_settings' => []]);
+            if ($path === 'issuing/pantokens/create') return Http::response(['token' => 'isolated-test-token']);
+            if (str_starts_with($path, 'issuing/card_transactions/')) return Http::response($state->transaction);
+            if ($path === 'issuing/cardholders/create') {
+                return Http::response(['cardholder_id' => 'holder', 'type' => 'DELEGATE', 'email' => $request['email'], 'status' => 'READY']);
+            }
+            if ($path === 'issuing/cards/create') {
+                if ($state->reject ?? false) return Http::response(['code' => 'card_rejected'], 422);
+                $key = 'card-'.count($state->cards);
+                return Http::response($state->cards[$key] = array_replace($this->issuerCard('ACTIVE'), [
+                    'card_id' => $key, 'authorization_controls' => $request['authorization_controls'],
+                ]));
+            }
+            if (!preg_match('~^issuing/cards/(card-[0-9]+)(/limits|/update)?$~', $path, $match)) {
+                throw new \LogicException('Unexpected issuer request');
+            }
+            $key = $match[1];
+            if (($match[2] ?? '') === '/update') {
+                $state->updates++;
+                if (isset($request['card_status'])) {
+                    $state->cards[$key]['card_status'] = $request['card_status'];
+                } else {
+                    if (($state->rejectUpdate ?? '') === $key) return Http::response(['code' => 'invalid_amount'], 422);
+                    $state->cards[$key]['authorization_controls'] = $request['authorization_controls'];
+                }
+                if ($state->timeout ?? false) return Http::response([], 504);
+            }
+            if (($match[2] ?? '') === '/limits') {
+                $limits = $state->cards[$key]['authorization_controls']['transaction_limits']['limits'];
+                return Http::response(['currency' => 'USD', 'limits' => array_map(fn ($item) => [
+                    'remaining' => $item['amount'] - ($state->spent ?? 0), 'interval' => $item['interval'],
+                ], $limits)]);
+            }
+            return Http::response($state->cards[$key]);
+        });
+    }
+
+    public function test_reserved_checkout_locks_budget_and_handles_payment_reversal_and_refund(): void
+    {
+        $this->reservedIssuer($state = new \stdClass());
+        $this->actingAs($owner = $this->user('budget-holder', 403));
+        $owner->wallet()->update(['balance' => 403.20]);
+        $this->postJson(self::ENDPOINT, $this->order(40221))->assertUnprocessable();
+        $input = $this->order(40220);
+        $this->postJson(self::ENDPOINT, $input + ['budget_cents' => 100])->assertUnprocessable();
+        $id = $this->postJson(self::ENDPOINT, $input)->assertAccepted()->assertJsonPath('data.status', 'active')->json('data.id');
+        $this->postJson(self::ENDPOINT, $input)->assertJsonPath('data.id', $id);
+        $this->assertCount(1, $state->cards);
+        $this->assertSame([5000, 402.2], array_column($state->cards['card-0']['authorization_controls']['transaction_limits']['limits'], 'amount'));
+        $this->getJson(self::ENDPOINT.'/'.$id)->assertJsonPath('data.available_cents', 0)->assertJsonPath('data.spendable_cents', 40220);
+        $ledger = app(WalletPostingService::class);
+        try {
+            $ledger->post($owner, 1, TransactionDirection::OUTGOING, TransactionType::PAYMENT);
+            $this->fail('Reserved funds must not be used for wallet payments');
+        } catch (ValidationException) {
+            $this->assertSame(0, $ledger->availableCents($owner->wallet()->first()));
+        }
+        $apply = fn ($status, $pending, $debit, $credit = 0, $ref = 'purchase') => app(CardActivity::class)->apply([
+            'id' => $ref, 'card_id' => 'card-0', 'status' => $status,
+            'billing_amounts' => ['currency' => 'USD', 'total_pending' => $pending, 'total_debited' => $debit, 'total_credited' => $credit],
+        ], 'live');
+        $apply('AUTHORIZED', 100, 0);
+        $apply('AUTHORIZED', 100, 0);
+        $this->getJson(self::ENDPOINT.'/'.$id)->assertJsonPath('data.budget_cents', 30220);
+        $apply('CLEARED', 0, 100);
+        $apply('CLEARED', 0, 100);
+        $apply('CLEARED', 0, 100, 25);
+        $apply('CLEARED', 0, 100, 25);
+        $apply('AUTHORIZED', 50, 0, 0, 'other');
+        $apply('REVERSED', 0, 0, 0, 'other');
+        $this->getJson(self::ENDPOINT.'/'.$id)->assertJsonPath('data.available_cents', 0)->assertJsonPath('data.budget_cents', 32720);
+        $this->assertSame(3, WalletTransaction::count());
+        $apply('CLEARED', 0, 328, 0, 'excess');
+        $this->assertDatabaseHas('virtual_card_transactions', ['id' => 'live:excess', 'issue' => 'unreserved_settlement']);
+        $this->assertSame(3, WalletTransaction::count());
+    }
+
+    public function test_reserved_company_card_fee_reveal_freeze_reorder_and_close(): void
+    {
+        $this->reservedIssuer($state = new \stdClass());
+        $this->actingAs($user = $this->user('card-'.Str::lower(Str::random(8)), 11));
+        $order = $this->order(1000, 'hridoy');
+        $id = $this->postJson(self::ENDPOINT, $order)->assertAccepted()
+            ->assertJsonPath('data.nickname', 'Test User')->assertJsonPath('data.replace_available', true)->json('data.id');
+        $this->postJson(self::ENDPOINT, $order)->assertJsonPath('data.id', $id);
+        Http::assertSent(fn (Request $req) => str_ends_with($req->url(), 'cards/create') && $req['nick_name'] === 'Test User');
+        $path = self::ENDPOINT.'/'.$id;
+        $this->getJson($path)->assertJsonPath('data.billing.name', 'Test User')
+            ->assertJsonPath('data.available_cents', 0)->assertJsonPath('data.spendable_cents', 1000);
+        $this->assertSame(10.0, (float) $user->wallet()->first()->balance->getAmount());
+        $this->getJson('/api/wallet/transactions')->assertOk()->assertSee('Virtual card order fee')
+            ->assertJsonFragment(['card_last_four' => '1234']);
+        $this->assertSame(1, WalletTransaction::count());
+        $auth = ['current_password' => 'password'];
+        $this->postJson($path.'/reveal', $auth)->assertOk()->assertSee('isolated-test-token');
+        $this->postJson($path.'/status', ['action' => 'freeze'])->assertJsonPath('data.status', 'inactive');
+        $this->postJson($path.'/reveal', $auth)->assertConflict();
+        $this->postJson($path.'/status', ['action' => 'unfreeze'] + $auth)->assertJsonPath('data.status', 'active');
+        $replace = ['action' => 'reorder', 'quoted_fee' => 100];
+        $this->postJson($path.'/status', $replace + $auth)->assertUnprocessable();
+        $replace['confirm'] = true;
+        $this->postJson($path.'/status', $replace)->assertUnprocessable();
+        $this->postJson($path.'/status', ['quoted_fee' => 50] + $replace + $auth)->assertConflict();
+        $this->assertSame('ACTIVE', $state->cards['card-0']['card_status']);
+        $this->postJson($path.'/status', $replace + $auth)->assertJsonPath('data.status', 'closed');
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.available_cents', 1000);
+        $this->assertSame(1, WalletTransaction::count());
+        $new = $this->postJson(self::ENDPOINT, $this->order(500, 'hridoy'))->assertAccepted()
+            ->assertJsonPath('data.status', 'active')->json('data.id');
+        $this->assertNotSame($id, $new);
+        $this->assertCount(2, $state->cards);
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.available_cents', 400);
+        $this->postJson(self::ENDPOINT.'/'.$new.'/status', ['action' => 'cancel', 'confirm' => true] + $auth)
+            ->assertJsonPath('data.status', 'closed');
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.available_cents', 900);
+        $this->assertSame(2, WalletTransaction::count());
+    }
+
+    public function test_reserved_signed_events_and_one_thousand_small_settlements_reconcile_without_double_charging(): void
+    {
+        $this->reservedIssuer($state = new \stdClass());
+        $this->actingAs($user = $this->user('card-'.Str::lower(Str::random(8)), 11));
+        $id = $this->postJson(self::ENDPOINT, $this->order(1000, 'hridoy'))->assertAccepted()->json('data.id');
+        \Illuminate\Support\Facades\Event::fake([\App\Events\Wallet\CardChanged::class]);
+        $send = function ($status, $tx, $amounts) use ($state) {
+            $state->transaction = ['id' => $tx, 'card_id' => 'card-0', 'status' => $status,
+                'billing_amounts' => ['currency' => 'USD'] + $amounts];
+            $payload = json_encode(['account_id' => 'acct_sandbox', 'name' => 'issuing.card_transaction.'.strtolower($status),
+                'id' => (string) Str::uuid(), 'data' => $state->transaction]);
+            $stamp = (string) now()->getTimestampMs();
+            for ($i = 0; $i < 2; $i++) {
+                $this->call('POST', route('airwallex.live.webhook'), [], [], [], [
+                    'CONTENT_TYPE' => 'application/json', 'HTTP_X_TIMESTAMP' => $stamp,
+                    'HTTP_X_SIGNATURE' => hash_hmac('sha256', $stamp.$payload, 'test-webhook'),
+                ], $payload)->assertOk();
+            }
+        };
+        $send('VERIFIED', 'verification', []);
+        $send('DECLINED', 'decline', ['total_declined' => 3]);
+        $send('AUTHORIZED', 'one', ['total_pending' => 0.01]);
+        $this->assertSame(1, WalletTransaction::count());
+        $this->getJson(self::ENDPOINT.'/'.$id)->assertJsonPath('data.budget_cents', 999);
+        $send('CLEARED', 'one', ['total_debited' => 0.01]);
+        $this->assertSame(2, WalletTransaction::count());
+        $this->getJson('/api/wallet/transactions')->assertSee('Virtual card purchase');
+        $activity = app(CardActivity::class);
+        for ($i = 2; $i <= 1000; $i++) {
+            $entry = ['id' => (string) Str::uuid(), 'card_id' => 'card-0', 'status' => 'CLEARED',
+                'billing_amounts' => ['currency' => 'USD', 'total_debited' => 0.01]];
+            $activity->apply($entry, 'live');
+            $activity->apply($entry, 'live');
+        }
+        $this->assertDatabaseCount('virtual_card_transactions', 1002);
+        $this->assertSame(1001, WalletTransaction::count());
+        $this->getJson('/api/wallet/transactions')->assertOk()->assertJsonCount(1001, 'data.today')
+            ->assertSee('Virtual card order fee')->assertSee('Virtual card purchase');
+        $this->assertSame(0, (int) $user->wallet()->first()->virtual_card_reserved_cents);
+        $this->assertSame(0.0, (float) $user->wallet()->first()->balance->getAmount());
+        $this->getJson(self::ENDPOINT.'/'.$id.'/activity')->assertJsonCount(20, 'data.items')->assertJsonPath('data.has_more', true);
+        \Illuminate\Support\Facades\Event::assertDispatchedTimes(\App\Events\Wallet\CardChanged::class, 1003);
+    }
+
+    public function test_two_three_and_five_dollar_purchases_use_only_the_reserved_ten_dollars(): void
+    {
+        $this->reservedIssuer($state = new \stdClass());
+        $this->actingAs($owner = $this->user('purchases-'.Str::lower(Str::random(6)), 16));
+        $id = $this->postJson(self::ENDPOINT, $this->order(1000, 'hridoy'))->assertAccepted()->json('data.id');
+        $state->spent = 0;
+        foreach ([2, 3, 5] as $amount) {
+            $tx = ['id' => (string) Str::uuid(), 'card_id' => 'card-0'];
+            $state->spent += $amount;
+            foreach (['AUTHORIZED', 'CLEARED'] as $status) {
+                $field = $status === 'AUTHORIZED' ? 'total_pending' : 'total_debited';
+                $data = $tx + ['status' => $status, 'billing_amounts' => ['currency' => 'USD', $field => $amount]];
+                app(CardActivity::class)->apply($data, 'live');
+                app(CardActivity::class)->apply($data, 'live');
+                $this->getJson(self::ENDPOINT.'/'.$id)->assertJsonPath('data.available_cents', 500)
+                    ->assertJsonPath('data.spendable_cents', 1000 - $state->spent * 100);
+            }
+        }
+        $this->assertSame(4, WalletTransaction::count());
+        $this->assertSame(5.0, (float) $owner->wallet()->first()->balance->getAmount());
+        $this->assertSame(0, (int) $owner->wallet()->first()->virtual_card_reserved_cents);
+    }
+
+    public function test_reserved_rejected_issue_releases_fee_and_budget(): void
+    {
+        $this->reservedIssuer((object) ['reject' => true]);
+        $this->actingAs($this->user('reject-reserve', 10));
+        $this->postJson(self::ENDPOINT, $this->order(900))->assertJsonPath('data.status', 'failed');
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.available_cents', 1000);
+        $this->assertDatabaseCount('virtual_card_reservations', 0);
+        $this->assertSame(0, WalletTransaction::count());
+    }
+
+    public function test_reserved_moves_scope_replays_ambiguous_updates_and_second_leg_failure(): void
+    {
+        $this->reservedIssuer($state = new \stdClass());
+        $this->actingAs($owner = $this->user('move-holder', 100));
+        $one = $this->postJson(self::ENDPOINT, $this->order(1000))->assertAccepted()->json('data.id');
+        $two = $this->postJson(self::ENDPOINT, $this->order(500))->assertAccepted()->json('data.id');
+        $path = self::ENDPOINT.'/'.$one;
+        $move = fn ($direction, $amount) => ['request_id' => (string) Str::uuid(), 'direction' => $direction,
+            'amount_cents' => $amount, 'current_password' => 'password'];
+        $add = $move('add', 200);
+        $this->actingAs($this->user('outsider', 10))->postJson($path.'/move', $add)->assertNotFound();
+        $this->actingAs($owner)->postJson($path.'/move', ['current_password' => 'bad'] + $add)->assertUnprocessable();
+        $this->postJson($path.'/move', $move('return', 1001))->assertUnprocessable();
+        $this->postJson($path.'/move', $add)->assertOk()->assertJsonPath('data.phase', 'done');
+        $this->postJson($path.'/move', $add)->assertOk();
+        $this->postJson($path.'/move', ['amount_cents' => 201] + $add)->assertConflict();
+        $this->assertSame(1, $state->updates);
+        $this->postJson($path.'/move', $move('transfer', 300) + ['destination' => $two])->assertOk()->assertJsonPath('data.phase', 'done');
+        $this->getJson($path)->assertJsonPath('data.budget_cents', 900)->assertJsonPath('data.available_cents', 8100);
+        $this->getJson(self::ENDPOINT.'/'.$two)->assertJsonPath('data.budget_cents', 800);
+        $this->travel(65)->seconds();
+        $state->timeout = true;
+        $return = $move('return', 400);
+        $this->postJson($path.'/move', $return)->assertAccepted()->assertJsonPath('data.phase', 'pending');
+        $this->getJson($path)->assertJsonPath('data.available_cents', 8100)->assertJsonPath('data.budget_pending', true);
+        $state->timeout = false;
+        $this->postJson($path.'/move', $return)->assertOk()->assertJsonPath('data.phase', 'done');
+        $this->assertSame(4, $state->updates);
+        $this->getJson($path)->assertJsonPath('data.available_cents', 8500);
+        $state->rejectUpdate = 'card-1';
+        $this->postJson($path.'/move', $move('transfer', 200) + ['destination' => $two])->assertOk()->assertJsonPath('data.phase', 'returned');
+        $this->getJson($path)->assertJsonPath('data.budget_cents', 300)->assertJsonPath('data.available_cents', 8700);
+        $this->getJson(self::ENDPOINT.'/'.$two)->assertJsonPath('data.budget_cents', 800);
+    }
+
+    public function test_reserved_close_only_returns_confirmed_unused_funds(): void
+    {
+        $this->reservedIssuer($state = new \stdClass());
+        $this->actingAs($this->user('close-budget', 10));
+        $id = $this->postJson(self::ENDPOINT, $this->order(900))->assertAccepted()->json('data.id');
+        $state->spent = 2;
+        $this->postJson(self::ENDPOINT.'/'.$id.'/status', [
+            'action' => 'cancel', 'confirm' => true, 'current_password' => 'password',
+        ])->assertOk()->assertJsonPath('data.status', 'closed');
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.available_cents', 0);
+        $payment = ['id' => 'late', 'card_id' => 'card-0', 'status' => 'AUTHORIZED',
+            'billing_amounts' => ['currency' => 'USD', 'total_pending' => 2]];
+        app(CardActivity::class)->apply($payment, 'live');
+        $budgets = app(\App\Services\Issuing\CardBudgets::class);
+        $budgets->releaseClosed(VirtualCard::findOrFail($id));
+        $budgets->releaseClosed(VirtualCard::findOrFail($id));
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.available_cents', 700);
+        $payment['status'] = 'REVERSED';
+        $payment['billing_amounts']['total_pending'] = 0;
+        app(CardActivity::class)->apply($payment, 'live');
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.available_cents', 900);
+    }
+
+    public function test_reserved_admin_requires_account_members_and_issuer_limits_without_changing_shared_config(): void
+    {
+        $admin = $this->user('funding-admin', 0);
+        $admin->update(['role' => UserRole::ADMIN]);
+        $this->actingAs($admin)->withoutVite();
+        $url = route('admin.acquiring.virtual-cards.update');
+        $input = ['mode' => 'live', 'action' => 'save', 'return_to' => 'ordering', 'funding' => 'reserved', 'enabled' => '1'];
+        $settings = app(VirtualCardSettings::class);
+        $settings->setProfile('live', array_replace($settings->profile('live'), ['remote_secret' => '', 'enabled' => false]));
+        $settings->save();
+        config(['issuing.live.members' => [], 'issuing.live.account' => 'other']);
+        $this->post($url, $input)->assertSessionHasErrors(['members', 'company', 'funding']);
+        config(['issuing.live.allow_reserved_orders' => true]);
+        Http::assertNothingSent();
+        config(['issuing.live.members' => [(string) $admin->id], 'issuing.live.account' => 'acct_sandbox']);
+        Http::fake([
+            self::ISSUER.'authentication/login' => Http::response(['token' => 'fake']),
+            self::ISSUER.'issuing/config' => Http::sequence()->push($this->remoteConfig('live'))->push(['spending_limit_settings' => []]),
+            self::ISSUER.'issuing/*' => Http::response(['items' => []]),
+        ]);
+        $this->post($url, $input)->assertSessionHasErrors('enabled');
+        $this->assertFalse($settings->refresh()->ordering('live'));
+        $this->post($url, $input)->assertSessionHasNoErrors();
+        $this->assertTrue($settings->refresh()->ordering('live'));
+        $this->get(route('admin.acquiring.virtual-cards.ordering', ['mode' => 'live']))
+            ->assertOk()->assertDontSee('Remote Authorization shared secret: Missing')->assertSee('Reserved wallet funds');
+        Http::assertNotSent(fn (Request $req) => $req->method() === 'POST' && str_contains($req->url(), '/issuing/'));
+    }
+
     private function remoteConfig(string $mode): array
     {
         return ['remote_auth_settings' => ['enabled' => true, 'version' => 2, 'default_action' => 'DECLINED',
@@ -460,9 +893,10 @@ final class VirtualCardsTest extends TestCase
             'card_number' => '************1234', 'name_on_card' => 'Test User', 'brand' => 'VISA'];
     }
 
-    private function order(): array
+    private function order(?int $budget = null, ?string $nickname = null): array
     {
         $draft = $this->postJson(self::ENDPOINT.'/draft', [
+            'budget_cents' => $budget, 'nickname' => $nickname,
             'billing' => ['name' => 'Test User', 'country' => 'US', 'city' => 'New York', 'state' => 'NY',
                 'line1' => '1 Sandbox Lane', 'postcode' => '10001'],
         ])->assertOk();

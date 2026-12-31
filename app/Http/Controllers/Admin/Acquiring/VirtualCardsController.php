@@ -74,8 +74,14 @@ final class VirtualCardsController
         $holderStatus = VirtualCardProfile::where('user_id', $card->user_id)
             ->where('provider_mode', $mode)->where('issuer_account', $card->issuer_account ?? '')->value('status');
         $audit = DB::table('virtual_card_audit')->where('card_id', $card->id)->latest('id')->limit(25)->get();
-        $transactions = DB::table('virtual_card_transactions')->where('card_id', $card->id)
-            ->latest('created_at')->paginate(25)->withQueryString();
+        $feePosting = DB::table('wallet_transactions')->where('wallet_id', $card->wallet_id)
+            ->where('idempotency_key', 'virtual-card:fee:'.$card->id)->value('id');
+        $transactions = DB::table('virtual_card_transactions as t')
+            ->leftJoin('virtual_card_reservations as r', function ($join) {
+                $join->on('r.card_id', '=', 't.card_id')->on('r.reference', '=', DB::raw("CONCAT('spend:', t.id)"));
+            })
+            ->where('t.card_id', $card->id)->select('t.*', 'r.held_cents')
+            ->latest('t.occurred_at')->paginate(25)->withQueryString();
         $transactionIds = DB::table('virtual_card_transactions')->where('card_id', $card->id)
             ->selectRaw($mode === 'live' ? 'SUBSTR(id, 6)' : 'id');
         $receipts = DB::table('virtual_card_receipts')
@@ -90,7 +96,12 @@ final class VirtualCardsController
             ->when($mode === 'test', fn ($query) => $query->where('id', 'not like', 'live:%'))
             ->latest()->paginate(25, ['*'], 'receipts_page')->withQueryString();
 
-        return response()->view('admin::config.acquiring.virtual-card-detail', compact('mode', 'card', 'holderStatus', 'transactions', 'receipts', 'audit'))
+        $moves = DB::table('virtual_card_moves')->where('wallet_id', $card->wallet_id)
+            ->where(fn ($q) => $q->where('from_card', $card->id)->orWhere('to_card', $card->id))
+            ->latest('created_at')->limit(25)->get();
+        $budget = app(\App\Services\Issuing\CardBudgets::class)->balance($card);
+        return response()->view('admin::config.acquiring.virtual-card-detail',
+            compact('mode', 'card', 'feePosting', 'holderStatus', 'transactions', 'receipts', 'audit', 'moves', 'budget'))
             ->header('Cache-Control', 'private, no-store');
     }
 
@@ -139,6 +150,7 @@ final class VirtualCardsController
             'action' => ['required', 'in:save,check,activate'],
             'return_to' => ['sometimes', 'in:settings,ordering'],
             'enabled' => ['sometimes', 'boolean'],
+            'funding' => ['sometimes', 'required', 'in:remote,reserved'],
             'fee' => ['sometimes', 'required', 'numeric', 'decimal:0,2', 'min:0', 'max:10000'],
             'replacement_fee' => ['sometimes', 'required', 'numeric', 'decimal:0,2', 'min:0', 'max:10000'],
             'limit' => ['sometimes', 'required', 'numeric', 'decimal:0,2', 'min:0.01', 'max:5000'],
@@ -178,7 +190,7 @@ final class VirtualCardsController
                 $candidate[$field] = $data[$field];
             }
         }
-        foreach (['program', 'login_as', 'created_by', 'limit_currency'] as $field) {
+        foreach (['program', 'login_as', 'created_by', 'limit_currency', 'funding'] as $field) {
             if (array_key_exists($field, $data)) {
                 $candidate[$field] = $data[$field] ?? '';
             }
@@ -218,12 +230,23 @@ final class VirtualCardsController
             return $back->withErrors(['login_as' => __('virtual_cards.account_locked')]);
         }
 
+        $reserved = $candidate['funding'] === 'reserved';
+        if ($candidate['funding'] !== $previous['funding'] && !$check &&
+            VirtualCard::where('provider_mode', $mode)->whereNotIn('status', VirtualCard::TERMINAL)->exists()) {
+            return $back->withErrors(['funding' => __('virtual_cards.funding_locked')]);
+        }
         if ($candidate['enabled'] && ! $check) {
             $missing = [];
+            if ($reserved && !config("issuing.$mode.allow_reserved_orders")) {
+                $missing['funding'] = __('virtual_cards.remote_required');
+            }
             if (! filled($candidate['client_id']) || ! filled($candidate['api_key'])) {
                 $missing['client_id'] = __('virtual_cards.missing_credentials');
             }
-            foreach (['program', 'webhook_secret', 'remote_secret'] as $field) {
+            if (!array_filter(config("issuing.$mode.members", []))) {
+                $missing['members'] = __('virtual_cards.members_missing');
+            }
+            foreach ($reserved ? ['program', 'webhook_secret'] : ['program', 'webhook_secret', 'remote_secret'] as $field) {
                 if (! filled($candidate[$field])) {
                     $missing[$field] = __('virtual_cards.missing_'.$field);
                 }
@@ -239,17 +262,21 @@ final class VirtualCardsController
         // Basic settings may be saved before Issuing or Remote Authorization has been provisioned.
         if ($check || $candidate['enabled'] || $data['action'] === 'activate') {
             try {
-                $remoteReady = $airwallex->remoteAuthorizationReady($mode);
-                if ($check) {
+                $ready = $airwallex->fundingReady($mode, $candidate['funding']);
+                if ($check || ($reserved && $candidate['enabled'])) {
                     $airwallex->request('GET', 'cards', ['page_size' => 10], $mode);
                     $airwallex->request('GET', 'cardholders', ['page_size' => 10], $mode);
                     $airwallex->request('GET', 'card_transactions', ['page_size' => 10], $mode);
-
-                    return $back->with('virtual_cards_saved', __($remoteReady
+                }
+                if ($check && $reserved) {
+                    return $back->with('virtual_cards_saved', __($ready ? 'virtual_cards.reserved_ready' : 'virtual_cards.reserved_not_ready'));
+                }
+                if ($check) {
+                    return $back->with('virtual_cards_saved', __($ready
                         ? 'virtual_cards.connection_ready' : 'virtual_cards.connection_remote_needed'));
                 }
-                if ($candidate['enabled'] && ! $remoteReady) {
-                    return $back->withErrors(['enabled' => __('virtual_cards.remote_not_ready')]);
+                if ($candidate['enabled'] && ! $ready) {
+                    return $back->withErrors(['enabled' => __($reserved ? 'virtual_cards.reserved_not_ready' : 'virtual_cards.remote_not_ready')]);
                 }
             } catch (AirwallexUnavailable $error) {
                 return $back->withErrors(['connection' => __(match ($error->status) {

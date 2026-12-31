@@ -2,6 +2,7 @@
 
 namespace App\Services\Issuing;
 
+use App\Events\Wallet\CardChanged;
 use App\Enums\Wallet\TransactionDirection;
 use App\Enums\Wallet\TransactionType;
 use App\Models\User;
@@ -26,7 +27,7 @@ final class CardActivity
     public function authorize(array $data, string $nonce, string $mode): bool
     {
         $card = VirtualCard::where('provider_mode', $mode)->where('provider_id', $data['card_id'])->first();
-        if (! $card) {
+        if (! $card || $card->funded_limit_cents !== null) {
             return false;
         }
 
@@ -70,7 +71,7 @@ final class CardActivity
             // Clearing can consume an existing authorization. Only reserve the uncovered amount.
             $delta = $data['transaction_type'] === 'CLEARING' ? max(0, $amount - $held) : $amount;
             $owner = $card->issuer_account ? User::find($card->user_id) : null;
-            $approve = $card->status === 'active' && ! $card->freeze_requested
+            $approve = $card->status === 'active' && ! $card->freeze_requested && !$card->issue
                 && (! $reservation || ($reservation->card_id === $card->id
                     && ($delta === 0 || $reservation->period === now('UTC')->format('Y-m'))))
                 && (! $card->issuer_account || ($card->issuer_account === ($data['account_id'] ?? null)
@@ -86,6 +87,23 @@ final class CardActivity
                 && (! $stored || ($stored->card_id === $card->id && $stored->status === 'AUTHORIZED'));
             if ($approve) {
                 $this->reservations->set($wallet, $card, $reference, $held + $delta);
+                // A local decision is visible immediately. Only issuer reconciliation posts money.
+                $time = now('UTC');
+                if (!$stored) {
+                    DB::table('virtual_card_transactions')->insert([
+                        'id' => $transactionKey, 'card_id' => $card->id, 'status' => 'AUTHORIZED',
+                        'currency' => 'USD', 'amount_cents' => $held + $delta,
+                        'period' => $time->format('Y-m'), 'occurred_at' => $time,
+                        'created_at' => $time, 'updated_at' => $time,
+                    ]);
+                } elseif ($delta > 0) {
+                    DB::table('virtual_card_transactions')->where('id', $transactionKey)->update([
+                        'amount_cents' => (int) $stored->debited_cents + $held + $delta, 'updated_at' => $time,
+                    ]);
+                }
+                if ($delta > 0) {
+                    CardChanged::notify($card->user_id);
+                }
             }
             $this->complete($key, $approve ? 'authorized' : 'declined');
             $this->complete($nonceKey, 'used');
@@ -97,12 +115,14 @@ final class CardActivity
     public function reconcile(string $transactionId, string $mode): bool
     {
         $data = $this->airwallex->request('GET', 'card_transactions/'.rawurlencode($transactionId), mode: $mode);
-        if (($data['id'] ?? null) !== $transactionId) {
+        if (($data['id'] ?? null) !== $transactionId || empty($data['card_id']) || !in_array($data['status'] ?? null, self::STATES, true)) {
             return false;
         }
         $this->apply($data, $mode);
 
-        return DB::table('virtual_card_transactions')->where('id', self::modeKey($mode, $transactionId))->exists();
+        return DB::table('virtual_card_transactions')->where('id', self::modeKey($mode, $transactionId))
+            ->where('card_id', VirtualCard::where('provider_mode', $mode)->where('provider_id', $data['card_id'] ?? null)->select('id'))
+            ->exists();
     }
 
     public function reconcileRecent(string $mode): void
@@ -167,6 +187,10 @@ final class CardActivity
             $debit = self::cents($amounts['total_debited'] ?? 0);
             $credit = self::cents($amounts['total_credited'] ?? 0);
             $pending = self::cents($amounts['total_pending'] ?? 0);
+            // A stale snapshot must never restore an expired or settled hold.
+            if ($entry && $entry->status !== 'AUTHORIZED' && $pending > 0) {
+                return;
+            }
             $postedDebit = (int) ($entry->debited_cents ?? 0);
             $postedCredit = (int) ($entry->credited_cents ?? 0);
             $ref = 'spend:'.$id;
@@ -176,6 +200,11 @@ final class CardActivity
             }
             $held = (int) ($reservation->held_cents ?? 0);
             $issue = null;
+            $card->refresh();
+            $budget = $card->funded_limit_cents === null ? 0 : $this->reservations->held('budget:'.$card->id);
+            // Move collateral to/from merchant holds. Only clearing changes the ledger.
+            $cost = ($debit - $postedDebit) + $pending - $held;
+            $refund = $credit - $postedCredit;
 
             if (($card->provider_mode === 'live') !== $card->wallet_posting) {
                 $issue = 'settlement_wallet_review';
@@ -185,11 +214,15 @@ final class CardActivity
                 $issue = 'unsupported_billing';
             } elseif ($debit < $postedDebit || $credit < $postedCredit) {
                 $issue = 'provider_totals_changed';
-            } elseif ($debit > $postedDebit + $held || $pending > $held - ($debit - $postedDebit)) {
+            } elseif ($cost > $budget || ($card->funded_limit_cents !== null && $refund > 0
+                && !in_array($status, ['CLEARED', 'REVERSED'], true))) {
                 $issue = 'unreserved_settlement';
             } elseif ($debit > $postedDebit && $wallet->payment_review_required) {
                 $issue = 'settlement_wallet_review';
             } else {
+                if ($card->funded_limit_cents !== null && !$card->budget_released_at) {
+                    $this->reservations->set($wallet, $card, 'budget:'.$card->id, $budget - $cost);
+                }
                 $this->reservations->set($wallet, $card, $ref, $pending);
                 $meta = ['source' => ['name' => 'Airwallex'], 'reason' => 'virtual_card_activity', 'issuer_transaction_id' => $data['id'], 'card_id' => $card->id, 'last_four' => $card->last_four];
                 if ($debit > $postedDebit) {
@@ -210,22 +243,38 @@ final class CardActivity
                     if (! $card->wallet_posting && $card->issuer_account) {
                         $this->company->demoPosting($wallet, $id.':credit:'.$credit, $credit - $postedCredit);
                     }
+                    if ($card->funded_limit_cents !== null && !$card->budget_released_at) {
+                        // Issuer restores credits to the lifetime limit. Re-reserve the same funds.
+                        $this->reservations->set($wallet, $card, 'budget:'.$card->id, $budget - $cost + $refund);
+                    }
                     $postedCredit = $credit;
                 }
             }
+            if ($issue && $card->issuer_account && (!$card->freeze_requested || $card->issue !== $issue)) {
+                \Illuminate\Support\Facades\Log::warning('Card settlement requires review', [
+                    'card_id' => $card->id, 'transaction_id' => $id, 'issue' => $issue,
+                ]);
+                $card->update(['freeze_requested' => true, 'issue' => $issue]);
+                \App\Jobs\SyncVirtualCard::dispatch($card->id)->afterCommit();
+            }
             $merchant = data_get($data, 'merchant.name') ?? data_get($data, 'merchant.full_name') ?? data_get($data, 'merchant.additional_merchant_info.merchant_brand_name');
+            if (!$entry || $entry->status !== $status || $entry->issue !== $issue
+                || (int) $entry->debited_cents !== $postedDebit || (int) $entry->credited_cents !== $postedCredit
+                || ($issue === null && $pending !== $held)) {
+                CardChanged::notify($card->user_id);
+            }
             DB::table('virtual_card_transactions')->updateOrInsert(['id' => $id], [
                 'card_id' => $card->id,
                 'status' => $status,
                 'merchant' => is_string($merchant) ? Str::limit($merchant, 250, '') : null,
                 'currency' => ($amounts['currency'] ?? null) === 'USD' ? 'USD' : null,
-                'amount_cents' => max($debit ?? 0, $credit ?? 0, self::cents($amounts['total_authorized'] ?? 0) ?? 0,
+                'amount_cents' => max((int) ($entry->amount_cents ?? 0), $debit ?? 0, $credit ?? 0, $pending ?? 0, self::cents($amounts['total_authorized'] ?? 0) ?? 0,
                     self::cents($amounts['total_declined'] ?? 0) ?? 0),
                 'period' => $entry->period ?? $reservation->period ?? Carbon::parse($data['created_at'] ?? 'now')->utc()->format('Y-m'),
                 'debited_cents' => $postedDebit,
                 'credited_cents' => $postedCredit,
                 'issue' => $issue,
-                'occurred_at' => isset($data['created_at']) ? Carbon::parse($data['created_at'])->utc() : null,
+                'occurred_at' => isset($data['created_at']) ? Carbon::parse($data['created_at'])->utc() : ($entry->occurred_at ?? now()),
                 'provider_updated_at' => $updated,
                 'created_at' => $entry->created_at ?? now(),
                 'updated_at' => now(),
@@ -257,7 +306,7 @@ final class CardActivity
         return is_string($value) && preg_match('/^[a-zA-Z0-9_-]{1,100}$/D', $value) === 1;
     }
 
-    private static function cents(mixed $amount): ?int
+    public static function cents(mixed $amount): ?int
     {
         if (! is_numeric($amount) || ! preg_match('/^\d{1,10}(\.\d{1,2})?$/D', (string) $amount)) {
             return null;
