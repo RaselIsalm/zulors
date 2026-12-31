@@ -1,5 +1,5 @@
 <template>
-    <section class="space-y-4" aria-labelledby="virtual-cards-title">
+    <section class="virtual-cards space-y-4" aria-labelledby="virtual-cards-title">
         <header class="flex flex-wrap items-center justify-between gap-2">
             <h2 id="virtual-cards-title" class="text-par-l font-medium text-lab-pr">{{ $t('virtual_cards.title') }}</h2>
             <WalletButton v-if="cards.length && canStart" :label="$t('virtual_cards.create')" @click="openCreate" />
@@ -113,7 +113,7 @@
     </section>
 
     <WalletDialog v-if="dialog" :title="$t('virtual_cards.dialog_' + dialog)" icon="credit-card-up"
-        :busy="busy" bottom-sheet @close="closeDialog">
+        :busy="busy" bottom-sheet dark-actions @close="closeDialog">
         <p v-if="dialogError" role="alert" class="mb-3 text-par-s text-lab-pr">{{ dialogError }}</p>
 
         <form v-if="dialog === 'create'" id="billing-form" ref="billingForm" class="space-y-3 text-sm" @submit.prevent="saveBilling">
@@ -792,9 +792,21 @@ onUnmounted(() => {
 
 <style scoped>
 section[aria-labelledby="virtual-cards-title"] { container-type: inline-size; }
+.virtual-cards :deep(button) {
+    background: #111113 !important;
+    border: 1px solid #52525b !important;
+    border-radius: .5rem;
+    color: #fff !important;
+}
+.virtual-cards :deep(button:hover:not(:disabled)) { background: #27272a !important; }
+.virtual-cards :deep(button:disabled) { background: #3f3f46 !important; color: #f4f4f5 !important; opacity: .75; }
+.virtual-cards :deep(button .text-lab-pr),
+.virtual-cards :deep(button .text-lab-pr2),
+.virtual-cards :deep(button .text-lab-sc) { color: #fff !important; }
+.virtual-cards :deep(button .bg-fill-fv) { background: transparent !important; }
+.virtual-cards :deep(button:focus-visible) { outline-color: #a5b4fc; outline-offset: 2px; }
+.virtual-cards :deep(button.apply-card) { border-radius: 999px; }
 .apply-card { min-height: 3.25rem; border-radius: 999px; font-size: 1rem; font-weight: 600; }
-.apply-card:enabled { background: var(--color-lab-pr); color: var(--color-bg-pr); }
-.apply-card:disabled { opacity: 1; color: var(--color-lab-sc); }
 .cards-layout, .dashboard { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .chart { display: none; }
 @container (min-width: 40rem) {

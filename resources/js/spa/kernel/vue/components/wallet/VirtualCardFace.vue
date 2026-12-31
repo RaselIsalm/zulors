@@ -8,7 +8,7 @@
             <span v-if="portrait" class="self-end text-xs tracking-[.2em]">VIRTUAL</span>
             <div v-else-if="card" class="flex items-end justify-between gap-2">
                 <div class="min-w-0 space-y-1">
-                    <div v-if="card.name_on_card" class="line-clamp-2 wrap-anywhere uppercase">{{ card.name_on_card }}</div>
+                    <div v-if="card.nickname" class="line-clamp-2 wrap-anywhere uppercase">{{ card.nickname }}</div>
                     <div v-if="card.last_four" class="tracking-widest">•••• {{ card.last_four }}</div>
                 </div>
                 <span v-if="card.brand" class="text-base font-bold italic uppercase">{{ card.brand }}</span>
