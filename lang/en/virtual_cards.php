@@ -137,6 +137,7 @@ return [
     'tx_REFUNDED' => 'Refunded',
     'provider_unavailable' => 'Airwallex could not complete the request. Check the card status and try again.',
     'pan_access_denied' => 'Airwallex denied access to secure card details. PAN delegation must be enabled for this account and API key.',
+    'reveal_unavailable' => 'Airwallex could not show secure card details. Ask your Airwallex account manager to check PAN delegation and API key access, then try again.',
     'ordering_off' => 'Card ordering is currently closed.',
     'order_processing' => 'A card order is already processing.',
     'quota' => 'Your Wallet has reached its card limit.',

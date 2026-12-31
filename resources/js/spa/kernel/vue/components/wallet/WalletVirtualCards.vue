@@ -584,7 +584,7 @@ function frameMessage(event) {
     if (event.data?.type?.endsWith(':details:resize')) frameHeight.value = Math.max(180, Math.min(560, Number(event.data.height) || 290));
     if (event.data?.type?.endsWith(':details:error')) {
         revealUrl.value = '';
-        dialogError.value = __t('virtual_cards.provider_unavailable');
+        dialogError.value = __t('virtual_cards.reveal_unavailable');
     }
 }
 
@@ -716,7 +716,7 @@ async function reveal() {
         revealTimer = setTimeout(hideSensitive, Math.max(0, Math.min(60000, (expiry || Date.now() + 60000) - Date.now())));
     } catch (err) {
         if (version !== generation) return;
-        dialogError.value = message(err);
+        dialogError.value = err.response?.data?.message || __t('virtual_cards.reveal_unavailable');
     } finally {
         if (version === generation) busy.value = false;
     }
