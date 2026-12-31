@@ -9,6 +9,11 @@
             @if (session('virtual_cards_saved'))
                 <p role="status">{{ session('virtual_cards_saved') }}</p>
             @endif
+            @if (session('virtual_cards_setup_hint'))
+                <p>{{ session('virtual_cards_setup_hint') }}
+                    <a class="underline" href="{{ route('admin.acquiring.virtual-cards.ordering', ['mode' => $mode]) }}">{{ __('virtual_cards.advanced') }}</a>
+                </p>
+            @endif
             @if ($errors->any())
                 <div role="alert" class="rounded-lg border border-bord-pr p-3">
                     @foreach ($errors->all() as $message)

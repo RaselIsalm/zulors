@@ -463,6 +463,43 @@ final class VirtualCardsTest extends TestCase
             && $request->hasHeader('Authorization', 'Bearer sandbox-token') && ! $request->hasHeader('x-on-behalf-of'));
     }
 
+    public function test_live_setup_reports_issuer_mismatches_without_disclosing_secrets_or_writing_settings(): void
+    {
+        $admin = $this->user('setup-admin', 0);
+        $admin->update(['role' => UserRole::ADMIN]);
+        $this->actingAs($admin)->withoutVite();
+        $settings = app(VirtualCardSettings::class);
+        $settings->setProfile('live', array_replace($settings->profile('live'), ['enabled' => false, 'remote_secret' => '']));
+        $settings->save();
+        $expected = $this->remoteConfig('live');
+        Http::fake([
+            self::ISSUER.'authentication/login' => Http::response(['token' => 'fake-access-token']),
+            self::ISSUER.'issuing/config' => Http::sequence()
+                ->push(['remote_auth_settings' => array_replace($expected['remote_auth_settings'], [
+                    'enabled' => false, 'version' => 1, 'default_action' => 'AUTHORIZED',
+                    'url' => 'https://other.example/authorize?token=private', 'shared_secret' => 'private-provider-secret',
+                ])])
+                ->push([])
+                ->push($expected),
+            self::ISSUER.'issuing/*' => Http::response(['items' => []]),
+        ]);
+
+        $url = route('admin.acquiring.virtual-cards.update');
+        $input = ['mode' => 'live', 'return_to' => 'ordering', 'action' => 'check'];
+        $ordering = route('admin.acquiring.virtual-cards.ordering', ['mode' => 'live']);
+        $this->post($url, $input)->assertRedirect($ordering)->assertSessionHas('virtual_cards_saved', __('virtual_cards.connection_verified'));
+        $this->get($ordering)->assertOk()->assertSee(__('virtual_cards.check_setup', ['mode' => 'Live']))
+            ->assertSee(__('virtual_cards.remote_setup_disabled'))->assertSee(__('virtual_cards.remote_setup_version'))
+            ->assertSee(__('virtual_cards.remote_setup_callback'))->assertSee(__('virtual_cards.remote_setup_fallback'))
+            ->assertDontSee('private-provider-secret')->assertDontSee('other.example');
+        $this->post($url, $input)->assertSessionHasErrors(['enabled' => __('virtual_cards.remote_setup_missing')]);
+        $this->post($url, $input)->assertSessionHas('virtual_cards_saved', __('virtual_cards.connection_ready'))
+            ->assertSessionHas('virtual_cards_setup_hint', __('virtual_cards.missing_remote_secret'));
+        $this->assertFalse($settings->refresh()->profile('live')['enabled']);
+        $this->assertEmpty($settings->profile('live')['remote_secret']);
+        Http::assertNotSent(fn (Request $request) => $request->method() === 'POST' && str_contains($request->url(), '/issuing/'));
+    }
+
     public function test_admin_card_pages_separate_settings_orders_and_history(): void
     {
         $owner = $this->user('history-owner', 0);

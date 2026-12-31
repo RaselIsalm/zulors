@@ -267,21 +267,34 @@ final class VirtualCardsController
         // Basic settings may be saved before Issuing or Remote Authorization has been provisioned.
         if ($check || $candidate['enabled'] || $data['action'] === 'activate') {
             try {
-                $ready = $airwallex->fundingReady($mode, $candidate['funding']);
+                $issues = $airwallex->fundingIssues($mode, $candidate['funding']);
                 if ($check || ($reserved && $candidate['enabled'])) {
                     $airwallex->request('GET', 'cards', ['page_size' => 10], $mode);
                     $airwallex->request('GET', 'cardholders', ['page_size' => 10], $mode);
                     $airwallex->request('GET', 'card_transactions', ['page_size' => 10], $mode);
                 }
                 if ($check && $reserved) {
-                    return $back->with('virtual_cards_saved', __($ready ? 'virtual_cards.reserved_ready' : 'virtual_cards.reserved_not_ready'));
+                    if (!config("issuing.$mode.allow_reserved_orders")) {
+                        return $back->with('virtual_cards_saved', __('virtual_cards.connection_verified'))
+                            ->withErrors(['funding' => __('virtual_cards.remote_required')]);
+                    }
+
+                    return $back->with('virtual_cards_saved', __($issues === [] ? 'virtual_cards.reserved_ready' : 'virtual_cards.reserved_not_ready'));
                 }
-                if ($check) {
-                    return $back->with('virtual_cards_saved', __($ready
-                        ? 'virtual_cards.connection_ready' : 'virtual_cards.connection_remote_needed'));
+                if ($check && $issues === []) {
+                    $back->with('virtual_cards_saved', __('virtual_cards.connection_ready'));
+                    if (!filled($candidate['remote_secret'])) {
+                        $back->with('virtual_cards_setup_hint', __('virtual_cards.missing_remote_secret'));
+                    }
+
+                    return $back;
                 }
-                if ($candidate['enabled'] && ! $ready) {
-                    return $back->withErrors(['enabled' => __($reserved ? 'virtual_cards.reserved_not_ready' : 'virtual_cards.remote_not_ready')]);
+                if ($issues !== [] && ($check || $candidate['enabled'])) {
+                    if ($check) {
+                        $back->with('virtual_cards_saved', __('virtual_cards.connection_verified'));
+                    }
+
+                    return $back->withErrors(['enabled' => array_map(fn ($issue) => __('virtual_cards.'.$issue), $issues)]);
                 }
             } catch (AirwallexUnavailable $error) {
                 return $back->withErrors(['connection' => __(match ($error->status) {

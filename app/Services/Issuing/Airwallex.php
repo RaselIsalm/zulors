@@ -62,22 +62,35 @@ final class Airwallex
 
     public function fundingReady(string $mode, string $funding): bool
     {
+        return $this->fundingIssues($mode, $funding) === [];
+    }
+
+    /**
+     * Return translation keys so provider URLs and secrets stay out of error messages.
+     *
+     * @return list<string>
+     */
+    public function fundingIssues(string $mode, string $funding): array
+    {
         $config = $this->request('GET', 'config', mode: $mode);
         if ($funding === 'reserved') {
             // Do not change account-wide settings on an issuer shared with other products.
-            return is_array($config['spending_limit_settings'] ?? null)
+            $ready = is_array($config['spending_limit_settings'] ?? null)
                 && (!isset($config['remote_auth_settings']) || ($config['remote_auth_settings']['enabled'] ?? null) === false);
+
+            return $ready ? [] : ['reserved_not_ready'];
         }
 
-        return $funding === 'remote' && $this->remoteAuthorizationReady($mode, $config);
-    }
+        $remote = $config['remote_auth_settings'] ?? null;
+        if ($funding !== 'remote' || !is_array($remote) || $remote === []) {
+            return ['remote_setup_missing'];
+        }
 
-    public function remoteAuthorizationReady(string $mode, ?array $config = null): bool
-    {
-        $remote = ($config ?? $this->request('GET', 'config', mode: $mode))['remote_auth_settings'] ?? [];
-        return ($remote['enabled'] ?? false) === true
-            && (int) ($remote['version'] ?? 0) === 2
-            && ($remote['default_action'] ?? null) === 'DECLINED'
-            && ($remote['url'] ?? null) === route(VirtualCardSettings::callbackRoute('remote-authorization', $mode));
+        return array_keys(array_filter([
+            'remote_setup_disabled' => ($remote['enabled'] ?? false) !== true,
+            'remote_setup_version' => (int) ($remote['version'] ?? 0) !== 2,
+            'remote_setup_fallback' => ($remote['default_action'] ?? null) !== 'DECLINED',
+            'remote_setup_callback' => ($remote['url'] ?? null) !== route(VirtualCardSettings::callbackRoute('remote-authorization', $mode)),
+        ]));
     }
 }
