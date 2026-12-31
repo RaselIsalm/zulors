@@ -14,8 +14,8 @@ on:
         type: boolean
 
 concurrency:
-  group: zulors-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  group: zulors-${{ github.ref }}-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || 'manual' }}
+  cancel-in-progress: false
 
 jobs:
   build:
