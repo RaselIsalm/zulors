@@ -144,7 +144,7 @@ try {
         await entry.click();
         await expect(page.getByRole('heading', { name: 'Virtual cards', exact: true })).toBeVisible();
         const offer = page.locator('section[aria-labelledby="virtual-cards-title"]');
-        const face = offer.locator('.face');
+        const face = offer.locator('.face:not(.back)');
         await expect(offer.getByText('Card design · Free', { exact: true })).toBeVisible();
         await expect(offer.getByText(/Standard edition/i)).toHaveCount(0);
         const preview = await face.boundingBox();
@@ -339,6 +339,22 @@ try {
         await expect(page.getByText(/Cancelled/)).toBeVisible();
         await backToWallet();
         await expect(page.getByRole('button', { name: /^Deposit money/ })).toBeVisible();
+        cards = [{ ...mockCard }, { ...mockCard, id: '4f11dc98-b2a7-48cd-b785-f15c0258ea0c', nickname: 'Backup', last_four: '5678' }];
+        await page.goto(origin + '/wallet?action=virtual-cards');
+        const picker = page.getByRole('button', { name: /Choose a card.*Subscriptions/ });
+        await picker.click();
+        const chooser = page.getByRole('dialog', { name: 'Choose a card' });
+        await expect(chooser.getByRole('heading', { name: 'Choose a card' })).toBeVisible();
+        await expect(chooser.getByRole('button', { name: /Subscriptions/ })).toHaveAttribute('aria-pressed', 'true');
+        const bounds = await chooser.locator('[id^="headlessui-dialog-panel"]').boundingBox();
+        assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1);
+        assert(Math.abs(bounds.y + bounds.height / 2 - (width === 430 ? 932 : 900) / 2) < 30, 'Card chooser should be centered');
+        await chooser.getByRole('button', { name: /Backup/ }).click();
+        await expect(chooser).toHaveCount(0);
+        await expect(page.getByRole('button', { name: /Choose a card.*Backup/ })).toBeVisible();
+        await page.getByRole('button', { name: /Choose a card.*Backup/ }).click();
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
         console.log('Virtual Cards flow passed at ' + width + 'px');
         await page.close();
     }

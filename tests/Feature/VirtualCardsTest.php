@@ -463,6 +463,14 @@ final class VirtualCardsTest extends TestCase
             ->assertJsonPath('data.number', '4000000000001234')
             ->assertJsonPath('data.cvv', '123')
             ->assertJsonPath('data.expiry_month', 12);
+        // Background warming must not exhaust the user's explicit reveal allowance.
+        for ($i = 0; $i < 3; $i++) {
+            $this->postJson($url, ['prefetch' => true])->assertOk();
+        }
+        $this->postJson($url, ['prefetch' => true])->assertTooManyRequests();
+        for ($i = 0; $i < 5; $i++) {
+            $this->postJson($url)->assertOk()->assertJsonPath('data.kind', 'direct');
+        }
         $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
         $this->assertStringNotContainsString('4000000000001234', json_encode(DB::table('virtual_cards')->first()));
         Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/pantokens/create'));

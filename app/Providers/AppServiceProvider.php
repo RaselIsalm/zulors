@@ -44,6 +44,10 @@ class AppServiceProvider extends ServiceProvider
         \Illuminate\Support\Facades\RateLimiter::for('binance-reviews', fn ($request) =>
             \Illuminate\Cache\RateLimiting\Limit::perMinute(20)->by('binance-reviews:'.$request->user()->id));
 
+        \Illuminate\Support\Facades\RateLimiter::for('virtual-card-reveal', fn ($request) =>
+            \Illuminate\Cache\RateLimiting\Limit::perMinute($request->boolean('prefetch') ? 4 : 12)
+                ->by('virtual-card-'.($request->boolean('prefetch') ? 'prefetch:' : 'reveal:').$request->user()->id));
+
         Post::observe(PostAutoTestReactionObserver::class);
         \App\Models\Reaction::observe(\App\Observers\PostReactionMembershipObserver::class);
 

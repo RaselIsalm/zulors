@@ -31,12 +31,12 @@
         </div>
         <div v-else class="cards-layout">
             <nav v-if="cards.length > 1" class="cards-picker min-w-0" :aria-label="$t('virtual_cards.choose')">
-                <label class="cards-select block text-par-s text-lab-sc">
-                    {{ $t('virtual_cards.choose') }}
-                    <select :value="selectedId" class="card-field border border-bord-pr bg-fill-fv text-lab-pr" @change="selectCard($event.target.value)">
-                        <option v-for="card in cards" :key="card.id" :value="card.id">{{ cardLabel(card) }}</option>
-                    </select>
-                </label>
+                <span id="cards-picker-label" class="block text-par-s text-lab-sc">{{ $t('virtual_cards.choose') }}</span>
+                <button type="button" class="card-field card-picker-trigger items-center justify-between gap-3 border border-bord-pr bg-fill-fv text-left text-lab-pr"
+                    aria-haspopup="dialog" :aria-expanded="dialog === 'choose'" aria-labelledby="cards-picker-label cards-picker-value" @click="openDialog('choose')">
+                    <span id="cards-picker-value" class="min-w-0 flex-1 wrap-anywhere">{{ cardLabel(selected) }}</span>
+                    <SvgIcon name="chevron-down" type="line" classes="size-5 shrink-0" aria-hidden="true" />
+                </button>
             </nav>
             <div class="dashboard">
                 <div class="min-w-0 space-y-4 rounded-2xl border border-bord-pr bg-bg-pr p-4">
@@ -115,11 +115,22 @@
         </div>
     </section>
 
-    <WalletDialog v-if="dialog" :title="$t('virtual_cards.dialog_' + dialog)" icon="credit-card-up"
-        :busy="busy" bottom-sheet @close="closeDialog">
+    <WalletDialog v-if="dialog" :title="$t(dialog === 'choose' ? 'virtual_cards.choose' : 'virtual_cards.dialog_' + dialog)" icon="credit-card-up"
+        :busy="busy" :bottom-sheet="dialog !== 'choose'" @close="closeDialog">
         <p v-if="dialogError" role="alert" class="mb-3 text-par-s text-lab-pr">{{ dialogError }}</p>
 
-        <form v-if="dialog === 'create'" id="billing-form" ref="billingForm" class="space-y-3 text-sm" @submit.prevent="saveBilling">
+        <div v-if="dialog === 'choose'" class="space-y-1" role="group" :aria-label="$t('virtual_cards.choose')">
+            <button v-for="card in cards" :key="card.id" type="button" :aria-pressed="card.id === selectedId"
+                class="flex min-h-12 w-full items-center gap-3 rounded-lg border px-3 py-3 text-left text-par-m transition-colors focus-visible:outline-2 focus-visible:outline-brand-900"
+                :class="card.id === selectedId ? 'border-edge-pr bg-fill-qt' : 'border-transparent hover:bg-fill-fv'" @click="chooseCard(card.id)">
+                <SvgIcon name="credit-card-02" type="line" classes="size-5 shrink-0 text-lab-sc" aria-hidden="true" />
+                <span class="min-w-0 flex-1 wrap-anywhere">{{ cardLabel(card) }}</span>
+                <span class="flex size-4 shrink-0 items-center justify-center rounded-full border border-edge-pr" aria-hidden="true">
+                    <SvgIcon v-if="card.id === selectedId" name="check" classes="size-3" />
+                </span>
+            </button>
+        </div>
+        <form v-else-if="dialog === 'create'" id="billing-form" ref="billingForm" class="space-y-3 text-sm" @submit.prevent="saveBilling">
             <label v-if="settings.funding === 'reserved'" class="block">{{ $t('virtual_cards.initial_budget') }}
                 <input v-model="form.budget" type="number" inputmode="decimal" min="0.01" step="0.01" :max="quotedLimit / 100" required
                     class="card-field border border-bord-pr bg-fill-fv text-lab-pr">
@@ -251,6 +262,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
 import { colibriAPI } from '@/kernel/services/api-client/native/index.js';
 import VirtualCardFace from './VirtualCardFace.vue';
+import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
 import VirtualCardBilling from './VirtualCardBilling.vue';
 import WalletButton from './WalletButton.vue';
 import WalletBalanceToggle from './WalletBalanceToggle.vue';
@@ -471,6 +483,14 @@ function openDialog(name) {
     fields.value = {};
     dialog.value = name;
     if (!route.query.card_dialog) router.push({ query: { ...route.query, card_dialog: '1' } });
+}
+
+async function chooseCard(id) {
+    resetDialog();
+    const { card_dialog, ...query } = route.query;
+    if (card_dialog) await router.replace({ query });
+    selectCard(id);
+    nextTick(prefetchCardDetails);
 }
 
 function openReveal() {
@@ -981,6 +1001,7 @@ progress { appearance: none; border: 0; border-radius: 8px; overflow: hidden; ba
 progress::-webkit-progress-bar { background: transparent; }
 progress::-webkit-progress-value { background: #7066e5; border-radius: 8px; }
 .card-field { display: block; width: 100%; min-height: 44px; margin-top: 0.25rem; border-radius: 0.5rem; padding: 0.45rem 0.6rem; }
+.card-picker-trigger { display: flex; }
 .field-error { display: block; margin-top: 0.25rem; font-size: 0.875rem; }
 .cancel-card :deep(.text-lab-pr) { color: light-dark(#ad252d, #ffa4a4); }
 </style>

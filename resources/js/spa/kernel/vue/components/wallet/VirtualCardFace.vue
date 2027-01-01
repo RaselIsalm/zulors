@@ -1,7 +1,7 @@
 <template>
     <div class="card-stage" :class="{ portrait, issuing, flipped }">
         <div class="flipper">
-        <div class="face" :class="{ frozen: card?.status === 'inactive' }">
+        <div class="face" :class="{ frozen: card?.status === 'inactive' }" :aria-hidden="flipped" :inert="flipped">
             <div class="flex items-center justify-between gap-2">
                 <span v-if="!portrait" class="text-xs tracking-[.2em]">VIRTUAL</span>
                 <span class="wordmark inline-flex items-center gap-1 text-base font-semibold"><img :src="logo" alt="" class="size-6 object-contain">Zulors</span>
@@ -15,7 +15,7 @@
                 <span v-if="card.brand" class="text-base font-bold italic uppercase">{{ card.brand }}</span>
             </div>
         </div>
-        <div v-if="flipped" class="face back" :aria-label="$t('virtual_cards.card_details')">
+        <div class="face back" :aria-hidden="!flipped" :inert="!flipped" :aria-label="$t('virtual_cards.card_details')">
             <span class="back-heading">{{ $t('virtual_cards.card_details') }}</span>
             <div class="back-fields">
                 <div class="back-field">
@@ -57,8 +57,8 @@ const logo = embedder('assets.logos.url');
     aspect-ratio: 1.586;
     perspective: 1000px;
 }
-.flipper { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform .55s cubic-bezier(.2,.8,.2,1); }
-.flipped .flipper { transform: rotateY(180deg); }
+.flipper { position: absolute; inset: 0; transform-style: preserve-3d; transform: translateZ(0) rotateY(0deg); will-change: transform; transition: transform .5s cubic-bezier(.4,0,.2,1); }
+.flipped .flipper { transform: translateZ(0) rotateY(180deg); }
 .portrait {
     width: min(100%, clamp(14rem, 41vh, 24rem));
     width: min(100%, clamp(14rem, 41svh, 24rem));
@@ -86,6 +86,7 @@ const logo = embedder('assets.logos.url');
         radial-gradient(ellipse at 8% 0%, #444556, transparent 65%), #161722;
     box-shadow: inset 0 0 0 1px #ffffff24, inset 0 1px #ffffff26, 0 12px 32px -16px #5144bd80;
     backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
 }
 .back { transform: translateY(-50%) rotateY(180deg); }
 .back-heading { color: white; font-size: .875rem; font-weight: 400; letter-spacing: normal; }
@@ -102,7 +103,7 @@ const logo = embedder('assets.logos.url');
 @media (prefers-reduced-motion: reduce) { .flipper { transition: none; } }
 @media (prefers-reduced-motion: no-preference) {
     .issuing { animation: settle .55s ease-out; }
-    .issuing .face { animation: turn .55s ease-out; }
+    .issuing .face:not(.back) { animation: turn .55s ease-out; }
 }
 @keyframes settle {
     from { aspect-ratio: 1; }
