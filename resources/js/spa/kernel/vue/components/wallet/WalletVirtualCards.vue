@@ -352,6 +352,15 @@ let activityTimer;
 let revealTimer;
 let copiedTimer;
 let revealVersion = 0;
+let warmDetails = null;
+let warmCardId = null;
+let warmUntil = 0;
+let warmRequest = null;
+let warmExpiryTimer;
+let warmVersion = 0;
+let warmRetryAt = 0;
+let warmTimer;
+let warmSuppressed = false;
 let version = 0;
 let loadInFlight = false;
 let disposed = false;
@@ -461,6 +470,7 @@ function openDialog(name) {
 function openReveal() {
     if (cardFlipped.value) {
         clearCardDetails();
+        warmSuppressed = true;
         return;
     }
     revealError.value = '';
@@ -473,10 +483,80 @@ function clearCardDetails() {
     revealVersion++;
     clearTimeout(revealTimer);
     clearTimeout(copiedTimer);
+    clearWarmDetails();
     revealed.value = null;
     cardFlipped.value = false;
     revealBusy.value = false;
     copiedField.value = '';
+}
+
+function clearWarmDetails() {
+    warmVersion++;
+    clearTimeout(warmExpiryTimer);
+    warmDetails = null;
+    warmCardId = null;
+    warmUntil = 0;
+    warmRequest = null;
+}
+
+function validDirectDetails(data) {
+    return data?.kind === 'direct' && /^\d{12,19}$/.test(data.number)
+        && /^\d{3,4}$/.test(data.cvv) && Number.isInteger(Number(data.expiry_month))
+        && Number(data.expiry_month) >= 1 && Number(data.expiry_month) <= 12
+        && Number.isInteger(Number(data.expiry_year));
+}
+
+function takeWarmDetails(id) {
+    if (warmCardId !== id || !warmDetails || Date.now() >= warmUntil) return null;
+    const cached = warmDetails;
+    clearWarmDetails();
+    return cached;
+}
+
+function prefetchCardDetails() {
+    const card = selected.value;
+    if (disposed || document.hidden || warmSuppressed || card?.status !== 'active' || !card.company
+        || cardFlipped.value || dialog.value || Date.now() < warmRetryAt) return;
+    if (warmCardId === card.id && warmDetails && Date.now() < warmUntil - 5000) return;
+    if (warmCardId === card.id && warmRequest) return warmRequest;
+    if (warmCardId !== card.id || !warmDetails || Date.now() >= warmUntil) clearWarmDetails();
+    else {
+        warmVersion++;
+        clearTimeout(warmExpiryTimer);
+        warmExpiryTimer = setTimeout(() => {
+            if (Date.now() >= warmUntil) clearWarmDetails();
+        }, Math.max(0, warmUntil - Date.now()));
+    }
+    const generation = warmVersion;
+    warmCardId = card.id;
+    warmRetryAt = Date.now() + 20000;
+    warmRequest = (async () => {
+        try {
+            const { data } = await api().with({ prefetch: true }).sendTo('virtual-cards/' + card.id + '/reveal');
+            if (generation !== warmVersion || selectedId.value !== card.id || document.hidden || disposed) return;
+            if (!validDirectDetails(data.data)) {
+                warmSuppressed = true;
+                return;
+            }
+            const providerExpiry = Date.parse(data.data.expires_at);
+            const remaining = providerExpiry - Date.now();
+            if (!Number.isFinite(remaining) || remaining <= 0) return;
+            warmDetails = { details: { number: data.data.number, cvv: data.data.cvv,
+                expiry_month: data.data.expiry_month, expiry_year: data.data.expiry_year },
+                expiresAt: providerExpiry };
+            clearTimeout(warmExpiryTimer);
+            warmUntil = Date.now() + Math.min(30000, remaining);
+            warmExpiryTimer = setTimeout(() => {
+                if (generation === warmVersion) clearWarmDetails();
+            }, Math.min(30000, remaining));
+        } catch {
+            warmSuppressed = true;
+            // The ordinary reveal path reports errors after the user requests details.
+        } finally {
+            if (generation === warmVersion) warmRequest = null;
+        }
+    })();
+    return warmRequest;
 }
 
 async function copyDetail(field) {
@@ -613,12 +693,16 @@ onBeforeRouteLeave(allowNavigation);
 
 function hideSensitive() {
     if (cardFlipped.value || revealBusy.value) clearCardDetails();
+    else clearWarmDetails();
     if (['reveal', 'address', 'cancel', 'reorder', 'unfreeze', 'move'].includes(dialog.value)) dismiss();
 }
 
 function visibilityChange() {
     if (document.hidden) hideSensitive();
     else {
+        warmSuppressed = false;
+        warmRetryAt = 0;
+        prefetchCardDetails();
         load(true);
         if (page.value <= 1) loadActivity();
     }
@@ -756,14 +840,26 @@ async function reveal() {
     else busy.value = true;
     dialogError.value = '';
     try {
+        if (direct) {
+            let cached = takeWarmDetails(selectedId.value);
+            const pending = !cached && warmCardId === selectedId.value ? warmRequest : null;
+            if (pending) await pending;
+            if (version !== generation || directGeneration !== revealVersion || document.hidden) return;
+            if (!cached) cached = takeWarmDetails(selectedId.value);
+            if (cached) {
+                revealed.value = cached.details;
+                revealTimer = setTimeout(() => { clearCardDetails(); warmSuppressed = true; }, Math.min(60000, Math.max(0, cached.expiresAt - Date.now())));
+                return;
+            }
+        }
         const { data } = await api().with({}).sendTo('virtual-cards/' + selectedId.value + '/reveal');
         if (version !== generation || directGeneration !== revealVersion || document.hidden) return;
         if (data.data.kind === 'direct') {
-            if (!direct || !/^\d{12,19}$/.test(data.data.number) || !/^\d{3,4}$/.test(data.data.cvv)) throw new Error();
+            if (!direct || !validDirectDetails(data.data)) throw new Error();
             revealed.value = { number: data.data.number, cvv: data.data.cvv,
                 expiry_month: data.data.expiry_month, expiry_year: data.data.expiry_year };
             const expiry = Date.parse(data.data.expires_at);
-            revealTimer = setTimeout(clearCardDetails, Math.max(0, Math.min(60000, (expiry || Date.now() + 60000) - Date.now())));
+            revealTimer = setTimeout(() => { clearCardDetails(); warmSuppressed = true; }, Math.max(0, Math.min(60000, (expiry || Date.now() + 60000) - Date.now())));
             return;
         }
         const url = new URL(data.data.url);
@@ -805,14 +901,25 @@ watch(selected, card => {
     if (!card || card.id !== newCardId.value || !['processing', 'active'].includes(card.status)) newCardId.value = null;
 });
 
+watch(() => selected.value?.status, (status, previous) => {
+    if (status === 'active' && previous && previous !== 'active') {
+        warmSuppressed = false;
+        warmRetryAt = 0;
+        prefetchCardDetails();
+    }
+});
+
 watch(selectedId, id => {
     clearCardDetails();
+    warmSuppressed = false;
+    warmRetryAt = 0;
     revealError.value = '';
     items.value = [];
     page.value = 0;
     hasMore.value = false;
     refreshDetails(id);
     loadActivity();
+    prefetchCardDetails();
 });
 
 onMounted(() => {
@@ -831,6 +938,7 @@ onMounted(() => {
             props.walletStore.fetchWalletData().catch(() => {});
         }
     }, 20000);
+    warmTimer = setInterval(prefetchCardDetails, 25000);
     document.addEventListener('visibilitychange', visibilityChange);
     window.addEventListener('pagehide', hideSensitive);
     window.addEventListener('message', frameMessage);
@@ -841,6 +949,7 @@ onUnmounted(() => {
     resetDialog();
     clearInterval(pollTimer);
     clearInterval(activityTimer);
+    clearInterval(warmTimer);
     document.removeEventListener('visibilitychange', visibilityChange);
     window.removeEventListener('pagehide', hideSensitive);
     window.removeEventListener('message', frameMessage);

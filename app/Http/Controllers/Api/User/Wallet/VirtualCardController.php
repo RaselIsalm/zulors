@@ -203,9 +203,11 @@ final class VirtualCardController
     public function reveal(Request $request, string $id): JsonResponse
     {
         $card = $this->owned($request, $id);
+        $prefetch = $request->boolean('prefetch');
         abort_unless($card->provider_id && $card->status === 'active', 409, __('virtual_cards.action_unavailable'));
         abort_if($card->freeze_requested || ($card->issuer_account && ! $this->company->eligible($request->user(), $card->provider_mode)), 403);
-        $this->company->audit($request, $card, 'reveal');
+        abort_if($prefetch && ! $card->issuer_account, 403);
+        $this->company->audit($request, $card, $prefetch ? 'prefetch' : 'reveal');
 
         // Airwallex permits direct details for non-personalized cards. Verify the
         // issuer's card type on every reveal; never use this path for personal cards.
@@ -237,6 +239,10 @@ final class VirtualCardController
             } catch (AirwallexUnavailable) {
                 // A card without direct-details access may still have PAN delegation.
             }
+        }
+
+        if ($prefetch) {
+            return $this->response(['kind' => 'unavailable']);
         }
 
         try {

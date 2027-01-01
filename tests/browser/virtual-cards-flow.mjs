@@ -61,6 +61,8 @@ try {
         let budget = 0;
         let cards = [];
         let createRequests = 0;
+        let prefetchCompleted = 0;
+        let requestedReveals = 0;
         let readsUntilActive = 0;
         await page.route('**/api/wallet/virtual-cards**', async route => {
             const url = new URL(route.request().url());
@@ -117,9 +119,11 @@ try {
                 cards[0].status = { reorder: 'closed', freeze: 'inactive', unfreeze: 'active', cancel: 'closed' }[action];
                 data = cards[0];
             } else if (pathname.endsWith('/reveal')) {
-                assert.deepEqual(route.request().postDataJSON(), {});
+                const prefetch = route.request().postDataJSON().prefetch === true;
+                assert.deepEqual(route.request().postDataJSON(), prefetch ? { prefetch: true } : {});
+                if (!prefetch) requestedReveals++;
                 if (directReveal) await new Promise(resolve => setTimeout(resolve, 700));
-                data = directReveal
+                data = prefetch && !directReveal ? { kind: 'unavailable' } : directReveal
                     ? { kind: 'direct', number: '4000000000001234', cvv: '123', expiry_month: 12, expiry_year: 2035,
                         expires_at: new Date(Date.now() + 60000).toISOString() }
                     : { url: 'https://airwallex.com/issuing/pci/v2/card/details#fake-token', expires_at: new Date(Date.now() + 60000).toISOString() };
@@ -128,6 +132,7 @@ try {
                     budget_cents: budget, available_cents: available, spendable_cents: cards[0].status === 'active' ? (budget || available) : 0, billing: savedBilling };
             }
             await route.fulfill({ json: { data } });
+            if (pathname.endsWith('/reveal') && route.request().postDataJSON().prefetch === true) prefetchCompleted++;
         });
         await page.route('https://airwallex.com/issuing/pci/**', route => route.fulfill({ body: 'Isolated secure view fixture' }));
         await page.goto(origin + '/__binance-test/login/owner');
@@ -261,18 +266,22 @@ try {
         await expect(page.getByText(/Frozen/)).toBeVisible();
         await expect(offer.getByText('$0.00', { exact: true })).toBeVisible();
         await expect(page.getByRole('button', { name: 'View details' })).toBeDisabled();
+        const beforeUnfreezePrefetch = prefetchCompleted;
         await page.getByRole('button', { name: 'Manage card', exact: true }).click();
         await page.getByRole('button', { name: 'Unfreeze card', exact: true }).click();
         await page.getByLabel('Your current password').fill('test-password');
         await page.getByRole('dialog').getByRole('button', { name: 'Unfreeze card', exact: true }).click();
         await expect(page.getByRole('button', { name: 'View details' })).toBeEnabled();
+        if (directReveal) await expect.poll(() => prefetchCompleted).toBeGreaterThan(beforeUnfreezePrefetch);
         assert.equal(await page.evaluate(() => window.cardTurns), expectedTurns);
         await page.getByRole('button', { name: 'View details' }).click();
         if (directReveal) {
             await expect(page.locator('.card-stage.flipped')).toHaveCount(1, { timeout: 300 });
             await expect(page.locator('.loading-cover, .loading-spinner')).toHaveCount(0);
-            await expect(page.getByText('•••• •••• •••• ••••')).toBeVisible();
+            assert.equal(requestedReveals, 0, 'The ready card details should be reused without a second request');
+            await expect(page.getByText('•••• •••• •••• ••••')).toHaveCount(0);
             await expect(page.getByText('4000 0000 0000 1234')).toBeVisible();
+            await expect(page.getByText('Card details', { exact: true })).toHaveCSS('font-weight', '400');
             assert(await page.locator('.card-stage').evaluate(el => {
                 const front = el.querySelector('.face:not(.back)');
                 const back = el.querySelector('.face.back');

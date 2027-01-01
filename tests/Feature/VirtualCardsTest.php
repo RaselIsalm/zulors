@@ -453,6 +453,10 @@ final class VirtualCardsTest extends TestCase
 
         $url = self::ENDPOINT.'/'.$card->id.'/reveal';
         $this->actingAs($this->user('direct-detail-stranger', 10))->postJson($url)->assertNotFound();
+        $warm = $this->actingAs($owner)->postJson($url, ['prefetch' => true])->assertOk()
+            ->assertJsonPath('data.kind', 'direct');
+        $this->assertStringContainsString('no-store', $warm->headers->get('Cache-Control'));
+        $this->assertDatabaseHas('virtual_card_audit', ['card_id' => $card->id, 'action' => 'prefetch']);
         $response = $this->actingAs($owner)->postJson($url)->assertOk()
             ->assertJsonPath('data.kind', 'direct')
             ->assertJsonPath('data.number', '4000000000001234')
@@ -474,6 +478,9 @@ final class VirtualCardsTest extends TestCase
             self::ISSUER.'issuing/pantokens/create' => Http::response(['token' => 'iframe-token']),
         ]);
 
+        $this->actingAs($owner)->postJson(self::ENDPOINT.'/'.$card->id.'/reveal', ['prefetch' => true])->assertOk()
+            ->assertJsonPath('data.kind', 'unavailable')->assertJsonMissingPath('data.url');
+        Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/pantokens/create'));
         $this->actingAs($owner)->postJson(self::ENDPOINT.'/'.$card->id.'/reveal')->assertOk()
             ->assertJsonMissingPath('data.number')->assertJsonMissingPath('data.kind');
         Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/details'));

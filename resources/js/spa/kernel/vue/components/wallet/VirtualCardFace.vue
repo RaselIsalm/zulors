@@ -88,7 +88,7 @@ const logo = embedder('assets.logos.url');
     backface-visibility: hidden;
 }
 .back { transform: translateY(-50%) rotateY(180deg); }
-.back-heading { color: #ffffffb8; font-size: .75rem; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; }
+.back-heading { color: white; font-size: .875rem; font-weight: 400; letter-spacing: normal; }
 .back-fields { display: grid; gap: clamp(.65rem, 2vw, 1rem); }
 .back-field { min-width: 0; }
 .back-label { display: flex; align-items: center; gap: .35rem; color: #ffffffb8; font-size: .7rem; }
