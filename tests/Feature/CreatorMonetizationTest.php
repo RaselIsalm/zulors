@@ -118,6 +118,7 @@ class CreatorMonetizationTest extends TestCase
             'type' => PostType::IMAGE,
         ]);
         $service = app(CreatorMonetizationService::class);
+        $this->travelTo($now);
 
         $this->assertFalse($service->recordQualifiedPostView($viewer, $post, ['visible_ms' => 2999], 'post_dwell', $now));
         $this->assertTrue($service->recordQualifiedPostView($viewer, $post, ['visible_ms' => 3000], 'post_dwell', $now));
