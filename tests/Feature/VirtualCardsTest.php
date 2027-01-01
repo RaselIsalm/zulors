@@ -1059,19 +1059,29 @@ final class VirtualCardsTest extends TestCase
             'url' => route(VirtualCardSettings::callbackRoute('remote-authorization', $mode))]];
     }
 
-    public function test_live_linked_orders_are_disabled_before_fee_reservation(): void
+    public function test_linked_orders_are_limited_per_owner_and_reserve_each_wallet_separately(): void
     {
+        Queue::fake();
         $settings = app(VirtualCardSettings::class);
         $settings->setProfile('live', array_replace($settings->profile('live'), [
-            'funding' => 'linked', 'remote_secret' => '', 'company_fee_cents' => 100,
+            'funding' => 'linked', 'remote_secret' => '', 'company_fee_cents' => 100, 'max_cards' => 3,
         ]));
         $settings->save();
-        $this->actingAs($user = $this->user('linked-fee', 1));
-        $this->assertFalse($settings->ordering('live'));
-        $this->postJson(self::ENDPOINT.'/draft', ['billing' => ['name' => 'Test User', 'country' => 'US',
-            'city' => 'New York', 'state' => 'NY', 'line1' => '1 Sandbox Lane', 'postcode' => '10001']])->assertForbidden();
-        $this->assertDatabaseCount('virtual_cards', 0);
-        $this->assertSame(0, (int) $user->wallet()->first()->virtual_card_reserved_cents);
+        foreach (['linked-owner-a', 'linked-owner-b'] as $name) {
+            $this->actingAs($user = $this->user($name, 20));
+            $this->getJson(self::ENDPOINT)->assertJsonPath('data.max_cards', 1)->assertJsonPath('data.used_slots', 0);
+            $order = $this->order();
+            $id = $this->postJson(self::ENDPOINT, $order)->assertAccepted()->json('data.id');
+            $this->postJson(self::ENDPOINT, $order)->assertJsonPath('data.id', $id);
+            $wallet = $user->wallet()->firstOrFail();
+            $this->assertDatabaseHas('virtual_cards', ['id' => $id, 'user_id' => $user->id,
+                'wallet_id' => $wallet->id, 'funded_limit_cents' => 0]);
+            $this->assertSame(100, (int) $wallet->virtual_card_reserved_cents);
+            VirtualCard::findOrFail($id)->update(['status' => 'inactive']);
+            $this->getJson(self::ENDPOINT)->assertJsonPath('data.used_slots', 1);
+            $this->postJson(self::ENDPOINT, $this->order())->assertUnprocessable();
+        }
+        $this->assertDatabaseCount('virtual_cards', 2);
     }
 
     public function test_two_remote_cards_share_a_single_wallet_hold(): void
@@ -1118,7 +1128,6 @@ final class VirtualCardsTest extends TestCase
     {
         Queue::fake();
         $settings = app(VirtualCardSettings::class);
-        config(['issuing.live.allow_legacy_linked_orders' => true]);
         $settings->setProfile('live', array_replace($settings->profile('live'), [
             'funding' => 'linked', 'remote_secret' => '', 'company_fee_cents' => 100,
         ]));
@@ -1157,7 +1166,6 @@ final class VirtualCardsTest extends TestCase
     {
         Queue::fake();
         $settings = app(VirtualCardSettings::class);
-        config(['issuing.live.allow_legacy_linked_orders' => true]);
         $settings->setProfile('live', array_replace($settings->profile('live'), [
             'funding' => 'linked', 'remote_secret' => '', 'company_fee_cents' => 100,
         ]));

@@ -52,7 +52,7 @@ final class VirtualCardController
             'fee_cents' => $config['company_fee_cents'],
             'replacement_fee_cents' => $config['replacement_fee_cents'],
             'max_limit_cents' => $config['company_limit_cents'],
-            'max_cards' => $config['max_cards'],
+            'max_cards' => $config['funding'] === 'linked' ? 1 : $config['max_cards'],
             'used_slots' => $used,
             'available_cents' => $wallet->currency === 'USD' ? $this->company->available($wallet, $mode) : 0,
         ]);
