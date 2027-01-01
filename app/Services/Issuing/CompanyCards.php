@@ -156,11 +156,14 @@ final class CompanyCards
             return null;
         }
         $payload = Crypt::decrypt($row->payload);
-        if ($payload['issuer_account'] !== $this->settings->profile()['account_id']
+        $profile = $this->settings->profile();
+        if ($payload['issuer_account'] !== $profile['account_id']
+            || $payload['fee_cents'] !== $profile['company_fee_cents']
+            || $payload['limit_cents'] !== $profile['company_limit_cents']
             || $payload['wallet_id'] !== $request->user()->wallet()->value('id')
             || ($payload['billing']['name'] ?? null) !== trim($request->user()->name)
             || $payload['nickname'] !== trim($request->user()->name)
-            || ($payload['funding'] ?? 'remote') !== $this->settings->profile()['funding']
+            || ($payload['funding'] ?? 'remote') !== $profile['funding']
             || $payload['email'] !== $request->user()->email
             || $payload['session'] !== $this->sessionHash($request)) {
             return null;

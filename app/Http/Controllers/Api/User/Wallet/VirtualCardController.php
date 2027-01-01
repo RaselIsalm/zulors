@@ -40,7 +40,6 @@ final class VirtualCardController
         $available = $walletReady ? $this->company->available($wallet, $mode) : 0;
         $state = $this->settings->orderingState($mode);
         $ordering = $state['ordering'];
-        $maximum = 1;
         $active = $cards->where('provider_mode', $mode)->whereNotIn('status', VirtualCard::TERMINAL);
         $used = $active->count();
         $reason = match (true) {
@@ -50,8 +49,7 @@ final class VirtualCardController
                 && !$state['funding_allowed'] => 'linked_paused',
             !$ordering => 'ordering_closed',
             $active->contains('status', 'processing') => 'order_processing',
-            $used >= $maximum => 'quota',
-            $config['funding'] === 'remote' && $active->containsStrict('funded_limit_cents', 0) => 'legacy_card',
+            $used >= VirtualCard::MAX_OPEN_PER_USER => 'quota',
             !$eligible => $memberIssue,
             !$walletReady => 'wallet_ineligible',
             $available < $config['company_fee_cents'] => 'balance_low',
@@ -79,7 +77,7 @@ final class VirtualCardController
             'fee_cents' => $config['company_fee_cents'],
             'replacement_fee_cents' => $config['replacement_fee_cents'],
             'max_limit_cents' => $config['company_limit_cents'],
-            'max_cards' => $maximum,
+            'max_cards' => VirtualCard::MAX_OPEN_PER_USER,
             'used_slots' => $used,
             'available_cents' => $available,
         ]);

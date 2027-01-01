@@ -75,15 +75,20 @@
                 {{ __('virtual_cards.enable_orders') }}
             </label>
             <div class="grid gap-4 sm:grid-cols-2">
-                @foreach (['fee' => 'company_fee_cents', 'limit' => 'company_limit_cents', 'max_cards' => 'max_cards'] as $input => $field)
+                @foreach (['fee' => 'company_fee_cents', 'limit' => 'company_limit_cents'] as $input => $field)
                     <label class="block">
                         <span class="mb-1 block">{{ __('virtual_cards.admin_'.$input) }}</span>
                         <input class="w-full rounded-lg border border-bord-pr bg-fill-fv p-2 text-lab-pr"
-                            name="{{ $input }}" type="number" step="{{ $input === 'max_cards' ? '1' : '0.01' }}"
-                            min="{{ $input === 'max_cards' ? '1' : ($input === 'limit' ? '0.01' : '0') }}"
-                            value="{{ $input === 'max_cards' ? $config[$field] : number_format($config[$field] / 100, 2, '.', '') }}" required>
+                            name="{{ $input }}" type="number" step="0.01"
+                            min="{{ $input === 'limit' ? '0.01' : '0' }}"
+                            value="{{ number_format($config[$field] / 100, 2, '.', '') }}" required>
                     </label>
                 @endforeach
+                <label class="block">
+                    <span class="mb-1 block">{{ __('virtual_cards.admin_max_cards') }}</span>
+                    <input class="w-full rounded-lg border border-bord-pr bg-fill-fv p-2 text-lab-pr" readonly
+                        value="{{ \App\Models\VirtualCard::MAX_OPEN_PER_USER }}">
+                </label>
                 <label class="block">
                     <span class="mb-1 block">{{ __('virtual_cards.program') }}</span>
                     <select class="w-full rounded-lg border border-bord-pr bg-fill-fv p-2 text-lab-pr" name="program">

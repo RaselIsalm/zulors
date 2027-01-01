@@ -53,12 +53,7 @@ final class CardOrders
             abort_if((clone $active)->whereNotNull('issuer_account')->where('issuer_account', '!=', '')
                 ->where('issuer_account', '!=', $config['account_id'])->exists(), 409);
             $this->check(! (clone $active)->where('status', 'processing')->exists(), 'request_id', 'order_processing');
-            $maximum = 1;
-            $this->check($active->count() < $maximum, 'request_id', 'quota');
-            if ($config['funding'] === 'remote') {
-                // A legacy all-time limit can still spend outside the authorization callback.
-                $this->check(!(clone $active)->where('funded_limit_cents', 0)->exists(), 'request_id', 'legacy_card');
-            }
+            $this->check($active->count() < VirtualCard::MAX_OPEN_PER_USER, 'request_id', 'quota');
             $this->check($input['fee_cents'] === $config['company_fee_cents'] && $input['limit_cents'] === $config['company_limit_cents'],
                 'request_id', 'expired_review');
             $budget = $input['budget_cents'] ?? null;

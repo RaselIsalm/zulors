@@ -702,6 +702,7 @@ final class VirtualCardsTest extends TestCase
         ])->assertRedirect(route('admin.acquiring.virtual-cards.ordering', ['mode' => 'live']))
             ->assertSessionHasNoErrors();
         $profile = app(VirtualCardSettings::class)->refresh()->profile('live');
+        $this->assertSame(1, $profile['max_cards']);
         $this->assertSame(350, $profile['company_fee_cents']);
         $this->assertSame('test-key', $profile['api_key']);
     }
@@ -1311,6 +1312,7 @@ final class VirtualCardsTest extends TestCase
         $settings->airwallex_live = array_replace($settings->profile('live'), ['company_fee_cents' => 700]);
         $settings->save();
         cache()->put($settings->probeKey('live'), 'ready', 180);
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.draft', null)->assertJsonPath('data.fee_cents', 700);
         $this->postJson(self::ENDPOINT, $draft)->assertUnprocessable();
         $draft = $this->order();
         $this->travel(31)->minutes();

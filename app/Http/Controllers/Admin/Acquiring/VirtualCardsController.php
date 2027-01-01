@@ -164,7 +164,6 @@ final class VirtualCardsController
             'fee' => ['sometimes', 'required', 'numeric', 'decimal:0,2', 'min:0', 'max:10000'],
             'replacement_fee' => ['sometimes', 'required', 'numeric', 'decimal:0,2', 'min:0', 'max:10000'],
             'limit' => ['sometimes', 'required', 'numeric', 'decimal:0,2', 'min:0.01', 'max:5000'],
-            'max_cards' => ['sometimes', 'required', 'integer', 'min:1', 'max:25'],
             'program' => ['sometimes', 'nullable', 'in:COMMERCIAL,CONSUMER'],
             'login_as' => ['sometimes', 'nullable', 'regex:/^acct_[A-Za-z0-9]{1,80}$/D'],
             'client_id' => ['nullable', 'string', 'max:256', 'regex:/^[!-~]+$/D'],
@@ -210,9 +209,7 @@ final class VirtualCardsController
                 $candidate[$field] = (int) round($data[$input] * 100);
             }
         }
-        if (isset($data['max_cards'])) {
-            $candidate['max_cards'] = (int) $data['max_cards'];
-        }
+        $candidate['max_cards'] = VirtualCard::MAX_OPEN_PER_USER;
         if (isset($data['enabled'])) {
             $candidate['enabled'] = (bool) $data['enabled'];
         }
