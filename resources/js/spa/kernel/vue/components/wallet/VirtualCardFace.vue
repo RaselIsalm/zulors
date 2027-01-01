@@ -1,7 +1,7 @@
 <template>
     <div class="card-stage" :class="{ portrait, issuing, flipped }">
         <div class="flipper">
-        <div class="face" :class="{ frozen: card?.status === 'inactive' }" :aria-hidden="flipped" :inert="flipped">
+        <div class="face" :class="{ frozen: locked }" :aria-hidden="flipped" :inert="flipped">
             <div class="flex items-center justify-between gap-2">
                 <span v-if="!portrait" class="text-xs tracking-[.2em]">VIRTUAL</span>
                 <span class="wordmark inline-flex items-center gap-1 text-base font-semibold"><img :src="logo" alt="" class="size-6 object-contain">Zulors</span>
@@ -14,6 +14,9 @@
                 </div>
                 <span v-if="card.brand" class="text-base font-bold italic uppercase">{{ card.brand }}</span>
             </div>
+        </div>
+        <div v-if="locked" class="card-lock" role="img" :aria-label="$t('virtual_cards.status_' + card.status)">
+            <SvgIcon name="lock-03" type="line" classes="size-12" aria-hidden="true" />
         </div>
         <div class="face back" :aria-hidden="!flipped" :inert="!flipped" :aria-label="$t('virtual_cards.card_details')">
             <span class="back-heading">{{ $t('virtual_cards.card_details') }}</span>
@@ -44,6 +47,7 @@ import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
 
 const props = defineProps({ card: Object, portrait: Boolean, issuing: Boolean, details: Object, flipped: Boolean });
 defineEmits(['copy']);
+const locked = computed(() => ['inactive', 'closed', 'blocked', 'lost', 'stolen', 'expired'].includes(props.card?.status));
 const formattedNumber = computed(() => String(props.details?.number || '').replace(/(.{4})/g, '$1 ').trim());
 const expiry = computed(() => props.details ? String(props.details.expiry_month).padStart(2, '0') + ' / ' + props.details.expiry_year : '');
 const logo = embedder('assets.logos.url');
@@ -99,7 +103,22 @@ const logo = embedder('assets.logos.url');
 .copy-button { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: .5rem; color: #ffffffb8; }
 .copy-button:hover, .copy-button:focus-visible { background: #ffffff24; color: white; }
 .copy-button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-.frozen { filter: grayscale(1); }
+.face { transition: filter .25s ease; }
+.frozen { filter: grayscale(1) blur(3px); }
+.card-lock {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 1rem;
+    background: rgb(255 255 255 / 55%);
+    color: #353535;
+    backface-visibility: hidden;
+    pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+    .face { transition: none; }
+}
 @media (prefers-reduced-motion: reduce) { .flipper { transition: none; } }
 @media (prefers-reduced-motion: no-preference) {
     .issuing { animation: settle .55s ease-out; }

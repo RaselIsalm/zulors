@@ -266,12 +266,14 @@ try {
         await expect(page.getByText(/Frozen/)).toBeVisible();
         await expect(offer.getByText('$0.00', { exact: true })).toBeVisible();
         await expect(page.getByRole('button', { name: 'View details' })).toBeDisabled();
+        await expect(page.locator('.card-lock')).toBeVisible();
         const beforeUnfreezePrefetch = prefetchCompleted;
         await page.getByRole('button', { name: 'Manage card', exact: true }).click();
         await page.getByRole('button', { name: 'Unfreeze card', exact: true }).click();
         await page.getByLabel('Your current password').fill('test-password');
         await page.getByRole('dialog').getByRole('button', { name: 'Unfreeze card', exact: true }).click();
         await expect(page.getByRole('button', { name: 'View details' })).toBeEnabled();
+        await expect(page.locator('.card-lock')).toHaveCount(0);
         if (directReveal) await expect.poll(() => prefetchCompleted).toBeGreaterThan(beforeUnfreezePrefetch);
         assert.equal(await page.evaluate(() => window.cardTurns), expectedTurns);
         await page.getByRole('button', { name: 'View details' }).click();
@@ -337,6 +339,7 @@ try {
         await page.getByLabel('Your current password').fill('test-password');
         await page.getByRole('dialog').getByRole('button', { name: 'Cancel card', exact: true }).click();
         await expect(page.getByText(/Cancelled/)).toBeVisible();
+        await expect(page.locator(".card-lock")).toBeVisible();
         await backToWallet();
         await expect(page.getByRole('button', { name: /^Deposit money/ })).toBeVisible();
         cards = [{ ...mockCard }, { ...mockCard, id: '4f11dc98-b2a7-48cd-b785-f15c0258ea0c', nickname: 'Backup', last_four: '5678' }];
