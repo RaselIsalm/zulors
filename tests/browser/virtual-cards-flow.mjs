@@ -71,7 +71,7 @@ try {
             let data;
             if (method === 'GET' && (!pathname || pathname === '/')) {
                 if (readsUntilActive > 0 && --readsUntilActive === 0) cards[0].status = 'active';
-                data = { cards, funding: reserved ? 'reserved' : 'remote', ordering, eligible_wallet: true, eligible_member: eligible, provider_mode: ordering ? 'test' : 'live',
+                data = { cards, funding: reserved ? 'reserved' : 'remote', ordering, eligible_wallet: true, eligible_member: eligible, order_blocker: eligible ? null : 'approval_required', order_message: eligible ? null : 'Company approval required.', provider_mode: ordering ? 'test' : 'live',
                     billing_defaults: { name: 'Test User', country: 'BD', line1: '1 Test Road' }, countries: { BD: 'Bangladesh', US: 'United States' }, draft, fee_cents: ordering ? 100 : closedFee, max_limit_cents: 500000,
                     max_cards: 3, used_slots: cards.length, available_cents: ordering ? available : 40320, needs_holder: false };
             } else if (pathname.endsWith('/draft')) {
@@ -182,7 +182,7 @@ try {
             eligible = false;
             await entry.click();
             await expect(offer.getByRole('button', { name: /^Apply for card/ })).toBeDisabled();
-            await expect(offer.getByText(/You need a verified email/)).toBeVisible();
+            await expect(offer.getByText('Company approval required.')).toBeVisible();
             await backToWallet();
             eligible = true;
         }

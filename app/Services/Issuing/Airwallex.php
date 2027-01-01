@@ -76,6 +76,20 @@ final class Airwallex
         return $response->json();
     }
 
+    public function checkReadiness(string $mode): string
+    {
+        $key = $this->settings->probeKey($mode);
+        try {
+            $issues = $this->fundingIssues($mode, $this->settings->profile($mode)['funding']);
+            $state = $issues[0] ?? 'ready';
+        } catch (AirwallexUnavailable) {
+            $state = 'unreachable';
+        }
+        Cache::put($key, $state, 180);
+
+        return $state;
+    }
+
     public function fundingReady(string $mode, string $funding): bool
     {
         return $this->fundingIssues($mode, $funding) === [];

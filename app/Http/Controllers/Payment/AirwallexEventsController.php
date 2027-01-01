@@ -40,7 +40,12 @@ final class AirwallexEventsController
         abort_unless(CardActivity::validId($id) && CardActivity::validId($resource), 422);
         $key = CardActivity::modeKey($mode, 'webhook:'.$id);
         if ($activity->record($key, $resource, $kind)) {
-            ProcessAirwallexReceipt::dispatch($key);
+            try {
+                ProcessAirwallexReceipt::dispatch($key);
+            } catch (\Throwable $error) {
+                // The signed receipt is already durable. The scheduler retries unprocessed rows.
+                report($error);
+            }
         }
 
         return response()->json(['received' => true]);

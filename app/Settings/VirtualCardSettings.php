@@ -76,17 +76,51 @@ final class VirtualCardSettings extends Settings
             && $profile['company_limit_cents'] > 0 && $profile['company_limit_cents'] <= 500000;
     }
 
+    public function matchesIssuer(string $mode, ?string $account): bool
+    {
+        return $account === null || $account === '' || ($account === config("issuing.$mode.account")
+            && $account === $this->profile($mode)['account_id']);
+    }
+
+    public function fundingAllowed(string $mode): bool
+    {
+        $profile = $this->profile($mode);
+        return match ($profile['funding']) {
+            'linked' => (bool) config("issuing.$mode.allow_legacy_linked_orders"),
+            'reserved' => (bool) config("issuing.$mode.allow_reserved_orders"),
+            'remote' => filled($profile['remote_secret']),
+            default => false,
+        };
+    }
+
+    public function probeKey(string $mode): string
+    {
+        return 'issuing:readiness:'.$mode.':'.hash('sha256', serialize([
+            $this->profile($mode), config("issuing.$mode.account"), config('app.url'),
+        ]));
+    }
+
+    public function orderingState(string $mode): array
+    {
+        $profile = $this->profile($mode);
+        $provider = cache()->get($this->probeKey($mode), 'unchecked');
+        $checks = [
+            'active_mode' => $mode === $this->airwallex_mode,
+            'enabled' => (bool) $profile['enabled'],
+            'credentials' => $this->configured($mode),
+            'webhook' => filled($profile['webhook_secret']),
+            'funding_allowed' => $this->fundingAllowed($mode),
+            'company_ready' => $this->companyReady($mode),
+            'provider_ready' => $provider === 'ready',
+        ];
+
+        return $checks + ['mode' => $mode, 'funding' => $profile['funding'], 'provider' => $provider,
+            'ordering' => !in_array(false, $checks, true)];
+    }
+
     public function ordering(?string $mode = null): bool
     {
-        $mode ??= $this->airwallex_mode;
-        $profile = $this->profile($mode);
-
-        return $this->configured($mode) && $profile['enabled']
-            && filled($profile['webhook_secret'])
-            && (($profile['funding'] === 'reserved' && config("issuing.$mode.allow_reserved_orders"))
-                || $profile['funding'] === 'linked'
-                || ($profile['funding'] === 'remote' && filled($profile['remote_secret'])))
-            && filled($profile['program']);
+        return $this->orderingState($mode ?? $this->airwallex_mode)['ordering'];
     }
 
     public static function callbackRoute(string $name, string $mode): string

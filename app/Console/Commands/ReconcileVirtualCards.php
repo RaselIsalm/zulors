@@ -25,18 +25,33 @@ final class ReconcileVirtualCards extends Command
         if (! $modes) {
             return self::SUCCESS;
         }
-        VirtualCard::whereIn('provider_mode', $modes)->where('status', 'processing')->orderBy('last_synced_at')->limit(200)->pluck('id')
+        VirtualCard::whereIn('provider_mode', $modes)->where('status', 'processing')
+            ->orderByRaw('COALESCE(last_synced_at, created_at)')->orderBy('id')->limit(200)->pluck('id')
             ->each(fn ($id) => SyncVirtualCard::dispatch($id));
         VirtualCard::whereIn('provider_mode', $modes)->whereNotIn('status', [...VirtualCard::TERMINAL, 'processing'])
-            ->where(fn ($q) => $q->where('last_synced_at', '<', now()->subHour())
+            ->where(fn ($q) => $q->whereNull('last_synced_at')->orWhere('last_synced_at', '<', now()->subHour())
                 ->orWhere(fn ($funded) => $funded->whereNotNull('funded_limit_cents')
                     ->where('last_synced_at', '<', now()->subMinutes(9))))
-            ->orderBy('last_synced_at')->limit(100)->pluck('id')
+            ->orderByRaw('COALESCE(last_synced_at, created_at)')->orderBy('id')->limit(100)->pluck('id')
             ->each(fn ($id) => SyncVirtualCard::dispatch($id));
         DB::table('virtual_card_receipts')->whereIn('kind', ['card', 'transaction'])->whereNull('processed_at')
-            ->orderBy('updated_at')->limit(200)->pluck('id')->each(fn ($id) => ProcessAirwallexReceipt::dispatch($id));
+            ->orderBy('updated_at')->orderBy('id')->limit(200)->pluck('id')
+            ->each(fn ($id) => ProcessAirwallexReceipt::dispatch($id));
         DB::table('virtual_card_receipts')->where('kind', 'nonce')->where('created_at', '<', now()->subDay())->delete();
         $result = self::SUCCESS;
+        $unmapped = DB::table('virtual_card_receipts')->whereNull('processed_at')
+            ->where('result', 'awaiting_mapping')->where('created_at', '<=', now()->subMinutes(30))->count();
+        if ($unmapped) {
+            $this->warn("$unmapped issuer events still need a verified card mapping.");
+            // A shared issuer account also sends activity for unrelated programs.
+            // Preserve these events and retry without starving newly arrived receipts.
+        }
+        $stalled = VirtualCard::whereIn('provider_mode', $modes)->where('status', 'processing')
+            ->where('created_at', '<', now()->subMinutes(30))->count();
+        if ($stalled) {
+            $this->warn("Review $stalled unresolved card orders. Keep holds until confirmed by the issuer.");
+            $result = self::FAILURE;
+        }
         foreach ($modes as $mode) {
             try {
                 $activity->reconcileRecent($mode);

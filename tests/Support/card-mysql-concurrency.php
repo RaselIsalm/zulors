@@ -1,6 +1,15 @@
 <?php
 
 use App\Models\VirtualCard;
+use App\Models\User;
+use App\Services\Issuing\CardOrders;
+use App\Services\Issuing\CompanyCards;
+use App\Services\Wallet\WalletPostingService;
+use App\Settings\VirtualCardSettings;
+use App\Enums\Wallet\TransactionDirection;
+use App\Enums\Wallet\TransactionType;
+use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use App\Models\Wallet;
 use App\Services\Issuing\CardActivity;
 use Illuminate\Contracts\Console\Kernel;
@@ -25,8 +34,37 @@ if (DB::connection()->getDriverName() !== 'mysql' || DB::connection()->getDataba
 }
 Http::preventStrayRequests();
 config(['broadcasting.default' => 'null']);
+
+function checkoutRequest(User $owner): Request
+{
+    $request = Request::create('/api/wallet/virtual-cards', 'POST');
+    $request->setUserResolver(fn () => $owner);
+
+    return $request;
+}
+
+function orderConfig(array $ids): void
+{
+    config(['issuing.live.account' => 'acct_card_race', 'issuing.live.members' => array_map('strval', $ids)]);
+    $settings = app(VirtualCardSettings::class);
+    app()->instance(VirtualCardSettings::class, $settings);
+    $settings->airwallex_mode = 'live';
+    $settings->setProfile('live', [
+        'enabled' => true, 'company_fee_cents' => 100, 'program' => 'COMMERCIAL',
+        'client_id' => 'fake', 'api_key' => 'fake', 'account_id' => 'acct_card_race',
+        'remote_secret' => 'fake', 'webhook_secret' => 'fake', 'max_cards' => 1,
+        'company_limit_cents' => 500000, 'funding' => 'remote',
+    ]);
+    cache()->put($settings->probeKey('live'), 'ready', 180);
+}
+
 if (isset($argv[1])) {
     [, $barrier, $id] = $argv;
+    $action = $argv[3] ?? 'authorize';
+    if ($action === 'order') {
+        $owner = User::findOrFail($argv[4]);
+        orderConfig([$owner->id]);
+    }
     touch("$barrier.$id");
     $deadline = microtime(true) + 20;
     while (!is_file("$barrier.go")) {
@@ -35,11 +73,30 @@ if (isset($argv[1])) {
         }
         usleep(10000);
     }
-    app(CardActivity::class)->authorize([
-        'card_id' => $id, 'card_transaction_id' => $id, 'card_transaction_event_id' => $id,
+    if ($action === 'order') {
+        $card = app(CardOrders::class)->create(checkoutRequest($owner), $argv[5]);
+        echo $card->id;
+        exit(0);
+    }
+    if ($action === 'withdraw') {
+        try {
+            app(WalletPostingService::class)->post(User::findOrFail($argv[4]), 800,
+                TransactionDirection::OUTGOING, TransactionType::WITHDRAW, [], $id);
+            echo 'withdrawn';
+        } catch (ValidationException) {
+            echo 'declined';
+        }
+        exit(0);
+    }
+    if ($action === 'purchase') {
+        orderConfig([$argv[4]]);
+    }
+    $approved = app(CardActivity::class)->authorize([
+        'card_id' => $id, 'account_id' => 'acct_card_race', 'card_transaction_id' => $id, 'card_transaction_event_id' => $id,
         'transaction_type' => 'AUTHORIZATION', 'transaction_category' => 'PURCHASE',
         'transaction_currency' => 'USD', 'transaction_amount' => 8,
-    ], $id, 'test');
+    ], $id, $action === 'purchase' ? 'live' : 'test');
+    echo $approved ? 'authorized' : 'declined';
     exit(0);
 }
 
@@ -47,48 +104,103 @@ $user = AdBuilderFixtures::createUser('virtual-card-race');
 $wallet = Wallet::updateOrCreate(['user_id' => $user->id], [
     'currency' => 'USD', 'balance' => 10, 'wallet_number' => 'VIRTUAL-CARD-RACE',
 ]);
-$barrier = tempnam(sys_get_temp_dir(), 'card-race-');
-$workers = [];
-$ids = [(string) Str::uuid(), (string) Str::uuid()];
-try {
-    foreach ($ids as $id) {
-        VirtualCard::create([
-            'id' => $id, 'client_request_id' => $id, 'provider_id' => $id, 'user_id' => $user->id,
-            'wallet_id' => $wallet->id, 'provider_mode' => 'test', 'wallet_posting' => false,
-            'status' => 'active', 'fee_cents' => 0, 'nickname' => 'Test', 'purpose' => 'business',
-            'limit_cents' => 500000, 'interval' => 'MONTHLY', 'program' => ['purpose' => 'COMMERCIAL'],
-        ]);
-        $worker = new Process([PHP_BINARY, __FILE__, $barrier, $id]);
-        $workers[] = $worker;
-        $worker->start();
-    }
-    $deadline = microtime(true) + 20;
-    while (!is_file("$barrier.$ids[0]") || !is_file("$barrier.$ids[1]")) {
-        if (microtime(true) >= $deadline) {
-            throw new RuntimeException('MySQL workers did not start.');
+
+function race(array $commands): array
+{
+    $barrier = tempnam(sys_get_temp_dir(), 'card-race-');
+    $workers = [];
+    try {
+        foreach ($commands as $id => $arguments) {
+            $worker = new Process([PHP_BINARY, __FILE__, $barrier, $id, ...$arguments]);
+            $workers[] = $worker;
+            $worker->start();
         }
-        usleep(10000);
-    }
-    touch("$barrier.go");
-    foreach ($workers as $worker) {
-        if ($worker->wait() !== 0) {
-            throw new RuntimeException($worker->getErrorOutput());
+        $deadline = microtime(true) + 20;
+        foreach (array_keys($commands) as $id) {
+            while (!is_file("$barrier.$id")) {
+                if (microtime(true) >= $deadline) {
+                    throw new RuntimeException('MySQL card workers did not reach the barrier.');
+                }
+                usleep(10000);
+            }
         }
-    }
-    $results = DB::table('virtual_card_receipts')->where('kind', 'authorization')->whereIn('resource_id', $ids)
-        ->orderBy('result')->pluck('result')->all();
-    $held = DB::table('virtual_card_reservations')->where('wallet_id', $wallet->id)->sum('held_cents');
-    if ($results !== ['authorized', 'declined'] || (int) $held !== 800) {
-        throw new RuntimeException('Expected exactly one approved $8 hold against a shared $10 test wallet.');
-    }
-    echo "Concurrent card authorizations passed.\n";
-} finally {
-    foreach ($workers as $worker) {
-        $worker->stop(0);
-    }
-    foreach ([$barrier, "$barrier.go", "$barrier.$ids[0]", "$barrier.$ids[1]"] as $path) {
-        if (is_file($path)) {
-            unlink($path);
+        touch("$barrier.go");
+        $results = [];
+        foreach ($workers as $worker) {
+            if ($worker->wait() !== 0) {
+                throw new RuntimeException($worker->getErrorOutput());
+            }
+            $results[] = trim($worker->getOutput());
+        }
+        return $results;
+    } finally {
+        foreach ($workers as $worker) {
+            $worker->stop(0);
+        }
+        foreach ([$barrier, "$barrier.go", ...glob("$barrier.*")] as $path) {
+            if (is_file($path)) {
+                unlink($path);
+            }
         }
     }
 }
+
+$ids = [(string) Str::uuid(), (string) Str::uuid()];
+foreach ($ids as $id) {
+    VirtualCard::create([
+        'id' => $id, 'client_request_id' => $id, 'provider_id' => $id, 'user_id' => $user->id,
+        'wallet_id' => $wallet->id, 'provider_mode' => 'test', 'wallet_posting' => false,
+        'status' => 'active', 'fee_cents' => 0, 'nickname' => 'Test', 'purpose' => 'business',
+        'limit_cents' => 500000, 'interval' => 'MONTHLY', 'program' => ['purpose' => 'COMMERCIAL'],
+    ]);
+}
+race(array_fill_keys($ids, ['authorize']));
+$results = DB::table('virtual_card_receipts')->where('kind', 'authorization')->whereIn('resource_id', $ids)
+    ->orderBy('result')->pluck('result')->all();
+$held = DB::table('virtual_card_reservations')->where('wallet_id', $wallet->id)->sum('held_cents');
+if ($results !== ['authorized', 'declined'] || (int) $held !== 800) {
+    throw new RuntimeException('Expected exactly one approved $8 hold against a shared $10 test wallet.');
+}
+echo "Concurrent card authorizations passed.\n";
+
+$users = [$user, AdBuilderFixtures::createUser('virtual-card-second')];
+Wallet::updateOrCreate(['user_id' => $users[1]->id], [
+    'currency' => 'USD', 'balance' => 10, 'wallet_number' => 'SECOND-CARD-RACE',
+]);
+orderConfig(array_map(fn ($owner) => $owner->id, $users));
+$requests = [];
+foreach ($users as $owner) {
+    $draft = app(CompanyCards::class)->saveDraft(checkoutRequest($owner), [
+        'billing' => ['name' => trim($owner->name)], 'nickname' => trim($owner->name),
+    ]);
+    $arguments = ['order', (string) $owner->id, $draft['request_id']];
+    $requests[(string) Str::uuid()] = $arguments;
+    $requests[(string) Str::uuid()] = $arguments;
+}
+[$one, $oneRetry, $two, $twoRetry] = race($requests);
+if ($one !== $oneRetry || $two !== $twoRetry || $one === $two) {
+    throw new RuntimeException('Duplicate or mixed-up concurrent orders.');
+}
+foreach ([$one, $two] as $index => $id) {
+    $owner = $users[$index];
+    $card = VirtualCard::where('user_id', $owner->id)->where('provider_mode', 'live')->sole();
+    if (DB::table('virtual_card_profiles')->where('user_id', $owner->id)->where('provider_mode', 'live')->count() !== 1) {
+        throw new RuntimeException('Each owner needs exactly one separate cardholder profile.');
+    }
+    $cash = $owner->wallet()->firstOrFail();
+    if ($card->id !== $id || $card->wallet_id !== $cash->id || (int) $cash->virtual_card_reserved_cents !== 100) {
+        throw new RuntimeException('Expected one $1 fee hold per owner.');
+    }
+}
+$providerId = (string) Str::uuid();
+$card->update(['provider_id' => $providerId, 'status' => 'active']);
+$outcomes = race([$providerId => ['purchase', (string) $owner->id], (string) Str::uuid() => ['withdraw', (string) $owner->id]]);
+sort($outcomes);
+if (!in_array($outcomes, [['authorized', 'declined'], ['declined', 'withdrawn']], true)
+    || app(WalletPostingService::class)->availableCents($cash->refresh()) !== 100) {
+    throw new RuntimeException('One $8 purchase or withdrawal must win after the $1 fee hold.');
+}
+if ((int) $users[0]->wallet()->firstOrFail()->virtual_card_reserved_cents !== 100) {
+    throw new RuntimeException('Second owner affected the first live wallet.');
+}
+echo "Two concurrent owners, duplicate submissions and shared withdrawal/authorization lock passed.\n";

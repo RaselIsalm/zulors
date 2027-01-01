@@ -37,16 +37,21 @@ final class VirtualCardsController
         abort_unless(in_array($mode, VirtualCardSettings::MODES, true), 404);
         $profile = $settings->profile($mode);
 
-        return response()->view('admin::config.acquiring.virtual-card-ordering', [
+        $state = $settings->orderingState($mode);
+        $company = app(\App\Services\Issuing\CompanyCards::class);
+        $state['has_members'] = $company->hasMembers($mode);
+        $state['viewer_eligible'] = $company->eligible($request->user(), $mode);
+        if ($request->expectsJson()) {
+            return response()->json(['data' => $state])->header('Cache-Control', 'private, no-store');
+        }
+
+        return response()->view('admin::config.acquiring.virtual-card-ordering', ['state' => $state,
             'config' => collect($profile)->except(['api_key', 'client_id', 'webhook_secret', 'remote_secret'])->all(),
             'saved' => collect($profile)->map(fn ($value) => filled($value))->all(),
             'mode' => $mode,
             'activeMode' => $settings->airwallex_mode,
             'modes' => VirtualCardSettings::MODES,
-            'acceptingOrders' => $mode === $settings->airwallex_mode
-                && $settings->ordering($mode)
-                && $settings->companyReady($mode)
-                && (bool) array_filter(config("issuing.$mode.members", [])),
+            'acceptingOrders' => $state['ordering'],
             'reservedOrdersBlocked' => $profile['funding'] === 'reserved' && !config("issuing.$mode.allow_reserved_orders"),
             'webhookUrl' => route(VirtualCardSettings::callbackRoute('webhook', $mode)),
             'remoteUrl' => route(VirtualCardSettings::callbackRoute('remote-authorization', $mode)),
@@ -242,13 +247,13 @@ final class VirtualCardsController
         }
         if ($candidate['enabled'] && ! $check) {
             $missing = [];
-            if ($reserved && !config("issuing.$mode.allow_reserved_orders")) {
+            if (in_array($candidate['funding'], ['reserved', 'linked'], true) && !$proposed->fundingAllowed($mode)) {
                 $missing['funding'] = __('virtual_cards.remote_required');
             }
             if (! filled($candidate['client_id']) || ! filled($candidate['api_key'])) {
                 $missing['client_id'] = __('virtual_cards.missing_credentials');
             }
-            if (!array_filter(config("issuing.$mode.members", []))) {
+            if (!app(\App\Services\Issuing\CompanyCards::class)->hasMembers($mode)) {
                 $missing['members'] = __('virtual_cards.members_missing');
             }
             foreach ($candidate['funding'] === 'remote' ? ['program', 'webhook_secret', 'remote_secret'] : ['program', 'webhook_secret'] as $field) {
@@ -309,6 +314,9 @@ final class VirtualCardsController
             $settings->airwallex_mode = $mode;
         }
         $settings->save();
+        if ($candidate['enabled']) {
+            Cache::put($settings->probeKey($mode), 'ready', 180);
+        }
 
         return $back->with('virtual_cards_saved', __('virtual_cards.saved'));
     }

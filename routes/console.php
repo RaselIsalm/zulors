@@ -466,6 +466,7 @@ if (app()->environment('staging') && config('app.url') === 'https://testing.zulo
 }
 
 if (\App\Settings\VirtualCardSettings::available()) {
+    Schedule::command('virtual-cards:readiness')->everyMinute()->withoutOverlapping(2);
     if (config('issuing.live.monitor_balance')) {
         Schedule::command('virtual-cards:funding-health')->everyMinute()->withoutOverlapping(3);
     }

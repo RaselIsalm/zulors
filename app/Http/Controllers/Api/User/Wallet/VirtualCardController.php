@@ -33,28 +33,55 @@ final class VirtualCardController
         $wallet = $user->wallet()->firstOrFail();
         $cards = VirtualCard::where('user_id', $user->id)->where('wallet_id', $wallet->id)->latest()->orderByDesc('id')->get();
         $mode = $this->settings->airwallex_mode;
-        $used = $cards->where('provider_mode', $mode)->whereNotIn('status', VirtualCard::TERMINAL)->count();
         $config = $this->settings->profile($mode);
-        $eligible = $this->company->eligible($user, $mode);
+        $memberIssue = $this->company->membershipIssue($user, $mode);
+        $eligible = $memberIssue === null;
+        $walletReady = $wallet->currency === 'USD' && !$wallet->payment_review_required;
+        $available = $walletReady ? $this->company->available($wallet, $mode) : 0;
+        $state = $this->settings->orderingState($mode);
+        $ordering = $state['ordering'];
+        $maximum = $config['funding'] === 'linked' ? 1 : $config['max_cards'];
+        $active = $cards->where('provider_mode', $mode)->whereNotIn('status', VirtualCard::TERMINAL);
+        $used = $active->count();
+        $reason = match (true) {
+            !$ordering && $state['enabled'] && $state['funding_allowed'] && $state['company_ready']
+                && !$state['provider_ready'] => 'issuer_check_pending',
+            !$ordering && $state['enabled'] && $config['funding'] === 'linked'
+                && !$state['funding_allowed'] => 'linked_paused',
+            !$ordering => 'ordering_closed',
+            $active->contains('status', 'processing') => 'order_processing',
+            $used >= $maximum => 'quota',
+            $config['funding'] === 'remote' && $active->containsStrict('funded_limit_cents', 0) => 'legacy_card',
+            !$eligible => $memberIssue,
+            !$walletReady => 'wallet_ineligible',
+            $available < $config['company_fee_cents'] => 'balance_low',
+            default => null,
+        };
+
+        abort_if($cards->contains(fn ($card) => !$this->settings->matchesIssuer($card->provider_mode, $card->issuer_account)), 409);
 
         $countries = $eligible ? app(WorldService::class)->setLocale('en')->countries() : [];
 
         return $this->response([
             'cards' => $cards->map(fn (VirtualCard $card) => $this->cardData($card)),
-            'ordering' => $this->settings->ordering() && $this->settings->companyReady($mode),
+            'ordering' => $ordering,
+            'order_blocker' => $reason,
+            'order_message' => $reason ? __('virtual_cards.'.$reason) : null,
+            'can_apply' => $reason === null,
+            'member_issue' => $memberIssue,
             'eligible_member' => $eligible,
             'funding' => $config['funding'],
             'draft' => $eligible ? $this->company->draft($request) : null,
             'countries' => $countries,
             'billing_defaults' => $eligible ? $this->company->billingDefaults($request, $countries) : null,
             'provider_mode' => $mode,
-            'eligible_wallet' => $wallet->currency === 'USD' && ! $wallet->payment_review_required,
+            'eligible_wallet' => $walletReady,
             'fee_cents' => $config['company_fee_cents'],
             'replacement_fee_cents' => $config['replacement_fee_cents'],
             'max_limit_cents' => $config['company_limit_cents'],
-            'max_cards' => $config['funding'] === 'linked' ? 1 : $config['max_cards'],
+            'max_cards' => $maximum,
             'used_slots' => $used,
-            'available_cents' => $wallet->currency === 'USD' ? $this->company->available($wallet, $mode) : 0,
+            'available_cents' => $available,
         ]);
     }
 
@@ -109,7 +136,12 @@ final class VirtualCardController
         ]);
         $card = $this->orders->create($request, $data['request_id']);
         if ($card->status === 'processing') {
-            SyncVirtualCard::dispatch($card->id);
+            try {
+                SyncVirtualCard::dispatch($card->id);
+            } catch (\Throwable $error) {
+                // The order and hold already committed. Reconciliation owns the retry.
+                report($error);
+            }
         }
 
         return $this->response($this->cardData($card->refresh()), 202);
@@ -290,6 +322,7 @@ final class VirtualCardController
             abort_unless($this->canReorder($card) && $this->company->eligible($request->user(), $mode)
                 && $wallet->currency === 'USD' && !$wallet->payment_review_required
                 && (int) $data['quoted_fee'] === $this->settings->profile($mode)['company_fee_cents']
+                && $this->company->available($wallet, $mode) + $this->budgets->balance($card) >= (int) $data['quoted_fee']
                 && !CardBudgets::pending($card->id) && !$this->company->draft($request)
                 && !VirtualCard::where('user_id', $card->user_id)->where('provider_mode', $mode)
                     ->where('status', 'processing')->exists(), 409, __('virtual_cards.action_unavailable'));
@@ -348,7 +381,7 @@ final class VirtualCardController
 
         $card = VirtualCard::where('user_id', $request->user()->id)
             ->where('wallet_id', $request->user()->wallet()->firstOrFail()->id)->findOrFail($id);
-        abort_if($card->issuer_account && $card->issuer_account !== $this->settings->profile($card->provider_mode)['account_id'], 409);
+        abort_if(!$this->settings->matchesIssuer($card->provider_mode, $card->issuer_account), 409);
 
         return $card;
     }

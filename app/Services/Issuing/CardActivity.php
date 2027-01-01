@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Models\VirtualCard;
 use App\Models\Wallet;
 use App\Services\Wallet\WalletPostingService;
+use App\Settings\VirtualCardSettings;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -22,6 +23,7 @@ final class CardActivity
         private WalletPostingService $ledger,
         private CardReservations $reservations,
         private CompanyCards $company,
+        private VirtualCardSettings $settings,
     ) {}
 
     public function authorize(array $data, string $nonce, string $mode): bool
@@ -36,7 +38,12 @@ final class CardActivity
             if (! $wallet || (int) $wallet->user_id !== (int) $card->user_id) {
                 return false;
             }
-            $card->refresh();
+            $card = VirtualCard::lockForUpdate()->findOrFail($card->id);
+            if (!$this->settings->matchesIssuer($mode, $card->issuer_account)
+                || $card->provider_id !== $data['card_id'] || $card->provider_mode !== $mode
+                || (int) $wallet->id !== (int) $card->wallet_id || (int) $wallet->user_id !== (int) $card->user_id) {
+                return false;
+            }
             if (($mode === 'live') !== $card->wallet_posting) {
                 return false;
             }
@@ -204,8 +211,10 @@ final class CardActivity
         $id = self::modeKey($mode, $id);
         DB::transaction(function () use ($card, $data, $id, $status, $mode) {
             $wallet = Wallet::lockForUpdate()->findOrFail($card->wallet_id);
-            if ((int) $wallet->user_id !== (int) $card->user_id
-                || ($card->issuer_account && $card->issuer_account !== config("issuing.$mode.account"))) {
+            $card = VirtualCard::lockForUpdate()->findOrFail($card->id);
+            if ((int) $wallet->user_id !== (int) $card->user_id || (int) $card->wallet_id !== (int) $wallet->id
+                || $card->provider_id !== $data['card_id'] || $card->provider_mode !== $mode
+                || !$this->settings->matchesIssuer($mode, $card->issuer_account)) {
                 return;
             }
             $entry = DB::table('virtual_card_transactions')->where('id', $id)->first();
@@ -236,7 +245,6 @@ final class CardActivity
             }
             $held = (int) ($reservation->held_cents ?? 0);
             $issue = null;
-            $card->refresh();
             $budget = $card->funded_limit_cents === null ? 0 : $this->reservations->held('budget:'.$card->id);
             $linked = $card->funded_limit_cents === 0;
             // A declined attempt in another currency is not a settlement.

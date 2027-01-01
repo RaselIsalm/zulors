@@ -24,6 +24,12 @@
                 @endforeach
                 <span class="text-par-s text-lab-sc">{{ __('virtual_cards.active_mode', ['mode' => __('virtual_cards.mode_'.$activeMode)]) }}</span>
             </nav>
+            <dl class="grid grid-cols-2 gap-2 text-par-s" aria-label="{{ __('virtual_cards.ordering_requirements', ['mode' => $mode]) }}">
+                @foreach ($state as $key => $value)
+                    <dt>{{ str_replace('_', ' ', ucfirst($key)) }}</dt>
+                    <dd>{{ is_bool($value) ? ($value ? 'Yes' : 'No') : $value }}</dd>
+                @endforeach
+            </dl>
             @if ($mode === $activeMode && !$acceptingOrders)
                 <div class="space-y-1 rounded-lg border border-bord-pr bg-fill-fv p-3 text-par-s" role="status">
                     <p class="font-medium">{{ __('virtual_cards.orders_currently_paused') }}</p>
@@ -46,7 +52,7 @@
                         __('virtual_cards.client_id').' / '.__('virtual_cards.api_key') => $saved['client_id'] && $saved['api_key'],
                         __('virtual_cards.program') => $config['program'] === 'COMMERCIAL',
                         __('virtual_cards.account_id') => filled($config['account_id']) && $config['account_id'] === config("issuing.$mode.account"),
-                        __('virtual_cards.members') => !empty(array_filter(config("issuing.$mode.members", []))),
+                        __('virtual_cards.members') => $state['has_members'],
                         __('virtual_cards.webhook_secret') => $saved['webhook_secret'],
                         ...($config['funding'] === 'remote' ? [__('virtual_cards.remote_secret') => $saved['remote_secret']] : []),
                     ] as $requirement => $ready)
@@ -56,7 +62,10 @@
                 <p>{{ __($config['funding'] === 'remote' ? 'virtual_cards.save_before_enable' : 'virtual_cards.reserved_before_enable') }}</p>
                 <p>{{ __('virtual_cards.server_help') }}</p>
                 <code class="block break-all">ISSUING_{{ strtoupper($mode) }}_COMPANY_ACCOUNT</code>
-                <code class="block break-all">ISSUING_{{ strtoupper($mode) }}_COMPANY_USERS</code>
+                <code class="block break-all">virtual-cards:member {{ $mode }} USER_ID approve|revoke</code>
+                @if ($config['funding'] === 'linked')
+                    <code>ISSUING_{{ strtoupper($mode) }}_ALLOW_LEGACY_LINKED_ORDERS</code>
+                @endif
                 <a class="underline" href="{{ route('admin.acquiring.virtual-cards.show', ['mode' => $mode]) }}">{{ __('virtual_cards.settings_title') }}</a>
             </div>
             <label class="flex gap-2">

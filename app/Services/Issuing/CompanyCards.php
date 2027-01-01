@@ -17,11 +17,53 @@ final class CompanyCards
 {
     public function __construct(private VirtualCardSettings $settings, private WalletPostingService $ledger) {}
 
+    public function memberships(string $mode): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('virtual_card_memberships')->where('provider_mode', $mode)
+            ->where('issuer_account', config("issuing.$mode.account"));
+    }
+
+    public function hasMembers(string $mode): bool
+    {
+        $members = $this->memberships($mode);
+        if ((clone $members)->where('approved', true)->exists()) {
+            return true;
+        }
+        $roster = array_filter(config("issuing.$mode.members", []), fn ($id) => ctype_digit((string) $id));
+        return (bool) array_diff($roster, $members->whereIn('user_id', $roster)->pluck('user_id')->all());
+    }
+
+    public function orderAccess(User $user, string $mode): ?string
+    {
+        if (!$this->settings->ordering($mode)) {
+            return 'ordering_closed';
+        }
+
+        return $this->membershipIssue($user, $mode);
+    }
+
+    public function membershipIssue(User $user, string $mode): ?string
+    {
+        if ($user->status !== UserStatus::ACTIVE) {
+            return 'ineligible';
+        }
+        if (blank($user->email_verified_at) || !filter_var($user->email, FILTER_VALIDATE_EMAIL)) {
+            return 'verify_email';
+        }
+        if (!$this->settings->companyReady($mode)) {
+            return 'ineligible';
+        }
+
+        // Explicit revocation takes precedence over the old deployment roster.
+        $approved = $this->memberships($mode)->where('user_id', $user->id)->value('approved')
+            ?? in_array((string) $user->id, config("issuing.$mode.members", []), true);
+
+        return $approved ? null : 'approval_required';
+    }
+
     public function eligible(User $user, string $mode): bool
     {
-        return $user->status === UserStatus::ACTIVE && filled($user->email_verified_at) && filter_var($user->email, FILTER_VALIDATE_EMAIL)
-            && in_array((string) $user->id, config("issuing.$mode.members", []), true)
-            && $this->settings->companyReady($mode);
+        return $this->membershipIssue($user, $mode) === null;
     }
 
     public function available(Wallet $wallet, string $mode): int
@@ -83,7 +125,10 @@ final class CompanyCards
         $mode = $this->settings->airwallex_mode;
         $config = $this->settings->profile($mode);
         $user = $request->user();
-        abort_unless($this->settings->ordering() && $this->eligible($user, $mode), 403, __('virtual_cards.ineligible'));
+        $blocker = $this->orderAccess($user, $mode);
+        if ($blocker) {
+            abort(403, __('virtual_cards.'.$blocker));
+        }
         $id = (string) Str::uuid();
         $payload = [
             'request_id' => $id, 'provider_mode' => $mode, 'issuer_account' => $config['account_id'],
@@ -111,7 +156,9 @@ final class CompanyCards
             return null;
         }
         $payload = Crypt::decrypt($row->payload);
-        if (($payload['billing']['name'] ?? null) !== trim($request->user()->name)
+        if ($payload['issuer_account'] !== $this->settings->profile()['account_id']
+            || $payload['wallet_id'] !== $request->user()->wallet()->value('id')
+            || ($payload['billing']['name'] ?? null) !== trim($request->user()->name)
             || $payload['nickname'] !== trim($request->user()->name)
             || ($payload['funding'] ?? 'remote') !== $this->settings->profile()['funding']
             || $payload['email'] !== $request->user()->email

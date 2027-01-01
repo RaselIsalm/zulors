@@ -401,11 +401,14 @@ const selected = computed(() => cards.value.find(card => card.id === selectedId.
 const quotedFee = ref(0);
 const quotedMode = ref(null);
 const orderingMessage = computed(() => {
-    if (!settings.value?.ordering) return __t('virtual_cards.ordering_closed');
+    if (!settings.value) return '';
+    if (settings.value.order_blocker) return settings.value.order_message || __t('virtual_cards.' + settings.value.order_blocker);
+    if (!settings.value.ordering) return __t('virtual_cards.ordering_closed');
     if (!settings.value.eligible_wallet) return __t('virtual_cards.wallet_ineligible');
     if (cards.value.some(card => card.status === 'processing' && card.provider_mode === settings.value.provider_mode)) return __t('virtual_cards.order_processing');
     if (settings.value.used_slots >= settings.value.max_cards) return __t('virtual_cards.quota');
     if (!settings.value.eligible_member) return __t('virtual_cards.ineligible');
+    if (settings.value.available_cents < settings.value.fee_cents) return __t('virtual_cards.balance_low');
     return '';
 });
 const canReorder = computed(() => selected.value?.replace_available && settings.value.eligible_member

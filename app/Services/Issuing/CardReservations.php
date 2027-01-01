@@ -26,6 +26,9 @@ final class CardReservations
     // Called within the same transaction that locked the owning wallet.
     public function set(Wallet $wallet, VirtualCard $card, string $reference, int $cents): void
     {
+        if ((int) $wallet->user_id !== (int) $card->user_id || (int) $wallet->id !== (int) $card->wallet_id) {
+            throw new LogicException('Card and wallet owner mismatch.');
+        }
         $record = DB::table('virtual_card_reservations')->where('reference', $reference)->first();
         if ($record && ($record->card_id !== $card->id || (int) $record->wallet_id !== (int) $wallet->id)) {
             throw new LogicException('Virtual card reservation belongs to another wallet.');
