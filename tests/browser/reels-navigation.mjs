@@ -88,7 +88,9 @@ export async function verifyReelsNavigation(browser, origin, profile, name) {
         await entry(page).click();
         await page.waitForURL(url => url.pathname.startsWith('/explore/reels'));
         await page.locator(`${scroller} [data-reel-id]`).first().waitFor({ state: 'visible', timeout: 25000 });
-        await page.locator(scroller).evaluate(node => { node.scrollTop = node.clientHeight; });
+        // Scroll the rendered second slide into view. Assigning scrollTop during
+        // feed restoration can be reset by a pending layout pass in CI.
+        await page.locator(`${scroller} [data-reel-id]`).nth(1).scrollIntoViewIfNeeded();
         await expect.poll(() => page.locator(scroller).evaluate(node => Math.round(node.scrollTop / node.clientHeight))).toBe(1);
         await expect.poll(() => page.locator(scroller).evaluate(node => [...node.querySelectorAll('video')].some(video => video.readyState >= 2 && !video.paused)), { timeout: 20000 }).toBe(true);
         const before = await page.locator(scroller).evaluate(node => {
