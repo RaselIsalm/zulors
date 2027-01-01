@@ -271,6 +271,7 @@ try {
             await expect(page.getByText('4000 0000 0000 1234')).toBeVisible();
             await expect(page.getByText('12 / 2035')).toBeVisible();
             await expect(page.getByText('123', { exact: true })).toBeVisible();
+            await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
             await page.getByRole('button', { name: 'Copy card number' }).click();
             await expect(page.getByText('Copied to clipboard')).toBeVisible();
             assert(await page.locator('.card-stage').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
