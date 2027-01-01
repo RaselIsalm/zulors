@@ -242,6 +242,9 @@ final class VirtualCardsController
         }
         if ($candidate['enabled'] && ! $check) {
             $missing = [];
+            if ($mode === 'live' && $candidate['funding'] === 'linked' && !config('issuing.live.allow_legacy_linked_orders', false)) {
+                $missing['funding'] = __('virtual_cards.remote_required');
+            }
             if ($reserved && !config("issuing.$mode.allow_reserved_orders")) {
                 $missing['funding'] = __('virtual_cards.remote_required');
             }

@@ -156,6 +156,59 @@ final class VirtualCardsTest extends TestCase
         $this->assertSame(40220, (int) $user->wallet()->first()->virtual_card_reserved_cents);
     }
 
+    public function test_funding_probe_exposes_only_health_and_expires(): void
+    {
+        config(['issuing.live.monitor_balance' => true, 'issuing.live.balance_alert_cents' => 100]);
+        Http::fake([
+            self::ISSUER.'authentication/login' => Http::response(['token' => 'test-access-token']),
+            self::ISSUER.'balances/current' => Http::sequence()
+                ->push([['currency' => 'USD', 'available_amount' => 0]])
+                ->push([['currency' => 'USD', 'available_amount' => 20]])
+                ->push([], 403),
+        ]);
+        $this->artisan('virtual-cards:funding-health')->expectsOutput('empty')->assertSuccessful();
+        $this->artisan('virtual-cards:funding-health')->expectsOutput('ready')->assertSuccessful();
+        $this->artisan('virtual-cards:funding-health')->expectsOutput('unknown')->assertFailed();
+        $this->travel(121)->seconds();
+        $this->assertNull(cache()->get('issuing:health:'.hash('sha256', 'acct_sandbox')));
+    }
+
+    public function test_declined_aud_attempt_is_visible_without_freezing_or_posting(): void
+    {
+        $this->actingAs($user = $this->user('aud-decline', 20));
+        $card = $this->activeCard($user);
+        $card->update(['issuer_account' => 'acct_sandbox', 'funded_limit_cents' => 0]);
+        $event = ['id' => 'paypal-aud', 'card_id' => $card->provider_id, 'status' => 'DECLINED',
+            'merchant' => ['name' => 'PAYPAL'], 'failure_reason' => 'CURRENCY_NOT_ALLOWED',
+            'billing_amounts' => ['currency' => 'AUD', 'total_declined' => 1, 'total_pending' => 0,
+                'total_debited' => 0, 'total_credited' => 0]];
+        $activity = app(CardActivity::class);
+        $activity->apply($event, 'live');
+        $activity->apply($event, 'live');
+        $this->assertFalse((bool) $card->refresh()->freeze_requested);
+        $this->assertNull($card->issue);
+        $this->assertDatabaseCount('virtual_card_transactions', 1);
+        $this->getJson(self::ENDPOINT.'/'.$card->id.'/activity')->assertOk()
+            ->assertJsonPath('data.items.0.issue', null)
+            ->assertJsonPath('data.items.0.details.failure_reason', 'CURRENCY_NOT_ALLOWED')
+            ->assertJsonPath('data.items.0.details.billing_amounts.total_declined', '1');
+        $this->getJson('/api/wallet/data')->assertJsonPath('data.balance.raw', 20);
+        DB::table('virtual_card_transactions')->where('id', 'live:paypal-aud')->update([
+            'issue' => 'unsupported_billing', 'receipt_details' => null,
+        ]);
+        $card->update(['issue' => 'settlement_wallet_review', 'freeze_requested' => true]);
+        Http::fake([
+            self::ISSUER.'authentication/login' => Http::response(['token' => 'test-access-token']),
+            self::ISSUER.'issuing/card_transactions/paypal-aud' => Http::response($event),
+        ]);
+        $this->artisan('virtual-cards:audit-declines')->assertSuccessful();
+        $this->assertDatabaseHas('virtual_card_transactions', ['issue' => 'unsupported_billing']);
+        $this->artisan('virtual-cards:audit-declines --refresh')->assertSuccessful();
+        $this->assertDatabaseHas('virtual_card_transactions', ['issue' => null]);
+        $this->assertTrue((bool) $card->refresh()->freeze_requested);
+        $this->assertSame('settlement_wallet_review', $card->issue);
+    }
+
     public function test_wallet_linked_card_uses_cash_to_the_cent_and_posts_only_once(): void
     {
         $this->actingAs($user = $this->user('cash-card', 4));
@@ -1006,21 +1059,39 @@ final class VirtualCardsTest extends TestCase
             'url' => route(VirtualCardSettings::callbackRoute('remote-authorization', $mode))]];
     }
 
-    public function test_linked_order_needs_only_its_fee_and_keeps_no_nine_dollar_floor(): void
+    public function test_live_linked_orders_are_disabled_before_fee_reservation(): void
     {
-        Queue::fake();
         $settings = app(VirtualCardSettings::class);
         $settings->setProfile('live', array_replace($settings->profile('live'), [
             'funding' => 'linked', 'remote_secret' => '', 'company_fee_cents' => 100,
         ]));
         $settings->save();
-        $user = $this->user('linked-fee', 1);
-        $this->actingAs($user);
-        $this->postJson(self::ENDPOINT, $this->order())->assertAccepted()
-            ->assertJsonPath('data.wallet_linked', true)->assertJsonPath('data.reserved', false);
-        $this->assertSame(0, VirtualCard::firstOrFail()->funded_limit_cents);
-        $this->assertSame(100, (int) $user->wallet()->first()->virtual_card_reserved_cents);
-        $this->assertDatabaseMissing('virtual_card_reservations', ['reference' => 'budget:'.VirtualCard::firstOrFail()->id]);
+        $this->actingAs($user = $this->user('linked-fee', 1));
+        $this->assertFalse($settings->ordering('live'));
+        $this->postJson(self::ENDPOINT.'/draft', ['billing' => ['name' => 'Test User', 'country' => 'US',
+            'city' => 'New York', 'state' => 'NY', 'line1' => '1 Sandbox Lane', 'postcode' => '10001']])->assertForbidden();
+        $this->assertDatabaseCount('virtual_cards', 0);
+        $this->assertSame(0, (int) $user->wallet()->first()->virtual_card_reserved_cents);
+    }
+
+    public function test_two_remote_cards_share_a_single_wallet_hold(): void
+    {
+        $this->actingAs($user = $this->user('shared-cards', 20));
+        $first = $this->activeCard($user);
+        $second = $first->replicate();
+        $second->id = (string) Str::uuid();
+        $second->client_request_id = (string) Str::uuid();
+        $second->provider_id = 'second-card';
+        $second->save();
+        $activity = app(CardActivity::class);
+        foreach ([$first, $second] as $card) {
+            $this->assertSame($card->is($first), $activity->authorize([
+                'card_id' => $card->provider_id, 'card_transaction_id' => $card->provider_id,
+                'card_transaction_event_id' => 'event-'.$card->provider_id, 'transaction_type' => 'AUTHORIZATION',
+                'transaction_category' => 'PURCHASE', 'transaction_currency' => 'USD', 'transaction_amount' => 15,
+            ], 'nonce-'.$card->provider_id, 'live'));
+        }
+        $this->getJson('/api/wallet/data')->assertJsonPath('data.pending_card_cents', 1500)->assertJsonPath('data.balance.raw', 5);
     }
 
     public function test_linked_issuer_settlement_can_overdraw_and_refund_same_wallet_once(): void
@@ -1047,6 +1118,7 @@ final class VirtualCardsTest extends TestCase
     {
         Queue::fake();
         $settings = app(VirtualCardSettings::class);
+        config(['issuing.live.allow_legacy_linked_orders' => true]);
         $settings->setProfile('live', array_replace($settings->profile('live'), [
             'funding' => 'linked', 'remote_secret' => '', 'company_fee_cents' => 100,
         ]));
@@ -1085,6 +1157,7 @@ final class VirtualCardsTest extends TestCase
     {
         Queue::fake();
         $settings = app(VirtualCardSettings::class);
+        config(['issuing.live.allow_legacy_linked_orders' => true]);
         $settings->setProfile('live', array_replace($settings->profile('live'), [
             'funding' => 'linked', 'remote_secret' => '', 'company_fee_cents' => 100,
         ]));

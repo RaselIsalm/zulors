@@ -119,6 +119,9 @@ final class VirtualCardController
     {
         $card = $this->owned($request, $id);
         $data = $this->cardData($card);
+        if ($card->provider_mode === 'live' && $card->issuer_account && config('issuing.live.monitor_balance')) {
+            $data['funding_health'] = cache()->get('issuing:health:'.hash('sha256', $card->issuer_account), 'unknown');
+        }
         $data['remaining_cents'] = null;
         $providerBalance = null;
         if ($card->funded_limit_cents > 0) {
@@ -187,13 +190,15 @@ final class VirtualCardController
             ->when($filters['status'] ?? null, fn ($q, $status) => $status === 'REFUNDED'
                 ? $q->where('credited_cents', '>', 0) : $q->where('status', $status))
             ->orderByDesc('occurred_at')->orderByDesc('id')->simplePaginate(20, [
-                'id', 'merchant', 'status', 'currency', 'amount_cents', 'debited_cents', 'credited_cents', 'occurred_at', 'issue',
+                'id', 'merchant', 'status', 'currency', 'amount_cents', 'debited_cents', 'credited_cents', 'occurred_at', 'issue', 'receipt_details',
             ]);
 
         $holds = DB::table('virtual_card_reservations')->where('card_id', $card->id)
             ->whereIn('reference', $items->getCollection()->map(fn ($item) => 'spend:'.$item->id))
             ->pluck('held_cents', 'reference');
         foreach ($items as $item) {
+            $item->details = json_decode($item->receipt_details ?? '{}', true);
+            unset($item->receipt_details);
             $item->pending_cents = (int) ($holds['spend:'.$item->id] ?? 0);
         }
 
@@ -276,7 +281,8 @@ final class VirtualCardController
             $request->validate(['current_password' => ['required', 'string', 'max:512', 'current_password']]);
         }
         if ($data['action'] === 'unfreeze' && $card->issuer_account) {
-            abort_unless($this->company->eligible($request->user(), $card->provider_mode) && ! $card->issue, 403);
+            abort_if($card->issue, 409, __('virtual_cards.'.$card->issue));
+            abort_unless($this->company->eligible($request->user(), $card->provider_mode), 403, __('virtual_cards.action_unavailable'));
         }
         if ($data['action'] === 'reorder') {
             $mode = $card->provider_mode;
@@ -359,7 +365,7 @@ final class VirtualCardController
         $status = $card->freeze_requested && $card->status === 'active' ? 'freezing' : $card->status;
 
         return ['reserved' => $card->funded_limit_cents > 0, 'wallet_linked' => $card->funded_limit_cents === 0,
-            'company' => (bool) $card->issuer_account, 'status' => $status] + $card->only(['id', 'provider_mode', 'nickname', 'purpose', 'status', 'fee_cents', 'last_four', 'brand',
+            'company' => (bool) $card->issuer_account, 'issue' => $card->issue, 'status' => $status] + $card->only(['id', 'provider_mode', 'nickname', 'purpose', 'status', 'fee_cents', 'last_four', 'brand',
             'name_on_card', 'limit_cents', 'interval', 'created_at'])
             + ['message' => $card->issue ? __("virtual_cards.{$card->issue}") : null, 'replace_available' => $this->canReorder($card)];
     }

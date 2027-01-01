@@ -125,6 +125,39 @@ final class CardActivity
             ->exists();
     }
 
+    public function refreshDeclinedReceipt(VirtualCard $card, string $id): bool
+    {
+        $mode = $card->provider_mode;
+        $snapshot = $this->airwallex->request('GET', 'card_transactions/'.rawurlencode($id), mode: $mode);
+        if (($snapshot['id'] ?? null) !== $id || ($snapshot['card_id'] ?? null) !== $card->provider_id
+            || ($snapshot['status'] ?? null) !== 'DECLINED' || !$card->provider_id) {
+            return false;
+        }
+        foreach (['total_debited', 'total_credited', 'total_pending'] as $key) {
+            if (self::cents(data_get($snapshot, 'billing_amounts.'.$key)) !== 0) {
+                return false;
+            }
+        }
+        $key = self::modeKey($mode, $id);
+        return DB::transaction(function () use ($card, $key, $snapshot) {
+            Wallet::lockForUpdate()->findOrFail($card->wallet_id);
+            $row = DB::table('virtual_card_transactions')->where('card_id', $card->id)
+                ->where('id', $key)->where('status', 'DECLINED')->where('issue', 'unsupported_billing')
+                ->where('debited_cents', 0)->where('credited_cents', 0)->lockForUpdate()->first();
+            if (!$row || $this->reservations->held('spend:'.$key) > 0) {
+                return false;
+            }
+            DB::table('virtual_card_transactions')->where('id', $key)->update([
+                'receipt_details' => json_encode(array_replace(json_decode($row->receipt_details ?? '{}', true),
+                    self::receiptDetails($snapshot)), JSON_THROW_ON_ERROR),
+                'issue' => null, 'updated_at' => now(),
+            ]);
+            CardChanged::notify($card->user_id);
+
+            return true;
+        });
+    }
+
     public function reconcileRecent(string $mode): void
     {
         // Open authorizations can outlive the provider's default list date window.
@@ -184,6 +217,9 @@ final class CardActivity
                 return;
             }
             $amounts = $data['billing_amounts'] ?? [];
+            if (!is_array($amounts)) {
+                return;
+            }
             $debit = self::cents($amounts['total_debited'] ?? 0);
             $credit = self::cents($amounts['total_credited'] ?? 0);
             $pending = self::cents($amounts['total_pending'] ?? 0);
@@ -203,12 +239,20 @@ final class CardActivity
             $card->refresh();
             $budget = $card->funded_limit_cents === null ? 0 : $this->reservations->held('budget:'.$card->id);
             $linked = $card->funded_limit_cents === 0;
+            // A declined attempt in another currency is not a settlement.
+            // Keep existing holds for review until the issuer confirms their release.
+            $declineOnly = $status === 'DECLINED' && $debit === 0 && $credit === 0 && $pending === 0
+                && !array_intersect(['total_debited', 'total_credited', 'total_pending'], array_keys(array_filter($amounts, 'is_null')))
+                && $postedDebit === 0 && $postedCredit === 0 && $held === 0
+                && (!$entry || $entry->status === 'DECLINED');
             // Move collateral to/from merchant holds. Only clearing changes the ledger.
             $cost = ($debit - $postedDebit) + $pending - $held;
             $refund = $credit - $postedCredit;
 
             if (($card->provider_mode === 'live') !== $card->wallet_posting) {
                 $issue = 'settlement_wallet_review';
+            } elseif ($declineOnly) {
+                $issue = in_array($entry?->issue, [null, 'unsupported_billing'], true) ? null : $entry->issue;
             } elseif (($amounts['currency'] ?? null) !== 'USD' || $wallet->currency !== 'USD'
                 || ($status === 'AUTHORIZED' && ! isset($amounts['total_pending']))
                 || $debit === null || $credit === null || $pending === null) {
@@ -260,15 +304,21 @@ final class CardActivity
                 \App\Jobs\SyncVirtualCard::dispatch($card->id)->afterCommit();
             }
             $merchant = data_get($data, 'merchant.name') ?? data_get($data, 'merchant.full_name') ?? data_get($data, 'merchant.additional_merchant_info.merchant_brand_name');
+            $details = json_decode($entry->receipt_details ?? '{}', true);
+            $history = $details['history'] ?? [];
             if (!$entry || $entry->status !== $status || $entry->issue !== $issue
                 || (int) $entry->debited_cents !== $postedDebit || (int) $entry->credited_cents !== $postedCredit
                 || ($issue === null && $pending !== $held)) {
                 CardChanged::notify($card->user_id);
+                $history[] = ['status' => $status, 'at' => $updated?->toIso8601String() ?? now()->toIso8601String(),
+                    'debit' => $postedDebit, 'credit' => $postedCredit, 'pending' => $issue ? $held : $pending];
             }
+            $details = array_replace($details, self::receiptDetails($data), ['history' => $history]);
             DB::table('virtual_card_transactions')->updateOrInsert(['id' => $id], [
                 'card_id' => $card->id,
                 'status' => $status,
                 'merchant' => is_string($merchant) ? Str::limit($merchant, 250, '') : null,
+                'receipt_details' => json_encode($details, JSON_THROW_ON_ERROR),
                 'currency' => ($amounts['currency'] ?? null) === 'USD' ? 'USD' : null,
                 'amount_cents' => max((int) ($entry->amount_cents ?? 0), $debit ?? 0, $credit ?? 0, $pending ?? 0, self::cents($amounts['total_authorized'] ?? 0) ?? 0,
                     self::cents($amounts['total_declined'] ?? 0) ?? 0),
@@ -285,6 +335,41 @@ final class CardActivity
                 \App\Jobs\SyncVirtualCard::dispatch($card->id)->afterCommit();
             }
         }, 3);
+    }
+
+    private static function receiptDetails(array $data): array
+    {
+        $merchant = $data['merchant'] ?? [];
+        $extra = $merchant['additional_merchant_info'] ?? [];
+        $logo = $extra['merchant_logo_url'] ?? null;
+        $reason = $data['failure_reason'] ?? null;
+        $details = [
+            'failure_reason' => is_string($reason) && preg_match('/^[A-Z0-9_]{1,100}$/D', $reason) ? $reason : null,
+            'logo' => is_string($logo) && strlen($logo) <= 1024 && str_starts_with($logo, 'https://static.airwallex.com/')
+                && filter_var($logo, FILTER_VALIDATE_URL) ? $logo : null,
+        ];
+        foreach (['country', 'city', 'category_code'] as $field) {
+            if (is_scalar($merchant[$field] ?? null)) {
+                $details[$field] = Str::limit((string) $merchant[$field], 80, '');
+            }
+        }
+        foreach (['transaction_amounts', 'billing_amounts'] as $key) {
+            $totals = $data[$key] ?? [];
+            $currency = $totals['currency'] ?? null;
+            if (!is_string($currency) || !preg_match('/^[A-Z]{3}$/D', $currency)) {
+                continue;
+            }
+            // Keep issuer decimals separate from the USD ledger, including zero-value checks.
+            foreach (['total_declined', 'total_authorized', 'total_debited', 'total_credited', 'total_pending', 'total_reversed', 'total_expired'] as $field) {
+                $value = $totals[$field] ?? null;
+                if (is_numeric($value) && preg_match('/^\d{1,12}(?:\.\d{1,4})?$/D', (string) $value)) {
+                    $details[$key][$field] = (string) $value;
+                    $details[$key]['currency'] = $currency;
+                }
+            }
+        }
+
+        return array_filter($details, fn ($value) => $value !== null);
     }
 
     public function record(string $key, string $resource, string $kind, ?string $fingerprint = null): bool

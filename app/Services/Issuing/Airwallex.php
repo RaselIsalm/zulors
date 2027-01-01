@@ -13,6 +13,22 @@ final class Airwallex
 
     public function request(string $method, string $path, array $data = [], ?string $mode = null): array
     {
+        return $this->send($method, 'issuing/'.$path, $data, $mode);
+    }
+
+    public function availableUsd(string $mode): ?int
+    {
+        $balances = $this->send('GET', 'balances/current', [], $mode);
+        $usd = collect($balances)->filter(fn ($row) => is_array($row) && ($row['currency'] ?? null) === 'USD');
+        if ($usd->count() !== 1) {
+            return null;
+        }
+
+        return CardActivity::cents($usd->first()['available_amount'] ?? null);
+    }
+
+    private function send(string $method, string $path, array $data, ?string $mode): array
+    {
         $mode ??= $this->settings->airwallex_mode;
         if (! $this->settings->configured($mode)) {
             throw new AirwallexUnavailable(401);
@@ -42,8 +58,8 @@ final class Airwallex
                 $request->withHeaders(['x-on-behalf-of' => $config['account_id']]);
             }
             $response = $method === 'GET'
-                ? $request->get($base.'/issuing/'.$path, $data)
-                : $request->post($base.'/issuing/'.$path, $data);
+                ? $request->get($base.'/'.$path, $data)
+                : $request->post($base.'/'.$path, $data);
         } catch (ConnectionException) {
             throw new AirwallexUnavailable;
         }

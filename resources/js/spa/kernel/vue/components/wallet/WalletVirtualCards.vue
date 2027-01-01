@@ -79,6 +79,9 @@
                             <progress class="h-2 min-w-0 flex-1 accent-indigo-500" :aria-label="$t('virtual_cards.spent_against_limit')" :value="used" :max="selected.limit_cents"></progress>
                             <span>{{ spentPercent }}</span>
                         </div>
+                        <p v-if="details.funding_health === 'empty' || details.funding_health === 'unknown'" role="status" class="text-sm text-lab-sc">
+                            {{ $t('virtual_cards.funding_' + details.funding_health) }}
+                        </p>
                         <p v-if="resetsAt" class="text-lab-sc">{{ $t('virtual_cards.resets', { time: dateLabel(resetsAt) }) }}</p>
                     </div>
                 </div>
@@ -101,9 +104,18 @@
                         <li v-for="(item, index) in items" :key="item.id" class="py-2 text-sm">
                             <p v-if="day(item) !== day(items[index - 1])" class="py-2 text-xs text-lab-sc">{{ day(item) }}</p>
                             <button type="button" class="flex min-h-11 w-full items-center justify-between gap-2 text-left" @click="receipt = item; openDialog('receipt')">
-                                <span class="min-w-0 wrap-anywhere">{{ item.merchant || $t('virtual_cards.activity') }}</span>
+                                <span class="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-bord-pr bg-white text-gray-700">
+                                    <img v-if="merchantLogo(item) && !brokenLogos[item.id]" :src="merchantLogo(item)" alt="" referrerpolicy="no-referrer"
+                                        loading="lazy" class="size-7 object-contain" @error="brokenLogos[item.id] = true">
+                                    <span v-else>{{ item.merchant?.slice(0, 1).toUpperCase() || '•' }}</span>
+                                </span>
+                                <span class="min-w-0 flex-1 wrap-anywhere">
+                                    <span class="block font-medium">{{ item.merchant || $t('virtual_cards.activity') }}</span>
+                                    <span class="block text-xs text-lab-sc">{{ localTime(item) }} · •••• {{ selected.last_four }}</span>
+                                    <span v-if="item.status === 'DECLINED'" class="block text-xs text-red-600">{{ reasonLabel(item) }}</span>
+                                </span>
                                 <span class="text-right tabular-nums">{{ amountLabel(item) }}
-                                    <span class="block text-xs text-lab-sc">{{ statusLabel(item) }}</span>
+                                    <span class="block text-xs" :class="item.status === 'DECLINED' ? 'text-red-600' : 'text-lab-sc'">{{ statusLabel(item) }}</span>
                                 </span>
                             </button>
                         </li>
@@ -184,9 +196,23 @@
             <p>{{ receipt.merchant }} · •••• {{ selected.last_four }}</p>
             <p class="text-2xl">{{ amountLabel(receipt) }}</p>
             <p>{{ statusLabel(receipt) }} · {{ receipt.occurred_at ? dateLabel(receipt.occurred_at) : '—' }}</p>
+            <p v-if="receipt.status === 'DECLINED'" class="text-red-600">{{ reasonLabel(receipt) }}</p>
+            <p v-if="receipt.issue">{{ $t('virtual_cards.review') }}</p>
+            <p v-if="receipt.details?.billing_amounts">{{ $t('virtual_cards.billing_amount') }} · {{ issuerAmount(receipt.details.billing_amounts, receipt.status) }}</p>
+            <p v-if="receipt.details?.category_code">MCC · {{ receipt.details.category_code }}</p>
+            <p v-if="receipt.details?.country">{{ [receipt.details.city, receipt.details.country].filter(Boolean).join(', ') }}</p>
+            <p v-if="receipt.status === 'DECLINED' && !receipt.debited_cents && !receipt.pending_cents && !receipt.issue">{{ $t('virtual_cards.no_charge') }}</p>
             <p v-if="receipt.pending_cents">{{ $t('virtual_cards.tx_AUTHORIZED') }} · {{ usd(receipt.pending_cents) }}</p>
             <p v-if="receipt.debited_cents">{{ $t('virtual_cards.ledger_purchase') }} · {{ usd(receipt.debited_cents) }}</p>
             <p v-if="receipt.credited_cents">{{ $t('virtual_cards.ledger_refund') }} · {{ usd(receipt.credited_cents) }}</p>
+            <ol v-if="receipt.details?.history?.length" class="divide-y divide-bord-pr">
+                <li v-for="(step, index) in receipt.details.history" :key="index" class="py-2 text-xs">
+                    {{ $t('virtual_cards.tx_' + step.status) }} · {{ dateLabel(step.at) }}
+                    <span v-if="step.credit"> · +{{ usd(step.credit) }}</span>
+                    <span v-if="step.debit"> · −{{ usd(step.debit) }}</span>
+                    <span v-if="step.pending"> · {{ $t('virtual_cards.tx_AUTHORIZED') }} {{ usd(step.pending) }}</span>
+                </li>
+            </ol>
             <p>{{ $t('virtual_cards.reference') }} · {{ receipt.id.replace(/^live:/, '') }}</p>
         </div>
         <div v-else-if="dialog === 'controls'" class="space-y-2">
@@ -210,7 +236,7 @@
 
         <div v-else-if="dialog === 'more'" class="divide-y divide-bord-pr">
             <WalletRow v-if="['active', 'inactive'].includes(selected?.status)" actionable icon="lock-03"
-                :label="$t(selected.status === 'active' ? 'virtual_cards.freeze' : 'virtual_cards.unfreeze')" @click="selected.status === 'active' ? changeStatus('freeze') : openDialog('unfreeze')" />
+                :label="$t(selected.status === 'active' ? 'virtual_cards.freeze' : 'virtual_cards.unfreeze')" @click="selected.status === 'active' ? changeStatus('freeze') : selected.issue ? dialogError = selected.message : openDialog('unfreeze')" />
             <WalletRow actionable icon="credit-card-up" :label="$t('virtual_cards.replace')" :disabled="!canReorder"
                 class="disabled:cursor-not-allowed disabled:opacity-50" @click="openDialog('reorder')" />
             <WalletRow v-if="['active', 'inactive', 'blocked', 'lost', 'stolen'].includes(selected?.status)" actionable icon="trash-04"
@@ -333,9 +359,35 @@ const chart = computed(() => {
 });
 const day = item => item?.occurred_at ? dateLabel(item.occurred_at, true) : '';
 const address = b => b ? [b.name, b.line1, b.line2, b.city, b.state, b.postcode, b.country].filter(Boolean).join(', ') : '';
-const statusLabel = item => __t(item.issue ? 'virtual_cards.review' : 'virtual_cards.tx_' + (item.credited_cents > 0 ? 'REFUNDED' : item.status));
-const amountLabel = item => !item.currency ? '—' : item.credited_cents > 0 ? '+' + usd(item.credited_cents)
-    : (item.debited_cents > 0 ? '−' : '') + usd(item.debited_cents || item.amount_cents);
+const brokenLogos = ref({});
+const merchantLogo = item => item.details?.logo || (/^paypal(?:$|[ *])/i.test(item.merchant || '') ? '/assets/payments/paypal.png' : '');
+const localTime = item => item.occurred_at ? new Date(item.occurred_at.replace(' ', 'T') + (item.occurred_at.includes('T') ? '' : 'Z'))
+    .toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—';
+const reasonLabel = item => {
+    const reason = item.details?.failure_reason;
+    if (reason === 'CURRENCY_NOT_ALLOWED') return __t('virtual_cards.currency_denied');
+    if (reason === 'CARD_INACTIVE') return __t('virtual_cards.card_inactive');
+    return reason?.replaceAll('_', ' ') || __t('virtual_cards.tx_DECLINED');
+};
+const statusLabel = item => {
+    if (item.status === 'DECLINED') return __t('virtual_cards.tx_DECLINED');
+    if (item.issue) return __t('virtual_cards.review');
+    if (item.credited_cents > 0 && item.credited_cents < item.debited_cents) return __t('virtual_cards.partial_refund');
+    return __t('virtual_cards.tx_' + (item.credited_cents > 0 ? 'REFUNDED' : item.status));
+};
+function issuerAmount(totals, status) {
+    const key = { DECLINED: 'total_declined', AUTHORIZED: 'total_pending', REVERSED: 'total_reversed', EXPIRED: 'total_expired' }[status];
+    const amount = totals[key] ?? totals.total_authorized ?? totals.total_debited ?? totals.total_credited;
+    if (amount == null) return '—';
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency: totals.currency, currencyDisplay: 'code' }).format(amount);
+}
+const amountLabel = item => {
+    const totals = item.details?.transaction_amounts || item.details?.billing_amounts;
+    if (totals && (item.status === 'DECLINED' || !item.currency)) return issuerAmount(totals, item.status);
+    if (!item.currency) return '—';
+    if (item.credited_cents > 0) return '+' + usd(item.credited_cents);
+    return (item.debited_cents > 0 ? '−' : '') + usd(item.debited_cents || item.amount_cents);
+};
 function applyFilters() {
     filters.value = { search: search.value, status: filter.value };
     dismiss();
@@ -392,7 +444,7 @@ const dateLabel = (date, onlyDay = false) => {
 };
 const cardLabel = card => card.nickname + (card.last_four ? ' · •••• ' + card.last_four : '')
     + (card.provider_mode === 'test' ? ' · ' + __t('virtual_cards.mode_test') : '');
-const message = err => err.response?.data?.message || __t('virtual_cards.provider_unavailable');
+const message = err => err.response?.data?.errors?.current_password?.[0] || err.response?.data?.message || __t('virtual_cards.provider_unavailable');
 
 async function load(silent = false) {
     if (loadInFlight || disposed) return;

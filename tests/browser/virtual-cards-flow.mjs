@@ -106,7 +106,9 @@ try {
                 data = { phase: 'done' };
             } else if (pathname.endsWith('/activity')) {
                 data = { items: [{ id: 'purchase-1', merchant: 'Sandbox shop', status: 'CLEARED', currency: 'USD', amount_cents: 200,
-                    occurred_at: '2026-12-31 01:23:45', debited_cents: 200, credited_cents: 0 }], has_more: false };
+                    occurred_at: '2026-12-31 01:23:45', debited_cents: 200, credited_cents: 0 },
+                    { id: 'aud-decline', merchant: 'PAYPAL', status: 'DECLINED', occurred_at: '2027-01-01 12:30:45',
+                        details: { failure_reason: 'CURRENCY_NOT_ALLOWED', billing_amounts: { currency: 'AUD', total_declined: '1' } } }], has_more: false };
             } else if (pathname.endsWith('/status')) {
                 const action = route.request().postDataJSON().action;
                 if (action === 'reorder') {
@@ -253,6 +255,10 @@ try {
             await filter.getByRole('button', { name: 'Filter', exact: true }).click();
             await filtered;
         }
+        await expect(page.getByRole('button', { name: /PAYPAL/ })).toContainText(/AUD.*1[.,]00/);
+        await page.getByRole('button', { name: /PAYPAL/ }).click();
+        await expect(page.getByRole('dialog').getByText(/No money was taken/)).toBeVisible();
+        await page.keyboard.press('Escape');
         await page.getByRole('button', { name: /Sandbox shop/ }).click();
         await expect(page.getByText(/Card transaction ID.*purchase-1/)).toBeVisible();
         await page.keyboard.press('Escape');
