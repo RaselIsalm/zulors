@@ -58,8 +58,8 @@ class Request extends Component
         ]);
 
         $cashoutService = new CashoutService(me());
-        $cashoutService->createCashout($this->formData + ['request_key' => $this->requestKey]);
+        $result = $cashoutService->createCashout($this->formData + ['request_key' => $this->requestKey]);
 
-        return redirect()->route('business.wallet.index')->with('flashMessage', (new Flash(content: __('business/flash.wallet.request_success')))->get());
+        return redirect()->route('business.wallet.index')->with('flashMessage', (new Flash(content: $result instanceof \App\Services\Wallet\PendingWalletDebit ? __('virtual_cards.debit_pending') : __('business/flash.wallet.request_success')))->get());
     }
 }

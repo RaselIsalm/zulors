@@ -73,13 +73,17 @@ class Wallet extends Component
         if ($cents > 0) {
             $direction = $this->operation === 'add' ? TransactionDirection::INCOMING : TransactionDirection::OUTGOING;
             try {
-                app(WalletPostingService::class)->post(
+                $posted = app(WalletPostingService::class)->post(
                     $this->userData, $cents, $direction, TransactionType::ADJUSTMENT,
                     ['source' => ['name' => 'admin_adjustment'], 'actor_id' => $admin->id],
                     'admin-adjustment:'.$this->adjustmentId, $this->walletCurrency
                 );
             } catch (ValidationException $error) {
                 throw ValidationException::withMessages(['walletBalance' => $error->validator->errors()->first()]);
+            }
+            if ($posted instanceof \App\Services\Wallet\PendingWalletDebit) {
+                return redirect()->route('admin.users.wallet', $this->userData->id)
+                    ->with('flashMessage', (new Flash(content: __('virtual_cards.debit_pending')))->get());
             }
             CardChanged::notify($this->userData->id);
         }

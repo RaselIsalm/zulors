@@ -178,7 +178,7 @@ class CreatorMonetizationController extends Controller
         $amountCents = (int) round((float) $data['amount'] * 100);
         $direction = $amountCents > 0 ? TransactionDirection::INCOMING : TransactionDirection::OUTGOING;
         $amountCents = abs($amountCents);
-        DB::transaction(function () use ($creator, $amountCents, $direction, $data, $request): void {
+        $pending = DB::transaction(function () use ($creator, $amountCents, $direction, $data, $request): bool {
             $wallet = \App\Models\Wallet::query()->where('user_id', $creator->id)->lockForUpdate()->firstOrFail();
             $signedAmount = $direction->isIncoming() ? $amountCents : -$amountCents;
             $existing = DB::table('creator_earning_adjustments')->where('idempotency_key', $data['idempotency_key'])->first();
@@ -187,16 +187,24 @@ class CreatorMonetizationController extends Controller
                 || $existing->currency !== $wallet->currency)) {
                 throw ValidationException::withMessages(['idempotency_key' => 'This adjustment key was already used with different details.']);
             }
-            app(WalletPostingService::class)->postLocked($wallet, $amountCents, $direction, TransactionType::ADJUSTMENT,
-                ['source' => ['name' => 'Creator Earnings Adjustment'], 'reason' => $data['reason'], 'admin_id' => $request->user()->id],
-                'creator-adjustment:'.$data['idempotency_key'], $wallet->currency);
-            DB::table('creator_earning_adjustments')->insertOrIgnore([
+            $metadata = ['source' => ['name' => 'Creator Earnings Adjustment'], 'reason' => $data['reason'], 'admin_id' => $request->user()->id];
+            $key = 'creator-adjustment:'.$data['idempotency_key'];
+            $adjustment = [
                 'creator_id' => $creator->id, 'amount_cents' => $signedAmount,
                 'currency' => $wallet->currency, 'reason' => $data['reason'], 'created_by' => $request->user()->id,
-                'idempotency_key' => $data['idempotency_key'], 'created_at' => now(), 'updated_at' => now(),
-            ]);
+                'idempotency_key' => $data['idempotency_key'],
+            ];
+            if (!$existing && $direction->isOutgoing() && \App\Services\Wallet\LinkedWalletDebits::stage(
+                $wallet, $amountCents, $key, 'creator', compact('metadata', 'adjustment')
+            )) return true;
+
+            app(WalletPostingService::class)->postLocked($wallet, $amountCents, $direction,
+                TransactionType::ADJUSTMENT, $metadata, $key, $wallet->currency);
+            DB::table('creator_earning_adjustments')->insertOrIgnore($adjustment + ['created_at' => now(), 'updated_at' => now()]);
+
+            return false;
         }, 3);
         CreatorDashboardUpdatedEvent::dispatchSafely((int) $creator->id);
-        return back()->with('status', 'Creator earnings adjustment posted.');
+        return back()->with('status', $pending ? __('virtual_cards.debit_pending') : 'Creator earnings adjustment posted.');
     }
 }

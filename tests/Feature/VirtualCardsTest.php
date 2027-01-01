@@ -1161,6 +1161,158 @@ final class VirtualCardsTest extends TestCase
         $this->getJson('/api/wallet/data')->assertJsonPath('data.pending_card_cents', 1500)->assertJsonPath('data.balance.raw', 5);
     }
 
+    public function test_linked_debit_waits_for_confirmed_remaining_and_replays_once(): void
+    {
+        Queue::fake();
+        $owner = $this->user('linked-hold', 100);
+        $card = $this->activeCard($owner);
+        $card->update(['issuer_account' => 'acct_sandbox', 'wallet_posting' => true, 'funded_limit_cents' => 0]);
+        $ledger = app(WalletPostingService::class);
+        $debit = fn () => $ledger->post($owner, 3000, TransactionDirection::OUTGOING, TransactionType::ADJUSTMENT, [], 'admin:retry');
+        for ($attempt = 0; $attempt < 1000; $attempt++) {
+            $this->assertInstanceOf(\App\Services\Wallet\PendingWalletDebit::class, $debit());
+        }
+        $this->assertDatabaseCount('linked_wallet_debits', 1);
+        $this->assertSame(7000, $ledger->availableCents($owner->wallet()->first()));
+        $this->actingAs($owner)->getJson('/api/wallet/transactions')->assertOk()->assertSee('pending');
+        $this->assertDatabaseCount('wallet_transactions', 0);
+        $remaining = 10000;
+        $target = 10000;
+        Http::fake(function (Request $request) use (&$remaining, &$target) {
+            $url = $request->url();
+            if (str_ends_with($url, '/authentication/login')) return Http::response(['token' => 'fake']);
+            if (str_ends_with($url, '/limits')) return Http::response(['currency' => 'USD',
+                'limits' => [['interval' => 'ALL_TIME', 'remaining' => $remaining / 100]]]);
+            if (str_ends_with($url, '/update')) {
+                $target = (int) round(100 * collect($request['authorization_controls']['transaction_limits']['limits'])
+                    ->firstWhere('interval', 'ALL_TIME')['amount']);
+            }
+
+            return Http::response($this->issuerCard('ACTIVE') + ['authorization_controls' =>
+                \App\Services\Issuing\CardOrders::controls(10000, 'MONTHLY', 'USD', $target)]);
+        });
+        $orders = app(\App\Services\Issuing\CardOrders::class);
+        $orders->sync($card);
+        $this->assertDatabaseCount('wallet_transactions', 0);
+        $this->assertSame(7000, $target);
+        $remaining = $target;
+        $orders->sync($card);
+        $orders->sync($card);
+        $this->assertInstanceOf(WalletTransaction::class, $debit());
+        $this->assertDatabaseCount('wallet_transactions', 1);
+        $this->assertDatabaseHas('linked_wallet_debits', ['status' => 'completed', 'confirmed_cents' => 7000]);
+        $this->assertSame(7000, $ledger->availableCents($owner->wallet()->first()));
+    }
+
+    public function test_linked_spendable_follows_authorizations_reversal_zero_and_redeposit(): void
+    {
+        Queue::fake();
+        $this->actingAs($user = $this->user('linked-spending', 10));
+        $ledger = app(WalletPostingService::class);
+        $ledger->post($user, 100, TransactionDirection::OUTGOING, TransactionType::ADJUSTMENT, [], 'issue-fee');
+        $card = $this->activeCard($user);
+        $card->update(['issuer_account' => 'acct_sandbox', 'wallet_posting' => true, 'funded_limit_cents' => 0]);
+        $activity = app(CardActivity::class);
+        $event = fn ($id, $status, $pending, $spent) => [
+            'id' => $id, 'card_id' => 'provider-card', 'status' => $status,
+            'billing_amounts' => ['currency' => 'USD', 'total_pending' => $pending, 'total_debited' => $spent, 'total_credited' => 0],
+        ];
+        $balance = fn () => $ledger->availableCents($user->wallet()->first());
+        $this->assertSame(900, $balance());
+        $payment = $event('domain', 'AUTHORIZED', 5, 0);
+        $activity->apply($payment, 'live');
+        $activity->apply($payment, 'live');
+        $this->assertSame(400, $balance());
+        $this->getJson('/api/wallet/data')->assertOk()->assertJsonPath('data.balance.raw', 4);
+        $this->getJson(self::ENDPOINT.'/'.$card->id.'/activity')->assertJsonPath('data.items.0.status', 'AUTHORIZED');
+        $activity->apply($event('domain', 'REVERSED', 0, 0), 'live');
+        $activity->apply($payment, 'live');
+        $this->assertSame(900, $balance());
+        $activity->apply($event('retry', 'AUTHORIZED', 5, 0), 'live');
+        $activity->apply($event('retry', 'CLEARED', 0, 5), 'live');
+        $activity->apply($event('retry', 'CLEARED', 0, 5), 'live');
+        $this->assertSame(400, $balance());
+        $activity->apply($event('decline', 'DECLINED', 0, 0), 'live');
+        $this->assertSame(400, $balance());
+        $activity->apply($event('last', 'AUTHORIZED', 4, 0), 'live');
+        $this->assertSame(0, $balance());
+        $spent = 900;
+        $total = 900;
+        Http::fake(function (Request $request) use (&$spent, &$total) {
+            $url = $request->url();
+            if (str_ends_with($url, '/authentication/login')) return Http::response(['token' => 'fake']);
+            if (str_ends_with($url, '/limits')) return Http::response(['currency' => 'USD',
+                'limits' => [['interval' => 'ALL_TIME', 'remaining' => ($total - $spent) / 100]]]);
+            if (str_ends_with($url, '/update')) {
+                $total = (int) round(100 * collect($request['authorization_controls']['transaction_limits']['limits'])
+                    ->firstWhere('interval', 'ALL_TIME')['amount']);
+            }
+
+            return Http::response($this->issuerCard('ACTIVE') + ['authorization_controls' =>
+                \App\Services\Issuing\CardOrders::controls(10000, 'MONTHLY', 'USD', $total)]);
+        });
+        $orders = app(\App\Services\Issuing\CardOrders::class);
+        $orders->sync($card);
+        $this->assertSame('active', $card->refresh()->status);
+        $this->assertFalse($card->freeze_requested);
+        $this->assertSame(0, $total - $spent);
+        $activity->apply($event('last', 'CLEARED', 0, 4), 'live');
+        $ledger->post($user, 10000, TransactionDirection::INCOMING, TransactionType::DEPOSIT, [], 'new-funds');
+        $orders->sync($card);
+        $this->assertSame(10000, $balance());
+        $this->assertSame(10000, $total - $spent);
+    }
+
+    public function test_linked_transfer_replay_and_close_never_credit_the_recipient_twice(): void
+    {
+        Queue::fake();
+        $owner = $this->user('linked-send', 10);
+        $other = $this->user('linked-receive', 0);
+        $card = $this->activeCard($owner);
+        $card->update(['issuer_account' => 'acct_sandbox', 'wallet_posting' => true, 'funded_limit_cents' => 0]);
+        $ledger = app(WalletPostingService::class);
+        $send = fn () => $ledger->transfer($owner, $other->wallet()->first(), 800, 0, 'same-op');
+        $this->assertInstanceOf(\App\Services\Wallet\PendingWalletDebit::class, $send());
+        $this->assertSame(200, $ledger->availableCents($owner->wallet()->first()));
+        $this->assertSame(0, $ledger->availableCents($other->wallet()->first()));
+        $intent = \App\Services\Wallet\LinkedWalletDebits::pending($card->id);
+        \App\Services\Wallet\LinkedWalletDebits::confirm($card, $intent->id, 200, 0);
+        \App\Services\Wallet\LinkedWalletDebits::confirm($card, $intent->id, 200, 0);
+        $this->assertNull($send());
+        $this->assertSame(800, $ledger->availableCents($other->wallet()->first()));
+        $this->assertDatabaseCount('wallet_transactions', 2);
+        $ledger->transfer($owner, $other->wallet()->first(), 100, 0, 'second-op');
+        $card->update(['status' => 'closed']);
+        \App\Services\Wallet\LinkedWalletDebits::cancelClosed($card);
+        $this->assertSame(200, $ledger->availableCents($owner->wallet()->first()));
+        $this->assertSame(800, $ledger->availableCents($other->wallet()->first()));
+    }
+
+    public function test_linked_withdrawal_is_not_payable_while_a_provider_spend_is_missing(): void
+    {
+        Queue::fake();
+        config(['wallet.withdraw.min_amount' => 1, 'wallet.withdraw.max_amount' => 100,
+            'wallet.cashout.methods' => ['wire'], 'wallet.commission.withdraw' => 0]);
+        $user = $this->user('linked-withdraw', 10);
+        $this->actingAs($user);
+        $card = $this->activeCard($user);
+        $card->update(['issuer_account' => 'acct_sandbox', 'wallet_posting' => true, 'funded_limit_cents' => 0]);
+        $service = new \App\Services\Wallet\CashoutService($user);
+        $data = ['request_key' => (string) Str::uuid(), 'amount' => 8, 'payment_method' => 'wire', 'credentials' => 'example account'];
+        $this->assertInstanceOf(\App\Services\Wallet\PendingWalletDebit::class, $service->createCashout($data));
+        $this->assertInstanceOf(\App\Services\Wallet\PendingWalletDebit::class, $service->createCashout($data));
+        $id = \App\Services\Wallet\LinkedWalletDebits::pending($card->id)->id;
+        \App\Services\Wallet\LinkedWalletDebits::confirm($card, $id, 0, 800);
+        $this->assertDatabaseCount('cashouts', 0);
+        $this->assertDatabaseCount('wallet_transactions', 0);
+        $this->assertSame(200, app(WalletPostingService::class)->availableCents($user->wallet()->first()));
+        \App\Services\Wallet\LinkedWalletDebits::confirm($card, $id, 200, 0);
+        \App\Services\Wallet\LinkedWalletDebits::confirm($card, $id, 200, 0);
+        $this->assertDatabaseCount('cashouts', 1);
+        $this->assertDatabaseCount('wallet_transactions', 1);
+        $this->assertSame(200, app(WalletPostingService::class)->availableCents($user->wallet()->first()));
+    }
+
     public function test_linked_issuer_settlement_can_overdraw_and_refund_same_wallet_once(): void
     {
         Queue::fake();
@@ -1181,7 +1333,7 @@ final class VirtualCardsTest extends TestCase
         $this->assertSame(4, WalletTransaction::count());
     }
 
-    public function test_linked_card_with_zero_after_fee_is_frozen_by_issuer(): void
+    public function test_linked_card_with_no_spendable_cent_after_fee_never_exposes_a_penny(): void
     {
         Queue::fake();
         $settings = app(VirtualCardSettings::class);
@@ -1193,32 +1345,10 @@ final class VirtualCardsTest extends TestCase
         cache()->put($settings->probeKey('live'), 'ready', 180);
         $user = $this->user('linked-zero', 1);
         $this->actingAs($user);
-        $cardData = $this->issuerCard('ACTIVE') + ['authorization_controls' =>
-            \App\Services\Issuing\CardOrders::controls(500000, 'MONTHLY', 'USD', 1)];
-        Http::fake([
-            self::ISSUER.'authentication/login' => Http::response(['token' => 'test-access-token']),
-            self::ISSUER.'issuing/config' => Http::response(['spending_limit_settings' => []]),
-            self::ISSUER.'issuing/cardholders/create' => Http::response([
-                'cardholder_id' => 'holder-01', 'status' => 'READY', 'type' => 'DELEGATE', 'email' => $user->email,
-            ]),
-            self::ISSUER.'issuing/cards/create' => Http::response($cardData),
-            self::ISSUER.'issuing/cards/provider-card/update' => Http::response([...$cardData, 'card_status' => 'INACTIVE']),
-            self::ISSUER.'issuing/cards/provider-card/limits' => Http::response(['currency' => 'USD',
-                'limits' => [['interval' => 'ALL_TIME', 'remaining' => 0.01]]]),
-            self::ISSUER.'issuing/cards/provider-card' => Http::response([...$cardData, 'card_status' => 'INACTIVE']),
-        ]);
-        $this->postJson(self::ENDPOINT, $this->order())->assertAccepted();
-        app(\App\Services\Issuing\CardOrders::class)->sync(VirtualCard::firstOrFail());
-        $card = VirtualCard::firstOrFail();
-        $this->assertSame('inactive', $card->status);
-        $this->assertTrue($card->freeze_requested);
-        $this->assertTrue($card->wallet_auto_frozen);
-        $this->assertSame(0.0, (float) $user->wallet()->first()->balance->getAmount());
-        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/cards/create')
-            && collect($request['authorization_controls']['transaction_limits']['limits'])
-                ->firstWhere('interval', 'ALL_TIME')['amount'] === 0.01);
-        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/cards/provider-card/update')
-            && $request['card_status'] === 'INACTIVE');
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.can_apply', false);
+        $this->postJson(self::ENDPOINT, $this->order())->assertUnprocessable();
+        $this->assertDatabaseCount('virtual_cards', 0);
+        Http::assertNothingSent();
     }
 
     public function test_linked_card_limit_and_status_follow_a_later_wallet_deposit(): void
@@ -1231,10 +1361,10 @@ final class VirtualCardsTest extends TestCase
         $settings->save();
         config(['issuing.live.allow_legacy_linked_orders' => true]);
         cache()->put($settings->probeKey('live'), 'ready', 180);
-        $user = $this->user('linked-deposit', 1);
+        $user = $this->user('linked-deposit', 2);
         $this->actingAs($user);
         $status = 'ACTIVE';
-        $allTime = 1;
+        $allTime = 100;
         Http::fake(function (Request $request) use (&$status, &$allTime) {
             $url = $request->url();
             if (str_ends_with($url, '/authentication/login')) return Http::response(['token' => 'test-access-token']);
@@ -1260,6 +1390,9 @@ final class VirtualCardsTest extends TestCase
         });
         $this->postJson(self::ENDPOINT, $this->order())->assertAccepted();
         $orders = app(\App\Services\Issuing\CardOrders::class);
+        $orders->sync(VirtualCard::firstOrFail());
+        $this->assertSame('active', VirtualCard::firstOrFail()->status);
+        $user->wallet()->update(['balance' => 0]);
         $orders->sync(VirtualCard::firstOrFail());
         $this->assertSame('inactive', VirtualCard::firstOrFail()->status);
         app(WalletPostingService::class)->post($user, 100, TransactionDirection::INCOMING, TransactionType::ADJUSTMENT);

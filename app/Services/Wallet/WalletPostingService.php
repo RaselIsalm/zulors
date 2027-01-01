@@ -23,11 +23,19 @@ final class WalletPostingService
         ?string $idempotencyKey = null,
         ?string $currency = null,
         float $commission = 0,
-    ): WalletTransaction {
+    ): WalletTransaction|PendingWalletDebit {
         return DB::transaction(function () use (
             $user, $amountCents, $direction, $type, $metadata, $idempotencyKey, $currency, $commission
         ) {
             $wallet = Wallet::query()->where('user_id', $user->id)->lockForUpdate()->firstOrFail();
+
+            if ($direction->isOutgoing() && $type === TransactionType::ADJUSTMENT
+                && ($currency === null || strcasecmp($wallet->currency, $currency) === 0)
+                && (!$idempotencyKey || ! WalletTransaction::where('idempotency_key', $idempotencyKey)->exists())
+                && LinkedWalletDebits::stage($wallet, $amountCents, $idempotencyKey, 'adjustment',
+                    compact('metadata', 'currency', 'commission'))) {
+                return new PendingWalletDebit($idempotencyKey);
+            }
 
             return $this->postLocked(
                 $wallet,
@@ -101,6 +109,16 @@ final class WalletPostingService
             ]);
         }
 
+        // Unstaged debits must never bypass the issuer check through a lower-level caller.
+        $isOrderFee = $type === TransactionType::PAYMENT && data_get($metadata, 'reason') === 'virtual_card_order'
+            && $idempotencyKey === 'virtual-card:fee:'.($metadata['card_id'] ?? '');
+        if ($direction->isOutgoing() && !$allowIssuerSettlementOverdraft && !$isOrderFee
+            && LinkedWalletDebits::cards($wallet)->exists()
+            && !DB::table('linked_wallet_debits')->where('wallet_id', $wallet->id)
+                ->where('status', 'posting')->where('amount_cents', $amountCents)->exists()) {
+            throw ValidationException::withMessages(['amount' => __('virtual_cards.debit_busy')]);
+        }
+
         $wallet->balance = $nextCents / 100;
         $wallet->payment_hold_cents = $heldCents - $holdRecoveredCents;
         $wallet->virtual_card_debt_cents = $issuerDebtCents + $shortfallCents - $debtRecoveredCents;
@@ -151,10 +169,7 @@ final class WalletPostingService
             ]);
         }
 
-        // A wallet change can alter the issuer limit of every linked card.
-        \App\Models\VirtualCard::query()->where('wallet_id', $wallet->id)->where('funded_limit_cents', 0)
-            ->whereNotIn('status', \App\Models\VirtualCard::TERMINAL)->pluck('id')
-            ->each(fn ($id) => \App\Jobs\SyncVirtualCard::dispatch($id)->afterCommit());
+        LinkedWalletDebits::resync($wallet);
 
         return $transaction;
     }
@@ -169,7 +184,9 @@ final class WalletPostingService
         if ($amountCents < 1) return ['debited_cents' => 0, 'held_cents' => 0];
 
         $balanceCents = (int) round((float) $wallet->balance->getAmount() * 100);
-        $availableCents = max(0, $balanceCents - (int) $wallet->payment_hold_cents
+        // A forced payment reversal belongs to the provider even when a card can still spend.
+        // Keep the recovery on hold and let the issuer reconcile the new spendable amount.
+        $availableCents = LinkedWalletDebits::cards($wallet)->exists() ? 0 : max(0, $balanceCents - (int) $wallet->payment_hold_cents
             - (int) $wallet->virtual_card_reserved_cents - (int) $wallet->virtual_card_debt_cents);
         $debitedCents = min($amountCents, $availableCents);
         $heldCents = $amountCents - $debitedCents;
@@ -188,6 +205,7 @@ final class WalletPostingService
         if ($heldCents > 0) {
             $wallet->payment_hold_cents = (int) $wallet->payment_hold_cents + $heldCents;
             $wallet->save();
+            LinkedWalletDebits::resync($wallet);
         }
 
         return ['debited_cents' => $debitedCents, 'held_cents' => $heldCents];
@@ -203,6 +221,7 @@ final class WalletPostingService
         if ($heldCents > 0) {
             $wallet->payment_hold_cents = max(0, (int) $wallet->payment_hold_cents - $heldCents);
             $wallet->save();
+            LinkedWalletDebits::resync($wallet);
         }
 
         if ($debitedCents > 0) {
@@ -232,7 +251,7 @@ final class WalletPostingService
         float $commissionPercentage,
         ?string $requestKey = null,
         ?string $message = null,
-    ): ?int {
+    ): int|PendingWalletDebit|null {
         $requestKey ??= (string) Str::uuid();
         $requestKey = trim($requestKey);
         if ($requestKey === '' || strlen($requestKey) > 128) {
@@ -244,7 +263,7 @@ final class WalletPostingService
             throw ValidationException::withMessages(['amount' => __('wallet.validation.transfer.amount.can_afford')]);
         }
 
-        return DB::transaction(function () use ($sender, $recipientWallet, $amountCents, $recipientCents, $commissionPercentage, $keyPrefix, $message) {
+        return DB::transaction(function () use ($sender, $recipientWallet, $amountCents, $recipientCents, $commissionPercentage, $keyPrefix, $message, $requestKey) {
             $walletIds = [$recipientWallet->id, Wallet::query()->where('user_id', $sender->id)->value('id')];
             sort($walletIds);
             $locked = Wallet::query()->whereIn('id', $walletIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
@@ -276,6 +295,13 @@ final class WalletPostingService
             $currency = $senderWallet->currency;
             if (strcasecmp($currency, $receiverWallet->currency) !== 0) {
                 throw new \UnexpectedValueException('Wallet transfer currencies do not match.');
+            }
+
+            if (LinkedWalletDebits::stage($senderWallet, $amountCents, $keyPrefix.':out', 'transfer', [
+                'recipient' => $receiverWallet->id, 'owner' => $receiverWallet->user_id,
+                'commissionPercentage' => $commissionPercentage, 'requestKey' => $requestKey, 'message' => $message,
+            ])) {
+                return new PendingWalletDebit($keyPrefix.':out');
             }
 
             $this->postLocked($senderWallet, $amountCents, TransactionDirection::OUTGOING, TransactionType::TRANSFER, [

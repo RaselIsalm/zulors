@@ -74,7 +74,9 @@ const useWalletStore = defineStore('mobile_wallet_store', {
 			}
 		},
 		makeTransfer: async function(data) {
-			return await colibriAPI().wallet().with(data).sendTo('transfer');
+			return await colibriAPI().wallet().withHeaders({
+                'Idempotency-Key': crypto.randomUUID()
+            }).with(data).sendTo('transfer');
 		}
 	}
 });

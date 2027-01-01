@@ -78,6 +78,18 @@ if (isset($argv[1])) {
         echo $card->id;
         exit(0);
     }
+    if ($action === 'linked-adjustment') {
+        orderConfig([$argv[4]]);
+        \Illuminate\Support\Facades\Queue::fake();
+        try {
+            $posted = app(WalletPostingService::class)->post(User::findOrFail($argv[4]), 800,
+                TransactionDirection::OUTGOING, TransactionType::ADJUSTMENT, [], $id);
+            echo $posted instanceof \App\Services\Wallet\PendingWalletDebit ? 'pending' : 'unexpected';
+        } catch (ValidationException) {
+            echo 'declined';
+        }
+        exit(0);
+    }
     if ($action === 'withdraw') {
         try {
             app(WalletPostingService::class)->post(User::findOrFail($argv[4]), 800,
@@ -204,3 +216,19 @@ if ((int) $users[0]->wallet()->firstOrFail()->virtual_card_reserved_cents !== 10
     throw new RuntimeException('Second owner affected the first live wallet.');
 }
 echo "Two concurrent owners, duplicate submissions and shared withdrawal/authorization lock passed.\n";
+
+// The linked path has no real-time issuer callback. Competing wallet debits must
+// serialize on the same owner and leave the cash untouched until limit read-back.
+$first = $users[0]->wallet()->firstOrFail();
+$linked = VirtualCard::where('user_id', $users[0]->id)->where('provider_mode', 'live')->sole();
+$linked->update(['status' => 'active', 'issue' => null, 'provider_id' => (string) Str::uuid(), 'funded_limit_cents' => 0]);
+$attempt = ['linked-adjustment', (string) $users[0]->id];
+$results = race([(string) Str::uuid() => $attempt, (string) Str::uuid() => $attempt]);
+sort($results);
+if ($results !== ['declined', 'pending']
+    || DB::table('linked_wallet_debits')->where('wallet_id', $first->id)->where('status', 'pending')->count() !== 1
+    || app(WalletPostingService::class)->availableCents($first->refresh()) !== 100
+    || (float) $first->balance->getAmount() !== 10.0) {
+    throw new RuntimeException('Concurrent issuer-gated debits did not reserve exactly once.');
+}
+echo "Linked issuer confirmation race passed.\n";

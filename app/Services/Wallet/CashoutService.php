@@ -33,7 +33,7 @@ class CashoutService
         return $this->userData->cashouts()->pending()->exists();
     }
 
-    public function createCashout(array $data): Cashout
+    public function createCashout(array $data): Cashout|PendingWalletDebit
     {
         return DB::transaction(function () use ($data) {
             $wallet = Wallet::query()->where('user_id', $this->userData->id)->lockForUpdate()->firstOrFail();
@@ -72,6 +72,11 @@ class CashoutService
                     'formData.payment_method' => 'Choose a valid withdrawal method and provide its payment details.',
                 ]);
             }
+            $key = isset($data['request_key']) ? 'withdraw:'.$wallet->id.':'.$data['request_key'] : null;
+            if (LinkedWalletDebits::stage($wallet, $amountCents, $key, 'cashout', $data)) {
+                return new PendingWalletDebit($key);
+            }
+
             if ($amountCents > app(WalletPostingService::class)->availableCents($wallet)) {
                 throw ValidationException::withMessages([
                     'formData.amount' => __('business/wallet.validation.amount.insufficient_balance'),

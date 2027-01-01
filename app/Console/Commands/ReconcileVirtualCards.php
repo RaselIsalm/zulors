@@ -38,6 +38,17 @@ final class ReconcileVirtualCards extends Command
             ->orderBy('updated_at')->orderBy('id')->limit(200)->pluck('id')
             ->each(fn ($id) => ProcessAirwallexReceipt::dispatch($id));
         DB::table('virtual_card_receipts')->where('kind', 'nonce')->where('created_at', '<', now()->subDay())->delete();
+        DB::table('linked_wallet_debits')->where('status', 'pending')->orderBy('updated_at')->limit(100)
+            ->get(['id', 'card_id'])->each(function ($pending) {
+                DB::table('linked_wallet_debits')->where('id', $pending->id)->where('status', 'pending')
+                    ->update(['updated_at' => now()]);
+                $card = VirtualCard::find($pending->card_id);
+                if ($card && in_array($card->status, VirtualCard::TERMINAL, true)) {
+                    \App\Services\Wallet\LinkedWalletDebits::cancelClosed($card);
+                } else {
+                    SyncVirtualCard::dispatch($pending->card_id);
+                }
+            });
         $result = self::SUCCESS;
         $unmapped = DB::table('virtual_card_receipts')->whereNull('processed_at')
             ->where('result', 'awaiting_mapping')->where('created_at', '<=', now()->subMinutes(30))->count();

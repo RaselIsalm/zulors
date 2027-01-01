@@ -52,7 +52,7 @@ final class VirtualCardController
             $used >= VirtualCard::MAX_OPEN_PER_USER => 'quota',
             !$eligible => $memberIssue,
             !$walletReady => 'wallet_ineligible',
-            $available < $config['company_fee_cents'] => 'balance_low',
+            $available < $config['company_fee_cents'] + (int) ($mode === 'live' && $config['funding'] === 'linked') => 'balance_low',
             default => null,
         };
 

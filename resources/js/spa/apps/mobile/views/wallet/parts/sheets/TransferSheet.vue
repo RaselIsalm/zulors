@@ -466,13 +466,13 @@
 					resetErrors();
 
 					try {
-						await walletStore.makeTransfer({
+						const result = await walletStore.makeTransfer({
 							amount: state.form.amount,
 							wallet_number: state.selectedReceiver.wallet_number,
 							message: state.form.message
 						});
 
-						toastSuccess(__t('toast.wallet.transfer.success'));
+						toastSuccess(result?.data?.data?.status === 'pending' ? __t('virtual_cards.debit_pending') : __t('toast.wallet.transfer.success'));
 
 						await Promise.allSettled([
 							walletStore.fetchWalletData(),

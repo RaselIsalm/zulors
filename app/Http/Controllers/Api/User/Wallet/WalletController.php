@@ -212,6 +212,25 @@ class WalletController extends Controller
             $entries = $wallet->transactions()->where('created_at', '>=', $recent)->get()
                 ->concat($wallet->transactions()->where('created_at', '<', $recent)->latest('id')->limit(30)->get());
 
+            // Pending wallet sends have no ledger posting until issuer confirmation.
+            $intent = \Illuminate\Support\Facades\DB::table('linked_wallet_debits')->where('wallet_id', $wallet->id)
+                ->where('status', 'pending')->first(['operation', 'amount_cents', 'created_at']);
+            if ($intent) {
+                $entries->push(new \App\Models\WalletTransaction([
+                    'id' => -2000000000000 - $wallet->id, 'wallet_id' => $wallet->id,
+                    'amount' => $intent->amount_cents / 100, 'currency' => $wallet->currency,
+                    'commission' => 0, 'is_internal' => false,
+                    'transaction_type' => match ($intent->operation) {
+                        'transfer' => TransactionType::TRANSFER,
+                        'cashout' => TransactionType::WITHDRAW,
+                        default => TransactionType::ADJUSTMENT,
+                    },
+                    'direction' => \App\Enums\Wallet\TransactionDirection::OUTGOING,
+                    'status' => \App\Enums\Wallet\TransactionStatus::PENDING,
+                    'metadata' => [], 'created_at' => \Illuminate\Support\Carbon::parse($intent->created_at)->timestamp,
+                ]));
+            }
+
             $orderIds = $entries->map(fn ($entry) => data_get($entry->metadata, 'nowpayments_order_id'))->filter();
             if ($orderIds->isNotEmpty()) {
                 $orders = \App\Models\Payment::where('user_id', $wallet->user_id)->where('payment_method', 'nowpayments')
@@ -362,6 +381,9 @@ class WalletController extends Controller
                     $request->header('Idempotency-Key'),
                     $request->get('message'),
                 );
+                if ($netAmountCents instanceof \App\Services\Wallet\PendingWalletDebit) {
+                    return response()->json(['data' => ['status' => 'pending'], 'message' => __('virtual_cards.debit_pending')], 202);
+                }
                 if ($netAmountCents !== null) {
                     $walletData->user->notify(new PaymentReceivedNotification(Num::currency($netAmountCents / 100, me()->wallet->currency)));
                 }

@@ -8,7 +8,7 @@
         :card-revision="cardRevision" :wallet-store="walletStore" @deposit="panel = 'deposit'" />
     <template v-else>
         <div v-if="wallet" class="space-y-3">
-            <WalletBalance :pending-cents="wallet.pending_card_cents" :formatted-balance="wallet.balance.formatted" :address="wallet.wallet_number" />
+            <WalletBalance :formatted-balance="wallet.balance.formatted" :address="wallet.wallet_number" />
             <WalletActions :active="panel" :virtual-cards="wallet.virtual_cards" @open="setPanel" />
             <WalletReward v-if="wallet.reward_progress" :progress="wallet.reward_progress" :claim-reward="claimReward" />
         </div>

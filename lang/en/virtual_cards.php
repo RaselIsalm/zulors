@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'debit_pending' => 'Pending issuer confirmation. Your funds are held. Do not submit again.',
+    'debit_busy' => 'Card limit verification is pending. Try again after it completes.',
     'server_help' => 'Set the matching issuing account and comma-separated approved Zulors user IDs on the server.',
     'access_verified' => 'Read verified',
     'access_unauthorized' => '401 · Check token and account permissions',

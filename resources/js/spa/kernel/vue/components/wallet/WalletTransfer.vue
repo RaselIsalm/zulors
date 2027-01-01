@@ -170,8 +170,8 @@ async function submit() {
     submitting.value = true;
     Object.assign(errors, { wallet_number: [], amount: [], message: [] });
     try {
-        await props.walletStore.makeTransfer({ amount: amount.value, wallet_number: receiver.value.wallet_number, message: message.value });
-        toastSuccess(__t('toast.wallet.transfer.success'));
+        const result = await props.walletStore.makeTransfer({ amount: amount.value, wallet_number: receiver.value.wallet_number, message: message.value });
+        toastSuccess(result?.data?.data?.status === 'pending' ? __t('virtual_cards.debit_pending') : __t('toast.wallet.transfer.success'));
         await Promise.allSettled([props.walletStore.fetchWalletData(), props.walletStore.fetchTransactions(), props.walletStore.fetchReceiverHistory(true)]);
         emit('close');
     } catch (error) {
