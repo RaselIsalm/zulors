@@ -206,6 +206,39 @@ final class VirtualCardController
         abort_unless($card->provider_id && $card->status === 'active', 409, __('virtual_cards.action_unavailable'));
         abort_if($card->freeze_requested || ($card->issuer_account && ! $this->company->eligible($request->user(), $card->provider_mode)), 403);
         $this->company->audit($request, $card, 'reveal');
+
+        // Airwallex permits direct details for non-personalized cards. Verify the
+        // issuer's card type on every reveal; never use this path for personal cards.
+        if ($card->issuer_account) {
+            try {
+                $providerCard = $this->airwallex->request('GET', 'cards/'.rawurlencode($card->provider_id), mode: $card->provider_mode);
+                if (($providerCard['is_personalized'] ?? null) === false
+                    && ($providerCard['card_status'] ?? null) === 'ACTIVE') {
+                    $details = $this->airwallex->request('GET', 'cards/'.rawurlencode($card->provider_id).'/details', mode: $card->provider_mode);
+                    $number = (string) ($details['card_number'] ?? '');
+                    $cvv = (string) ($details['cvv'] ?? '');
+                    $month = $details['expiry_month'] ?? null;
+                    $year = $details['expiry_year'] ?? null;
+                    abort_unless(preg_match('/^[0-9]{12,19}$/D', $number)
+                        && substr($number, -4) === $card->last_four
+                        && preg_match('/^[0-9]{3,4}$/D', $cvv)
+                        && is_numeric($month) && (int) $month >= 1 && (int) $month <= 12
+                        && is_numeric($year) && (int) $year >= (int) now()->year, 502, __('virtual_cards.reveal_unavailable'));
+
+                    return $this->response([
+                        'kind' => 'direct',
+                        'number' => $number,
+                        'cvv' => $cvv,
+                        'expiry_month' => (int) $month,
+                        'expiry_year' => (int) $year,
+                        'expires_at' => now()->addMinute()->toIso8601String(),
+                    ]);
+                }
+            } catch (AirwallexUnavailable) {
+                // A card without direct-details access may still have PAN delegation.
+            }
+        }
+
         try {
             $result = $this->airwallex->request('POST', 'pantokens/create', [
                 'card_id' => $card->provider_id,

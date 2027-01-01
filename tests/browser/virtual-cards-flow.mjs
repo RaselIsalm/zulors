@@ -31,6 +31,7 @@ try {
     await expect.poll(async () => { try { return (await fetch(origin + '/up')).status; } catch { return 0; } }).toBe(200);
     browser = await chromium.launch({ executablePath: process.env.AD_TEST_CHROMIUM || undefined });
     for (const width of (process.env.VIRTUAL_CARD_TEST_WIDTH ? [Number(process.env.VIRTUAL_CARD_TEST_WIDTH)] : [320, 360, 390, 430, 768, 1024, 1440])) {
+        const directReveal = width !== 1024;
         const mobile = width < 1024;
         const page = await browser.newPage({ timezoneId: 'Asia/Dhaka', viewport: { width, height: width === 430 ? 932 : 900 },
             ...(mobile ? { isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36' } : {}) });
@@ -117,7 +118,10 @@ try {
                 data = cards[0];
             } else if (pathname.endsWith('/reveal')) {
                 assert.deepEqual(route.request().postDataJSON(), {});
-                data = { url: 'https://airwallex.com/issuing/pci/v2/card/details#fake-token', expires_at: new Date(Date.now() + 60000).toISOString() };
+                data = directReveal
+                    ? { kind: 'direct', number: '4000000000001234', cvv: '123', expiry_month: 12, expiry_year: 2035,
+                        expires_at: new Date(Date.now() + 60000).toISOString() }
+                    : { url: 'https://airwallex.com/issuing/pci/v2/card/details#fake-token', expires_at: new Date(Date.now() + 60000).toISOString() };
             } else {
                 data = { ...cards[0], resets_at: '2027-01-01T00:00:00Z', remaining_cents: 499800,
                     budget_cents: budget, available_cents: available, spendable_cents: cards[0].status === 'active' ? (budget || available) : 0, billing: savedBilling };
@@ -263,9 +267,20 @@ try {
         await expect(page.getByRole('button', { name: 'View details' })).toBeEnabled();
         assert.equal(await page.evaluate(() => window.cardTurns), expectedTurns);
         await page.getByRole('button', { name: 'View details' }).click();
-        await expect(page.locator('iframe[title="Airwallex secure card details"]')).toBeVisible();
-        await page.keyboard.press('Escape');
-        await expect(page.locator('iframe[title="Airwallex secure card details"]')).toHaveCount(0);
+        if (directReveal) {
+            await expect(page.getByText('4000 0000 0000 1234')).toBeVisible();
+            await expect(page.getByText('12 / 2035')).toBeVisible();
+            await expect(page.getByText('123', { exact: true })).toBeVisible();
+            await page.getByRole('button', { name: 'Copy card number' }).click();
+            await expect(page.getByText('Copied to clipboard')).toBeVisible();
+            assert(await page.locator('.card-stage').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+            await page.getByRole('button', { name: 'Hide details' }).click();
+            await expect(page.getByText('4000 0000 0000 1234')).toHaveCount(0);
+        } else {
+            await expect(page.locator('iframe[title="Airwallex secure card details"]')).toBeVisible();
+            await page.keyboard.press('Escape');
+            await expect(page.locator('iframe[title="Airwallex secure card details"]')).toHaveCount(0);
+        }
         await expect(page.getByText(/^Resets .*2027.*6:00/)).toBeVisible();
         const layout = await page.evaluate(() => {
             const panel = document.getElementById('virtual-cards-title').closest('section');

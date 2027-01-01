@@ -438,6 +438,47 @@ final class VirtualCardsTest extends TestCase
             ->assertStatus(502)->assertJsonPath('message', __('virtual_cards.pan_access_denied'));
     }
 
+    public function test_non_personalized_company_card_reveals_direct_details_only_to_its_owner(): void
+    {
+        $owner = $this->user('direct-detail-owner', 10);
+        $card = $this->activeCard($owner);
+        $card->update(['issuer_account' => 'acct_sandbox', 'last_four' => '1234']);
+        Http::fake([
+            self::ISSUER.'authentication/login' => Http::response(['token' => 'test-access-token']),
+            self::ISSUER.'issuing/cards/provider-card' => Http::response(['is_personalized' => false, 'card_status' => 'ACTIVE']),
+            self::ISSUER.'issuing/cards/provider-card/details' => Http::response([
+                'card_number' => '4000000000001234', 'cvv' => '123', 'expiry_month' => 12, 'expiry_year' => 2035,
+            ]),
+        ]);
+
+        $url = self::ENDPOINT.'/'.$card->id.'/reveal';
+        $this->actingAs($this->user('direct-detail-stranger', 10))->postJson($url)->assertNotFound();
+        $response = $this->actingAs($owner)->postJson($url)->assertOk()
+            ->assertJsonPath('data.kind', 'direct')
+            ->assertJsonPath('data.number', '4000000000001234')
+            ->assertJsonPath('data.cvv', '123')
+            ->assertJsonPath('data.expiry_month', 12);
+        $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+        $this->assertStringNotContainsString('4000000000001234', json_encode(DB::table('virtual_cards')->first()));
+        Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/pantokens/create'));
+    }
+
+    public function test_personalized_card_never_uses_direct_details_even_if_company_owned(): void
+    {
+        $owner = $this->user('personalized-detail-owner', 10);
+        $card = $this->activeCard($owner);
+        $card->update(['issuer_account' => 'acct_sandbox']);
+        Http::fake([
+            self::ISSUER.'authentication/login' => Http::response(['token' => 'test-access-token']),
+            self::ISSUER.'issuing/cards/provider-card' => Http::response(['is_personalized' => true, 'card_status' => 'ACTIVE']),
+            self::ISSUER.'issuing/pantokens/create' => Http::response(['token' => 'iframe-token']),
+        ]);
+
+        $this->actingAs($owner)->postJson(self::ENDPOINT.'/'.$card->id.'/reveal')->assertOk()
+            ->assertJsonMissingPath('data.number')->assertJsonMissingPath('data.kind');
+        Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/details'));
+    }
+
     public function test_admin_saves_each_mode_and_checks_issuing_with_login_as(): void
     {
         $admin = $this->user('settings-admin', 0);

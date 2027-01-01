@@ -40,10 +40,13 @@
             </nav>
             <div class="dashboard">
                 <div class="min-w-0 space-y-4 rounded-2xl border border-bord-pr bg-bg-pr p-4">
-                    <VirtualCardFace :card="selected" :portrait="selected.status === 'processing'"
-                        :issuing="selected.id === newCardId && selected.status === 'active'" />
+                    <VirtualCardFace :card="selected" :portrait="selected.status === 'processing'" :details="revealed"
+                        :loading="revealBusy" :issuing="selected.id === newCardId && selected.status === 'active'" @copy="copyDetail" />
+                    <p v-if="revealError" role="alert" class="text-par-s text-lab-pr">{{ revealError }}</p>
+                    <p v-if="copiedField" role="status" class="text-center text-par-s text-lab-sc">{{ $t('virtual_cards.copied') }}</p>
                     <div class="grid grid-cols-2 gap-2">
-                        <WalletButton icon="eye" :label="$t('virtual_cards.view_details')" :disabled="selected.status !== 'active'" @click="openReveal" />
+                        <WalletButton :icon="revealed ? 'eye-off' : 'eye'" :label="$t(revealed ? 'virtual_cards.hide_details' : 'virtual_cards.view_details')"
+                            :disabled="selected.status !== 'active' || revealBusy" @click="openReveal" />
                         <WalletButton icon="settings-01" :label="$t('virtual_cards.dialog_more')" @click="openDialog('more')" />
                     </div>
                     <div class="space-y-1">
@@ -269,6 +272,10 @@ const form = ref({});
 const password = ref('');
 const busy = ref(false);
 const revealUrl = ref('');
+const revealed = ref(null);
+const revealBusy = ref(false);
+const revealError = ref('');
+const copiedField = ref('');
 const frameHeight = ref(290);
 const remaining = ref(null);
 const resetsAt = ref(null);
@@ -342,6 +349,8 @@ let detailVersion = 0;
 let pollTimer;
 let activityTimer;
 let revealTimer;
+let copiedTimer;
+let revealVersion = 0;
 let version = 0;
 let loadInFlight = false;
 let disposed = false;
@@ -441,6 +450,7 @@ function refreshWallet() {
 }
 
 function openDialog(name) {
+    if (name !== 'reveal') clearCardDetails();
     dialogError.value = '';
     fields.value = {};
     dialog.value = name;
@@ -448,8 +458,39 @@ function openDialog(name) {
 }
 
 function openReveal() {
-    openDialog('reveal');
+    if (revealed.value) {
+        clearCardDetails();
+        return;
+    }
+    revealError.value = '';
+    if (!selected.value?.company) openDialog('reveal');
     reveal();
+}
+
+function clearCardDetails() {
+    revealVersion++;
+    clearTimeout(revealTimer);
+    clearTimeout(copiedTimer);
+    revealed.value = null;
+    revealBusy.value = false;
+    copiedField.value = '';
+}
+
+async function copyDetail(field) {
+    if (!revealed.value) return;
+    const generation = revealVersion;
+    const value = field === 'number' ? revealed.value.number : field === 'cvv' ? revealed.value.cvv
+        : field === 'expiry' ? String(revealed.value.expiry_month).padStart(2, '0') + ' / ' + revealed.value.expiry_year : '';
+    if (!value) return;
+    try {
+        await navigator.clipboard.writeText(value);
+        if (generation !== revealVersion) return;
+        copiedField.value = field;
+        clearTimeout(copiedTimer);
+        copiedTimer = setTimeout(() => { copiedField.value = ''; }, 1800);
+    } catch {
+        revealError.value = __t('virtual_cards.copy_failed');
+    }
 }
 
 function openCreate() {
@@ -544,6 +585,7 @@ function resetDialog() {
     version++;
     clearTimeout(revealTimer);
     revealUrl.value = '';
+    clearCardDetails();
     password.value = '';
     dialog.value = '';
     busy.value = false;
@@ -567,6 +609,7 @@ onBeforeRouteUpdate(to => {
 onBeforeRouteLeave(allowNavigation);
 
 function hideSensitive() {
+    if (revealed.value || revealBusy.value) clearCardDetails();
     if (['reveal', 'address', 'cancel', 'reorder', 'unfreeze', 'move'].includes(dialog.value)) dismiss();
 }
 
@@ -702,23 +745,40 @@ async function changeStatus(action) {
 }
 
 async function reveal() {
-    if (busy.value) return;
+    if (busy.value || revealBusy.value) return;
     const generation = version;
-    busy.value = true;
+    const direct = !!selected.value?.company;
+    const directGeneration = ++revealVersion;
+    if (direct) revealBusy.value = true;
+    else busy.value = true;
     dialogError.value = '';
     try {
         const { data } = await api().with({}).sendTo('virtual-cards/' + selectedId.value + '/reveal');
-        if (version !== generation || document.hidden) return;
+        if (version !== generation || directGeneration !== revealVersion || document.hidden) return;
+        if (data.data.kind === 'direct') {
+            if (!direct || !/^\d{12,19}$/.test(data.data.number) || !/^\d{3,4}$/.test(data.data.cvv)) throw new Error();
+            revealed.value = { number: data.data.number, cvv: data.data.cvv,
+                expiry_month: data.data.expiry_month, expiry_year: data.data.expiry_year };
+            const expiry = Date.parse(data.data.expires_at);
+            revealTimer = setTimeout(clearCardDetails, Math.max(0, Math.min(60000, (expiry || Date.now() + 60000) - Date.now())));
+            return;
+        }
         const url = new URL(data.data.url);
         if (url.origin !== 'https://airwallex.com' || !url.pathname.startsWith('/issuing/pci/v2/')) throw new Error();
+        if (direct) openDialog('reveal');
         revealUrl.value = url.href;
         const expiry = Date.parse(data.data.expires_at);
         revealTimer = setTimeout(hideSensitive, Math.max(0, Math.min(60000, (expiry || Date.now() + 60000) - Date.now())));
     } catch (err) {
-        if (version !== generation) return;
-        dialogError.value = err.response?.data?.message || __t('virtual_cards.reveal_unavailable');
+        if (version !== generation || directGeneration !== revealVersion) return;
+        const text = err.response?.data?.message || __t('virtual_cards.reveal_unavailable');
+        if (direct) revealError.value = text;
+        else dialogError.value = text;
     } finally {
-        if (version === generation) busy.value = false;
+        if (version === generation && directGeneration === revealVersion) {
+            if (direct) revealBusy.value = false;
+            else busy.value = false;
+        }
     }
 }
 
@@ -732,10 +792,13 @@ watch(() => props.cardRevision, async () => {
 });
 
 watch(selected, card => {
+    if (card?.status !== 'active') clearCardDetails();
     if (!card || card.id !== newCardId.value || !['processing', 'active'].includes(card.status)) newCardId.value = null;
 });
 
 watch(selectedId, id => {
+    clearCardDetails();
+    revealError.value = '';
     items.value = [];
     page.value = 0;
     hasMore.value = false;
@@ -765,6 +828,7 @@ onMounted(() => {
 });
 onUnmounted(() => {
     disposed = true;
+    clearCardDetails();
     resetDialog();
     clearInterval(pollTimer);
     clearInterval(activityTimer);
