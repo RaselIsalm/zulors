@@ -111,7 +111,7 @@ try {
                 const action = route.request().postDataJSON().action;
                 if (action === 'reorder') {
                     assert.deepEqual(route.request().postDataJSON(), {
-                        action, confirm: true, quoted_fee: 100, current_password: 'test-password',
+                        action, confirm: true, quoted_fee: 100, current_password: 'test-password', replacement_acknowledged: true,
                     });
                     available += budget;
                     budget = 0;
@@ -258,8 +258,8 @@ try {
         await page.keyboard.press('Escape');
         await expect(page.getByText('•••• 1234').first()).toBeVisible();
         await page.getByRole('button', { name: 'Manage card', exact: true }).click();
-        await expect(page.getByRole('button', { name: 'Replace card' })).toBeVisible();
-        if (!reserved) await expect(page.getByRole('button', { name: 'Replace card' })).toBeDisabled();
+        await expect(page.getByRole('button', { name: 'Close card to replace' })).toBeVisible();
+        if (!reserved) await expect(page.getByRole('button', { name: 'Close card to replace' })).toBeDisabled();
         await expect(page.getByRole('button', { name: 'Spending controls' })).toHaveCount(0);
         await expect(page.getByRole('dialog').getByRole('button', { name: 'Transactions' })).toHaveCount(0);
         await page.getByRole('button', { name: 'Freeze card', exact: true }).click();
@@ -317,9 +317,11 @@ try {
         await page.getByRole('button', { name: 'Manage card', exact: true }).click();
         if (reserved) {
             const dialog = page.getByRole('dialog');
-            await dialog.getByRole('button', { name: 'Replace card' }).click();
+            await dialog.getByRole('button', { name: 'Close card to replace' }).click();
             await expect(dialog.getByText(/permanently closes.*1234.*\$1.00/)).toBeVisible();
             await dialog.getByLabel('Your current password').fill('test-password');
+            await expect(dialog.getByRole('button', { name: 'Close and review new order' })).toBeDisabled();
+            await dialog.getByRole('checkbox', { name: /before a replacement is ordered/ }).check();
             await dialog.getByRole('button', { name: 'Close and review new order' }).click();
             await expect(dialog.getByLabel('Full name')).toHaveValue('Test User');
             assert.equal(createRequests, 1);

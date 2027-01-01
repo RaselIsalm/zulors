@@ -269,6 +269,7 @@ final class VirtualCardController
         $data = $request->validate([
             'action' => ['required', Rule::in(['freeze', 'unfreeze', 'cancel', 'reorder'])],
             'confirm' => ['accepted_if:action,cancel', 'accepted_if:action,reorder'],
+            'replacement_acknowledged' => ['accepted_if:action,reorder'],
             'quoted_fee' => ['required_if:action,reorder', 'integer', 'min:0'],
         ]);
         if ($data['action'] !== 'freeze') {

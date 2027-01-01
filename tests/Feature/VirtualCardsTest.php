@@ -76,6 +76,7 @@ final class VirtualCardsTest extends TestCase
         Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/cards/create')
             && $request['form_factor'] === 'VIRTUAL' && $request['request_id'] === $id
             && $request['is_personalized'] === false && $request['nick_name'] === 'Test User'
+            && $request['authorization_controls']['allowed_transaction_count'] === 'MULTIPLE'
             && $request['authorization_controls']['transaction_limits']['limits'][0] === ['amount' => 5000, 'interval' => 'MONTHLY']);
         $this->assertStringNotContainsString('Sandbox Lane', DB::table('virtual_cards')->value('billing'));
         $this->assertDatabaseCount('virtual_card_audit', 1);
@@ -800,6 +801,9 @@ final class VirtualCardsTest extends TestCase
         $this->postJson($path.'/status', $replace + $auth)->assertUnprocessable();
         $replace['confirm'] = true;
         $this->postJson($path.'/status', $replace)->assertUnprocessable();
+        $this->postJson($path.'/status', $replace + $auth)->assertUnprocessable();
+        $this->assertSame('ACTIVE', $state->cards['card-0']['card_status']);
+        $replace['replacement_acknowledged'] = true;
         $this->postJson($path.'/status', ['quoted_fee' => 50] + $replace + $auth)->assertConflict();
         $this->assertSame('ACTIVE', $state->cards['card-0']['card_status']);
         $this->postJson($path.'/status', $replace + $auth)->assertJsonPath('data.status', 'closed');

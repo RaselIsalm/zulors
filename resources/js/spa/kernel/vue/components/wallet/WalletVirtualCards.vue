@@ -216,6 +216,10 @@
 
         <form v-else-if="['cancel','unfreeze','reorder'].includes(dialog)" id="manage-form" @submit.prevent="changeStatus(dialog)">
             <p v-if="dialog === 'reorder'" class="mb-4 text-sm">{{ $t('virtual_cards.reorder_confirm', { digits: selected?.last_four ?? '—', fee: usd(settings.fee_cents) }) }}</p>
+            <label v-if="dialog === 'reorder'" class="mb-4 flex items-start gap-3 text-sm">
+                <input v-model="replacementAcknowledged" type="checkbox" class="mt-1 shrink-0" required>
+                <span>{{ $t('virtual_cards.reorder_acknowledge', { digits: selected?.last_four ?? '—' }) }}</span>
+            </label>
             <p v-if="dialog === 'cancel'" class="mb-4 text-sm">{{ $t('virtual_cards.cancel_confirm', { digits: selected?.last_four ?? '—' }) }}</p>
             <label class="block">{{ $t('virtual_cards.password') }}
                 <input v-model="password" type="password" autocomplete="current-password" required class="card-field border border-bord-pr bg-fill-fv text-lab-pr">
@@ -235,7 +239,7 @@
                 <WalletButton v-if="dialog === 'create' && short && quotedMode === 'live'" :label="$t('wallet.deposit_money')" @click="deposit" />
                 <WalletButton v-else-if="dialog === 'create'" :disabled="short || !canStart" :label="$t('virtual_cards.pay', { amount: usd(quotedFee) })" :busy="busy" type="submit" form="billing-form" />
                 <WalletButton v-if="dialog === 'filter'" :label="$t('virtual_cards.filter')" @click="applyFilters" />
-                <WalletButton v-if="dialog === 'reorder'" type="submit" form="manage-form" :disabled="!canReorder" :label="$t('virtual_cards.reorder')" :busy="busy" />
+                <WalletButton v-if="dialog === 'reorder'" type="submit" form="manage-form" :disabled="!canReorder || !replacementAcknowledged" :label="$t('virtual_cards.reorder')" :busy="busy" />
                 <WalletButton v-if="['cancel', 'unfreeze'].includes(dialog)" type="submit" form="manage-form" :label="$t('virtual_cards.' + dialog)" :busy="busy" />
             </template>
         </template>
@@ -270,6 +274,7 @@ const fields = ref({});
 const billingForm = ref(null);
 const form = ref({});
 const password = ref('');
+const replacementAcknowledged = ref(false);
 const busy = ref(false);
 const revealUrl = ref('');
 const revealed = ref(null);
@@ -461,6 +466,7 @@ function refreshWallet() {
 
 function openDialog(name) {
     if (name !== 'reveal') clearCardDetails();
+    replacementAcknowledged.value = false;
     dialogError.value = '';
     fields.value = {};
     dialog.value = name;
@@ -670,6 +676,7 @@ function resetDialog() {
     revealUrl.value = '';
     clearCardDetails();
     password.value = '';
+    replacementAcknowledged.value = false;
     dialog.value = '';
     busy.value = false;
 }
@@ -792,11 +799,14 @@ async function changeStatus(action) {
     dialogError.value = '';
     try {
         const reorder = action === 'reorder';
-        if (reorder && !canReorder.value) return;
+        if (reorder && (!canReorder.value || !replacementAcknowledged.value)) return;
         const oldCard = selected.value;
         const billing = { ...details.value.billing };
         const payload = { action, confirm: action === 'cancel' || reorder, current_password: password.value };
-        if (reorder) payload.quoted_fee = settings.value.fee_cents;
+        if (reorder) {
+            payload.quoted_fee = settings.value.fee_cents;
+            payload.replacement_acknowledged = true;
+        }
         const { data } = await api().with(payload).sendTo('virtual-cards/' + oldCard.id + '/status');
         if (disposed) return;
         settings.value.cards = cards.value.map(card => card.id === data.data.id ? data.data : card);
