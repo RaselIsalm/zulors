@@ -2,6 +2,12 @@
 
 return [
     'server_help' => 'Set the matching issuing account and comma-separated approved Zulors user IDs on the server.',
+    'access_verified' => 'Read verified',
+    'access_unauthorized' => '401 · Check token and account permissions',
+    'access_forbidden' => '403 · Access denied',
+    'access_unavailable' => 'Check unavailable',
+    'balance_read' => 'Balances Read (optional for monitoring)',
+    'access_manual' => 'Confirm Cards and Cardholders write access, PAN Tokens write access and customer program approval with Airwallex separately.',
     'scope_help' => 'Test connection checks read access to Config, Cardholders, Cards and Authorizations and Transactions. To issue and manage cards, enable Cardholders and Cards write access. Viewing details uses PAN Tokens write access.',
     'funding' => 'Payment authorization',
     'funding_remote' => 'Remote Authorization v2',

@@ -272,8 +272,19 @@ final class VirtualCardsController
         // Basic settings may be saved before Issuing or Remote Authorization has been provisioned.
         if ($check || $candidate['enabled'] || $data['action'] === 'activate') {
             try {
-                $issues = $airwallex->fundingIssues($mode, $candidate['funding']);
-                if ($check || ($candidate['funding'] === 'linked' && $candidate['enabled']) || ($reserved && $candidate['enabled'])) {
+                if ($check) {
+                    $report = $airwallex->checkAccess($mode, $candidate['funding']);
+                    $back->with('virtual_cards_access', ['mode' => $mode, ...$report]);
+                    $issues = $report['issues'];
+                    foreach ($report['access'] as $path => $status) {
+                        if ($path !== 'balances/current' && $status !== 'verified') {
+                            return $back->withErrors(['connection' => __('virtual_cards.access_'.$status)]);
+                        }
+                    }
+                } else {
+                    $issues = $airwallex->fundingIssues($mode, $candidate['funding']);
+                }
+                if (!$check && $candidate['enabled'] && ($candidate['funding'] === 'linked' || $reserved)) {
                     $airwallex->request('GET', 'cards', ['page_size' => 10], $mode);
                     $airwallex->request('GET', 'cardholders', ['page_size' => 10], $mode);
                     $airwallex->request('GET', 'card_transactions', ['page_size' => 10], $mode);
@@ -287,7 +298,11 @@ final class VirtualCardsController
                     return $back->with('virtual_cards_saved', __($issues === [] ? 'virtual_cards.reserved_ready' : 'virtual_cards.reserved_not_ready'));
                 }
                 if ($check && $issues === []) {
-                    $back->with('virtual_cards_saved', __('virtual_cards.connection_ready'));
+                    $back->with('virtual_cards_saved', __($candidate['funding'] === 'remote'
+                        ? 'virtual_cards.connection_ready' : 'virtual_cards.connection_verified'));
+                    if ($candidate['funding'] === 'linked' && !$proposed->fundingAllowed($mode)) {
+                        $back->with('virtual_cards_setup_hint', __('virtual_cards.linked_paused'));
+                    }
                     if ($candidate['funding'] === 'remote' && !filled($candidate['remote_secret'])) {
                         $back->with('virtual_cards_setup_hint', __('virtual_cards.missing_remote_secret'));
                     }

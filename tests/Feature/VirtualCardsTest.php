@@ -585,8 +585,12 @@ final class VirtualCardsTest extends TestCase
             self::SANDBOX.'issuing/cards?*' => Http::response(['items' => []]),
             self::SANDBOX.'issuing/cardholders?*' => Http::response(['items' => []]),
             self::SANDBOX.'issuing/card_transactions?*' => Http::response(['items' => []]),
+            self::SANDBOX.'balances/current' => Http::response(['message' => 'private permission failure'], 401),
         ]);
-        $this->post($url, ['mode' => 'test', 'action' => 'check'])->assertSessionHasNoErrors()->assertSessionHas('virtual_cards_saved');
+        $this->post($url, ['mode' => 'test', 'action' => 'check'])->assertSessionHasNoErrors()
+            ->assertSessionHas('virtual_cards_saved')->assertSessionHas('virtual_cards_access.access.cards', 'verified');
+        $this->get(route('admin.acquiring.virtual-cards.show', ['mode' => 'test']))
+            ->assertSee(__('virtual_cards.access_unauthorized'))->assertDontSee('private permission failure');
         $this->post($url, ['mode' => 'test', 'action' => 'activate'])->assertSessionHasNoErrors();
         $settings = app(VirtualCardSettings::class)->refresh();
         $this->assertSame('test', $settings->airwallex_mode);
@@ -597,6 +601,27 @@ final class VirtualCardsTest extends TestCase
             && $request->hasHeader('x-login-as', 'acct_demo'));
         Http::assertSent(fn (Request $request) => $request->url() === self::SANDBOX.'issuing/config'
             && $request->hasHeader('Authorization', 'Bearer sandbox-token') && ! $request->hasHeader('x-on-behalf-of'));
+    }
+
+    public function test_issuing_denial_is_separate_from_login_and_optional_balance_access(): void
+    {
+        $admin = $this->user('access-admin', 0);
+        $admin->update(['role' => UserRole::ADMIN]);
+        $this->actingAs($admin)->withoutVite();
+        Http::fake([
+            self::ISSUER.'authentication/login' => Http::response(['token' => 'fake-access-token']),
+            self::ISSUER.'issuing/config' => Http::response($this->remoteConfig('live')),
+            self::ISSUER.'issuing/cards?*' => Http::response(['message' => 'private denial'], 403),
+            self::ISSUER.'issuing/*' => Http::response(['items' => []]),
+            self::ISSUER.'balances/current' => Http::response([]),
+        ]);
+
+        $this->post(route('admin.acquiring.virtual-cards.update'), ['mode' => 'live', 'action' => 'check'])
+            ->assertSessionHasErrors(['connection' => __('virtual_cards.access_forbidden')])
+            ->assertSessionHas('virtual_cards_access.access.cardholders', 'verified')
+            ->assertSessionMissing('virtual_cards_saved');
+        $this->get(route('admin.acquiring.virtual-cards.show', ['mode' => 'live']))
+            ->assertSee('GET /issuing/cards')->assertDontSee('private denial');
     }
 
     public function test_live_setup_reports_issuer_mismatches_without_disclosing_secrets_or_writing_settings(): void
@@ -610,6 +635,7 @@ final class VirtualCardsTest extends TestCase
         $expected = $this->remoteConfig('live');
         Http::fake([
             self::ISSUER.'authentication/login' => Http::response(['token' => 'fake-access-token']),
+            self::ISSUER.'balances/current' => Http::response([['currency' => 'USD', 'available_amount' => '123456.78']]),
             self::ISSUER.'issuing/config' => Http::sequence()
                 ->push(['remote_auth_settings' => array_replace($expected['remote_auth_settings'], [
                     'enabled' => false, 'version' => 1, 'default_action' => 'AUTHORIZED',
@@ -627,7 +653,7 @@ final class VirtualCardsTest extends TestCase
         $this->get($ordering)->assertOk()->assertSee(__('virtual_cards.check_setup', ['mode' => 'Live']))
             ->assertSee(__('virtual_cards.remote_setup_disabled'))->assertSee(__('virtual_cards.remote_setup_version'))
             ->assertSee(__('virtual_cards.remote_setup_callback'))->assertSee(__('virtual_cards.remote_setup_fallback'))
-            ->assertDontSee('private-provider-secret')->assertDontSee('other.example');
+            ->assertDontSee('private-provider-secret')->assertDontSee('other.example')->assertDontSee('123456.78');
         $this->post($url, $input)->assertSessionHasErrors(['enabled' => __('virtual_cards.remote_setup_missing')]);
         $this->post($url, $input)->assertSessionHas('virtual_cards_saved', __('virtual_cards.connection_ready'))
             ->assertSessionHas('virtual_cards_setup_hint', __('virtual_cards.missing_remote_secret'));

@@ -31,7 +31,7 @@ final class Airwallex
     {
         $mode ??= $this->settings->airwallex_mode;
         if (! $this->settings->configured($mode)) {
-            throw new AirwallexUnavailable(401);
+            throw new AirwallexUnavailable(401, loginFailed: true);
         }
         $config = $this->settings->profile($mode);
         $base = $mode === 'live' ? 'https://api.airwallex.com/api/v1' : 'https://api.sandbox.airwallex.com/api/v1';
@@ -48,7 +48,7 @@ final class Airwallex
                 $response = Http::acceptJson()->asJson()->withoutRedirecting()->connectTimeout(2)->timeout(6)
                     ->withHeaders($headers)->post($base.'/authentication/login');
                 if (! $response->successful() || ! is_string($response->json('token')) || blank($response->json('token'))) {
-                    throw new AirwallexUnavailable($response->status());
+                    throw new AirwallexUnavailable($response->status(), loginFailed: true);
                 }
 
                 return $response->json('token');
@@ -102,7 +102,46 @@ final class Airwallex
      */
     public function fundingIssues(string $mode, string $funding): array
     {
-        $config = $this->request('GET', 'config', mode: $mode);
+        return $this->configIssues($this->request('GET', 'config', mode: $mode), $mode, $funding);
+    }
+
+    /** Admin diagnostic only. Never return provider records or use this report to authorize orders. */
+    public function checkAccess(string $mode, string $funding): array
+    {
+        $access = [];
+        $issues = [];
+        foreach (['config', 'cards', 'cardholders', 'card_transactions', 'balances/current'] as $path) {
+            try {
+                if ($path === 'config') {
+                    $config = $this->request('GET', 'config', mode: $mode);
+                    $issues = $this->configIssues($config, $mode, $funding);
+                    $remoteIssues = $this->configIssues($config, $mode, 'remote');
+                } elseif ($path === 'balances/current') {
+                    $this->availableUsd($mode);
+                } else {
+                    $this->request('GET', $path, ['page_size' => 10], $mode);
+                }
+                $access[$path] = 'verified';
+            } catch (AirwallexUnavailable $error) {
+                if ($error->loginFailed) {
+                    throw $error;
+                }
+                $access[$path] = match ($error->status) {
+                    401 => 'unauthorized',
+                    403 => 'forbidden',
+                    default => 'unavailable',
+                };
+                if (! in_array($error->status, [401, 403], true)) {
+                    break;
+                }
+            }
+        }
+
+        return ['access' => $access, 'issues' => $issues, 'remote' => $remoteIssues ?? null];
+    }
+
+    private function configIssues(array $config, string $mode, string $funding): array
+    {
         if (in_array($funding, ['reserved', 'linked'], true)) {
             // Do not change account-wide settings on an issuer shared with other products.
             $ready = is_array($config['spending_limit_settings'] ?? null)

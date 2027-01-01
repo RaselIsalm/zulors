@@ -4,6 +4,7 @@
     <x-page-title :titleText="__('virtual_cards.advanced')" />
     <div class="max-w-4xl space-y-6 text-lab-pr">
         @include('admin::config.acquiring.virtual-card-nav')
+        @include('admin::config.acquiring.virtual-card-access')
         <form class="space-y-4 rounded-xl border border-bord-pr bg-bg-pr p-4" method="post" action="{{ route('admin.acquiring.virtual-cards.update') }}">
             @csrf
             <input type="hidden" name="mode" value="{{ $mode }}">

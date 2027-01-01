@@ -2,6 +2,12 @@
 
 return [
     'server_help' => 'সার্ভারে একই ইস্যুয়িং অ্যাকাউন্ট ও অনুমোদিত Zulors ইউজার আইডিগুলো কমা দিয়ে লিখুন।',
+    'access_verified' => 'পড়ার অনুমতি আছে',
+    'access_unauthorized' => '401 · টোকেন ও অ্যাকাউন্টের অনুমতি দেখুন',
+    'access_forbidden' => '403 · অনুমতি নেই',
+    'access_unavailable' => 'যাচাই করা যায়নি',
+    'balance_read' => 'Balances Read (মনিটরিংয়ের জন্য ঐচ্ছিক)',
+    'access_manual' => 'Cards, Cardholders ও PAN Tokens-এর Write অনুমতি এবং গ্রাহকদের কার্ড দেওয়ার অনুমোদন আলাদাভাবে Airwallex-এ যাচাই করুন।',
     'scope_help' => 'সংযোগ পরীক্ষায় Config, Cardholders, Cards এবং Authorizations and Transactions পড়ার অনুমতি যাচাই হয়। কার্ড তৈরি ও পরিচালনায় Cardholders ও Cards এবং বিস্তারিত দেখতে PAN Tokens-এর Write অনুমতি লাগে।',
     'funding' => 'পেমেন্ট অনুমোদন',
     'funding_remote' => 'রিমোট অথরাইজেশন v2',
