@@ -45,7 +45,7 @@ function checkoutRequest(User $owner): Request
 
 function orderConfig(array $ids): void
 {
-    config(['issuing.live.account' => 'acct_card_race', 'issuing.live.members' => array_map('strval', $ids)]);
+    config(['cache.default' => 'array', 'issuing.live.account' => 'acct_card_race', 'issuing.live.members' => array_map('strval', $ids)]);
     $settings = app(VirtualCardSettings::class);
     app()->instance(VirtualCardSettings::class, $settings);
     $settings->airwallex_mode = 'live';

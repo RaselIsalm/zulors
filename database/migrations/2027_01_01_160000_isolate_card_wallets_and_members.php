@@ -23,8 +23,8 @@ return new class extends Migration
             $table->unsignedBigInteger('user_id');
             $table->boolean('approved');
             $table->timestamps();
-            $table->primary(['provider_mode', 'issuer_account', 'user_id']);
-            $table->index(['provider_mode', 'issuer_account', 'approved']);
+            $table->primary(['provider_mode', 'issuer_account', 'user_id'], 'card_membership_owner');
+            $table->index(['provider_mode', 'issuer_account', 'approved'], 'card_membership_approval');
         });
     }
 
