@@ -118,6 +118,7 @@ try {
                 data = cards[0];
             } else if (pathname.endsWith('/reveal')) {
                 assert.deepEqual(route.request().postDataJSON(), {});
+                if (directReveal) await new Promise(resolve => setTimeout(resolve, 700));
                 data = directReveal
                     ? { kind: 'direct', number: '4000000000001234', cvv: '123', expiry_month: 12, expiry_year: 2035,
                         expires_at: new Date(Date.now() + 60000).toISOString() }
@@ -268,7 +269,16 @@ try {
         assert.equal(await page.evaluate(() => window.cardTurns), expectedTurns);
         await page.getByRole('button', { name: 'View details' }).click();
         if (directReveal) {
+            await expect(page.locator('.card-stage.flipped')).toHaveCount(1, { timeout: 300 });
+            await expect(page.locator('.loading-cover, .loading-spinner')).toHaveCount(0);
+            await expect(page.getByText('•••• •••• •••• ••••')).toBeVisible();
             await expect(page.getByText('4000 0000 0000 1234')).toBeVisible();
+            assert(await page.locator('.card-stage').evaluate(el => {
+                const front = el.querySelector('.face:not(.back)');
+                const back = el.querySelector('.face.back');
+                return getComputedStyle(front).backgroundImage === getComputedStyle(back).backgroundImage
+                    && getComputedStyle(front).color === getComputedStyle(back).color;
+            }));
             await expect(page.getByText('12 / 2035')).toBeVisible();
             await expect(page.getByText('123', { exact: true })).toBeVisible();
             await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });

@@ -41,12 +41,12 @@
             <div class="dashboard">
                 <div class="min-w-0 space-y-4 rounded-2xl border border-bord-pr bg-bg-pr p-4">
                     <VirtualCardFace :card="selected" :portrait="selected.status === 'processing'" :details="revealed"
-                        :loading="revealBusy" :issuing="selected.id === newCardId && selected.status === 'active'" @copy="copyDetail" />
+                        :flipped="cardFlipped" :issuing="selected.id === newCardId && selected.status === 'active'" @copy="copyDetail" />
                     <p v-if="revealError" role="alert" class="text-par-s text-lab-pr">{{ revealError }}</p>
                     <p v-if="copiedField" role="status" class="text-center text-par-s text-lab-sc">{{ $t('virtual_cards.copied') }}</p>
                     <div class="grid grid-cols-2 gap-2">
-                        <WalletButton :icon="revealed ? 'eye-off' : 'eye'" :label="$t(revealed ? 'virtual_cards.hide_details' : 'virtual_cards.view_details')"
-                            :disabled="selected.status !== 'active' || revealBusy" @click="openReveal" />
+                        <WalletButton :icon="cardFlipped ? 'eye-off' : 'eye'" :label="$t(cardFlipped ? 'virtual_cards.hide_details' : 'virtual_cards.view_details')"
+                            :disabled="selected.status !== 'active'" @click="openReveal" />
                         <WalletButton icon="settings-01" :label="$t('virtual_cards.dialog_more')" @click="openDialog('more')" />
                     </div>
                     <div class="space-y-1">
@@ -273,6 +273,7 @@ const password = ref('');
 const busy = ref(false);
 const revealUrl = ref('');
 const revealed = ref(null);
+const cardFlipped = ref(false);
 const revealBusy = ref(false);
 const revealError = ref('');
 const copiedField = ref('');
@@ -458,12 +459,13 @@ function openDialog(name) {
 }
 
 function openReveal() {
-    if (revealed.value) {
+    if (cardFlipped.value) {
         clearCardDetails();
         return;
     }
     revealError.value = '';
-    if (!selected.value?.company) openDialog('reveal');
+    if (selected.value?.company) cardFlipped.value = true;
+    else openDialog('reveal');
     reveal();
 }
 
@@ -472,6 +474,7 @@ function clearCardDetails() {
     clearTimeout(revealTimer);
     clearTimeout(copiedTimer);
     revealed.value = null;
+    cardFlipped.value = false;
     revealBusy.value = false;
     copiedField.value = '';
 }
@@ -609,7 +612,7 @@ onBeforeRouteUpdate(to => {
 onBeforeRouteLeave(allowNavigation);
 
 function hideSensitive() {
-    if (revealed.value || revealBusy.value) clearCardDetails();
+    if (cardFlipped.value || revealBusy.value) clearCardDetails();
     if (['reveal', 'address', 'cancel', 'reorder', 'unfreeze', 'move'].includes(dialog.value)) dismiss();
 }
 
@@ -765,14 +768,20 @@ async function reveal() {
         }
         const url = new URL(data.data.url);
         if (url.origin !== 'https://airwallex.com' || !url.pathname.startsWith('/issuing/pci/v2/')) throw new Error();
-        if (direct) openDialog('reveal');
+        if (direct) {
+            cardFlipped.value = false;
+            openDialog('reveal');
+        }
         revealUrl.value = url.href;
         const expiry = Date.parse(data.data.expires_at);
         revealTimer = setTimeout(hideSensitive, Math.max(0, Math.min(60000, (expiry || Date.now() + 60000) - Date.now())));
     } catch (err) {
         if (version !== generation || directGeneration !== revealVersion) return;
         const text = err.response?.data?.message || __t('virtual_cards.reveal_unavailable');
-        if (direct) revealError.value = text;
+        if (direct) {
+            cardFlipped.value = false;
+            revealError.value = text;
+        }
         else dialogError.value = text;
     } finally {
         if (version === generation && directGeneration === revealVersion) {
