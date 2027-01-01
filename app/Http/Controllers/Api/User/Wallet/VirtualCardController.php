@@ -40,7 +40,7 @@ final class VirtualCardController
         $available = $walletReady ? $this->company->available($wallet, $mode) : 0;
         $state = $this->settings->orderingState($mode);
         $ordering = $state['ordering'];
-        $maximum = $config['funding'] === 'linked' ? 1 : $config['max_cards'];
+        $maximum = 1;
         $active = $cards->where('provider_mode', $mode)->whereNotIn('status', VirtualCard::TERMINAL);
         $used = $active->count();
         $reason = match (true) {

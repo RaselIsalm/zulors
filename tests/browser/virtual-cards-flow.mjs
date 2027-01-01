@@ -73,7 +73,7 @@ try {
                 if (readsUntilActive > 0 && --readsUntilActive === 0) cards[0].status = 'active';
                 data = { cards, funding: reserved ? 'reserved' : 'remote', ordering, eligible_wallet: true, eligible_member: eligible, order_blocker: eligible ? null : 'approval_required', order_message: eligible ? null : 'Company approval required.', provider_mode: ordering ? 'test' : 'live',
                     billing_defaults: { name: 'Test User', country: 'BD', line1: '1 Test Road' }, countries: { BD: 'Bangladesh', US: 'United States' }, draft, fee_cents: ordering ? 100 : closedFee, max_limit_cents: 500000,
-                    max_cards: 3, used_slots: cards.length, available_cents: ordering ? available : 40320, needs_holder: false };
+                    max_cards: 1, used_slots: cards.filter(card => !['closed', 'expired', 'failed'].includes(card.status)).length, available_cents: ordering ? available : 40320, needs_holder: false };
             } else if (pathname.endsWith('/draft')) {
                 const { billing, nickname } = route.request().postDataJSON();
                 if (billing.postcode === 'bad') {
@@ -149,6 +149,9 @@ try {
         const face = offer.locator('.face:not(.back)');
         await expect(offer.getByText('Card design · Free', { exact: true })).toBeVisible();
         await expect(offer.getByText(/Standard edition/i)).toHaveCount(0);
+        await expect(face).toContainText('Zulors');
+        await expect(face).toContainText('Test User');
+        await expect(offer.locator('.face.back')).toHaveCount(0);
         const preview = await face.boundingBox();
         const panel = await offer.boundingBox();
         assert(Math.abs(preview.height / preview.width - 1.586) < 0.01);
@@ -345,6 +348,7 @@ try {
         await page.getByLabel('Your current password').fill('test-password');
         await page.getByRole('dialog').getByRole('button', { name: 'Cancel card', exact: true }).click();
         await expect(page.getByText(/Cancelled/)).toBeVisible();
+        await expect(offer.getByRole('button', { name: 'Apply for card · $1.00', exact: true })).toBeEnabled();
         await expect(page.locator(".card-lock")).toBeVisible();
         await backToWallet();
         await expect(page.getByRole('button', { name: /^Deposit money/ })).toBeVisible();

@@ -3,22 +3,22 @@
         <div class="flipper">
         <div class="face" :class="{ frozen: locked }" :aria-hidden="flipped" :inert="flipped">
             <div class="flex items-center justify-between gap-2">
-                <span v-if="!portrait" class="text-xs tracking-[.2em]">VIRTUAL</span>
+                <span v-if="!portrait || !card" class="text-xs tracking-[.2em]">VIRTUAL</span>
                 <span class="wordmark inline-flex items-center gap-1 text-base font-semibold"><img :src="logo" alt="" class="size-6 object-contain">Zulors</span>
             </div>
-            <span v-if="portrait" class="self-end text-xs tracking-[.2em]">VIRTUAL</span>
-            <div v-else-if="card" class="flex items-end justify-between gap-2">
+            <span v-if="portrait && card" class="self-end text-xs tracking-[.2em]">VIRTUAL</span>
+            <div v-else class="flex items-end justify-between gap-2">
                 <div class="min-w-0 space-y-1">
-                    <div v-if="card.nickname" class="line-clamp-2 wrap-anywhere uppercase">{{ card.nickname }}</div>
-                    <div v-if="card.last_four" class="tracking-widest">•••• {{ card.last_four }}</div>
+                    <div v-if="card?.nickname || previewName" class="line-clamp-2 wrap-anywhere uppercase">{{ card?.nickname || previewName }}</div>
+                    <div v-if="card?.last_four" class="tracking-widest">•••• {{ card?.last_four }}</div>
                 </div>
-                <span v-if="card.brand" class="text-base font-bold italic uppercase">{{ card.brand }}</span>
+                <span v-if="card?.brand" class="text-base font-bold italic uppercase">{{ card?.brand }}</span>
             </div>
         </div>
         <div v-if="locked" class="card-lock" role="img" :aria-label="$t('virtual_cards.status_' + card.status)">
             <SvgIcon name="lock-03" type="line" classes="size-12" aria-hidden="true" />
         </div>
-        <div class="face back" :aria-hidden="!flipped" :inert="!flipped" :aria-label="$t('virtual_cards.card_details')">
+        <div v-if="card && !portrait" class="face back" :aria-hidden="!flipped" :inert="!flipped" :aria-label="$t('virtual_cards.card_details')">
             <span class="back-heading">{{ $t('virtual_cards.card_details') }}</span>
             <div class="back-fields">
                 <div class="back-field">
@@ -45,7 +45,7 @@
 import { computed } from 'vue';
 import SvgIcon from '@/kernel/vue/components/icons/SvgIcon.vue';
 
-const props = defineProps({ card: Object, portrait: Boolean, issuing: Boolean, details: Object, flipped: Boolean });
+const props = defineProps({ card: Object, previewName: String, portrait: Boolean, issuing: Boolean, details: Object, flipped: Boolean });
 defineEmits(['copy']);
 const locked = computed(() => ['inactive', 'closed', 'blocked', 'lost', 'stolen', 'expired'].includes(props.card?.status));
 const formattedNumber = computed(() => String(props.details?.number || '').replace(/(.{4})/g, '$1 ').trim());

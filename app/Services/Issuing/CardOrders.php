@@ -53,7 +53,7 @@ final class CardOrders
             abort_if((clone $active)->whereNotNull('issuer_account')->where('issuer_account', '!=', '')
                 ->where('issuer_account', '!=', $config['account_id'])->exists(), 409);
             $this->check(! (clone $active)->where('status', 'processing')->exists(), 'request_id', 'order_processing');
-            $maximum = $config['funding'] === 'linked' ? 1 : $config['max_cards'];
+            $maximum = 1;
             $this->check($active->count() < $maximum, 'request_id', 'quota');
             if ($config['funding'] === 'remote') {
                 // A legacy all-time limit can still spend outside the authorization callback.

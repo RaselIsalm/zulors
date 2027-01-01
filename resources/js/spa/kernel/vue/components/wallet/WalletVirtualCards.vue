@@ -2,13 +2,12 @@
     <section class="space-y-4" aria-labelledby="virtual-cards-title">
         <header class="flex flex-wrap items-center justify-between gap-2">
             <h2 id="virtual-cards-title" class="text-par-l font-medium text-lab-pr">{{ $t('virtual_cards.title') }}</h2>
-            <WalletButton v-if="cards.length && canStart" :label="$t('virtual_cards.create')" @click="openCreate" />
         </header>
         <p v-if="error" role="alert" class="rounded-xl border border-bord-pr p-3 text-par-s text-lab-pr">{{ error }}</p>
         <p v-if="loading" class="skeleton h-40 rounded-xl" role="status"><span class="sr-only">{{ $t('labels.loading') }}</span></p>
         <WalletButton v-else-if="!settings" :label="$t('wallet.try_again')" @click="load()" />
         <div v-else-if="!selected" class="mx-auto max-w-md space-y-3 bg-bg-pr pb-4 text-center text-lab-pr">
-            <VirtualCardFace portrait />
+            <VirtualCardFace portrait :preview-name="settings.billing_defaults?.name" />
             <p class="mx-auto w-fit rounded-full bg-fill-qt px-4 py-1.5 text-sm font-medium">{{ $t('virtual_cards.design_free') }}</p>
             <dl class="space-y-2 px-1 pt-2 text-left text-sm text-lab-sc">
                 <div class="flex flex-wrap items-center justify-between gap-2">
@@ -42,6 +41,10 @@
                 <div class="min-w-0 space-y-4 rounded-2xl border border-bord-pr bg-bg-pr p-4">
                     <VirtualCardFace :card="selected" :portrait="selected.status === 'processing'" :details="revealed"
                         :flipped="cardFlipped" :issuing="selected.id === newCardId && selected.status === 'active'" @copy="copyDetail" />
+                    <template v-if="canReapply">
+                        <WalletButton class="apply-card w-full" :disabled="!canStart" :label="$t('virtual_cards.apply', { amount: usd(settings.fee_cents) })" @click="openCreate" />
+                        <p v-if="orderingMessage" role="status" class="text-sm text-lab-sc">{{ orderingMessage }}</p>
+                    </template>
                     <p v-if="revealError" role="alert" class="text-par-s text-lab-pr">{{ revealError }}</p>
                     <p v-if="copiedField" role="status" class="text-center text-par-s text-lab-sc">{{ $t('virtual_cards.copied') }}</p>
                     <div class="grid grid-cols-2 gap-2">
@@ -398,6 +401,8 @@ function applyFilters() {
 const intervals = ['DAILY', 'WEEKLY', 'MONTHLY', 'ALL_TIME'];
 const cards = computed(() => settings.value?.cards ?? []);
 const selected = computed(() => cards.value.find(card => card.id === selectedId.value));
+const isOpenCard = card => card.provider_mode === settings.value.provider_mode && !['closed', 'expired', 'failed'].includes(card.status);
+const canReapply = computed(() => settings.value?.used_slots === 0 && !cards.value.some(isOpenCard));
 const quotedFee = ref(0);
 const quotedMode = ref(null);
 const orderingMessage = computed(() => {
@@ -462,7 +467,8 @@ async function load(silent = false) {
         if (dialog.value === 'create' && !canStart.value) dialogError.value = orderingMessage.value;
         if (!selected.value) {
             const saved = localStorage.getItem(storageKey);
-            selectCard(cards.value.find(card => card.id === saved)?.id ?? cards.value[0]?.id ?? null);
+            const current = cards.value.find(isOpenCard);
+            selectCard(current?.id ?? cards.value.find(card => card.id === saved)?.id ?? cards.value[0]?.id ?? null);
         } else if (previous === 'processing' && selected.value.status !== 'processing') {
             refreshDetails(selectedId.value);
             refreshWallet();
@@ -1018,6 +1024,7 @@ onMounted(() => {
     }, 3500);
     activityTimer = setInterval(() => {
         if (!document.hidden && page.value <= 1 && !dialog.value) {
+            if (!settings.value?.ordering || canReapply.value) load(true);
             loadActivity();
             refreshDetails(selectedId.value);
             props.walletStore.fetchWalletData().catch(() => {});

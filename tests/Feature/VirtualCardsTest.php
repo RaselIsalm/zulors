@@ -1003,7 +1003,11 @@ final class VirtualCardsTest extends TestCase
         $this->reservedIssuer($state = new \stdClass());
         $this->actingAs($owner = $this->user('move-holder', 100));
         $one = $this->postJson(self::ENDPOINT, $this->order(1000))->assertAccepted()->json('data.id');
+        // Two previously issued cards must still support transfers after the order limit changes.
+        $existing = VirtualCard::findOrFail($one);
+        $existing->update(['status' => 'closed']);
         $two = $this->postJson(self::ENDPOINT, $this->order(500))->assertAccepted()->json('data.id');
+        $existing->update(['status' => 'active']);
         $path = self::ENDPOINT.'/'.$one;
         $move = fn ($direction, $amount) => ['request_id' => (string) Str::uuid(), 'direction' => $direction,
             'amount_cents' => $amount, 'current_password' => 'password'];
@@ -1120,11 +1124,20 @@ final class VirtualCardsTest extends TestCase
             $this->assertDatabaseHas('virtual_cards', ['id' => $id, 'user_id' => $user->id,
                 'wallet_id' => $wallet->id, 'funded_limit_cents' => 0]);
             $this->assertSame(100, (int) $wallet->virtual_card_reserved_cents);
-            VirtualCard::findOrFail($id)->update(['status' => 'inactive']);
-            $this->getJson(self::ENDPOINT)->assertJsonPath('data.used_slots', 1);
-            $this->postJson(self::ENDPOINT, $this->order())->assertUnprocessable();
+            foreach (['active', 'inactive', 'blocked'] as $status) {
+                VirtualCard::findOrFail($id)->update(['status' => $status]);
+                $this->getJson(self::ENDPOINT)->assertJsonPath('data.used_slots', 1)->assertJsonPath('data.can_apply', false);
+                $this->postJson(self::ENDPOINT, $this->order())->assertUnprocessable();
+            }
+            VirtualCard::findOrFail($id)->update(['status' => 'closed']);
+            $this->getJson(self::ENDPOINT)->assertJsonPath('data.used_slots', 0)->assertJsonPath('data.can_apply', true);
+            $next = $this->order();
+            $nextId = $this->postJson(self::ENDPOINT, $next)->assertAccepted()->json('data.id');
+            $this->assertNotSame($id, $nextId);
+            $this->postJson(self::ENDPOINT, $next)->assertJsonPath('data.id', $nextId);
+            $this->assertSame(200, (int) $wallet->refresh()->virtual_card_reserved_cents);
         }
-        $this->assertDatabaseCount('virtual_cards', 2);
+        $this->assertDatabaseCount('virtual_cards', 4);
     }
 
     public function test_two_remote_cards_share_a_single_wallet_hold(): void
