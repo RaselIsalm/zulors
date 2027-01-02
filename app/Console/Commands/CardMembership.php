@@ -3,15 +3,15 @@
 namespace App\Console\Commands;
 
 use App\Models\User;
+use App\Services\Issuing\CompanyCards;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
 
 final class CardMembership extends Command
 {
     protected $signature = 'virtual-cards:member {mode} {user} {decision}';
     protected $description = 'Record an issuer-approved company member or revoke membership';
 
-    public function handle(): int
+    public function handle(CompanyCards $company): int
     {
         $mode = $this->argument('mode');
         $user = $this->argument('user');
@@ -22,20 +22,7 @@ final class CardMembership extends Command
             return self::FAILURE;
         }
 
-        DB::table('virtual_card_memberships')->upsert([[
-            'provider_mode' => $mode, 'issuer_account' => config("issuing.$mode.account"),
-            'user_id' => $user, 'approved' => $decision === 'approve', 'created_at' => now(), 'updated_at' => now(),
-        ]], ['provider_mode', 'issuer_account', 'user_id'], ['approved', 'updated_at']);
-
-        if ($decision === 'revoke') {
-            \App\Models\VirtualCard::where('user_id', $user)->where('provider_mode', $mode)
-                ->where('issuer_account', config("issuing.$mode.account"))
-                ->whereNotIn('status', \App\Models\VirtualCard::TERMINAL)
-                ->eachById(function ($card) {
-                    $card->update(['freeze_requested' => true]);
-                    \App\Jobs\SyncVirtualCard::dispatch($card->id);
-                });
-        }
+        $company->setMembership($mode, (int) $user, $decision === 'approve');
 
         return self::SUCCESS;
     }

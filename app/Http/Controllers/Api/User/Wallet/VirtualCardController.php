@@ -48,7 +48,7 @@ final class VirtualCardController
             $used >= VirtualCard::MAX_OPEN_PER_USER => 'quota',
             !$eligible => $memberIssue,
             !$walletReady => 'wallet_ineligible',
-            $available < $config['company_fee_cents'] + (int) ($mode === 'live' && $config['funding'] === 'linked') => 'balance_low',
+            $available < $config['company_fee_cents'] => 'balance_low',
             default => null,
         };
 
@@ -131,7 +131,13 @@ final class VirtualCardController
         $card = $this->orders->create($request, $data['request_id']);
         if ($card->status === 'processing') {
             try {
-                SyncVirtualCard::dispatch($card->id);
+                // Issue a new linked card in this request, after committing its fee hold.
+                if ($card->wasRecentlyCreated && $card->funded_limit_cents === 0) {
+                    $this->orders->sync($card);
+                }
+                if ($card->refresh()->status === 'processing') {
+                    SyncVirtualCard::dispatch($card->id);
+                }
             } catch (\Throwable $error) {
                 // The order and hold already committed. Reconciliation owns the retry.
                 report($error);
@@ -187,8 +193,10 @@ final class VirtualCardController
             $data['remaining_cents'], $data['available_cents']
         ));
         if ($card->funded_limit_cents === 0) {
-            $data['spendable_cents'] = $providerBalance === null || $data['remaining_cents'] === null
-                ? null : max(0, min($data['remaining_cents'], $data['available_cents'], $providerBalance));
+            $data['spendable_cents'] = $card->wallet_spending_paused ? 0 : (
+                $providerBalance === null || $data['remaining_cents'] === null
+                    ? null : max(0, min($data['remaining_cents'], $data['available_cents'], $providerBalance))
+            );
         }
         if ($card->funded_limit_cents > 0) {
             $data['spendable_cents'] = $providerBalance === null || $data['remaining_cents'] === null || $data['budget_pending']

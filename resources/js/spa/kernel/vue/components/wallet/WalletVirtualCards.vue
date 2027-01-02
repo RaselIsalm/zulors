@@ -20,13 +20,15 @@
                 </div>
                 <div class="flex flex-wrap items-center justify-between gap-2 border-t border-bord-pr pt-3 text-base font-medium text-lab-pr">
                     <dt>{{ $t('virtual_cards.fee_label') }}</dt>
-                    <dd class="text-xl font-semibold tabular-nums">{{ usd(settings.fee_cents) }}</dd>
+                    <dd class="text-xl font-semibold tabular-nums">{{ feeLabel(settings.fee_cents) }}</dd>
                 </div>
             </dl>
             <p v-if="settings.provider_mode === 'test'" class="text-sm text-lab-sc">{{ $t('virtual_cards.test_fee_note') }}</p>
             <WalletButton class="apply-card w-full" :disabled="!canStart" :aria-describedby="orderingMessage ? 'card-order-status' : undefined"
-                :label="$t('virtual_cards.apply', { amount: usd(settings.fee_cents) })" @click="openCreate" />
+                :label="$t('virtual_cards.apply', { amount: feeLabel(settings.fee_cents) })" @click="openCreate" />
             <p v-if="orderingMessage" id="card-order-status" role="status" class="text-sm text-lab-sc">{{ orderingMessage }}</p>
+            <WalletButton v-if="settings.order_blocker === 'balance_low' && settings.provider_mode === 'live'"
+                :label="$t('wallet.deposit_money')" @click="emit('deposit')" />
         </div>
         <div v-else class="cards-layout">
             <nav v-if="cards.length > 1" class="cards-picker min-w-0" :aria-label="$t('virtual_cards.choose')">
@@ -42,7 +44,7 @@
                     <VirtualCardFace :card="selected" :portrait="selected.status === 'processing'" :details="revealed"
                         :flipped="cardFlipped" :issuing="selected.id === newCardId && selected.status === 'active'" @copy="copyDetail" />
                     <template v-if="canReapply">
-                        <WalletButton class="apply-card w-full" :disabled="!canStart" :label="$t('virtual_cards.apply', { amount: usd(settings.fee_cents) })" @click="openCreate" />
+                        <WalletButton class="apply-card w-full" :disabled="!canStart" :label="$t('virtual_cards.apply', { amount: feeLabel(settings.fee_cents) })" @click="openCreate" />
                         <p v-if="orderingMessage" role="status" class="text-sm text-lab-sc">{{ orderingMessage }}</p>
                     </template>
                     <p v-if="revealError" role="alert" class="text-par-s text-lab-pr">{{ revealError }}</p>
@@ -157,7 +159,7 @@
                 <WalletBalanceToggle v-model="visible" />
             </div>
             <p v-if="quotedMode === 'test'" class="text-lab-sc">{{ $t('virtual_cards.test_fee_note') }}</p>
-            <p class="font-medium">{{ $t('virtual_cards.order_fee', { amount: usd(quotedFee) }) }}</p>
+            <p class="font-medium">{{ $t('virtual_cards.order_fee', { amount: feeLabel(quotedFee) }) }}</p>
             <p v-if="orderBudget">{{ $t('virtual_cards.budget') }} · {{ balance(orderBudget) }}</p>
             <p v-if="short" role="status">{{ $t(orderBudget ? 'virtual_cards.budget_invalid' : 'virtual_cards.balance_low') }}</p>
             <p v-else class="text-lab-sc">{{ $t(orderBudget ? 'virtual_cards.after_budget' : 'virtual_cards.after_fee', { amount: balance(settings.available_cents - quotedFee - (orderBudget || 0)) }) }}</p>
@@ -277,7 +279,7 @@
                 <WalletButton v-if="dialog === 'move'" type="submit" form="move-form" :label="$t('virtual_cards.dialog_move')" :busy="busy" />
                 <WalletButton v-if="dialog === 'limits'" type="submit" form="virtual-card-form" :label="$t('virtual_cards.save')" :busy="busy" />
                 <WalletButton v-if="dialog === 'create' && short && quotedMode === 'live'" :label="$t('wallet.deposit_money')" @click="deposit" />
-                <WalletButton v-else-if="dialog === 'create'" :disabled="short || !canStart" :label="$t('virtual_cards.pay', { amount: usd(quotedFee) })" :busy="busy" type="submit" form="billing-form" />
+                <WalletButton v-else-if="dialog === 'create'" :disabled="short || !canStart" :label="quotedFee === 0 ? $t('virtual_cards.order_free') : $t('virtual_cards.pay', { amount: usd(quotedFee) })" :busy="busy" type="submit" form="billing-form" />
                 <WalletButton v-if="dialog === 'filter'" :label="$t('virtual_cards.filter')" @click="applyFilters" />
                 <WalletButton v-if="dialog === 'reorder'" type="submit" form="manage-form" :disabled="!canReorder || !replacementAcknowledged" :label="$t('virtual_cards.reorder')" :busy="busy" />
                 <WalletButton v-if="['cancel', 'unfreeze'].includes(dialog)" type="submit" form="manage-form" :label="$t('virtual_cards.' + dialog)" :busy="busy" />
@@ -418,6 +420,7 @@ const orderingMessage = computed(() => {
 });
 const canReorder = computed(() => selected.value?.replace_available && settings.value.eligible_member
     && settings.value.eligible_wallet && settings.value.ordering && !settings.value.draft
+    && settings.value.available_cents + (details.value.budget_cents ?? 0) >= settings.value.fee_cents
     && details.value.id === selectedId.value && details.value.billing && !details.value.budget_pending
     && !cards.value.some(card => card.provider_mode === selected.value.provider_mode && card.status === 'processing'));
 const canStart = computed(() => settings.value && !orderingMessage.value);
@@ -445,6 +448,7 @@ let disposed = false;
 const api = () => colibriAPI().wallet();
 const usd = cents => new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol' }).format(cents / 100);
 const balance = cents => !visible.value ? '••••' : cents == null ? '—' : usd(cents);
+const feeLabel = cents => cents === 0 ? __t('virtual_cards.free') : usd(cents);
 const balanceLabel = mode => __t(mode === 'test' ? 'virtual_cards.test_balance' : 'virtual_cards.wallet_available');
 const dateLabel = (date, onlyDay = false) => {
     const value = new Date(date.replace(' ', 'T') + (date.includes('T') ? '' : 'Z'));
@@ -1024,7 +1028,7 @@ onMounted(() => {
     }, 3500);
     activityTimer = setInterval(() => {
         if (!document.hidden && page.value <= 1 && !dialog.value) {
-            if (!settings.value?.ordering || canReapply.value) load(true);
+            if (!settings.value?.ordering || canReapply.value || (!selected.value && !canStart.value)) load(true);
             loadActivity();
             refreshDetails(selectedId.value);
             props.walletStore.fetchWalletData().catch(() => {});

@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers\Admin\Acquiring;
 
+use App\Models\User;
 use App\Models\VirtualCard;
 use App\Models\VirtualCardProfile;
 use App\Services\Issuing\Airwallex;
 use App\Services\Issuing\AirwallexUnavailable;
+use App\Services\Issuing\CompanyCards;
 use App\Settings\VirtualCardSettings;
 use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
@@ -38,14 +40,20 @@ final class VirtualCardsController
         $profile = $settings->profile($mode);
 
         $state = $settings->orderingState($mode);
-        $company = app(\App\Services\Issuing\CompanyCards::class);
+        $company = app(CompanyCards::class);
         $state['has_members'] = $company->hasMembers($mode);
         $state['viewer_eligible'] = $company->eligible($request->user(), $mode);
         if ($request->expectsJson()) {
             return response()->json(['data' => $state])->header('Cache-Control', 'private, no-store');
         }
 
+        $request->validate(['member' => ['sometimes', 'integer', 'min:1']]);
+        $member = $request->filled('member') ? User::find($request->integer('member')) : null;
+
         return response()->view('admin::config.acquiring.virtual-card-ordering', ['state' => $state,
+            'member' => $member,
+            'approved' => $member && $company->approved($member, $mode),
+            'memberIssue' => $member ? $company->membershipIssue($member, $mode) : null,
             'config' => collect($profile)->except(['api_key', 'client_id', 'webhook_secret', 'remote_secret'])->all(),
             'saved' => collect($profile)->map(fn ($value) => filled($value))->all(),
             'mode' => $mode,
@@ -54,6 +62,32 @@ final class VirtualCardsController
             'webhookUrl' => route(VirtualCardSettings::callbackRoute('webhook', $mode)),
             'remoteUrl' => route(VirtualCardSettings::callbackRoute('remote-authorization', $mode)),
         ])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function membership(Request $request, VirtualCardSettings $settings, CompanyCards $company): RedirectResponse
+    {
+        $this->guard($request);
+        $data = $request->validate([
+            'mode' => ['required', 'in:live,test'],
+            'user_id' => ['required', 'integer', 'min:1'],
+            'decision' => ['required', 'in:approve,revoke'],
+            'confirmed' => ['accepted_if:decision,approve'],
+            'account' => ['required', 'string'],
+        ]);
+        $mode = $data['mode'];
+        $member = User::findOrFail($data['user_id']);
+        $approve = $data['decision'] === 'approve';
+        abort_unless($settings->companyReady($mode) && $settings->profile($mode)['account_id'] === $data['account'], 409);
+        if ($approve) {
+            abort_unless(in_array($company->membershipIssue($member, $mode), [null, 'approval_required'], true), 409);
+        }
+        $company->setMembership($mode, $member->id, $approve);
+        logger()->info('Company card membership updated', [
+            'admin_id' => $request->user()->id, 'user_id' => $member->id, 'mode' => $mode, 'decision' => $data['decision'],
+        ]);
+
+        return redirect()->route('admin.acquiring.virtual-cards.ordering', ['mode' => $mode, 'member' => $member->id])
+            ->withFragment('card-members')->with('virtual_card_member_saved', __('virtual_cards.member_saved'));
     }
 
     public function cards(Request $request)
@@ -253,7 +287,7 @@ final class VirtualCardsController
             if (! filled($candidate['client_id']) || ! filled($candidate['api_key'])) {
                 $missing['client_id'] = __('virtual_cards.missing_credentials');
             }
-            if (!app(\App\Services\Issuing\CompanyCards::class)->hasMembers($mode)) {
+            if (!app(CompanyCards::class)->hasMembers($mode)) {
                 $missing['members'] = __('virtual_cards.members_missing');
             }
             foreach ($candidate['funding'] === 'remote' ? ['program', 'webhook_secret', 'remote_secret'] : ['program', 'webhook_secret'] as $field) {

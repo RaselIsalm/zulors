@@ -54,6 +54,7 @@ try {
         let ordering = false;
         let eligible = true;
         let available = 2000;
+        let fee = 100;
         const checkout = width <= 430 || width === 1440;
         const closedFee = width === 430 ? 100 : 250;
         const closedPrice = width === 430 ? '$1.00' : '$2.50';
@@ -73,7 +74,7 @@ try {
             if (method === 'GET' && (!pathname || pathname === '/')) {
                 if (readsUntilActive > 0 && --readsUntilActive === 0) cards[0].status = 'active';
                 data = { cards, funding: reserved ? 'reserved' : linked ? 'linked' : 'remote', ordering, eligible_wallet: true, eligible_member: eligible, order_blocker: eligible ? null : 'approval_required', order_message: eligible ? null : 'Company approval required.', provider_mode: ordering ? 'test' : 'live',
-                    billing_defaults: { name: 'Test User', country: 'BD', line1: '1 Test Road' }, countries: { BD: 'Bangladesh', US: 'United States' }, draft, fee_cents: ordering ? 100 : closedFee, max_limit_cents: 500000,
+                    billing_defaults: { name: 'Test User', country: 'BD', line1: '1 Test Road' }, countries: { BD: 'Bangladesh', US: 'United States' }, draft, fee_cents: ordering ? fee : closedFee, max_limit_cents: 500000,
                     max_cards: 1, used_slots: cards.filter(card => !['closed', 'expired', 'failed'].includes(card.status)).length, available_cents: ordering ? available : 40320, needs_holder: false };
             } else if (pathname.endsWith('/draft')) {
                 const { billing, nickname } = route.request().postDataJSON();
@@ -190,6 +191,21 @@ try {
             await expect(offer.getByText('Company approval required.')).toBeVisible();
             await backToWallet();
             eligible = true;
+            for (const [price, funds, enabled] of [[100, 99, false], [100, 100, true], [0, 0, true]]) {
+                fee = price;
+                available = funds;
+                await entry.click();
+                const apply = offer.getByRole('button', { name: 'Apply for card · ' + (price ? '$1.00' : 'Free'), exact: true });
+                await expect(apply).toBeEnabled({ enabled });
+                if (!price) {
+                    await apply.click();
+                    await expect(page.getByRole('button', { name: 'Order free card' })).toBeEnabled();
+                    await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).last().click();
+                }
+                await backToWallet();
+            }
+            available = 2000;
+            fee = 100;
         }
         if (!checkout) cards = [{ ...mockCard }];
         await entry.click();

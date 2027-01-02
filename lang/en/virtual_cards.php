@@ -1,9 +1,18 @@
 <?php
 
 return [
+    'member_confirm' => 'I confirm this user is approved for the company card program.',
+    'member_missing' => 'No user found for this ID.',
+    'member_saved' => 'Company card access updated.',
+    'member_revoke' => 'Revoke access',
+    'member_approve' => 'Approve member',
+    'member_help' => 'Ordering is limited to approved company members. Check the user and program before granting access. Revoking access freezes open cards.',
+    'member_find' => 'Find user',
+    'order_free' => 'Order free card',
+    'free' => 'Free',
     'debit_pending' => 'Pending issuer confirmation. Your funds are held. Do not submit again.',
     'debit_busy' => 'Card limit verification is pending. Try again after it completes.',
-    'server_help' => 'Set the matching issuing account and comma-separated approved Zulors user IDs on the server.',
+    'server_help' => 'Set the matching issuing account on the server. Manage approved members below.',
     'access_verified' => 'Read verified',
     'access_unauthorized' => '401 · Check token and account permissions',
     'access_forbidden' => '403 · Access denied',
@@ -30,7 +39,7 @@ return [
     'issuer_limits_verified' => 'Airwallex configuration supports issuer spending controls for this payment method.',
     'issuer_limits_missing' => 'Airwallex did not return spending limit settings for this issuing account.',
     'issuer_limit_mode_conflict' => 'This issuing account has Remote Authorization enabled. Use the matching authorization mode or an account approved for issuer-controlled limits.',
-    'issuer_limit_unconfirmed' => 'The issuer has yet to confirm the new card’s spending controls. The order fee is still reserved.',
+    'issuer_limit_unconfirmed' => 'Waiting for the issuer to confirm spending controls. You do not need to order again.',
     'linked_debits' => 'Wallet debits and issuer limit confirmation',
     'linked_debit_adjustment' => 'Balance reduction',
     'linked_debit_creator' => 'Creator balance reduction',

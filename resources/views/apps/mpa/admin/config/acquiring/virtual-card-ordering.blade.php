@@ -74,7 +74,7 @@
                 }) }}</p>
                 <p>{{ __('virtual_cards.server_help') }}</p>
                 <code class="block break-all">ISSUING_{{ strtoupper($mode) }}_COMPANY_ACCOUNT</code>
-                <code class="block break-all">virtual-cards:member {{ $mode }} USER_ID approve|revoke</code>
+                <a class="block underline" href="#card-members">{{ __('virtual_cards.members') }}</a>
                 @if ($config['funding'] === 'linked')
                     <code>ISSUING_{{ strtoupper($mode) }}_ALLOW_LEGACY_LINKED_ORDERS</code>
                 @endif
@@ -128,5 +128,37 @@
                 <button class="rounded-lg border border-bord-pr px-4 py-2" type="submit" name="action" value="check">{{ __('virtual_cards.check_setup', ['mode' => __('virtual_cards.mode_'.$mode)]) }}</button>
             </div>
         </form>
+        <section id="card-members" class="space-y-3 rounded-xl border border-bord-pr bg-bg-pr p-4">
+            <h2 class="font-medium">{{ __('virtual_cards.members') }} · {{ __('virtual_cards.mode_'.$mode) }}</h2>
+            <p class="text-par-s text-lab-sc">{{ __('virtual_cards.member_help') }}</p>
+            <form class="flex flex-wrap items-end gap-2" method="get" action="{{ route('admin.acquiring.virtual-cards.ordering') }}#card-members">
+                <input type="hidden" name="mode" value="{{ $mode }}">
+                <label>{{ __('virtual_cards.user_id') }}
+                    <input class="block rounded-lg border border-bord-pr bg-fill-fv p-2" name="member" type="number" min="1" required value="{{ request()->integer('member') ?: '' }}">
+                </label>
+                <button class="rounded-lg border border-bord-pr px-4 py-2" type="submit">{{ __('virtual_cards.member_find') }}</button>
+            </form>
+            @if (session('virtual_card_member_saved')) <p role="status">{{ session('virtual_card_member_saved') }}</p> @endif
+            @if ($member)
+                <p class="break-all font-medium">#{{ $member->id }} · {{ $member->name }} · {{ $member->email }}</p>
+                @if ($memberIssue && $memberIssue !== 'approval_required') <p>{{ __('virtual_cards.'.$memberIssue) }}</p> @endif
+                @if ($state['company_ready'] && ($approved || $memberIssue === 'approval_required'))
+                    <form class="space-y-3" method="post" action="{{ route('admin.acquiring.virtual-cards.membership') }}">
+                        @csrf
+                        <input type="hidden" name="mode" value="{{ $mode }}">
+                        <input type="hidden" name="account" value="{{ $config['account_id'] }}">
+                        <input type="hidden" name="user_id" value="{{ $member->id }}">
+                        @unless ($approved)
+                            <label class="flex gap-2"><input type="checkbox" name="confirmed" value="1" required>{{ __('virtual_cards.member_confirm') }}</label>
+                        @endunless
+                        <button type="submit" name="decision" value="{{ $approved ? 'revoke' : 'approve' }}" class="rounded-lg border border-bord-pr bg-fill-qt px-4 py-2">
+                            {{ __('virtual_cards.'.($approved ? 'member_revoke' : 'member_approve')) }}
+                        </button>
+                    </form>
+                @endif
+            @elseif (request()->filled('member'))
+                <p role="status">{{ __('virtual_cards.member_missing') }}</p>
+            @endif
+        </section>
     </div>
 @endsection

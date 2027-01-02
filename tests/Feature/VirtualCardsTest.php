@@ -9,6 +9,8 @@ use App\Models\VirtualCard;
 use App\Models\Wallet;
 use App\Models\WalletTransaction;
 use App\Services\Issuing\CardActivity;
+use App\Services\Issuing\CardBudgets;
+use App\Services\Issuing\CardOrders;
 use App\Services\Wallet\WalletPostingService;
 use App\Settings\VirtualCardSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -1157,6 +1159,13 @@ final class VirtualCardsTest extends TestCase
         $settings->save();
         config(['issuing.live.allow_legacy_linked_orders' => true]);
         cache()->put($settings->probeKey('live'), 'ready', 180);
+        Http::fake([
+            self::ISSUER.'authentication/login' => Http::response(['token' => 'fake']),
+            self::ISSUER.'issuing/cardholders/create' => fn (Request $request) => Http::response([
+                'cardholder_id' => 'holder-'.md5($request['email']), 'status' => 'READY', 'type' => 'DELEGATE', 'email' => $request['email'],
+            ]),
+            self::ISSUER.'issuing/config' => Http::response([], 503),
+        ]);
         foreach (['linked-owner-a', 'linked-owner-b'] as $name) {
             $this->actingAs($user = $this->user($name, 20));
             $this->getJson(self::ENDPOINT)->assertJsonPath('data.max_cards', 1)->assertJsonPath('data.used_slots', 0);
@@ -1375,21 +1384,186 @@ final class VirtualCardsTest extends TestCase
         $this->assertSame(4, WalletTransaction::count());
     }
 
-    public function test_linked_card_with_no_spendable_cent_after_fee_never_exposes_a_penny(): void
+    private function linkedOrders(int $fee): void
     {
         Queue::fake();
         $settings = app(VirtualCardSettings::class);
-        $settings->setProfile('live', array_replace($settings->profile('live'), [
-            'funding' => 'linked', 'remote_secret' => '', 'company_fee_cents' => 100,
-        ]));
+        $settings->setProfile('live', [...$settings->profile('live'),
+            'funding' => 'linked', 'remote_secret' => '', 'company_fee_cents' => $fee,
+        ]);
         $settings->save();
         config(['issuing.live.allow_legacy_linked_orders' => true]);
         cache()->put($settings->probeKey('live'), 'ready', 180);
-        $user = $this->user('linked-zero', 1);
-        $this->actingAs($user);
-        $this->getJson(self::ENDPOINT)->assertJsonPath('data.can_apply', false);
-        $this->postJson(self::ENDPOINT, $this->order())->assertUnprocessable();
+    }
+
+    public function test_linked_order_rejects_insufficient_funds_even_after_review(): void
+    {
+        $this->linkedOrders(100);
+        $this->actingAs($user = $this->user('linked-short', 1));
+        $order = $this->order();
+        $user->wallet()->update(['balance' => 0.99]);
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.can_apply', false)->assertJsonPath('data.order_blocker', 'balance_low');
+        $this->postJson(self::ENDPOINT, $order)->assertUnprocessable()->assertJsonValidationErrors('fee_cents');
         $this->assertDatabaseCount('virtual_cards', 0);
+        Http::assertNothingSent();
+    }
+
+    private function mockLinkedIssuer(array &$controls, string &$status): void
+    {
+        Http::fake(function (Request $request) use (&$controls, &$status) {
+            $url = $request->url();
+            if (str_ends_with($url, '/authentication/login')) return Http::response(['token' => 'fake']);
+            if (str_ends_with($url, '/issuing/config')) return Http::response(['spending_limit_settings' => []]);
+            if (str_ends_with($url, '/cardholders/create')) return Http::response([
+                'cardholder_id' => 'holder-01', 'status' => 'READY', 'type' => 'DELEGATE', 'email' => $request['email'],
+            ]);
+            if (isset($request->data()['authorization_controls'])) {
+                $controls = $request['authorization_controls'];
+                $controls['transaction_limits']['limits'][] = ['amount' => 10000, 'interval' => 'PER_TRANSACTION'];
+            }
+            if (isset($request->data()['card_status'])) $status = $request['card_status'];
+            if (str_ends_with($url, '/limits')) {
+                $limits = array_map(fn ($row) => $row + ['remaining' => $row['amount']], $controls['transaction_limits']['limits']);
+                return Http::response(['currency' => 'USD', 'limits' => $limits]);
+            }
+            return Http::response($this->issuerCard($status) + ['authorization_controls' => $controls]);
+        });
+    }
+
+    public function test_missing_create_controls_are_read_from_the_same_card_before_freezing(): void
+    {
+        $this->linkedOrders(100);
+        $this->actingAs($user = $this->user('linked-readback', 20));
+        Http::fake([
+            self::ISSUER.'authentication/login' => Http::response(['token' => 'fake']),
+            self::ISSUER.'issuing/config' => Http::response(['spending_limit_settings' => []]),
+            self::ISSUER.'issuing/cardholders/create' => Http::response([
+                'cardholder_id' => 'holder-01', 'status' => 'READY', 'type' => 'DELEGATE', 'email' => $user->email,
+            ]),
+            self::ISSUER.'issuing/cards/create' => Http::response($this->issuerCard('ACTIVE')),
+            self::ISSUER.'issuing/cards/provider-card' => Http::response($this->issuerCard('ACTIVE') + [
+                'authorization_controls' => CardOrders::controls(500000, 'MONTHLY', 'USD', 1900),
+            ]),
+        ]);
+        $this->postJson(self::ENDPOINT, $this->order())->assertJsonPath('data.status', 'active');
+        $this->assertSame(1, WalletTransaction::count());
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/update'));
+    }
+
+    public function test_an_unblocked_minimum_cap_is_not_accepted_for_an_empty_wallet(): void
+    {
+        $this->linkedOrders(0);
+        $this->actingAs($user = $this->user('linked-unblocked', 0));
+        $card = $this->issuerCard('ACTIVE') + ['authorization_controls' => CardOrders::controls(500000, 'MONTHLY', 'USD', 1)];
+        Http::fake([
+            self::ISSUER.'authentication/login' => Http::response(['token' => 'fake']),
+            self::ISSUER.'issuing/config' => Http::response(['spending_limit_settings' => []]),
+            self::ISSUER.'issuing/cardholders/create' => Http::response([
+                'cardholder_id' => 'holder-01', 'status' => 'READY', 'type' => 'DELEGATE', 'email' => $user->email,
+            ]),
+            self::ISSUER.'issuing/cards/create' => Http::response($card),
+            self::ISSUER.'issuing/cards/provider-card/limits' => Http::response([], 503),
+            self::ISSUER.'issuing/cards/provider-card/update' => Http::response([...$card, 'card_status' => 'INACTIVE']),
+        ]);
+        $this->postJson(self::ENDPOINT, $this->order())->assertJsonPath('data.status', 'processing')
+            ->assertJsonPath('data.issue', 'issuer_limit_unconfirmed');
+        Http::assertSent(fn ($r) => ($r->data()['card_status'] ?? null) === 'INACTIVE');
+        $this->assertDatabaseCount('wallet_transactions', 0);
+    }
+
+    public static function linkedPrices(): array
+    {
+        return [[0, 0], [100, 1], [100, 20], [0, 20]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('linkedPrices')]
+    public function test_linked_card_is_returned_immediately_and_only_charges_the_fee_once(int $fee, int $balance): void
+    {
+        $this->linkedOrders($fee);
+        $this->actingAs($user = $this->user('linked-price', $balance));
+        $status = 'ACTIVE';
+        $controls = [];
+        $this->mockLinkedIssuer($controls, $status);
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.can_apply', true);
+        $order = $this->order();
+        $id = $this->postJson(self::ENDPOINT, $order)->assertAccepted()->assertJsonPath('data.status', 'active')
+            ->assertJsonPath('data.last_four', '1234')->json('data.id');
+        $this->postJson(self::ENDPOINT, $order)->assertJsonPath('data.id', $id);
+        $this->assertCount(1, Http::recorded(fn ($r) => str_ends_with($r->url(), '/cards/create')));
+        $this->assertSame($fee ? 1 : 0, WalletTransaction::count());
+        $this->assertDatabaseCount('virtual_card_reservations', 0);
+        $available = $balance * 100 - $fee;
+        $this->getJson(self::ENDPOINT.'/'.$id)->assertJsonPath('data.available_cents', $available)
+            ->assertJsonPath('data.spendable_cents', $available);
+        if (!$available) {
+            $this->assertContains(['transaction_scope' => 'ALL_TRANSACTIONS', 'usage_scope' => 'ALL'], $controls['blocked_transaction_usages']);
+            app(WalletPostingService::class)->post($user, 1, TransactionDirection::INCOMING, TransactionType::DEPOSIT);
+            app(CardOrders::class)->sync(VirtualCard::sole());
+            $this->assertNotContains('ALL_TRANSACTIONS', array_column($controls['blocked_transaction_usages'], 'transaction_scope'));
+            $this->getJson(self::ENDPOINT.'/'.$id)->assertJsonPath('data.spendable_cents', 1);
+        }
+        Http::assertNotSent(fn ($r) => isset($r->data()['card_status']));
+        $this->postJson(self::ENDPOINT.'/'.$id.'/status', ['action' => 'freeze'])->assertOk()->assertJsonPath('data.status', 'inactive');
+        app(WalletPostingService::class)->post($user, 100, TransactionDirection::INCOMING, TransactionType::DEPOSIT);
+        app(CardOrders::class)->sync(VirtualCard::sole());
+        $this->assertSame('INACTIVE', $status);
+        $this->assertTrue(VirtualCard::sole()->freeze_requested);
+    }
+
+    public function test_reconcile_existing_auto_frozen_order_with_issuer_default_without_creating_or_charging_twice(): void
+    {
+        $this->linkedOrders(100);
+        $this->actingAs($user = $this->user('existing-linked', 298));
+        $user->wallet()->update(['balance' => 298.20]);
+        $order = $this->order();
+        $request = request();
+        $request->setUserResolver(fn () => $user);
+        $card = app(CardOrders::class)->create($request, $order['request_id']);
+        $card->update(['provider_id' => 'provider-card', 'issue' => 'issuer_limit_unconfirmed',
+            'wallet_auto_frozen' => true, 'freeze_requested' => true, 'limit_request_id' => (string) Str::uuid(),
+            'limit_target_cents' => 29720]);
+        $controls = CardOrders::controls(500000, 'MONTHLY', 'USD', 29720);
+        $controls['transaction_limits']['limits'][] = ['interval' => 'PER_TRANSACTION', 'amount' => 10000];
+        $status = 'INACTIVE';
+        $this->mockLinkedIssuer($controls, $status);
+        app(CardOrders::class)->sync($card);
+        app(CardOrders::class)->sync($card);
+        $this->assertSame('ACTIVE', $status);
+        $this->assertFalse($card->refresh()->freeze_requested);
+        $this->assertNull($card->issue);
+        $this->assertNull($card->limit_request_id);
+        $this->assertSame(1, WalletTransaction::count());
+        $this->assertDatabaseCount('virtual_card_reservations', 0);
+        $this->getJson(self::ENDPOINT.'/'.$card->id)->assertJsonPath('data.spendable_cents', 29720);
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/cards/create'));
+        $data = ['card_id' => 'provider-card', 'authorization_controls' => $controls];
+        $this->assertTrue(CardBudgets::matches($data, $card, 29720));
+        $this->assertFalse(CardBudgets::matches($data, $card, 29719));
+        $data['authorization_controls']['transaction_limits']['limits'][] = ['amount' => 1, 'interval' => 'ALL_TIME'];
+        $this->assertFalse(CardBudgets::matches($data, $card, 29720));
+    }
+
+    public function test_admin_can_grant_verified_program_access_to_a_specific_user_and_revoke_it(): void
+    {
+        $this->linkedOrders(100);
+        $admin = $this->user('card-program-admin', 0);
+        $admin->update(['role' => UserRole::ADMIN]);
+        $member = $this->user('new-member', 20);
+        config(['issuing.live.members' => [(string) $admin->id]]);
+        $path = route('admin.acquiring.virtual-cards.membership');
+        $input = ['mode' => 'live', 'user_id' => $member->id, 'account' => 'acct_sandbox', 'decision' => 'approve'];
+        $this->actingAs($member)->getJson(self::ENDPOINT)->assertJsonPath('data.order_blocker', 'approval_required');
+        $this->post($path, $input + ['confirmed' => 1])->assertRedirect(route('admin.auth.login'));
+        $this->assertDatabaseCount('virtual_card_memberships', 0);
+        $this->actingAs($admin)->withoutVite();
+        $this->get(route('admin.acquiring.virtual-cards.ordering', ['mode' => 'live', 'member' => $member->id]))
+            ->assertOk()->assertSee(__('virtual_cards.member_approve'))->assertSee($member->email);
+        $this->post($path, $input)->assertSessionHasErrors('confirmed');
+        $this->post($path, [...$input, 'account' => 'other', 'confirmed' => 1])->assertConflict();
+        $this->post($path, $input + ['confirmed' => 1])->assertRedirect()->assertSessionHasNoErrors();
+        $this->actingAs($member)->getJson(self::ENDPOINT)->assertJsonPath('data.can_apply', true);
+        $this->actingAs($admin)->post($path, [...$input, 'decision' => 'revoke'])->assertRedirect();
+        $this->actingAs($member)->getJson(self::ENDPOINT)->assertJsonPath('data.can_apply', false);
         Http::assertNothingSent();
     }
 
@@ -1408,7 +1582,8 @@ final class VirtualCardsTest extends TestCase
         $status = 'ACTIVE';
         $allTime = 900;
         $limitsAvailable = false;
-        Http::fake(function (Request $request) use (&$status, &$allTime, &$limitsAvailable) {
+        $controls = CardOrders::controls(500000, 'MONTHLY', 'USD', $allTime);
+        Http::fake(function (Request $request) use (&$status, &$allTime, &$limitsAvailable, &$controls) {
             $url = $request->url();
             if (str_ends_with($url, '/authentication/login')) return Http::response(['token' => 'test-access-token']);
             if (str_ends_with($url, '/issuing/config')) return Http::response(['spending_limit_settings' => []]);
@@ -1422,14 +1597,14 @@ final class VirtualCardsTest extends TestCase
             if (str_ends_with($url, '/cards/provider-card/update')) {
                 if ($request->data()['card_status'] ?? null) $status = $request['card_status'];
                 if ($request->data()['authorization_controls'] ?? null) {
-                    $allTime = (int) round(100 * collect($request['authorization_controls']['transaction_limits']['limits'])
+                    $controls = $request['authorization_controls'];
+                    $allTime = (int) round(100 * collect($controls['transaction_limits']['limits'])
                         ->firstWhere('interval', 'ALL_TIME')['amount']);
                 }
             }
             if (str_ends_with($url, '/cards/create') || str_ends_with($url, '/cards/provider-card')
                 || str_ends_with($url, '/cards/provider-card/update')) {
-                return Http::response($this->issuerCard($status) + ['authorization_controls' =>
-                    \App\Services\Issuing\CardOrders::controls(500000, 'MONTHLY', 'USD', $allTime)]);
+                return Http::response($this->issuerCard($status) + ['authorization_controls' => $controls]);
             }
             return Http::response([], 404);
         });
@@ -1449,11 +1624,13 @@ final class VirtualCardsTest extends TestCase
         $this->assertSame(1, WalletTransaction::count());
         $user->wallet()->update(['balance' => 0]);
         $orders->sync(VirtualCard::firstOrFail());
-        $this->assertSame('inactive', VirtualCard::firstOrFail()->status);
+        $this->assertSame('active', VirtualCard::firstOrFail()->status);
+        $this->assertTrue(VirtualCard::firstOrFail()->wallet_spending_paused);
         app(WalletPostingService::class)->post($user, 100, TransactionDirection::INCOMING, TransactionType::ADJUSTMENT);
         $orders->sync(VirtualCard::firstOrFail());
         $this->assertSame(100, $allTime);
         $this->assertSame('active', VirtualCard::firstOrFail()->status);
+        $this->assertFalse(VirtualCard::firstOrFail()->wallet_spending_paused);
         $this->assertFalse(VirtualCard::firstOrFail()->freeze_requested);
     }
 

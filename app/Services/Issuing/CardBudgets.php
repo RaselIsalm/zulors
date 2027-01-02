@@ -25,19 +25,30 @@ final class CardBudgets
     {
         $controls = $data['authorization_controls'] ?? [];
         $limits = $controls['transaction_limits'] ?? [];
-        $entries = collect($limits['limits'] ?? []);
+        // Airwallex may append the account's default per-transaction ceiling.
+        // Require a single, unambiguous value for each interval.
+        $amounts = [];
+        if (!is_array($limits['limits'] ?? null)) return false;
+        foreach ($limits['limits'] as $entry) {
+            $interval = $entry['interval'] ?? null;
+            $amount = CardActivity::cents($entry['amount'] ?? null);
+            if (!in_array($interval, ['MONTHLY', 'ALL_TIME', 'PER_TRANSACTION'], true)
+                || isset($amounts[$interval]) || !$amount) return false;
+            $amounts[$interval] = $amount;
+        }
+
         return CardActivity::validId($data['card_id'] ?? null)
             && (!$card->provider_id || $data['card_id'] === $card->provider_id)
-            && $entries->count() === 2
             && ($limits['currency'] ?? null) === 'USD'
-            && CardActivity::cents($entries->firstWhere('interval', 'ALL_TIME')['amount'] ?? null) === $target
-            && CardActivity::cents($entries->firstWhere('interval', 'MONTHLY')['amount'] ?? null) === (int) $card->limit_cents;
+            && ($amounts['ALL_TIME'] ?? null) === $target
+            && ($amounts['MONTHLY'] ?? null) === (int) $card->limit_cents;
     }
 
     public static function remaining(array $data): ?int
     {
         if (($data['currency'] ?? null) !== 'USD') return null;
-        return CardActivity::cents(collect($data['limits'] ?? [])->firstWhere('interval', 'ALL_TIME')['remaining'] ?? null);
+        $entries = collect($data['limits'] ?? [])->whereStrict('interval', 'ALL_TIME');
+        return $entries->count() === 1 ? CardActivity::cents($entries->first()['remaining'] ?? null) : null;
     }
 
     public function balance(VirtualCard $card): int

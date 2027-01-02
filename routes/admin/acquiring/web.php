@@ -20,6 +20,8 @@ Route::post('/virtual-cards', [App\Http\Controllers\Admin\Acquiring\VirtualCards
     ->middleware('throttle:8,1,airwallex-config:')->name('admin.acquiring.virtual-cards.update');
 Route::get('/virtual-cards/ordering', [App\Http\Controllers\Admin\Acquiring\VirtualCardsController::class, 'ordering'])
     ->name('admin.acquiring.virtual-cards.ordering');
+Route::post('/virtual-cards/members', [App\Http\Controllers\Admin\Acquiring\VirtualCardsController::class, 'membership'])
+    ->middleware('throttle:10,1,card-members:')->name('admin.acquiring.virtual-cards.membership');
 Route::get('/virtual-cards/cards', [App\Http\Controllers\Admin\Acquiring\VirtualCardsController::class, 'cards'])
     ->name('admin.acquiring.virtual-cards.cards');
 Route::get('/virtual-cards/cards/{card}', [App\Http\Controllers\Admin\Acquiring\VirtualCardsController::class, 'card'])
