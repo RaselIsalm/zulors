@@ -1,6 +1,15 @@
 <?php
 
 return [
+    'deposit_for_card' => 'Deposit money to cover the card fee.',
+    'deposit_shortfall' => 'You need {amount} more in your wallet to cover the card fee.',
+    'business_use' => 'Use this company card for business expenses only.',
+    'linked_access' => 'Active users with a verified email can apply for a business card on any plan. No member list is required.',
+    'restrictions' => 'Card access restrictions',
+    'restrictions_help' => 'Look up a user only to restrict or restore access. Restricting access freezes open cards.',
+    'restore_access' => 'Restore access',
+    'restore_confirm' => 'I confirm the restriction should be lifted for this user.',
+    'access_restricted' => 'Card access is restricted for this account. Contact support.',
     'member_confirm' => 'I confirm this user is approved for the company card program.',
     'member_missing' => 'No user found for this ID.',
     'member_saved' => 'Company card access updated.',
@@ -33,7 +42,7 @@ return [
     'pending_payments' => 'Pending card payments',
     'funding_help' => 'Pause orders and save the method first. Reserved cards use a wallet reservation and issuer spending limits. Only approved business members can order.',
     'funding_linked_help' => 'Charge the order fee from the member’s wallet. Airwallex applies a separate cap to each card. Zulors syncs the cap as spendable funds change and waits for issuer confirmation before posting wallet withdrawals, transfers and reductions.',
-    'linked_before_enable' => 'Save Wallet-linked card limits with ordering off. Run the live setup check for the approved issuing account, then enable ordering for approved company members.',
+    'linked_before_enable' => 'Save Wallet-linked card limits with ordering off. Confirm the business program covers these users and run the setup check before enabling orders.',
     'linked_policy_disabled' => 'The server switch for wallet-linked ordering is off. Enable it only for the approved issuing account after testing limits and wallet debits.',
     'enable_after_setup' => 'Run the setup check. After it passes, enable card ordering and save.',
     'issuer_limits_verified' => 'Airwallex configuration supports issuer spending controls for this payment method.',

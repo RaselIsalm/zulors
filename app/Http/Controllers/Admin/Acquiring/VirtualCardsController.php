@@ -41,7 +41,9 @@ final class VirtualCardsController
 
         $state = $settings->orderingState($mode);
         $company = app(CompanyCards::class);
-        $state['has_members'] = $company->hasMembers($mode);
+        if ($profile['funding'] !== 'linked') {
+            $state['has_members'] = $company->hasMembers($mode);
+        }
         $state['viewer_eligible'] = $company->eligible($request->user(), $mode);
         if ($request->expectsJson()) {
             return response()->json(['data' => $state])->header('Cache-Control', 'private, no-store');
@@ -70,18 +72,25 @@ final class VirtualCardsController
         $data = $request->validate([
             'mode' => ['required', 'in:live,test'],
             'user_id' => ['required', 'integer', 'min:1'],
-            'decision' => ['required', 'in:approve,revoke'],
-            'confirmed' => ['accepted_if:decision,approve'],
+            'decision' => ['required', 'in:approve,revoke,restore'],
+            'confirmed' => ['accepted_if:decision,approve', 'accepted_if:decision,restore'],
             'account' => ['required', 'string'],
         ]);
         $mode = $data['mode'];
         $member = User::findOrFail($data['user_id']);
-        $approve = $data['decision'] === 'approve';
         abort_unless($settings->companyReady($mode) && $settings->profile($mode)['account_id'] === $data['account'], 409);
-        if ($approve) {
-            abort_unless(in_array($company->membershipIssue($member, $mode), [null, 'approval_required'], true), 409);
+        $linked = $settings->profile($mode)['funding'] === 'linked';
+        if ($data['decision'] === 'restore') {
+            // Remove only the restriction, without granting membership in another funding mode.
+            abort_unless($linked && $company->membershipIssue($member, $mode) === 'access_restricted', 409);
+            $company->memberships($mode)->where('user_id', $member->id)->where('approved', false)->delete();
+        } else {
+            $approve = $data['decision'] === 'approve';
+            if ($approve) {
+                abort_unless(!$linked && in_array($company->membershipIssue($member, $mode), [null, 'approval_required'], true), 409);
+            }
+            $company->setMembership($mode, $member->id, $approve);
         }
-        $company->setMembership($mode, $member->id, $approve);
         logger()->info('Company card membership updated', [
             'admin_id' => $request->user()->id, 'user_id' => $member->id, 'mode' => $mode, 'decision' => $data['decision'],
         ]);
@@ -287,7 +296,7 @@ final class VirtualCardsController
             if (! filled($candidate['client_id']) || ! filled($candidate['api_key'])) {
                 $missing['client_id'] = __('virtual_cards.missing_credentials');
             }
-            if (!app(CompanyCards::class)->hasMembers($mode)) {
+            if ($candidate['funding'] !== 'linked' && !app(CompanyCards::class)->hasMembers($mode)) {
                 $missing['members'] = __('virtual_cards.members_missing');
             }
             foreach ($candidate['funding'] === 'remote' ? ['program', 'webhook_secret', 'remote_secret'] : ['program', 'webhook_secret'] as $field) {

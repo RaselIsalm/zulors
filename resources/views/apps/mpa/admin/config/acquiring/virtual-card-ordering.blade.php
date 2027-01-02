@@ -1,6 +1,7 @@
 @extends('adminLayout::index')
 
 @section('pageContent')
+    @php($linked = $config['funding'] === 'linked')
     <x-page-title :titleText="__('virtual_cards.advanced')" />
     <div class="max-w-4xl space-y-6 text-lab-pr">
         @include('admin::config.acquiring.virtual-card-nav')
@@ -60,7 +61,7 @@
                         __('virtual_cards.client_id').' / '.__('virtual_cards.api_key') => $saved['client_id'] && $saved['api_key'],
                         __('virtual_cards.program') => $config['program'] === 'COMMERCIAL',
                         __('virtual_cards.account_id') => filled($config['account_id']) && $config['account_id'] === config("issuing.$mode.account"),
-                        __('virtual_cards.members') => $state['has_members'],
+                        ...($linked ? [] : [__('virtual_cards.members') => $state['has_members']]),
                         __('virtual_cards.webhook_secret') => $saved['webhook_secret'],
                         ...($config['funding'] === 'remote' ? [__('virtual_cards.remote_secret') => $saved['remote_secret']] : []),
                     ] as $requirement => $ready)
@@ -72,9 +73,9 @@
                     'linked' => 'linked_before_enable',
                     default => 'reserved_before_enable',
                 }) }}</p>
-                <p>{{ __('virtual_cards.server_help') }}</p>
+                <p>{{ __($linked ? 'virtual_cards.linked_access' : 'virtual_cards.server_help') }}</p>
                 <code class="block break-all">ISSUING_{{ strtoupper($mode) }}_COMPANY_ACCOUNT</code>
-                <a class="block underline" href="#card-members">{{ __('virtual_cards.members') }}</a>
+                <a class="block underline" href="#card-members">{{ __($linked ? 'virtual_cards.restrictions' : 'virtual_cards.members') }}</a>
                 @if ($config['funding'] === 'linked')
                     <code>ISSUING_{{ strtoupper($mode) }}_ALLOW_LEGACY_LINKED_ORDERS</code>
                 @endif
@@ -129,8 +130,8 @@
             </div>
         </form>
         <section id="card-members" class="space-y-3 rounded-xl border border-bord-pr bg-bg-pr p-4">
-            <h2 class="font-medium">{{ __('virtual_cards.members') }} · {{ __('virtual_cards.mode_'.$mode) }}</h2>
-            <p class="text-par-s text-lab-sc">{{ __('virtual_cards.member_help') }}</p>
+            <h2 class="font-medium">{{ __($linked ? 'virtual_cards.restrictions' : 'virtual_cards.members') }} · {{ __('virtual_cards.mode_'.$mode) }}</h2>
+            <p class="text-par-s text-lab-sc">{{ __($linked ? 'virtual_cards.restrictions_help' : 'virtual_cards.member_help') }}</p>
             <form class="flex flex-wrap items-end gap-2" method="get" action="{{ route('admin.acquiring.virtual-cards.ordering') }}#card-members">
                 <input type="hidden" name="mode" value="{{ $mode }}">
                 <label>{{ __('virtual_cards.user_id') }}
@@ -142,17 +143,17 @@
             @if ($member)
                 <p class="break-all font-medium">#{{ $member->id }} · {{ $member->name }} · {{ $member->email }}</p>
                 @if ($memberIssue && $memberIssue !== 'approval_required') <p>{{ __('virtual_cards.'.$memberIssue) }}</p> @endif
-                @if ($state['company_ready'] && ($approved || $memberIssue === 'approval_required'))
+                @if ($state['company_ready'] && ($approved || in_array($memberIssue, ['approval_required', 'access_restricted'], true)))
                     <form class="space-y-3" method="post" action="{{ route('admin.acquiring.virtual-cards.membership') }}">
                         @csrf
                         <input type="hidden" name="mode" value="{{ $mode }}">
                         <input type="hidden" name="account" value="{{ $config['account_id'] }}">
                         <input type="hidden" name="user_id" value="{{ $member->id }}">
                         @unless ($approved)
-                            <label class="flex gap-2"><input type="checkbox" name="confirmed" value="1" required>{{ __('virtual_cards.member_confirm') }}</label>
+                            <label class="flex gap-2"><input type="checkbox" name="confirmed" value="1" required>{{ __($linked ? 'virtual_cards.restore_confirm' : 'virtual_cards.member_confirm') }}</label>
                         @endunless
-                        <button type="submit" name="decision" value="{{ $approved ? 'revoke' : 'approve' }}" class="rounded-lg border border-bord-pr bg-fill-qt px-4 py-2">
-                            {{ __('virtual_cards.'.($approved ? 'member_revoke' : 'member_approve')) }}
+                        <button type="submit" name="decision" value="{{ $approved ? 'revoke' : ($linked ? 'restore' : 'approve') }}" class="rounded-lg border border-bord-pr bg-fill-qt px-4 py-2">
+                            {{ __('virtual_cards.'.($approved ? 'member_revoke' : ($linked ? 'restore_access' : 'member_approve'))) }}
                         </button>
                     </form>
                 @endif

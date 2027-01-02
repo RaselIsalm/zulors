@@ -51,14 +51,19 @@ final class CompanyCards
             return 'ineligible';
         }
 
-        return $this->approved($user, $mode) ? null : 'approval_required';
+        if ($this->approved($user, $mode)) {
+            return null;
+        }
+
+        return $this->settings->profile($mode)['funding'] === 'linked' ? 'access_restricted' : 'approval_required';
     }
 
     public function approved(User $user, string $mode): bool
     {
-        // Explicit revocation takes precedence over the deployment roster.
+        // An explicit restriction still wins over automatic access and the legacy roster.
         return (bool) ($this->memberships($mode)->where('user_id', $user->id)->value('approved')
-            ?? in_array((string) $user->id, config("issuing.$mode.members", []), true));
+            ?? ($this->settings->profile($mode)['funding'] === 'linked'
+                || in_array((string) $user->id, config("issuing.$mode.members", []), true)));
     }
 
     public function setMembership(string $mode, int $userId, bool $approved): void

@@ -52,6 +52,7 @@ try {
         });
         let draft, savedBilling;
         let ordering = false;
+        let liveCheckout = false;
         let eligible = true;
         let available = 2000;
         let fee = 100;
@@ -73,7 +74,8 @@ try {
             let data;
             if (method === 'GET' && (!pathname || pathname === '/')) {
                 if (readsUntilActive > 0 && --readsUntilActive === 0) cards[0].status = 'active';
-                data = { cards, funding: reserved ? 'reserved' : linked ? 'linked' : 'remote', ordering, eligible_wallet: true, eligible_member: eligible, order_blocker: eligible ? null : 'approval_required', order_message: eligible ? null : 'Company approval required.', provider_mode: ordering ? 'test' : 'live',
+                const blocker = !eligible ? 'access_restricted' : ordering && available < fee ? 'balance_low' : null;
+                data = { cards, funding: reserved ? 'reserved' : linked ? 'linked' : 'remote', ordering, eligible_wallet: true, eligible_member: eligible, order_blocker: blocker, order_message: eligible ? null : 'Card access is restricted.', provider_mode: ordering && !liveCheckout ? 'test' : 'live',
                     billing_defaults: { name: 'Test User', country: 'BD', line1: '1 Test Road' }, countries: { BD: 'Bangladesh', US: 'United States' }, draft, fee_cents: ordering ? fee : closedFee, max_limit_cents: 500000,
                     max_cards: 1, used_slots: cards.filter(card => !['closed', 'expired', 'failed'].includes(card.status)).length, available_cents: ordering ? available : 40320, needs_holder: false };
             } else if (pathname.endsWith('/draft')) {
@@ -188,9 +190,30 @@ try {
             eligible = false;
             await entry.click();
             await expect(offer.getByRole('button', { name: /^Apply for card/ })).toBeDisabled();
-            await expect(offer.getByText('Company approval required.')).toBeVisible();
+            await expect(offer.getByText('Card access is restricted.')).toBeVisible();
             await backToWallet();
             eligible = true;
+            liveCheckout = true;
+            available = 0;
+            await entry.click();
+            const applyLive = offer.getByRole('button', { name: 'Apply for card · $1.00', exact: true });
+            await expect(applyLive).toBeEnabled();
+            await expect(applyLive).toHaveAccessibleDescription(/need \$1.00 more/);
+            await applyLive.click();
+            const deposit = page.getByRole('dialog');
+            await expect(deposit.getByText(/need \$1.00 more/)).toBeVisible();
+            await expect(deposit.getByText('Deposit money', { exact: true })).toBeVisible();
+            assert.equal(createRequests, 0);
+            available = 99;
+            await deposit.getByRole('button', { name: 'Cancel', exact: true }).click();
+            await expect(applyLive).toHaveAccessibleDescription(/need \$0.01 more/);
+            available = 100;
+            await applyLive.click();
+            await expect(page.getByRole('dialog').getByLabel('Full name')).toBeVisible();
+            await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).last().click();
+            assert.equal(createRequests, 0);
+            await backToWallet();
+            liveCheckout = false;
             for (const [price, funds, enabled] of [[100, 99, false], [100, 100, true], [0, 0, true]]) {
                 fee = price;
                 available = funds;

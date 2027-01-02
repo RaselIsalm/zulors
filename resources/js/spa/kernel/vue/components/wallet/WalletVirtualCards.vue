@@ -24,11 +24,9 @@
                 </div>
             </dl>
             <p v-if="settings.provider_mode === 'test'" class="text-sm text-lab-sc">{{ $t('virtual_cards.test_fee_note') }}</p>
-            <WalletButton class="apply-card w-full" :disabled="!canStart" :aria-describedby="orderingMessage ? 'card-order-status' : undefined"
-                :label="$t('virtual_cards.apply', { amount: feeLabel(settings.fee_cents) })" @click="openCreate" />
-            <p v-if="orderingMessage" id="card-order-status" role="status" class="text-sm text-lab-sc">{{ orderingMessage }}</p>
-            <WalletButton v-if="settings.order_blocker === 'balance_low' && settings.provider_mode === 'live'"
-                :label="$t('wallet.deposit_money')" @click="emit('deposit')" />
+            <WalletButton class="apply-card w-full" :disabled="!canStart && !needsDeposit" :busy="checkingOffer" :aria-describedby="offerMessage ? 'card-order-status' : undefined"
+                :label="$t('virtual_cards.apply', { amount: feeLabel(settings.fee_cents) })" @click="applyForCard" />
+            <p v-if="offerMessage" id="card-order-status" role="status" class="text-sm text-lab-sc">{{ offerMessage }}</p>
         </div>
         <div v-else class="cards-layout">
             <nav v-if="cards.length > 1" class="cards-picker min-w-0" :aria-label="$t('virtual_cards.choose')">
@@ -44,8 +42,8 @@
                     <VirtualCardFace :card="selected" :portrait="selected.status === 'processing'" :details="revealed"
                         :flipped="cardFlipped" :issuing="selected.id === newCardId && selected.status === 'active'" @copy="copyDetail" />
                     <template v-if="canReapply">
-                        <WalletButton class="apply-card w-full" :disabled="!canStart" :label="$t('virtual_cards.apply', { amount: feeLabel(settings.fee_cents) })" @click="openCreate" />
-                        <p v-if="orderingMessage" role="status" class="text-sm text-lab-sc">{{ orderingMessage }}</p>
+                        <WalletButton class="apply-card w-full" :disabled="!canStart && !needsDeposit" :busy="checkingOffer" :label="$t('virtual_cards.apply', { amount: feeLabel(settings.fee_cents) })" @click="applyForCard" />
+                        <p v-if="offerMessage" role="status" class="text-sm text-lab-sc">{{ offerMessage }}</p>
                     </template>
                     <p v-if="revealError" role="alert" class="text-par-s text-lab-pr">{{ revealError }}</p>
                     <p v-if="copiedField" role="status" class="text-center text-par-s text-lab-sc">{{ $t('virtual_cards.copied') }}</p>
@@ -148,6 +146,7 @@
             </button>
         </div>
         <form v-else-if="dialog === 'create'" id="billing-form" ref="billingForm" class="space-y-3 text-sm" @submit.prevent="saveBilling">
+            <p v-if="settings.funding === 'linked'" class="text-lab-sc">{{ $t('virtual_cards.business_use') }}</p>
             <label v-if="settings.funding === 'reserved'" class="block">{{ $t('virtual_cards.initial_budget') }}
                 <input v-model="form.budget" type="number" inputmode="decimal" min="0.01" step="0.01" :max="quotedLimit / 100" required
                     class="card-field border border-bord-pr bg-fill-fv text-lab-pr">
@@ -424,6 +423,13 @@ const canReorder = computed(() => selected.value?.replace_available && settings.
     && details.value.id === selectedId.value && details.value.billing && !details.value.budget_pending
     && !cards.value.some(card => card.provider_mode === selected.value.provider_mode && card.status === 'processing'));
 const canStart = computed(() => settings.value && !orderingMessage.value);
+const checkingOffer = ref(false);
+const needsDeposit = computed(() => settings.value?.provider_mode === 'live' && settings.value.order_blocker === 'balance_low');
+const offerMessage = computed(() => {
+    if (!needsDeposit.value) return orderingMessage.value;
+    if (!visible.value) return __t('virtual_cards.deposit_for_card');
+    return __t('virtual_cards.deposit_shortfall', { amount: usd(settings.value.fee_cents - settings.value.available_cents) });
+});
 let initialForm;
 let editingDialog;
 let detailVersion = 0;
@@ -442,7 +448,7 @@ let warmRetryAt = 0;
 let warmTimer;
 let warmSuppressed = false;
 let version = 0;
-let loadInFlight = false;
+let loadInFlight = null;
 let disposed = false;
 
 const api = () => colibriAPI().wallet();
@@ -458,9 +464,12 @@ const cardLabel = card => card.nickname + (card.last_four ? ' · •••• ' 
     + (card.provider_mode === 'test' ? ' · ' + __t('virtual_cards.mode_test') : '');
 const message = err => err.response?.data?.errors?.current_password?.[0] || err.response?.data?.message || __t('virtual_cards.provider_unavailable');
 
-async function load(silent = false) {
-    if (loadInFlight || disposed) return;
-    loadInFlight = true;
+function load(silent = false) {
+    if (disposed) return;
+    return loadInFlight ??= fetchCards(silent).finally(() => { loadInFlight = null; });
+}
+
+async function fetchCards(silent) {
     if (!silent) error.value = '';
     try {
         const previous = selected.value?.status;
@@ -477,11 +486,11 @@ async function load(silent = false) {
             refreshDetails(selectedId.value);
             refreshWallet();
         }
+        return true;
     } catch (err) {
         if (!silent) error.value = message(err);
     } finally {
         loading.value = false;
-        loadInFlight = false;
     }
 }
 
@@ -664,6 +673,23 @@ async function copyDetail(field) {
         copiedTimer = setTimeout(() => { copiedField.value = ''; }, 1800);
     } catch {
         revealError.value = __t('virtual_cards.copy_failed');
+    }
+}
+
+async function applyForCard() {
+    if (checkingOffer.value) return;
+    checkingOffer.value = true;
+    error.value = '';
+    try {
+        if (!await load(true)) {
+            if (!disposed) error.value = __t('virtual_cards.provider_unavailable');
+            return;
+        }
+        if (disposed || dialog.value) return;
+        if (needsDeposit.value) emit('deposit', offerMessage.value);
+        else if (canStart.value) openCreate();
+    } finally {
+        checkingOffer.value = false;
     }
 }
 

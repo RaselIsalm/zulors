@@ -5,7 +5,7 @@
         <div class="skeleton h-56 rounded-xl"></div>
     </div>
     <WalletVirtualCards v-else-if="wallet?.virtual_cards && route.query.action === 'virtual-cards'"
-        :card-revision="cardRevision" :wallet-store="walletStore" @deposit="panel = 'deposit'" />
+        :card-revision="cardRevision" :wallet-store="walletStore" @deposit="openCardDeposit" />
     <template v-else>
         <div v-if="wallet" class="space-y-3">
             <WalletBalance :formatted-balance="wallet.balance.formatted" :address="wallet.wallet_number" />
@@ -34,7 +34,7 @@
         </section>
     </template>
 
-    <WalletDeposit v-if="wallet && panel === 'deposit'" :wallet-store="walletStore" :campaign-id="campaignDepositId" @close="closeDeposit" @checkout="trackCheckout" />
+    <WalletDeposit v-if="wallet && panel === 'deposit'" :wallet-store="walletStore" :campaign-id="campaignDepositId" :notice="depositNotice" @close="closeDeposit" @checkout="trackCheckout" />
     <WalletCryptoCheckout v-if="checkout" :checkout="checkout" @close="closeCheckout" />
     <WalletTransfer v-if="wallet && panel === 'transfer'" :wallet-store="walletStore" @close="panel = ''" />
     <WalletInfo v-if="wallet && panel === 'info'" :address="wallet.wallet_number" :currency="wallet.currency" @close="panel = ''" />
@@ -66,6 +66,12 @@ const loading = ref(true);
 const panel = ref('');
 const selectedTransaction = ref(null);
 const campaignDepositId = ref(null);
+const depositNotice = ref('');
+
+function openCardDeposit(notice = '') {
+    depositNotice.value = notice;
+    panel.value = 'deposit';
+}
 
 function setPanel(action) {
     if (action === 'virtual-cards' || route.query.action === 'virtual-cards') {
@@ -92,6 +98,8 @@ defineExpose({ goBack });
 
 function closeDeposit() {
     panel.value = '';
+    depositNotice.value = '';
+    if (route.query.action === 'virtual-cards') cardRevision.value++;
     if (!campaignDepositId.value) return;
 
     campaignDepositId.value = null;

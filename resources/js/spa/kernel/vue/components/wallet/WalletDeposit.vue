@@ -2,6 +2,7 @@
     <WalletDialog :title="$t('wallet.deposit_money')" icon="coins-stacked-01" :busy="submitting" @close="$emit('close')">
         <form :id="formId" @submit.prevent="submit">
             <fieldset :disabled="submitting" class="min-w-0 space-y-4">
+                <p v-if="notice" class="text-par-s text-lab-pr" role="status">{{ notice }}</p>
                 <WalletField v-model="amount" decimal icon="coins-stacked-01" :label="$t('wallet.deposit_amount')"
                     :placeholder="amountPlaceholder" :errors="amountErrors">
                     {{ $t('wallet.deposit_amount_limits', { min_amount: min, max_amount: max }) }}
@@ -83,6 +84,7 @@ import WalletField from './WalletField.vue';
 const props = defineProps({
     walletStore: { type: Object, required: true },
     campaignId: { type: String, default: null },
+    notice: { type: String, default: '' },
 });
 const emit = defineEmits(['close', 'checkout']);
 const formId = useId();

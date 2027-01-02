@@ -672,7 +672,7 @@ final class VirtualCardsTest extends TestCase
         $settings = app(VirtualCardSettings::class);
         $settings->setProfile('live', [...$settings->profile('live'), 'enabled' => false, 'remote_secret' => '']);
         $settings->save();
-        config(['issuing.live.allow_legacy_linked_orders' => false]);
+        config(['issuing.live.allow_legacy_linked_orders' => false, 'issuing.live.members' => []]);
         Http::fake([
             self::ISSUER.'authentication/login' => Http::response(['token' => 'fake-access-token']),
             self::ISSUER.'issuing/config' => Http::response(['spending_limit_settings' => []]),
@@ -687,6 +687,7 @@ final class VirtualCardsTest extends TestCase
             ->assertRedirect($ordering)->assertSessionHasNoErrors();
         $this->post($update, $input + ['action' => 'check'])->assertRedirect($ordering)->assertSessionHasNoErrors();
         $this->get($ordering)->assertOk()->assertSee(__('virtual_cards.issuer_limits_verified'))
+            ->assertSee(__('virtual_cards.linked_access'))->assertDontSee(__('virtual_cards.members'))
             ->assertSee(__('virtual_cards.linked_policy_disabled'))->assertDontSee(__('virtual_cards.remote_setup_missing'));
         $this->post($update, $input + ['action' => 'save', 'enabled' => true])
             ->assertSessionHasErrors(['funding' => __('virtual_cards.linked_policy_disabled')]);
@@ -1481,6 +1482,7 @@ final class VirtualCardsTest extends TestCase
     {
         $this->linkedOrders($fee);
         $this->actingAs($user = $this->user('linked-price', $balance));
+        config(['issuing.live.members' => []]);
         $status = 'ACTIVE';
         $controls = [];
         $this->mockLinkedIssuer($controls, $status);
@@ -1491,6 +1493,8 @@ final class VirtualCardsTest extends TestCase
         $this->postJson(self::ENDPOINT, $order)->assertJsonPath('data.id', $id);
         $this->assertCount(1, Http::recorded(fn ($r) => str_ends_with($r->url(), '/cards/create')));
         $this->assertSame($fee ? 1 : 0, WalletTransaction::count());
+        $this->assertDatabaseCount('virtual_card_memberships', 0);
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.order_blocker', 'quota');
         $this->assertDatabaseCount('virtual_card_reservations', 0);
         $available = $balance * 100 - $fee;
         $this->getJson(self::ENDPOINT.'/'.$id)->assertJsonPath('data.available_cents', $available)
@@ -1543,9 +1547,54 @@ final class VirtualCardsTest extends TestCase
         $this->assertFalse(CardBudgets::matches($data, $card, 29720));
     }
 
-    public function test_admin_can_grant_verified_program_access_to_a_specific_user_and_revoke_it(): void
+    public function test_linked_users_can_apply_after_verification_and_deposit_without_a_roster(): void
     {
         $this->linkedOrders(100);
+        $user = $this->user('linked-new', 0);
+        config(['issuing.live.members' => []]);
+        $this->actingAs($user);
+        $user->update(['email_verified_at' => null]);
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.order_blocker', 'verify_email');
+        $user->update(['email_verified_at' => now()]);
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.order_blocker', 'balance_low')
+            ->assertJsonPath('data.eligible_member', true)->assertJsonPath('data.can_apply', false);
+        app(WalletPostingService::class)->post($user, 100, TransactionDirection::INCOMING, TransactionType::DEPOSIT);
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.can_apply', true);
+        $user->wallet()->update(['payment_review_required' => true]);
+        $this->getJson(self::ENDPOINT)->assertJsonPath('data.order_blocker', 'wallet_ineligible');
+        $this->assertDatabaseCount('virtual_card_memberships', 0);
+        $this->assertDatabaseCount('virtual_cards', 0);
+        Http::assertNothingSent();
+    }
+
+    public function test_linked_restriction_blocks_an_existing_draft_and_restore_does_not_grant_roster_membership(): void
+    {
+        $this->linkedOrders(100);
+        $admin = $this->user('linked-admin', 0);
+        $admin->update(['role' => UserRole::ADMIN]);
+        $user = $this->user('linked-restricted', 20);
+        config(['issuing.live.members' => []]);
+        $this->actingAs($user);
+        $order = $this->order();
+        $path = route('admin.acquiring.virtual-cards.membership');
+        $input = ['mode' => 'live', 'user_id' => $user->id, 'account' => 'acct_sandbox'];
+        $this->actingAs($admin)->withoutVite();
+        $this->post($path, $input + ['decision' => 'approve', 'confirmed' => 1])->assertConflict();
+        $this->post($path, $input + ['decision' => 'revoke'])->assertRedirect()->assertSessionHasNoErrors();
+        $this->actingAs($user)->getJson(self::ENDPOINT)->assertJsonPath('data.order_blocker', 'access_restricted');
+        $this->postJson(self::ENDPOINT, $order)->assertForbidden();
+        $this->assertDatabaseCount('virtual_cards', 0);
+        $this->actingAs($admin)->get(route('admin.acquiring.virtual-cards.ordering', ['mode' => 'live', 'member' => $user->id]))
+            ->assertOk()->assertSee(__('virtual_cards.restore_access'))->assertDontSee(__('virtual_cards.member_approve'));
+        $this->post($path, $input + ['decision' => 'restore'])->assertSessionHasErrors('confirmed');
+        $this->post($path, $input + ['decision' => 'restore', 'confirmed' => 1])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('virtual_card_memberships', 0);
+        $this->actingAs($user)->getJson(self::ENDPOINT)->assertJsonPath('data.can_apply', true);
+        Http::assertNothingSent();
+    }
+
+    public function test_admin_can_grant_verified_program_access_to_a_specific_user_and_revoke_it(): void
+    {
         $admin = $this->user('card-program-admin', 0);
         $admin->update(['role' => UserRole::ADMIN]);
         $member = $this->user('new-member', 20);
