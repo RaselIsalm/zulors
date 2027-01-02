@@ -11,7 +11,7 @@ foreach (['test', 'live'] as $mode) {
         'webhook_account' => (string) env($prefix.'WEBHOOK_ACCOUNT', ''),
         // Explicit compatibility switch for installations that still issue funded cards.
         'allow_reserved_orders' => (bool) env($prefix.'ALLOW_RESERVED_ORDERS', false),
-        // A synced lifetime limit cannot serialize spending with wallet transfers.
+        // Linked orders use issuer spending controls and post-confirmation settlement webhooks.
         'allow_legacy_linked_orders' => (bool) env($prefix.'ALLOW_LEGACY_LINKED_ORDERS', false),
         'members' => array_map('trim', explode(',', (string) env($prefix.'COMPANY_USERS', ''))),
     ];

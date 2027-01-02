@@ -58,6 +58,7 @@ try {
         const closedFee = width === 430 ? 100 : 250;
         const closedPrice = width === 430 ? '$1.00' : '$2.50';
         const reserved = [390, 1440].includes(width);
+        const linked = width === 430;
         let budget = 0;
         let cards = [];
         let createRequests = 0;
@@ -71,7 +72,7 @@ try {
             let data;
             if (method === 'GET' && (!pathname || pathname === '/')) {
                 if (readsUntilActive > 0 && --readsUntilActive === 0) cards[0].status = 'active';
-                data = { cards, funding: reserved ? 'reserved' : 'remote', ordering, eligible_wallet: true, eligible_member: eligible, order_blocker: eligible ? null : 'approval_required', order_message: eligible ? null : 'Company approval required.', provider_mode: ordering ? 'test' : 'live',
+                data = { cards, funding: reserved ? 'reserved' : linked ? 'linked' : 'remote', ordering, eligible_wallet: true, eligible_member: eligible, order_blocker: eligible ? null : 'approval_required', order_message: eligible ? null : 'Company approval required.', provider_mode: ordering ? 'test' : 'live',
                     billing_defaults: { name: 'Test User', country: 'BD', line1: '1 Test Road' }, countries: { BD: 'Bangladesh', US: 'United States' }, draft, fee_cents: ordering ? 100 : closedFee, max_limit_cents: 500000,
                     max_cards: 1, used_slots: cards.filter(card => !['closed', 'expired', 'failed'].includes(card.status)).length, available_cents: ordering ? available : 40320, needs_holder: false };
             } else if (pathname.endsWith('/draft')) {
@@ -84,6 +85,7 @@ try {
                     budget = route.request().postDataJSON().budget_cents;
                     assert.equal(budget, 500);
                 }
+                if (linked) assert.equal(route.request().postDataJSON().budget_cents, undefined);
                 draft = data = { provider_mode: 'test', budget_cents: budget, request_id: 'review-id', nickname: nickname || billing.name, billing, fee_cents: 100, limit_cents: 500000 };
             } else if (method === 'POST' && (!pathname || pathname === '/')) {
                 createRequests++;
@@ -198,6 +200,7 @@ try {
             const form = page.getByRole('dialog');
             await expect(form.getByText(/Standard edition/i)).toHaveCount(0);
             if (reserved) await form.getByLabel(/Initial card budget/).fill('5');
+            if (linked) await expect(form.getByLabel(/Initial card budget/)).toHaveCount(0);
             await expect(form.getByLabel('Full name')).toHaveValue('Test User');
             await expect(form.getByLabel('Full name')).not.toBeEditable();
             await expect(form.getByLabel('Country or region')).toHaveValue('BD');

@@ -51,8 +51,6 @@ final class VirtualCardsController
             'mode' => $mode,
             'activeMode' => $settings->airwallex_mode,
             'modes' => VirtualCardSettings::MODES,
-            'acceptingOrders' => $state['ordering'],
-            'reservedOrdersBlocked' => $profile['funding'] === 'reserved' && !config("issuing.$mode.allow_reserved_orders"),
             'webhookUrl' => route(VirtualCardSettings::callbackRoute('webhook', $mode)),
             'remoteUrl' => route(VirtualCardSettings::callbackRoute('remote-authorization', $mode)),
         ])->header('Cache-Control', 'private, no-store');
@@ -110,8 +108,12 @@ final class VirtualCardsController
             ->where(fn ($q) => $q->where('from_card', $card->id)->orWhere('to_card', $card->id))
             ->latest('created_at')->limit(25)->get();
         $budget = app(\App\Services\Issuing\CardBudgets::class)->balance($card);
+        $linkedDebits = $card->funded_limit_cents === 0
+            ? DB::table('linked_wallet_debits')->where('card_id', $card->id)->where('wallet_id', $card->wallet_id)
+                ->latest('created_at')->limit(25)->get(['operation', 'amount_cents', 'status', 'confirmed_cents', 'created_at'])
+            : collect();
         return response()->view('admin::config.acquiring.virtual-card-detail',
-            compact('mode', 'card', 'feePosting', 'holderStatus', 'transactions', 'receipts', 'audit', 'moves', 'budget'))
+            compact('mode', 'card', 'feePosting', 'holderStatus', 'transactions', 'receipts', 'audit', 'moves', 'budget', 'linkedDebits'))
             ->header('Cache-Control', 'private, no-store');
     }
 
@@ -237,15 +239,16 @@ final class VirtualCardsController
             return $back->withErrors(['login_as' => __('virtual_cards.account_locked')]);
         }
 
-        $reserved = $candidate['funding'] === 'reserved';
+        $issuerLimits = in_array($candidate['funding'], ['reserved', 'linked'], true);
         if ($candidate['funding'] !== $previous['funding'] && !$check &&
             VirtualCard::where('provider_mode', $mode)->whereNotIn('status', VirtualCard::TERMINAL)->exists()) {
             return $back->withErrors(['funding' => __('virtual_cards.funding_locked')]);
         }
         if ($candidate['enabled'] && ! $check) {
             $missing = [];
-            if (in_array($candidate['funding'], ['reserved', 'linked'], true) && !$proposed->fundingAllowed($mode)) {
-                $missing['funding'] = __('virtual_cards.remote_required');
+            if ($issuerLimits && !$proposed->fundingAllowed($mode)) {
+                $missing['funding'] = __($candidate['funding'] === 'linked'
+                    ? 'virtual_cards.linked_policy_disabled' : 'virtual_cards.remote_required');
             }
             if (! filled($candidate['client_id']) || ! filled($candidate['api_key'])) {
                 $missing['client_id'] = __('virtual_cards.missing_credentials');
@@ -271,22 +274,28 @@ final class VirtualCardsController
             try {
                 if ($check) {
                     $report = $airwallex->checkAccess($mode, $candidate['funding']);
-                    $back->with('virtual_cards_access', ['mode' => $mode, ...$report]);
+                    $back->with('virtual_cards_access', ['mode' => $mode, 'funding' => $candidate['funding'], ...$report]);
                     $issues = $report['issues'];
                     foreach ($report['access'] as $path => $status) {
                         if ($path !== 'balances/current' && $status !== 'verified') {
+                            if ($candidate === $previous) {
+                                Cache::put($settings->probeKey($mode), 'unreachable', 180);
+                            }
                             return $back->withErrors(['connection' => __('virtual_cards.access_'.$status)]);
                         }
                     }
                 } else {
                     $issues = $airwallex->fundingIssues($mode, $candidate['funding']);
                 }
-                if (!$check && $candidate['enabled'] && ($candidate['funding'] === 'linked' || $reserved)) {
+                if (!$check && $candidate['enabled'] && $issuerLimits && $issues === []) {
                     $airwallex->request('GET', 'cards', ['page_size' => 10], $mode);
                     $airwallex->request('GET', 'cardholders', ['page_size' => 10], $mode);
                     $airwallex->request('GET', 'card_transactions', ['page_size' => 10], $mode);
                 }
-                if ($check && $reserved) {
+                if ($check && $candidate === $previous) {
+                    Cache::put($settings->probeKey($mode), $issues[0] ?? 'ready', 180);
+                }
+                if ($check && $candidate['funding'] === 'reserved') {
                     if (!config("issuing.$mode.allow_reserved_orders")) {
                         return $back->with('virtual_cards_saved', __('virtual_cards.connection_verified'))
                             ->withErrors(['funding' => __('virtual_cards.remote_required')]);
@@ -296,9 +305,9 @@ final class VirtualCardsController
                 }
                 if ($check && $issues === []) {
                     $back->with('virtual_cards_saved', __($candidate['funding'] === 'remote'
-                        ? 'virtual_cards.connection_ready' : 'virtual_cards.connection_verified'));
+                        ? 'virtual_cards.connection_ready' : 'virtual_cards.issuer_limits_verified'));
                     if ($candidate['funding'] === 'linked' && !$proposed->fundingAllowed($mode)) {
-                        $back->with('virtual_cards_setup_hint', __('virtual_cards.linked_paused'));
+                        $back->with('virtual_cards_setup_hint', __('virtual_cards.linked_policy_disabled'));
                     }
                     if ($candidate['funding'] === 'remote' && !filled($candidate['remote_secret'])) {
                         $back->with('virtual_cards_setup_hint', __('virtual_cards.missing_remote_secret'));
@@ -314,6 +323,9 @@ final class VirtualCardsController
                     return $back->withErrors(['enabled' => array_map(fn ($issue) => __('virtual_cards.'.$issue), $issues)]);
                 }
             } catch (AirwallexUnavailable $error) {
+                if ($check && $candidate === $previous) {
+                    Cache::put($settings->probeKey($mode), 'unreachable', 180);
+                }
                 return $back->withErrors(['connection' => __(match ($error->status) {
                     401 => 'virtual_cards.connection_credentials',
                     403 => 'virtual_cards.connection_scope',

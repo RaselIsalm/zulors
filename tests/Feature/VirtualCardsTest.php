@@ -662,10 +662,50 @@ final class VirtualCardsTest extends TestCase
         Http::assertNotSent(fn (Request $request) => $request->method() === 'POST' && str_contains($request->url(), '/issuing/'));
     }
 
+    public function test_admin_can_verify_and_enable_linked_orders_without_remote_configuration(): void
+    {
+        $admin = $this->user('linked-setup-admin', 10);
+        $admin->update(['role' => UserRole::ADMIN]);
+        $this->actingAs($admin)->withoutVite();
+        $settings = app(VirtualCardSettings::class);
+        $settings->setProfile('live', [...$settings->profile('live'), 'enabled' => false, 'remote_secret' => '']);
+        $settings->save();
+        config(['issuing.live.allow_legacy_linked_orders' => false]);
+        Http::fake([
+            self::ISSUER.'authentication/login' => Http::response(['token' => 'fake-access-token']),
+            self::ISSUER.'issuing/config' => Http::response(['spending_limit_settings' => []]),
+            self::ISSUER.'issuing/*' => Http::response(['items' => []]),
+            self::ISSUER.'balances/current' => Http::response([], 403),
+        ]);
+
+        $update = route('admin.acquiring.virtual-cards.update');
+        $ordering = route('admin.acquiring.virtual-cards.ordering', ['mode' => 'live']);
+        $input = ['mode' => 'live', 'return_to' => 'ordering'];
+        $this->post($update, $input + ['action' => 'save', 'funding' => 'linked', 'enabled' => false])
+            ->assertRedirect($ordering)->assertSessionHasNoErrors();
+        $this->post($update, $input + ['action' => 'check'])->assertRedirect($ordering)->assertSessionHasNoErrors();
+        $this->get($ordering)->assertOk()->assertSee(__('virtual_cards.issuer_limits_verified'))
+            ->assertSee(__('virtual_cards.linked_policy_disabled'))->assertDontSee(__('virtual_cards.remote_setup_missing'));
+        $this->post($update, $input + ['action' => 'save', 'enabled' => true])
+            ->assertSessionHasErrors(['funding' => __('virtual_cards.linked_policy_disabled')]);
+
+        config(['issuing.live.allow_legacy_linked_orders' => true]);
+        $this->post($update, $input + ['action' => 'save', 'enabled' => true])->assertSessionHasNoErrors();
+        $this->getJson($ordering)->assertOk()->assertJsonPath('data.ordering', true);
+        $this->getJson(self::ENDPOINT)->assertOk()->assertJsonPath('data.can_apply', true);
+        Http::assertNotSent(fn (Request $request) => $request->method() === 'POST' && str_contains($request->url(), '/issuing/'));
+    }
+
     public function test_admin_card_pages_separate_settings_orders_and_history(): void
     {
         $owner = $this->user('history-owner', 0);
         $card = $this->activeCard($owner);
+        $card->update(['funded_limit_cents' => 0]);
+        DB::table('linked_wallet_debits')->insert([
+            'id' => (string) Str::uuid(), 'card_id' => $card->id, 'wallet_id' => $card->wallet_id,
+            'request_key' => 'history-linked-withdrawal', 'operation' => 'cashout', 'amount_cents' => 300,
+            'payload' => 'private-withdrawal-payload', 'status' => 'pending', 'created_at' => now(), 'updated_at' => now(),
+        ]);
         DB::table('virtual_card_transactions')->insert([
             'id' => 'live:history-tx', 'card_id' => $card->id, 'status' => 'CLEARED',
             'merchant' => 'Example shop', 'currency' => 'USD', 'amount_cents' => 250,
@@ -690,7 +730,9 @@ final class VirtualCardsTest extends TestCase
         $this->get(route('admin.acquiring.virtual-cards.cards'))
             ->assertOk()->assertSee('Total card orders')->assertSee('Online card')->assertSee('1 transactions');
         $this->get(route('admin.acquiring.virtual-cards.card', $card))
-            ->assertOk()->assertSee('Example shop')->assertSee('Card webhook history (2)');
+            ->assertOk()->assertSee('Example shop')->assertSee('Card webhook history (2)')
+            ->assertSee(__('virtual_cards.funding_linked'))->assertSee('Withdrawal · 3.00 USD · Waiting for issuer confirmation')
+            ->assertDontSee('private-withdrawal-payload');
         $this->get(route('admin.acquiring.virtual-cards.webhooks'))
             ->assertOk()->assertSee('Webhook sync history')->assertSee('provider-card');
         $this->get(route('admin.acquiring.virtual-cards.cards', ['mode' => 'test']))
@@ -1351,7 +1393,7 @@ final class VirtualCardsTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_linked_card_limit_and_status_follow_a_later_wallet_deposit(): void
+    public function test_linked_order_waits_for_verified_limits_and_card_status_follows_a_later_deposit(): void
     {
         Queue::fake();
         $settings = app(VirtualCardSettings::class);
@@ -1364,16 +1406,19 @@ final class VirtualCardsTest extends TestCase
         $user = $this->user('linked-deposit', 2);
         $this->actingAs($user);
         $status = 'ACTIVE';
-        $allTime = 100;
-        Http::fake(function (Request $request) use (&$status, &$allTime) {
+        $allTime = 900;
+        $limitsAvailable = false;
+        Http::fake(function (Request $request) use (&$status, &$allTime, &$limitsAvailable) {
             $url = $request->url();
             if (str_ends_with($url, '/authentication/login')) return Http::response(['token' => 'test-access-token']);
             if (str_ends_with($url, '/issuing/config')) return Http::response(['spending_limit_settings' => []]);
             if (str_ends_with($url, '/cardholders/create')) return Http::response([
                 'cardholder_id' => 'holder-01', 'status' => 'READY', 'type' => 'DELEGATE', 'email' => $request['email'],
             ]);
-            if (str_ends_with($url, '/cards/provider-card/limits')) return Http::response(['currency' => 'USD',
-                'limits' => [['interval' => 'ALL_TIME', 'remaining' => $allTime / 100]]]);
+            if (str_ends_with($url, '/cards/provider-card/limits')) {
+                return $limitsAvailable ? Http::response(['currency' => 'USD',
+                    'limits' => [['interval' => 'ALL_TIME', 'remaining' => $allTime / 100]]]) : Http::response([], 503);
+            }
             if (str_ends_with($url, '/cards/provider-card/update')) {
                 if ($request->data()['card_status'] ?? null) $status = $request['card_status'];
                 if ($request->data()['authorization_controls'] ?? null) {
@@ -1391,7 +1436,17 @@ final class VirtualCardsTest extends TestCase
         $this->postJson(self::ENDPOINT, $this->order())->assertAccepted();
         $orders = app(\App\Services\Issuing\CardOrders::class);
         $orders->sync(VirtualCard::firstOrFail());
+        $this->assertSame('processing', VirtualCard::firstOrFail()->status);
+        $this->assertSame('issuer_limit_unconfirmed', VirtualCard::firstOrFail()->issue);
+        $this->assertSame('INACTIVE', $status);
+        $this->assertSame(100, (int) $user->wallet()->first()->virtual_card_reserved_cents);
+        $this->assertSame(0, WalletTransaction::count());
+        $limitsAvailable = true;
+        $orders->sync(VirtualCard::firstOrFail());
+        $orders->sync(VirtualCard::firstOrFail());
+        $this->assertSame(100, $allTime);
         $this->assertSame('active', VirtualCard::firstOrFail()->status);
+        $this->assertSame(1, WalletTransaction::count());
         $user->wallet()->update(['balance' => 0]);
         $orders->sync(VirtualCard::firstOrFail());
         $this->assertSame('inactive', VirtualCard::firstOrFail()->status);

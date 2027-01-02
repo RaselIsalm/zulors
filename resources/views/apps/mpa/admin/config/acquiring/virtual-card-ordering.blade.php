@@ -26,15 +26,22 @@
                 <span class="text-par-s text-lab-sc">{{ __('virtual_cards.active_mode', ['mode' => __('virtual_cards.mode_'.$activeMode)]) }}</span>
             </nav>
             <dl class="grid grid-cols-2 gap-2 text-par-s" aria-label="{{ __('virtual_cards.ordering_requirements', ['mode' => $mode]) }}">
-                @foreach ($state as $key => $value)
+                @foreach (collect($state)->except('order_blocker') as $key => $value)
                     <dt>{{ str_replace('_', ' ', ucfirst($key)) }}</dt>
                     <dd>{{ is_bool($value) ? ($value ? 'Yes' : 'No') : $value }}</dd>
                 @endforeach
             </dl>
-            @if ($mode === $activeMode && !$acceptingOrders)
+            @if ($mode === $activeMode && !$state['ordering'])
                 <div class="space-y-1 rounded-lg border border-bord-pr bg-fill-fv p-3 text-par-s" role="status">
                     <p class="font-medium">{{ __('virtual_cards.orders_currently_paused') }}</p>
-                    <p>{{ __($reservedOrdersBlocked ? 'virtual_cards.remote_required' : 'virtual_cards.ordering_status_help') }}</p>
+                    <p>{{ __(match (true) {
+                        $config['funding'] === 'linked' && !$state['funding_allowed'] => 'virtual_cards.linked_policy_disabled',
+                        $config['funding'] === 'reserved' && !$state['funding_allowed'] => 'virtual_cards.remote_required',
+                        !$state['provider_ready'] && in_array($state['provider'], ['issuer_limit_mode_conflict', 'issuer_limits_missing', 'remote_setup_missing'], true)
+                            => 'virtual_cards.'.$state['provider'],
+                        !$state['enabled'] => 'virtual_cards.enable_after_setup',
+                        default => 'virtual_cards.ordering_status_help',
+                    }) }}</p>
                 </div>
             @endif
             <label class="block">{{ __('virtual_cards.funding') }}
@@ -60,7 +67,11 @@
                         <li>{{ $requirement }}: {{ __('virtual_cards.requirement_'.($ready ? 'saved' : 'missing')) }}</li>
                     @endforeach
                 </ul>
-                <p>{{ __($config['funding'] === 'remote' ? 'virtual_cards.save_before_enable' : 'virtual_cards.reserved_before_enable') }}</p>
+                <p>{{ __('virtual_cards.'.match ($config['funding']) {
+                    'remote' => 'save_before_enable',
+                    'linked' => 'linked_before_enable',
+                    default => 'reserved_before_enable',
+                }) }}</p>
                 <p>{{ __('virtual_cards.server_help') }}</p>
                 <code class="block break-all">ISSUING_{{ strtoupper($mode) }}_COMPANY_ACCOUNT</code>
                 <code class="block break-all">virtual-cards:member {{ $mode }} USER_ID approve|revoke</code>

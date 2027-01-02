@@ -90,11 +90,6 @@ final class Airwallex
         return $state;
     }
 
-    public function fundingReady(string $mode, string $funding): bool
-    {
-        return $this->fundingIssues($mode, $funding) === [];
-    }
-
     /**
      * Return translation keys so provider URLs and secrets stay out of error messages.
      *
@@ -115,7 +110,7 @@ final class Airwallex
                 if ($path === 'config') {
                     $config = $this->request('GET', 'config', mode: $mode);
                     $issues = $this->configIssues($config, $mode, $funding);
-                    $remoteIssues = $this->configIssues($config, $mode, 'remote');
+                    $remoteIssues = $funding === 'remote' ? $issues : null;
                 } elseif ($path === 'balances/current') {
                     $this->availableUsd($mode);
                 } else {
@@ -142,12 +137,12 @@ final class Airwallex
 
     private function configIssues(array $config, string $mode, string $funding): array
     {
-        if (in_array($funding, ['reserved', 'linked'], true)) {
-            // Do not change account-wide settings on an issuer shared with other products.
-            $ready = is_array($config['spending_limit_settings'] ?? null)
-                && (!isset($config['remote_auth_settings']) || ($config['remote_auth_settings']['enabled'] ?? null) === false);
+        if ($funding === 'reserved' || $funding === 'linked') {
+            if (isset($config['remote_auth_settings']) && ($config['remote_auth_settings']['enabled'] ?? null) !== false) {
+                return ['issuer_limit_mode_conflict'];
+            }
 
-            return $ready ? [] : ['reserved_not_ready'];
+            return is_array($config['spending_limit_settings'] ?? null) ? [] : ['issuer_limits_missing'];
         }
 
         $remote = $config['remote_auth_settings'] ?? null;

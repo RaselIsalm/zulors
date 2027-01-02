@@ -35,11 +35,7 @@ final class CompanyCards
 
     public function orderAccess(User $user, string $mode): ?string
     {
-        if (!$this->settings->ordering($mode)) {
-            return 'ordering_closed';
-        }
-
-        return $this->membershipIssue($user, $mode);
+        return $this->settings->orderingState($mode)['order_blocker'] ?? $this->membershipIssue($user, $mode);
     }
 
     public function membershipIssue(User $user, string $mode): ?string

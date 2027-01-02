@@ -43,11 +43,7 @@ final class VirtualCardController
         $active = $cards->where('provider_mode', $mode)->whereNotIn('status', VirtualCard::TERMINAL);
         $used = $active->count();
         $reason = match (true) {
-            !$ordering && $state['enabled'] && $state['funding_allowed'] && $state['company_ready']
-                && !$state['provider_ready'] => 'issuer_check_pending',
-            !$ordering && $state['enabled'] && $config['funding'] === 'linked'
-                && !$state['funding_allowed'] => 'linked_paused',
-            !$ordering => 'ordering_closed',
+            !$ordering => $state['order_blocker'],
             $active->contains('status', 'processing') => 'order_processing',
             $used >= VirtualCard::MAX_OPEN_PER_USER => 'quota',
             !$eligible => $memberIssue,

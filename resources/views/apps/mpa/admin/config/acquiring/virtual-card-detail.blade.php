@@ -20,12 +20,28 @@
                 <div><dt class="text-lab-sc">{{ __('virtual_cards.last_synced_at') }}</dt><dd>{{ $card->last_synced_at?->format('Y-m-d H:i:s') ?? '—' }}</dd></div>
                 <div><dt class="text-lab-sc">{{ __('virtual_cards.admin_fee') }}</dt><dd>{{ number_format($card->fee_cents / 100, 2) }} USD @if ($feePosting) · #{{ $feePosting }} @endif</dd></div>
                 <div><dt class="text-lab-sc">{{ __('virtual_cards.admin_limit') }}</dt><dd>{{ number_format($card->limit_cents / 100, 2) }} USD · {{ $card->interval }}</dd></div>
-                @if ($card->funded_limit_cents !== null)
+                <div><dt class="text-lab-sc">{{ __('virtual_cards.funding') }}</dt><dd>{{ __('virtual_cards.funding_'.match (true) {
+                    $card->funded_limit_cents === null => 'remote',
+                    $card->funded_limit_cents === 0 => 'linked',
+                    default => 'reserved',
+                }) }}</dd></div>
+                @if ($card->funded_limit_cents > 0)
                     <div><dt class="text-lab-sc">{{ __('virtual_cards.budget') }}</dt><dd>{{ number_format($budget / 100, 2) }} USD</dd></div>
                 @endif
                 @if ($card->issue) <div><dt class="text-lab-sc">{{ __('virtual_cards.exceptions') }}</dt><dd>{{ __('virtual_cards.'.$card->issue) }}</dd></div> @endif
             </dl>
         </section>
+        @if ($linkedDebits->isNotEmpty())
+            <section class="space-y-3 rounded-xl border border-bord-pr bg-bg-pr p-4">
+                <h2 class="font-medium">{{ __('virtual_cards.linked_debits') }}</h2>
+                @foreach ($linkedDebits as $debit)
+                    <div class="border-t border-bord-pr pt-3">
+                        <p>{{ __('virtual_cards.linked_debit_'.$debit->operation) }} · {{ number_format($debit->amount_cents / 100, 2) }} USD · {{ __('virtual_cards.linked_debit_'.$debit->status) }}</p>
+                        <p class="text-par-s text-lab-sc">{{ $debit->created_at }} @if ($debit->confirmed_cents !== null) · {{ __('virtual_cards.issuer_remaining', ['amount' => number_format($debit->confirmed_cents / 100, 2)]) }} @endif</p>
+                    </div>
+                @endforeach
+            </section>
+        @endif
         @if ($moves->isNotEmpty())
             <section class="space-y-3 rounded-xl border border-bord-pr bg-bg-pr p-4">
                 <h2 class="font-medium">{{ __('virtual_cards.moves') }}</h2>

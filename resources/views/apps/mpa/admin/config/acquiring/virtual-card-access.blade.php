@@ -9,8 +9,14 @@
                 </div>
             @endforeach
         </dl>
-        @if (is_array(session('virtual_cards_access.remote')))
+        @if (session('virtual_cards_access.funding') === 'remote' && is_array(session('virtual_cards_access.remote')))
             <p>Remote Authorization v2 · {{ __('virtual_cards.'.(session('virtual_cards_access.remote')[0] ?? 'access_verified')) }}</p>
+        @elseif (session('virtual_cards_access.funding') === 'linked' && session('virtual_cards_access.access.config') === 'verified')
+            @forelse (session('virtual_cards_access.issues', []) as $issue)
+                <p>{{ __('virtual_cards.'.$issue) }}</p>
+            @empty
+                <p>{{ __('virtual_cards.issuer_limits_verified') }}</p>
+            @endforelse
         @endif
         <p>{{ __('virtual_cards.access_manual') }}</p>
     </section>

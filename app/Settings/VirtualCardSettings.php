@@ -113,9 +113,20 @@ final class VirtualCardSettings extends Settings
             'company_ready' => $this->companyReady($mode),
             'provider_ready' => $provider === 'ready',
         ];
+        $blocker = match (true) {
+            !$checks['active_mode'] || !$checks['enabled'] => 'ordering_closed',
+            !$checks['credentials'] || !$checks['webhook'] || !$checks['company_ready'] => 'ordering_closed',
+            !$checks['funding_allowed'] => match ($profile['funding']) {
+                'linked' => 'linked_paused',
+                'remote' => 'configure_remote',
+                default => 'ordering_closed',
+            },
+            !$checks['provider_ready'] => 'issuer_check_pending',
+            default => null,
+        };
 
         return $checks + ['mode' => $mode, 'funding' => $profile['funding'], 'provider' => $provider,
-            'ordering' => !in_array(false, $checks, true)];
+            'ordering' => $blocker === null, 'order_blocker' => $blocker];
     }
 
     public function ordering(?string $mode = null): bool
